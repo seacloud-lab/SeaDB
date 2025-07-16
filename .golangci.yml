@@ -1,0 +1,13 @@
+run:
+  timeout: 2m
+
+linters:
+  enable:
+   - govet
+   - gosimple
+   - ineffassign
+   - unused
+   - gofmt
+  disable:
+   - errcheck
+   - staticcheck
