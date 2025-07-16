@@ -1,0 +1,689 @@
+{
+    "version": 0,
+    "format_version": 1,
+    "links": [
+      {
+        "_id": "F0tw",
+        "table1_id": "0000",
+        "table2_id": "f0D0",
+        "table1_table2_map": {},
+        "table2_table1_map": {}
+      },
+      {
+        "_id": "dao5",
+        "table1_id": "0000",
+        "table2_id": "f0D0",
+        "table1_table2_map": {
+          "KtBRJUOBQqet3jKUUk-8mg": [
+            "ZetOUQr2RTCBhMx3lOe-hg"
+          ],
+          "Pl_fka7ARFys59IbQeh8Zw": [
+            "ZetOUQr2RTCBhMx3lOe-hg",
+            "FHznPDaISK-rS5XQdsfDOg"
+                ],
+                "QxXlnHgpTDaRxZoYKPP74Q": [
+                    "XAPrNcZgRqu3tbczjKnt2g",
+                    "bpMVhEOzSDiFSJ4wxK2lMg"
+                ]
+            },
+            "table2_table1_map": {
+                "FHznPDaISK-rS5XQdsfDOg": [
+                    "Pl_fka7ARFys59IbQeh8Zw"
+                ],
+                "XAPrNcZgRqu3tbczjKnt2g": [
+                    "QxXlnHgpTDaRxZoYKPP74Q"
+                ],
+                "ZetOUQr2RTCBhMx3lOe-hg": [
+                    "KtBRJUOBQqet3jKUUk-8mg",
+                    "Pl_fka7ARFys59IbQeh8Zw"
+                ],
+                "bpMVhEOzSDiFSJ4wxK2lMg": [
+                    "QxXlnHgpTDaRxZoYKPP74Q"
+                ]
+            }
+        },
+      {
+        "_id": "gZul",
+        "table1_id": "QtE2",
+        "table2_id": "j64q",
+        "table1_table2_map": {},
+        "table2_table1_map": {}
+      }
+    ],
+    "tables": [
+        {
+            "_id": "0000",
+            "name": "Table1",
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "\u540d\u79f0",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "nkbJ",
+                    "name": "linkToT2",
+                    "type": "link",
+                    "data": {
+                        "array_data": null,
+                        "array_type": "text",
+                        "display_column_key": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "link_id": "dao5",
+                        "other_table_id": "f0D0",
+                        "other_view_id": "",
+                        "result_type": "array",
+                        "table_id": "0000"
+                    }
+                },
+                {
+                    "key": "iOPk",
+                    "name": "text_col",
+                    "type": "text",
+                    "data": {
+                        "default_value": "",
+                        "enable_check_format": false,
+                        "enable_fill_default_value": false,
+                        "format_check_type": "chinese_id_card",
+                        "format_specification_value": null
+                    }
+                },
+                {
+                    "key": "f54U",
+                    "name": "num_col",
+                    "type": "number",
+                    "data": {
+                        "decimal": "dot",
+                        "enable_fill_default_value": false,
+                        "enable_precision": false,
+                        "format": "number",
+                        "precision": 2,
+                        "thousands": "no"
+                    }
+                },
+                {
+                    "key": "u3A4",
+                    "name": "longText_col",
+                    "type": "long-text",
+                    "data": {
+                        "default_value": {},
+                        "enable_fill_default_value": false
+                    }
+                },
+                {
+                    "key": "r14S",
+                    "name": "collaborator_col",
+                    "type": "collaborator",
+                    "data": {
+                        "default_value": [],
+                        "enable_fill_default_value": false,
+                        "enable_send_notification": false
+                    }
+                },
+                {
+                    "key": "LgUd",
+                    "name": "date_col",
+                    "type": "date",
+                    "data": {
+                        "default_date_type": "specific_date",
+                        "default_value": "",
+                        "enable_fill_default_value": false,
+                        "format": "YYYY-MM-DD"
+                    }
+                },
+                {
+                    "key": "hBqO",
+                    "name": "duration_col",
+                    "type": "duration",
+                    "data": {
+                        "duration_format": "h:mm:ss",
+                        "format": "duration"
+                    }
+                },
+                {
+                    "key": "75vz",
+                    "name": "single_col",
+                    "type": "single-select",
+                    "data": {
+                        "default_value": "767340",
+                        "enable_fill_default_value": true,
+                        "options": [
+                            {
+                                "color": "#FFFCB5",
+                                "id": "767340",
+                                "name": "stag1",
+                                "textColor": "#202428"
+                            },
+                            {
+                                "borderColor": "#D166C5",
+                                "color": "#DC82D2",
+                                "id": "255702",
+                                "name": "stag2",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#E5C142",
+                                "color": "#FBD44A",
+                                "id": "540736",
+                                "name": "stag3",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#7BC0D6",
+                                "color": "#89D2EA",
+                                "id": "472752",
+                                "name": "stag4",
+                                "textColor": "#FFFFFF"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "key": "84oZ",
+                    "name": "multi_col",
+                    "type": "multiple-select",
+                    "data": {
+                        "options": [
+                            {
+                                "borderColor": "#7BC0D6",
+                                "color": "#89D2EA",
+                                "id": "629123",
+                                "name": "tag1",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#ADADAD",
+                                "color": "#C2C2C2",
+                                "id": "903407",
+                                "name": "tag2",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#E5C142",
+                                "color": "#FBD44A",
+                                "id": "664916",
+                                "name": "tag3",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#9CCF72",
+                                "color": "#ADDF84",
+                                "id": "316688",
+                                "name": "tag4",
+                                "textColor": "#FFFFFF"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "key": "fcDY",
+                    "name": "image_col",
+                    "type": "image",
+                    "data": null
+                },
+                {
+                    "key": "9850",
+                    "name": "file_col",
+                    "type": "file",
+                    "data": null
+                },
+                {
+                    "key": "84BW",
+                    "name": "email_col",
+                    "type": "email",
+                    "data": null
+                },
+                {
+                    "key": "OZiG",
+                    "name": "url_col",
+                    "type": "url",
+                    "data": null
+                },
+                {
+                    "key": "3efK",
+                    "name": "check-box_col",
+                    "type": "checkbox",
+                    "data": {
+                        "default_value": true,
+                        "enable_fill_default_value": true
+                    }
+                },
+                {
+                    "key": "8LY0",
+                    "name": "rate_col",
+                    "type": "rate",
+                    "data": {
+                        "default_value": 3,
+                        "enable_fill_default_value": true,
+                        "rate_max_number": 5,
+                        "rate_style_color": "#FF8000",
+                        "rate_style_type": "dtable-icon-rate"
+                    }
+                },
+                {
+                    "key": "_creator",
+                    "name": "creater_col",
+                    "type": "creator",
+                    "data": null
+                },
+                {
+                    "key": "_ctime",
+                    "name": "createTime_col",
+                    "type": "ctime",
+                    "data": null
+                },
+                {
+                    "key": "PG9o",
+                    "name": "auto-num_col",
+                  "type": "auto-number",
+                  "data": {
+                    "digits": 4,
+                    "format": "auto-0000",
+                    "max_used_auto_number": 6,
+                    "prefix": "auto",
+                    "prefix_type": "string"
+                  }
+                },
+              {
+                "key": "oR48",
+                "name": "auto-link",
+                "type": "link",
+                "data": {
+                  "array_data": null,
+                  "array_type": "text",
+                  "display_column_key": "0000",
+                  "is_internal_link": true,
+                  "is_multiple": true,
+                  "is_row_from_view": false,
+                  "link_id": "F0tw",
+                  "only_adding_new_record": false,
+                  "operated_columns": null,
+                  "other_table_id": "f0D0",
+                  "other_view_id": "",
+                  "result_type": "array",
+                  "table_id": "0000"
+                }
+              },
+              {
+                "key": "3HRK",
+                "name": "auto-link-name",
+                "type": "text",
+                "data": {
+                  "default_value": "",
+                  "enable_check_format": false,
+                  "enable_fill_default_value": false,
+                  "format_check_type": "chinese_id_card",
+                  "format_specification_value": null
+                }
+              },
+              {
+                "key": "_last_modifier",
+                "name": "_last_modifier",
+                "type": "text",
+                "data": null
+              },
+              {
+                "key": "_mtime",
+                "name": "_mtime",
+                "type": "mtime",
+                "data": null
+                },
+                {
+                    "key": "_id",
+                    "name": "_id",
+                    "type": "text",
+                    "data": null
+                }
+            ],
+            "rows": [
+              {
+                "0000": "T1R3",
+                "3HRK": "B",
+                "3efK": true,
+                "75vz": "540736",
+                "84BW": "test@gmail.com",
+                "84oZ": [
+                  "316688",
+                  "664916"
+                ],
+                "8LY0": 5,
+                "9850": [
+                  {
+                    "name": "\u8303\u6d77\u8363 - \u5bb6\u4e61.mp3",
+                    "size": 8527162,
+                    "type": "file",
+                    "url": "http://127.0.0.1/workspace/1/asset/16c93e0f-9f4a-49c0-b5eb-73cc6de8de4e/files/2022-11/%E8%8C%83%E6%B5%B7%E8%8D%A3%20-%20%E5%AE%B6%E4%B9%A1.mp3"
+                  }
+                ],
+                "LgUd": "2022-11-06T00:00:00+08:00",
+                "OZiG": "mail.qq.com",
+                "PG9o": "auto-0003",
+                "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                "_ctime": "2022-11-04T10:34:06.197+08:00",
+                "_id": "Pl_fka7ARFys59IbQeh8Zw",
+                "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                "_mtime": "2024-01-19T15:58:17.848+08:00",
+                "f54U": 3,
+                "hBqO": 60,
+                "iOPk": "text3",
+                "r14S": [
+                  "25047b1824724d689e201dd820640d2b@auth.local"
+                ],
+                "u3A4": {
+                  "text": "long text 3\n\n\n"
+                }
+              },
+              {
+                "0000": "T1R4",
+                "3HRK": "C",
+                "75vz": "472752",
+                "84BW": "test@sina.com",
+                "84oZ": [
+                  "629123"
+                ],
+                "8LY0": 2,
+                "LgUd": "2022-11-07T00:00:00+08:00",
+                "OZiG": "https://dev.seatable.cn",
+                "PG9o": "auto-0004",
+                "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                "_ctime": "2022-11-04T15:34:25.934+08:00",
+                "_id": "QxXlnHgpTDaRxZoYKPP74Q",
+                "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                "_mtime": "2024-01-19T15:58:19.141+08:00",
+                "f54U": 4,
+                "fcDY": [
+                  "https://gimg2.baidu.com/image_search/src=http%3A%2F%2Fpic1.zhimg.com%2F80%2Fv2-bf76643f649fac0b8af29bf014ddab22_720w.jpg%3Fsource%3D1940ef5c&refer=http%3A%2F%2Fpic1.zhimg.com&app=2002&size=f9999,10000&q=a80&n=0&g=0n&fmt=auto?sec=1670140300&t=02e27b70afb51d3ee13bb205534bb432"
+                ],
+                "hBqO": 89970,
+                "iOPk": "text4",
+                "u3A4": {
+                  "text": "long text 4\n\n\n\n\n"
+                }
+              },
+              {
+                "0000": "T1R6BLANK",
+                "3efK": true,
+                "75vz": "767340",
+                "8LY0": 3,
+                "PG9o": "auto-0006",
+                "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                "_ctime": "2022-11-04T16:06:41.763+08:00",
+                "_id": "AleNVtb4RVez4SGLCky2Yg",
+                "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                "_mtime": "2022-11-04T16:06:48.095+08:00"
+              }
+            ],
+          "views": null
+        },
+        {
+            "_id": "f0D0",
+            "name": "Table2",
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "\u540d\u79f0",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "sT7v",
+                    "name": "Table1",
+                    "type": "link",
+                    "data": {
+                        "array_data": null,
+                        "array_type": "text",
+                        "display_column_key": "0000",
+                        "is_internal_link": true,
+                      "is_multiple": true,
+                      "is_row_from_view": false,
+                      "link_id": "dao5",
+                      "other_table_id": "f0D0",
+                      "other_view_id": "",
+                      "result_type": "array",
+                      "table_id": "0000"
+                    }
+                },
+              {
+                "key": "0O1Y",
+                "name": "Table1 1",
+                "type": "link",
+                "data": {
+                  "array_data": null,
+                  "array_type": "text",
+                  "display_column_key": "0000",
+                  "is_internal_link": true,
+                  "is_multiple": true,
+                  "is_row_from_view": false,
+                  "link_id": "F0tw",
+                  "only_adding_new_record": false,
+                  "other_table_id": "f0D0",
+                  "other_view_id": "",
+                  "table_id": "0000"
+                }
+              },
+              {
+                "key": "203A",
+                "name": "auto_link_col",
+                "type": "text",
+                "data": {
+                  "default_value": "",
+                  "enable_check_format": false,
+                  "enable_fill_default_value": false,
+                  "format_check_type": "chinese_id_card",
+                  "format_specification_value": null
+                }
+              },
+              {
+                "key": "_creator",
+                "name": "_creator",
+                "type": "text",
+                "data": null
+              },
+              {
+                "key": "_ctime",
+                "name": "_ctime",
+                "type": "ctime",
+                "data": null
+                },
+                {
+                    "key": "_last_modifier",
+                    "name": "_last_modifier",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "_mtime",
+                    "name": "_mtime",
+                    "type": "mtime",
+                    "data": null
+                },
+                {
+                    "key": "_id",
+                    "name": "_id",
+                    "type": "text",
+                    "data": null
+                }
+            ],
+            "rows": [
+              {
+                "0000": "T2R3",
+                "203A": "B",
+                "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                "_ctime": "2022-11-04T15:34:05.703+08:00",
+                "_id": "ZetOUQr2RTCBhMx3lOe-hg",
+                "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                "_mtime": "2024-01-19T15:59:41.675+08:00"
+              },
+              {
+                "0000": "T2R4",
+                "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                "_ctime": "2022-11-04T15:34:06.499+08:00",
+                "_id": "FHznPDaISK-rS5XQdsfDOg",
+                "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                "_mtime": "2024-01-19T15:59:46.337+08:00"
+              },
+              {
+                "0000": "T2R6BLANK",
+                "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                "_ctime": "2022-11-04T16:06:50.8+08:00",
+                "_id": "bpMVhEOzSDiFSJ4wxK2lMg",
+                "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                "_mtime": "2022-11-04T16:06:56.624+08:00"
+              }
+            ],
+          "views": null
+        },
+        {
+            "_id": "j64q",
+            "name": "Table3",
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "\u540d\u79f0",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "0Yv1",
+                    "name": "num_col",
+                    "type": "number",
+                    "data": {
+                        "decimal": "dot",
+                        "enable_fill_default_value": false,
+                        "enable_precision": false,
+                        "format": "number",
+                        "precision": 2,
+                        "thousands": "no"
+                    }
+                },
+                {
+                    "key": "64v2",
+                    "name": "linkToT4",
+                    "type": "link",
+                    "data": {
+                        "array_data": null,
+                        "array_type": "text",
+                        "display_column_key": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "link_id": "gZul",
+                        "other_table_id": "QtE2",
+                        "other_view_id": "",
+                        "result_type": "array",
+                        "table_id": "j64q"
+                    }
+                },
+                {
+                    "key": "_creator",
+                    "name": "_creator",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "_ctime",
+                    "name": "_ctime",
+                    "type": "ctime",
+                    "data": null
+                },
+                {
+                    "key": "_last_modifier",
+                    "name": "_last_modifier",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "_mtime",
+                    "name": "_mtime",
+                  "type": "mtime",
+                  "data": null
+                },
+              {
+                "key": "_id",
+                "name": "_id",
+                "type": "text",
+                "data": null
+              }
+            ],
+          "rows": [],
+          "views": null
+        },
+        {
+            "_id": "QtE2",
+            "name": "Table4",
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "\u540d\u79f0",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "h8cn",
+                    "name": "Table3",
+                    "type": "link",
+                    "data": {
+                        "array_data": null,
+                        "array_type": "text",
+                        "display_column_key": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "link_id": "gZul",
+                        "other_table_id": "QtE2",
+                        "other_view_id": "",
+                        "result_type": "array",
+                        "table_id": "j64q"
+                    }
+                },
+                {
+                    "key": "q1K8",
+                    "name": "text_col",
+                    "type": "text",
+                    "data": {
+                        "default_value": "",
+                        "enable_check_format": false,
+                        "enable_fill_default_value": false,
+                        "format_check_type": "chinese_id_card",
+                        "format_specification_value": null
+                    }
+                },
+                {
+                    "key": "_creator",
+                    "name": "_creator",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "_ctime",
+                    "name": "_ctime",
+                    "type": "ctime",
+                    "data": null
+                },
+                {
+                    "key": "_last_modifier",
+                    "name": "_last_modifier",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "_mtime",
+                    "name": "_mtime",
+                  "type": "mtime",
+                  "data": null
+                },
+              {
+                "key": "_id",
+                "name": "_id",
+                "type": "text",
+                "data": null
+              }
+            ],
+          "rows": [],
+          "views": null
+        }
+    ]
+}

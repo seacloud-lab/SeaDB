@@ -1,0 +1,1250 @@
+package optimizer
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+
+	formulaAST "github.com/seafileltd/dtable-db/engine/formula/parser"
+	"github.com/seafileltd/dtable-db/engine/optimizer/plan"
+	"github.com/seafileltd/dtable-db/engine/parser/ast"
+	"github.com/seafileltd/dtable-db/engine/sqltypes"
+	bm "github.com/seafileltd/dtable-db/storage/basemanager"
+	"github.com/seafileltd/dtable-db/storage/db"
+)
+
+var (
+	ErrCheckFailure = CheckError{}
+)
+
+type queryContext struct {
+	// tblRefs is a map from table name alias to real table name.
+	tblRefs map[string]*ast.TableNameRef
+	// tblCols is the map of the sql column information of all referenced tables.
+	tblCols map[string]sqltypes.Columns
+	// fieldAlias maps alias names to the checking information for select field
+	// alias used in the query.
+	fieldAlias map[string]ast.AliasInfo
+	// aggFuncList is a list of aggregate function.
+	aggFuncList []ast.AggFuncNode
+	// groupMap contains group by expressions.
+	groupMap map[string]int
+	// RefColumns contains all referenced column keys by query
+	RefColumns map[string][]string
+	// FilterColumns contains all referenced column keys by where
+	FilterColumns map[string][]string
+
+	tableNeedCalLinkCost map[string]bool
+
+	// ctx and cancel are used to stop the operator in the middle of the
+	// execution.
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	// wg will be passed to physical operators. So one can wait for them to
+	// finish.
+	wg *sync.WaitGroup
+
+	// The following fields are used only with single-table queries.
+	// TableName and kvTable refer to the table used in the query.
+	// They are effective only for single table queries.
+	TableName string
+	// tx and kvTable are filled in planner.
+	tx      db.ReadTxn
+	kvBase  *bm.Base
+	kvTable *bm.Table
+
+	// The following fields are used for multi-table join queries.
+	bases  *Bases
+	txById map[string]db.ReadTxn
+
+	tableJoinIndex map[string]int
+
+	// joinConditions is a list of join conditions extracted from where clause.
+	// Invalid join conditions are excluded, for example, both join columns are
+	// not indexed. (see checkJoinColumn() method)
+	joinConditions []JoinCondition
+
+	// selectList equals to the stmt.Fields.Fields, but with asterisk fields
+	// expanded.
+	selectList []*ast.SelectField
+
+	// projections contains the information for SelectOp to map the result
+	// values from select list to metadata list.
+	projections []*plan.Projection
+
+	// metadata is the returned columns' metadata.
+	metadata *sqltypes.OutputMetadata
+
+	// skipLimit if true, we don't set default row limit and don't limit the results count.
+	// Currently only available for creating links by join.
+	skipLimit bool
+}
+
+// JoinCondition stores conditions like "table1.column1 = table2.column2"
+type JoinCondition struct {
+	Base1ID     string
+	Table1ID    string
+	Table1Name  string
+	Column1Key  string
+	Column1Name string
+	Base2ID     string
+	Table2ID    string
+	Table2Name  string
+	Column2Key  string
+	Column2Name string
+
+	Expr ast.ExprNode
+}
+
+func (c *JoinCondition) SwapT1T2() {
+	c.Base1ID, c.Base2ID = c.Base2ID, c.Base1ID
+	c.Table1ID, c.Table2ID = c.Table2ID, c.Table1ID
+	c.Table1Name, c.Table2Name = c.Table2Name, c.Table1Name
+	c.Column1Key, c.Column2Key = c.Column2Key, c.Column1Key
+	c.Column1Name, c.Column2Name = c.Column2Name, c.Column1Name
+}
+
+type CheckError struct {
+	err error
+}
+
+func (err CheckError) Error() string {
+	return err.err.Error()
+}
+
+func (err CheckError) Is(target error) bool {
+	_, ok := target.(CheckError)
+	return ok
+}
+
+func NewQueryContext(ctx context.Context, wg *sync.WaitGroup, bases *Bases) *queryContext {
+	qc := &queryContext{
+		tblRefs:              make(map[string]*ast.TableNameRef),
+		tblCols:              make(map[string]sqltypes.Columns),
+		fieldAlias:           make(map[string]ast.AliasInfo),
+		groupMap:             make(map[string]int),
+		RefColumns:           make(map[string][]string),
+		FilterColumns:        make(map[string][]string),
+		tableNeedCalLinkCost: make(map[string]bool),
+		txById:               make(map[string]db.ReadTxn),
+		tableJoinIndex:       make(map[string]int),
+		wg:                   wg,
+		metadata:             new(sqltypes.OutputMetadata),
+	}
+
+	qc.bases = bases
+	for _, base := range bases.KV {
+		qc.kvBase = base
+		break
+	}
+
+	// ctx passed from user requests already has cancel function.
+	// Calling WithCancel() again returns a new context that will be canceled
+	// when the parent context is canceled so it works in this case.
+	// Some internal queries (such as metabase) pass a ctx without cancel function.
+	// We'll have to call WithCancel in this case since select queries
+	// always requires a context with cancel function.
+	qc.ctx, qc.cancel = context.WithCancel(ctx)
+	return qc
+}
+
+func CheckRefBaseList(node ast.Node, accessIDs []string) (map[string]struct{}, error) {
+	idMap := make(map[string]struct{})
+	for _, id := range accessIDs {
+		idMap[id] = struct{}{}
+	}
+
+	switch x := node.(type) {
+	case *ast.SelectStmt:
+		if x.From == nil {
+			return idMap, nil
+		}
+		for _, ref := range x.From.Refs.List {
+			baseID := ref.Name.Schema
+			if baseID == "" {
+				continue
+			}
+			if _, ok := idMap[baseID]; !ok {
+				return nil, fmt.Errorf("inaccessible base %s", baseID)
+			}
+		}
+	case *ast.ExplainStmt:
+		if x.Select.From == nil {
+			return idMap, nil
+		}
+		for _, ref := range x.Select.From.Refs.List {
+			baseID := ref.Name.Schema
+			if baseID == "" {
+				continue
+			}
+			if _, ok := idMap[baseID]; !ok {
+				return nil, fmt.Errorf("inaccessible base %s", baseID)
+			}
+		}
+	default:
+		err := fmt.Errorf("unsupported statement %T", node)
+		return nil, err
+	}
+
+	return idMap, nil
+}
+
+// CheckSelectStmt does the semantic check for a select statement.
+func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{}, convertKeys, convertLink bool, convertDate bool) error {
+	// Formulas have to be parsed before filling params.
+	err := parseFormulasInSelectStmt(stmt)
+	if err != nil {
+		return err
+	}
+	err = fillParamsInSelectStmt(stmt, params)
+	if err != nil {
+		return err
+	}
+
+	err = checkSQLFrom(qc, stmt.From)
+	if err != nil {
+		return err
+	}
+	err = checkSQLSelectList(qc, stmt, convertKeys, convertLink, convertDate)
+	if err != nil {
+		return err
+	}
+	if stmt.Where != nil {
+		_, _, err = checkExpr(qc, stmt.Where, nil)
+		if err != nil {
+			return err
+		}
+	}
+	err = checkSQLGroup(qc, stmt.Fields.Fields, stmt.From, stmt.GroupBy)
+	if err != nil {
+		return err
+	}
+	err = checkSQLHaving(qc, stmt.Having)
+	if err != nil {
+		return err
+	}
+	err = checkSQLOrder(qc, stmt.OrderBy)
+	if err != nil {
+		return err
+	}
+	if stmt.Limit == nil {
+		stmt.Limit = &ast.Limit{
+			Count: int64(SQLConfig.DefaultResultRows),
+		}
+	}
+	if !qc.skipLimit {
+		err = checkSQLLimit(stmt.Limit)
+		if err != nil {
+			return err
+		}
+	} else {
+		stmt.Limit.Skip = true
+	}
+
+	err = extractRefColumns(qc, stmt)
+	if err != nil {
+		return err
+	}
+
+	err = extractAndCheckJoinConditions(qc, stmt)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func parseFormulasInSelectStmt(stmt *ast.SelectStmt) error {
+	for _, field := range stmt.Fields.Fields {
+		if err := parseFormulas(field.Expr); err != nil {
+			return err
+		}
+	}
+	if err := parseFormulas(stmt.Where); err != nil {
+		return err
+	}
+	if stmt.GroupBy != nil {
+		for _, item := range stmt.GroupBy.Items.List {
+			if err := parseFormulas(item.Expr); err != nil {
+				return err
+			}
+		}
+	}
+	if stmt.Having != nil {
+		if err := parseFormulas(stmt.Having.Expr); err != nil {
+			return err
+		}
+	}
+	if stmt.OrderBy != nil {
+		for _, item := range stmt.OrderBy.Items.List {
+			if err := parseFormulas(item.Expr); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func parseFormulas(root ast.ExprNode) error {
+	if root == nil {
+		return nil
+	}
+	var err error
+	root.Walk(func(node formulaAST.Walkable) bool {
+		if err != nil {
+			return false
+		}
+		if expr, ok := node.(*ast.FormulaExpr); ok {
+			err = expr.Parse()
+			return false
+		}
+		return true
+	})
+	return err
+}
+
+func fillParamsInSelectStmt(stmt *ast.SelectStmt, params []interface{}) error {
+	var err error
+	for _, field := range stmt.Fields.Fields {
+		if params, err = fillParams(field.Expr, params); err != nil {
+			return err
+		}
+	}
+	if params, err = fillParams(stmt.Where, params); err != nil {
+		return err
+	}
+	if stmt.GroupBy != nil {
+		for _, item := range stmt.GroupBy.Items.List {
+			if params, err = fillParams(item.Expr, params); err != nil {
+				return err
+			}
+		}
+	}
+	if stmt.Having != nil {
+		if params, err = fillParams(stmt.Having.Expr, params); err != nil {
+			return err
+		}
+	}
+	if stmt.OrderBy != nil {
+		for _, item := range stmt.OrderBy.Items.List {
+			if params, err = fillParams(item.Expr, params); err != nil {
+				return err
+			}
+		}
+	}
+	if len(params) > 0 {
+		return fmt.Errorf("too many parameters")
+	}
+	return nil
+}
+
+func fillParams(root ast.ExprNode, params []interface{}) ([]interface{}, error) {
+	if root == nil {
+		return params, nil
+	}
+	var err error
+	root.Walk(func(node formulaAST.Walkable) bool {
+		if err != nil {
+			return false
+		}
+		switch x := node.(type) {
+		case *ast.ValueExpr:
+			if !x.Paramed {
+				return true
+			}
+			if len(params) == 0 {
+				err = fmt.Errorf("not enough parameters")
+				return false
+			}
+
+			x.K, x.V, err = parameterKind(params[0])
+			if err != nil {
+				return false
+			}
+			params = params[1:]
+
+		case *formulaAST.ValueExpr:
+			if !x.Paramed {
+				return true
+			}
+			if len(params) == 0 {
+				err = fmt.Errorf("not enough parameters")
+				return false
+			}
+
+			x.K, x.V, err = parameterKind(params[0])
+			if err != nil {
+				return false
+			}
+			params = params[1:]
+		}
+		return true
+	})
+	return params, err
+}
+
+func parameterKind(val interface{}) (sqltypes.Kind, interface{}, error) {
+	switch x := val.(type) {
+	case nil:
+		return sqltypes.KindNULL, x, nil
+	case bool:
+		return sqltypes.KindBool, x, nil
+	case float64:
+		return sqltypes.KindFloat, x, nil
+	case string:
+		return sqltypes.KindString, x, nil
+	case []interface{}:
+		var strs []string
+		for _, v := range x {
+			s, ok := v.(string)
+			if !ok {
+				return sqltypes.KindError, nil, fmt.Errorf("invalid parameter type: %T", val)
+			}
+			strs = append(strs, s)
+		}
+		return sqltypes.KindSlice, strs, nil
+	}
+	return sqltypes.KindError, nil, fmt.Errorf("invalid parameter type: %T", val)
+}
+
+func checkSQLFrom(qc *queryContext, from *ast.TableRefsClause) error {
+	if from == nil {
+		return nil
+	}
+
+	var err error
+	for i, ref := range from.Refs.List {
+		baseID := ref.Name.Schema
+		if baseID == "" {
+			baseID, err = tableInBase(ref.Name.Name, qc.bases)
+			if err != nil {
+				return err
+			}
+			// set the schema to the baseID
+			ref.Name.Schema = baseID
+		}
+		kvBase := qc.bases.KV[baseID]
+		if kvBase == nil {
+			return fmt.Errorf("no such base: %s", baseID)
+		}
+		name := ref.Name.Name
+		table, err := kvBase.GetTableByName(name, false, qc.tx)
+		if err != nil {
+			return fmt.Errorf("no such table: %s: %w", name, err)
+		}
+
+		if i == 0 {
+			qc.kvTable = table
+			qc.TableName = name
+		}
+
+		qc.tableJoinIndex[TableKey(baseID, table.Id)] = i
+
+		qc.tblCols[TableKey(baseID, name)] = table.ColumnsByName
+		if ref.AsName != "" {
+			qc.tblRefs[ref.AsName] = &ast.TableNameRef{
+				BaseID: baseID, ID: table.Id, Name: table.Name,
+			}
+		} else {
+			qc.tblRefs[TableKey(baseID, name)] = &ast.TableNameRef{
+				BaseID: baseID, ID: table.Id, Name: table.Name,
+			}
+		}
+	}
+
+	return nil
+}
+
+func tableInBase(name string, bases *Bases) (string, error) {
+	found := false
+	baseID := ""
+	for _, base := range bases.KV {
+		_, err := base.GetTableByName(name, false, nil)
+		if err != nil {
+			continue
+		}
+		if found {
+			return "", fmt.Errorf("table %s is ambiguous", name)
+		}
+		found = true
+		baseID = base.ID
+	}
+	if !found {
+		return "", fmt.Errorf("no such table: %s", name)
+	}
+	return baseID, nil
+}
+
+func checkSQLSelectList(qc *queryContext, stmt *ast.SelectStmt, convertKeys, convertLink bool, convertDate bool) error {
+	var err error
+	qc.selectList, err = expandAsteriskField(qc, stmt)
+	if err != nil {
+		return fmt.Errorf("failed to expand asterisk field: %v", err)
+	}
+
+	for i, field := range qc.selectList {
+		kind, eKind, err := checkExpr(qc, field.Expr, nil)
+		if err != nil {
+			return err
+		}
+
+		isJoinStmt := stmt.From != nil && len(stmt.From.Refs.List) > 1
+		qc.metadata.IsJoinStmt = isJoinStmt
+
+		column := produceOutputColumn(qc, i, field, kind, eKind, isJoinStmt, convertKeys)
+		qc.metadata.Columns = append(qc.metadata.Columns, column)
+
+		projection := produceProjection(qc, i, field.Expr, convertKeys, convertLink, convertDate)
+		qc.projections = append(qc.projections, projection)
+	}
+
+	return nil
+}
+
+func expandAsteriskField(qc *queryContext, stmt *ast.SelectStmt) ([]*ast.SelectField, error) {
+	var fields []*ast.SelectField
+
+	for _, field := range stmt.Fields.Fields {
+		if field.WildCard == nil {
+			fields = append(fields, field)
+			continue
+		}
+
+		var baseIDs []string
+		var tableNames []string
+		hasSchema := false
+		if field.WildCard.BaseID != "" {
+			hasSchema = true
+			baseIDs = append(baseIDs, field.WildCard.BaseID)
+			tableNames = append(tableNames, field.WildCard.Table)
+		} else if field.WildCard.Table != "" {
+			baseIDs = append(baseIDs, qc.kvBase.ID)
+			tableNames = append(tableNames, field.WildCard.Table)
+		} else if stmt.From == nil || len(stmt.From.Refs.List) == 0 {
+			return nil, fmt.Errorf("no tables used for asterisk field")
+		} else {
+			for _, ref := range stmt.From.Refs.List {
+				baseID := ref.Name.Schema
+				baseIDs = append(baseIDs, baseID)
+				tableNames = append(tableNames, ref.Name.Name)
+			}
+		}
+
+		for i, name := range tableNames {
+			baseID := baseIDs[i]
+			kvBase := qc.bases.KV[baseID]
+			if kvBase == nil {
+				return nil, fmt.Errorf("unknown base %s", baseID)
+			}
+			table, err := kvBase.GetTableByName(name, false, qc.tx)
+			if err != nil {
+				return nil, fmt.Errorf("unknown table %s: %w", name, err)
+			}
+
+			// There is no need to set baseID when there is no schema, baseID will be set during Check.
+			if !hasSchema {
+				baseID = ""
+			}
+			for _, column := range table.Columns {
+				expr := &ast.ColumnNameExpr{
+					Name:   column.Name,
+					Table:  name,
+					BaseID: baseID,
+				}
+				fields = append(fields, &ast.SelectField{Expr: expr})
+			}
+		}
+	}
+
+	return fields, nil
+}
+
+func produceOutputColumn(qc *queryContext, index int, field *ast.SelectField, kind, eKind sqltypes.Kind, isJoinStmt, convertKeys bool) sqltypes.OutputColumn {
+	var output sqltypes.OutputColumn
+
+	if cname, ok := field.Expr.(*ast.ColumnNameExpr); ok {
+		if kvBase, ok := qc.bases.KV[cname.BaseID]; ok {
+			if table, err := kvBase.GetTableByID(cname.TableID, false, qc.tx); err == nil {
+				if column, ok := table.ColumnsByKey[cname.Key]; ok {
+					output.Key = column.Key
+					output.Name = column.Name
+					output.Type = column.Type
+					output.Data = column.Data
+					output.TableID = table.Id
+					output.TableName = table.Name
+					output.BaseID = cname.BaseID
+				}
+			}
+		}
+	} else {
+		output.Key = field.Expr.Text()
+		output.Name = field.Expr.Text()
+		output.Type = sqltypes.KindToSeaTableType(kind)
+	}
+
+	if afunc, ok := field.Expr.(ast.AggFuncNode); ok {
+		output.Data = getColumnDataFromAggFunc(qc, afunc)
+	}
+
+	if field.AsName != "" {
+		// For simple column labeling (e.g. SELECT a AS b), we preserve the
+		// column key in the metadata. Otherwise, we use the AsName
+		if _, ok := field.Expr.(*ast.ColumnNameExpr); !ok {
+			output.Key = field.AsName
+		}
+		output.Name = field.AsName
+		qc.fieldAlias[field.AsName] = ast.AliasInfo{
+			Kind: kind, ElmtKind: eKind, AliasedExpr: field.Expr,
+		}
+	}
+
+	if isJoinStmt {
+		output.ID = fmt.Sprintf("%04d", index)
+	} else if convertKeys {
+		output.ID = output.Name
+	} else {
+		output.ID = output.Key
+	}
+
+	return output
+}
+
+func produceProjection(qc *queryContext, index int, expr ast.ExprNode, convertKeys, convertLink bool, convertDate bool) *plan.Projection {
+	var projection plan.Projection
+
+	data, _ := json.Marshal(qc.metadata.Columns[index].ID)
+	projection.Key = string(data)
+
+	cname, ok := expr.(*ast.ColumnNameExpr)
+	if !ok {
+		projection.ColumnKey = expr.Text()
+		return &projection
+	}
+
+	projection.BaseID = cname.BaseID
+	projection.TableID = cname.TableID
+	projection.ColumnKey = cname.Key
+	projection.JoinIndex = qc.tableJoinIndex[TableKey(cname.BaseID, cname.TableID)]
+
+	if cname.Table == "" {
+		return &projection
+	}
+
+	table, err := qc.kvBase.GetTableByID(cname.TableID, false, qc.tx)
+	if err != nil {
+		return &projection
+	}
+	column, ok := table.ColumnsByKey[cname.Key]
+	if !ok {
+		return &projection
+	}
+
+	if convertKeys {
+		realType, data := column.RealColumnTypeAndData()
+		if realType == "single-select" || realType == "multiple-select" {
+			projection.IDToNames = sqltypes.OptionIDNameMapFromData(data)
+		}
+	}
+
+	if column.Type == "link" {
+		projection.ProcessLink = convertLink
+	}
+
+	if convertDate {
+		formatStr := column.GetTimeFormat()
+		if column.Type == "date" {
+			projection.TimeFormat = getISODateFormat(formatStr)
+		} else {
+			projection.TimeFormat = formatStr
+		}
+		// When the list-rows API sets the convert_date_column parameter, it needs to return the ctime and mtime in UTC format
+		if column.Type == "mtime" || column.Type == "ctime" {
+			projection.ConvertUTC = true
+		}
+	}
+
+	if column.Type == "multiple-select" {
+		projection.IsMultiSelect = true
+	}
+
+	return &projection
+}
+
+func getISODateFormat(format interface{}) string {
+	formatStr := ""
+	switch format {
+	case "YYYY-MM-DD HH:mm":
+		formatStr = "2006-01-02 15:04"
+	case "YYYY-MM-DD":
+		formatStr = "2006-01-02"
+	case "M/D/YYYY HH:mm":
+		formatStr = "2006-01-02 15:04"
+	case "M/D/YYYY":
+		formatStr = "2006-01-02"
+	case "DD/MM/YYYY HH:mm":
+		formatStr = "2006-01-02 15:04"
+	case "DD/MM/YYYY":
+		formatStr = "2006-01-02"
+	case "DD.MM.YYYY HH:mm":
+		formatStr = "2006-01-02 15:04"
+	case "DD.MM.YYYY":
+		formatStr = "2006-01-02"
+	default:
+		formatStr = "2006-01-02"
+	}
+	return formatStr
+}
+
+func checkExpr(qc *queryContext, expr ast.ExprNode, alias map[string]ast.AliasInfo) (sqltypes.Kind, sqltypes.Kind, error) {
+	kind, elmtKind, err := expr.Check(qc.tblRefs, qc.tblCols, alias)
+	if err != nil {
+		return sqltypes.KindError, sqltypes.KindError, err
+	}
+	return kind, elmtKind, nil
+}
+
+func getColumnDataFromAggFunc(qc *queryContext, node ast.AggFuncNode) interface{} {
+	var subNode ast.ExprNode
+	switch x := node.(type) {
+	case *ast.AggMaxFuncExpr:
+		subNode = x.Expr
+	case *ast.AggMinFuncExpr:
+		subNode = x.Expr
+	case *ast.AggSumFuncExpr:
+		subNode = x.Expr
+	case *ast.AggAvgFuncExpr:
+		subNode = x.Expr
+	}
+	cname, ok := subNode.(*ast.ColumnNameExpr)
+	if !ok {
+		return nil
+	}
+	table, err := qc.kvBase.GetTableByName(cname.Table, false, qc.tx)
+	if err != nil {
+		return nil
+	}
+	column, ok := table.ColumnsByKey[cname.Key]
+	if !ok {
+		return nil
+	}
+	col := qc.tblCols[TableKey(cname.BaseID, cname.Table)][column.Name]
+	return col.Data
+}
+
+func checkSQLGroup(qc *queryContext, fields []*ast.SelectField, from *ast.TableRefsClause, groupBy *ast.GroupByClause) error {
+	if groupBy == nil {
+		var hasNormalColumns bool
+		for _, field := range fields {
+			if expr, ok := field.Expr.(ast.AggFuncNode); ok {
+				qc.aggFuncList = append(qc.aggFuncList, expr)
+			} else {
+				hasNormalColumns = true
+			}
+		}
+		if qc.aggFuncList != nil && hasNormalColumns {
+			return fmt.Errorf("columns and aggregate functions cannot be mixed if group by is not specified")
+		}
+		if qc.aggFuncList != nil && from == nil {
+			return fmt.Errorf("aggregate functions require the FROM clause")
+		}
+		return nil
+	}
+
+	var colNameNum int
+	for _, field := range fields {
+		if field.WildCard != nil {
+			continue
+		}
+		if _, ok := field.Expr.(ast.AggFuncNode); !ok {
+			colNameNum++
+		}
+	}
+	if len(groupBy.Items.List) != colNameNum {
+		return fmt.Errorf("columns in group by should match columns in select")
+	}
+
+	for i, field := range fields {
+		if field.WildCard != nil {
+			err := fmt.Errorf("wildcard cannot be used in group by")
+			return err
+		}
+		if expr, ok := field.Expr.(*ast.FormulaExpr); ok {
+			qc.groupMap[expr.Text()] = i
+			continue
+		}
+		if expr, ok := field.Expr.(ast.AggFuncNode); ok {
+			qc.aggFuncList = append(qc.aggFuncList, expr)
+			continue
+		}
+		col, ok := field.Expr.(*ast.ColumnNameExpr)
+		if !ok {
+			err := fmt.Errorf("%s is not a column and should not appear in group by", field.Expr.Text())
+			return err
+		}
+		var key string
+		if col.BaseID == "" {
+			key = col.Key
+		} else {
+			key = TableKey(col.BaseID, col.TableID, col.Key)
+		}
+		qc.groupMap[key] = i
+
+	}
+	for _, item := range groupBy.Items.List {
+		_, _, err := item.Expr.Check(qc.tblRefs, qc.tblCols, qc.fieldAlias)
+		if err != nil {
+			return err
+		}
+
+		if expr, ok := item.Expr.(*ast.FormulaExpr); ok {
+			if _, ok := qc.groupMap[expr.Text()]; !ok {
+				err := fmt.Errorf("columns in group by should match columns in select")
+				return err
+			}
+			continue
+		}
+
+		col, ok := item.Expr.(*ast.ColumnNameExpr)
+		if !ok {
+			err := fmt.Errorf("%s is not a column and should not appear in group by", item.Expr.Text())
+			return err
+		}
+
+		var key string
+		if col.BaseID == "" {
+			key = col.Key
+		} else {
+			key = TableKey(col.BaseID, col.TableID, col.Key)
+		}
+		if _, ok := qc.groupMap[key]; !ok {
+			err := fmt.Errorf("columns in group by should match columns in select")
+			return err
+		}
+	}
+	return nil
+}
+
+func checkSQLHaving(qc *queryContext, having *ast.HavingClause) error {
+	if having == nil {
+		return nil
+	}
+	_, _, err := checkExpr(qc, having.Expr, qc.fieldAlias)
+	if err != nil {
+		return err
+	}
+	having.Expr.Walk(func(node formulaAST.Walkable) bool {
+		// stop walking if error
+		if err != nil {
+			return false
+		}
+		// expressions in having clauses can only refer to columns in grouping
+		// list or aggregated functions.
+		switch x := node.(type) {
+		case *ast.ColumnNameExpr:
+			var key string
+			if x.BaseID == "" {
+				key = x.Key
+			} else {
+				key = TableKey(x.BaseID, x.TableID, x.Key)
+			}
+			if _, ok := qc.groupMap[key]; !ok {
+				outputKey := x.Key
+				if x.BaseID != "" {
+					outputKey = TableKey(x.BaseID, x.Table, x.Name)
+				}
+				err = fmt.Errorf("column \"%v\" must appear in the GROUP BY clause or be used in an aggregate function", outputKey)
+				return false
+			}
+		case *ast.FormulaExpr:
+			if _, ok := qc.groupMap[x.Text()]; !ok {
+				err = fmt.Errorf("expression \"%v\" must appear in the GROUP BY clause or be used in an aggregate function", x.Text())
+			}
+			return false
+		case ast.AggFuncNode:
+			qc.aggFuncList = append(qc.aggFuncList, x)
+			return false
+		}
+		return true
+	})
+	return err
+}
+
+func checkSQLOrder(qc *queryContext, orderBy *ast.OrderByClause) error {
+	if orderBy == nil {
+		return nil
+	}
+	for _, item := range orderBy.Items.List {
+		_, _, err := item.Expr.Check(qc.tblRefs, qc.tblCols, qc.fieldAlias)
+		if err != nil {
+			return err
+		}
+
+		if _, ok := item.Expr.(*ast.FormulaExpr); ok {
+			continue
+		}
+
+		_, ok := item.Expr.(*ast.ColumnNameExpr)
+		if !ok {
+			_, ok := item.Expr.(ast.AggFuncNode)
+			if !ok {
+				return fmt.Errorf("%s is not a column or aggregate function,it should not appear in order by", item.Expr.Text())
+			}
+		}
+	}
+	return nil
+}
+
+func checkSQLLimit(limit *ast.Limit) error {
+	if limit.Count < 0 {
+		return fmt.Errorf("LIMIT must not be negative")
+	}
+	if limit.Offset < 0 {
+		return fmt.Errorf("OFFSET must not be negative")
+	}
+	if limit.Count > int64(SQLConfig.ResultRowsHardLimit) {
+		limit.Count = int64(SQLConfig.ResultRowsHardLimit)
+	}
+	return nil
+}
+
+// TableColumn stores table name and column key retrieved by extractRefColumns()
+type TableColumn struct {
+	BaseID    string
+	TableName string
+	ColumnKey string
+}
+
+func extractRefColumns(qc *queryContext, stmt *ast.SelectStmt) error {
+	refColumns := make(map[TableColumn]struct{})
+	filterColumns := make(map[TableColumn]struct{})
+
+	for _, field := range qc.selectList {
+		extractRefColumnsFromExpr(qc, refColumns, field.Expr)
+	}
+	extractRefColumnsFromExpr(qc, refColumns, stmt.Where)
+	extractRefColumnsFromExpr(qc, filterColumns, stmt.Where)
+	if stmt.GroupBy != nil {
+		for _, item := range stmt.GroupBy.Items.List {
+			extractRefColumnsFromExpr(qc, refColumns, item.Expr)
+		}
+	}
+	if stmt.Having != nil {
+		extractRefColumnsFromExpr(qc, refColumns, stmt.Having.Expr)
+	}
+	if stmt.OrderBy != nil {
+		for _, item := range stmt.OrderBy.Items.List {
+			extractRefColumnsFromExpr(qc, refColumns, item.Expr)
+		}
+	}
+
+	for tc := range refColumns {
+		key := TableKey(tc.BaseID, tc.TableName)
+		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
+	}
+
+	for tc := range filterColumns {
+		key := TableKey(tc.BaseID, tc.TableName)
+		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
+	}
+
+	return nil
+}
+
+func extractRefColumnsFromExpr(qc *queryContext, tcs map[TableColumn]struct{}, node ast.ExprNode) {
+	if node == nil {
+		return
+	}
+	node.Walk(func(walkable formulaAST.Walkable) bool {
+		switch expr := walkable.(type) {
+		case *ast.ColumnNameExpr:
+			if expr.Table != "" {
+				tc := TableColumn{
+					BaseID:    expr.BaseID,
+					TableName: expr.Table,
+					ColumnKey: expr.Key,
+				}
+				tcs[tc] = struct{}{}
+				expr.JoinIndex = qc.tableJoinIndex[TableKey(expr.BaseID, expr.TableID)]
+			}
+		case *formulaAST.SQLColumnExpr:
+			tc := TableColumn{
+				BaseID:    expr.BaseID,
+				TableName: expr.TableName,
+				ColumnKey: expr.Key,
+			}
+			tcs[tc] = struct{}{}
+			expr.JoinIndex = qc.tableJoinIndex[TableKey(expr.BaseID, expr.TableID)]
+		}
+		return true
+	})
+}
+
+func extractAndCheckJoinConditions(qc *queryContext, stmt *ast.SelectStmt) error {
+	if stmt.From == nil || len(stmt.From.Refs.List) <= 1 {
+		return nil
+	}
+
+	extractJoinConditions(qc, stmt.Where)
+	err := checkJoinConditions(qc, stmt.From.Refs.List)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func extractJoinConditions(qc *queryContext, node ast.ExprNode) {
+	switch x := node.(type) {
+	case *ast.BoolExpr:
+		if x.BoolOp != ast.AndExprType {
+			break
+		}
+		for _, arg := range x.Args {
+			extractJoinConditions(qc, arg)
+		}
+	case *ast.BinaryOpExpr:
+		if x.Op != ast.EQ {
+			break
+		}
+		exprL, ok := x.L.(*ast.ColumnNameExpr)
+		if !ok {
+			break
+		}
+		exprR, ok := x.R.(*ast.ColumnNameExpr)
+		if !ok {
+			break
+		}
+		if exprL.BaseID == exprR.BaseID && exprL.Table == exprR.Table {
+			break
+		}
+		condition := JoinCondition{
+			Base1ID:     exprL.BaseID,
+			Table1ID:    exprL.TableID,
+			Table1Name:  exprL.Table,
+			Column1Key:  exprL.Key,
+			Column1Name: exprL.Name,
+			Base2ID:     exprR.BaseID,
+			Table2ID:    exprR.TableID,
+			Table2Name:  exprR.Table,
+			Column2Key:  exprR.Key,
+			Column2Name: exprR.Name,
+			Expr:        x,
+		}
+
+		// At least one join column should have being indexed.
+		if !checkJoinColumn(qc, condition.Base1ID, condition.Table1ID, condition.Column1Key) &&
+			!checkJoinColumn(qc, condition.Base2ID, condition.Table2ID, condition.Column2Key) {
+			break
+		}
+
+		qc.joinConditions = append(qc.joinConditions, condition)
+	}
+}
+
+// checkJoinColumn returns false if there are imported rows but no associated
+// index on the column.
+func checkJoinColumn(qc *queryContext, baseID, tableID, columnKey string) bool {
+	kvBase := qc.bases.KV[baseID]
+	if kvBase == nil {
+		return true
+	}
+
+	table, err := kvBase.GetTableByID(tableID, false, nil)
+	if errors.Is(err, bm.ErrTableNotExist) {
+		return true
+	} else if err != nil {
+		return false
+	} else if table.RowCount == 0 {
+		return true
+	}
+
+	index, err := table.GetIndexMatch(true, columnKey)
+	if err != nil || index == nil {
+		return false
+	}
+
+	return true
+}
+
+// checkJoinConditions checks if all tables in the query are connected together
+// by at least one join condition.
+func checkJoinConditions(qc *queryContext, refs []*ast.TableRef) error {
+	exploredTables := make(map[string]struct{})
+	baseID := refs[0].Name.Schema
+	traverseJoinTables(qc, baseID, refs[0].Name.Name, exploredTables)
+
+	if len(exploredTables) < len(refs) {
+		return fmt.Errorf("requires join condition on all referenced tables")
+	}
+	return nil
+}
+
+func traverseJoinTables(qc *queryContext, baseID, tableName string, exploredTables map[string]struct{}) {
+	key := TableKey(baseID, tableName)
+	if _, ok := exploredTables[key]; !ok {
+		exploredTables[key] = struct{}{}
+	} else {
+		return
+	}
+
+	for _, condition := range qc.joinConditions {
+		switch tableName {
+		case condition.Table1Name:
+			traverseJoinTables(qc, condition.Base2ID, condition.Table2Name, exploredTables)
+		case condition.Table2Name:
+			traverseJoinTables(qc, condition.Base1ID, condition.Table1Name, exploredTables)
+		}
+	}
+}
+
+func checkInsertStmt(qc *queryContext, stmt *ast.InsertStmt, params []interface{}, kv bool) error {
+	err := fillParamsInInsertStmt(stmt, params)
+	if err != nil {
+		return err
+	}
+
+	name := stmt.Table.Name.Name
+	table, err := qc.kvBase.GetTableByName(name, false, qc.tx)
+	if err != nil {
+		return fmt.Errorf("table %s doesn't exist: %w", name, err)
+	}
+	qc.kvTable = table
+	qc.TableName = name
+
+	err = stmt.Insert.Check(table.ColumnsByName, table.Columns, kv)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func fillParamsInInsertStmt(stmt *ast.InsertStmt, params []interface{}) error {
+	var err error
+	for _, values := range stmt.Insert.Values {
+		for _, expr := range values.Values {
+			if params, err = fillParams(expr, params); err != nil {
+				return err
+			}
+		}
+	}
+	if len(params) > 0 {
+		return fmt.Errorf("too many parameters")
+	}
+	return nil
+}
+
+func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{}) error {
+	err := parseFormulas(stmt.Where)
+	if err != nil {
+		return err
+	}
+	err = fillParamsInUpdateStmt(stmt, params)
+	if err != nil {
+		return err
+	}
+
+	name := stmt.Table.Name.Name
+	table, err := qc.kvBase.GetTableByName(name, false, qc.tx)
+	if err != nil {
+		return fmt.Errorf("table %s doesn't exist: %w", name, err)
+	}
+	qc.kvTable = table
+	qc.TableName = name
+
+	err = stmt.Set.Check(table.ColumnsByName)
+	if err != nil {
+		return err
+	}
+
+	if stmt.Where != nil {
+		refs := make(map[string]*ast.TableNameRef)
+		refs[TableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
+		tblCols := make(map[string]sqltypes.Columns)
+		tblCols[TableKey(qc.kvBase.ID, name)] = table.ColumnsByName
+		_, _, err = stmt.Where.Check(refs, tblCols, nil)
+		if err != nil {
+			return err
+		}
+	}
+
+	refColumns := make(map[TableColumn]struct{})
+	extractRefColumnsFromExpr(qc, refColumns, stmt.Where)
+	for tc := range refColumns {
+		key := TableKey(qc.kvBase.ID, tc.TableName)
+		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
+		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
+	}
+
+	return nil
+}
+
+func fillParamsInUpdateStmt(stmt *ast.UpdateStmt, params []interface{}) error {
+	var err error
+	for _, expr := range stmt.Set.Values {
+		if params, err = fillParams(expr, params); err != nil {
+			return err
+		}
+	}
+	if params, err = fillParams(stmt.Where, params); err != nil {
+		return err
+	}
+	if len(params) > 0 {
+		return fmt.Errorf("too many parameters")
+	}
+	return nil
+}
+
+func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{}) error {
+	err := parseFormulas(stmt.Where)
+	if err != nil {
+		return err
+	}
+	err = fillParamsInDeleteStmt(stmt, params)
+	if err != nil {
+		return err
+	}
+
+	name := stmt.Table.Name.Name
+	table, err := qc.kvBase.GetTableByName(name, false, qc.tx)
+	if err != nil {
+		return fmt.Errorf("table %s doesn't exist: %w", name, err)
+	}
+	qc.kvTable = table
+	qc.TableName = name
+
+	if stmt.Where != nil {
+		refs := make(map[string]*ast.TableNameRef)
+		refs[TableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
+		tblCols := make(map[string]sqltypes.Columns)
+		tblCols[TableKey(qc.kvBase.ID, name)] = table.ColumnsByName
+		_, _, err = stmt.Where.Check(refs, tblCols, nil)
+		if err != nil {
+			return err
+		}
+	}
+
+	refColumns := make(map[TableColumn]struct{})
+	extractRefColumnsFromExpr(qc, refColumns, stmt.Where)
+	for tc := range refColumns {
+		key := TableKey(qc.kvBase.ID, tc.TableName)
+		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
+		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
+	}
+
+	return nil
+}
+
+func fillParamsInDeleteStmt(stmt *ast.DeleteStmt, params []interface{}) error {
+	var err error
+	if params, err = fillParams(stmt.Where, params); err != nil {
+		return err
+	}
+	if len(params) > 0 {
+		return fmt.Errorf("too many parameters")
+	}
+	return nil
+}

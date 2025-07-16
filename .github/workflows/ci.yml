@@ -1,0 +1,45 @@
+---
+name: Dtable DB CI
+on: [ pull_request ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v3
+      - uses: actions/setup-go@v3
+        with:
+          go-version: "1.24"
+          check-latest: true
+
+      - name: Download Modules
+        run: |
+          go mod download all
+          go install honnef.co/go/tools/cmd/staticcheck@v0.6.1
+          go install github.com/pingcap/failpoint/failpoint-ctl@latest
+
+      - uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.64.2
+          args: --timeout=5m 
+
+      - uses: actions/setup-python@v3
+        with:
+          python-version: "3.11"
+
+      - name: Static Check
+        run: |
+          [ "$(gofmt -l . 2>&1)" == "" ]
+          go vet ./...
+          staticcheck ./...
+
+      - name: Run Test
+        run: |
+          TZ=UTC go test ./...
+
+      - name: PyTest
+        run: |
+          cd $GITHUB_WORKSPACE
+          bash ./ci/install-deps.sh
+          python ./ci/run.py

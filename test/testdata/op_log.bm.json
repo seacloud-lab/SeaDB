@@ -1,0 +1,226 @@
+{
+    "version": 199,
+    "format_version": 9,
+    "statistics": [],
+    "links": [
+        {
+            "_id": "3847",
+            "table1_id": "0000",
+            "table1_table2_map": {},
+            "table2_id": "jCoR",
+            "table2_table1_map": {}
+        }
+    ],
+    "plugin_settings": {
+        "sql-query": []
+    },
+    "settings": {
+        "enable_archive": false
+    },
+    "tables": [
+        {
+            "_id": "0000",
+            "name": "Table1",
+            "rows": [],
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "\u540d\u79f0",
+                    "type": "text",
+                    "width": 200,
+                    "editable": true,
+                    "resizable": true
+                },
+                {
+                    "key": "Jpoi",
+                    "type": "link",
+                    "name": "Table2",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "jCoR",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "only_adding_new_record": false,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "3847"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null,
+                    "colorbys": {}
+                }
+            ],
+            "views": [
+                {
+                    "_id": "0000",
+                    "name": "\u9ed8\u8ba4\u89c6\u56fe",
+                    "type": "table",
+                    "is_locked": false,
+                    "rows": [],
+                    "formula_rows": {},
+                    "summaries": {},
+                    "filter_conjunction": "And",
+                    "filters": [],
+                    "sorts": [],
+                    "hidden_columns": [],
+                    "groupbys": [],
+                    "groups": [],
+                    "colors": {},
+                    "column_colors": {},
+                    "link_rows": {}
+                },
+                {
+                    "_id": "JdbY",
+                    "name": "big",
+                    "type": "archive",
+                    "private_for": null,
+                    "is_locked": false,
+                    "row_height": "default",
+                    "filter_conjunction": "And",
+                    "filters": [],
+                    "sorts": [],
+                    "groupbys": [],
+                    "colorbys": {},
+                    "hidden_columns": [],
+                    "rows": [],
+                    "formula_rows": {},
+                    "link_rows": {},
+                    "summaries": {},
+                    "colors": {},
+                    "column_colors": {},
+                    "groups": []
+                }
+            ],
+            "id_row_map": {},
+            "has_archived": true
+        },
+        {
+            "_id": "jCoR",
+            "name": "Table2",
+            "rows": [
+                {
+                    "_id": "Y5dq2-bEQfuAPrjXAdu2Yg",
+                    "_participants": [],
+                    "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_ctime": "2024-07-13T10:02:46.282+00:00",
+                    "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_mtime": "2024-07-13T10:02:49.202+00:00",
+                    "0000": "A"
+                },
+                {
+                    "_id": "OEuGPFONRb6RSQYwI9wd-w",
+                    "_participants": [],
+                    "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_ctime": "2024-07-13T10:02:49.815+00:00",
+                    "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_mtime": "2024-07-13T10:02:51.692+00:00",
+                    "0000": "B"
+                }
+            ],
+            "columns": [
+                {
+                    "key": "0000",
+                    "type": "text",
+                    "name": "\u540d\u79f0",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": null,
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null,
+                    "colorbys": {}
+                },
+                {
+                    "key": "F0RJ",
+                    "type": "link",
+                    "name": "Link",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "jCoR",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "only_adding_new_record": false,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "3847",
+                        "array_type": "text",
+                        "array_data": null,
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null,
+                    "colorbys": {}
+                }
+            ],
+            "view_structure": {
+                "folders": [],
+                "view_ids": [
+                    "0000"
+                ]
+            },
+            "views": [
+                {
+                    "_id": "0000",
+                    "name": "\u9ed8\u8ba4\u89c6\u56fe",
+                    "type": "table",
+                    "private_for": null,
+                    "is_locked": false,
+                    "row_height": "default",
+                    "filter_conjunction": "And",
+                    "filters": [],
+                    "sorts": [],
+                    "groupbys": [],
+                    "hidden_columns": [],
+                    "rows": [],
+                    "formula_rows": {},
+                    "link_rows": {},
+                    "summaries": {},
+                    "colors": {},
+                    "column_colors": {},
+                    "groups": [],
+                    "colorbys": {}
+                }
+            ],
+            "id_row_map": {},
+            "summary_configs": {},
+            "is_header_locked": false,
+            "header_settings": {}
+        }
+    ],
+    "collaborators": [
+        {
+            "email": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+            "name": "admin",
+            "avatar_url": "http://127.0.0.1/media/avatars/default.png",
+            "contact_email": "admin@seafile.com",
+            "id_in_org": "",
+            "name_pinyin": "admin"
+        }
+    ]
+}

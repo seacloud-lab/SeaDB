@@ -1,0 +1,1561 @@
+{
+  "version": 251,
+  "format_version": 9,
+  "statistics": [],
+  "links": [
+    {
+      "_id": "7GL4",
+      "table2_id": "0000",
+      "table2_table1_map": {
+        "LIFtx50KTKmZVwaRVJkbpw": [
+          "LIFtx50KTKmZVwaRVJkbpw",
+          "IePYXIZlQQOZpQv0bEinXA"
+        ],
+        "IePYXIZlQQOZpQv0bEinXA": [
+          "LIFtx50KTKmZVwaRVJkbpw",
+          "IePYXIZlQQOZpQv0bEinXA"
+        ]
+      }
+    }
+  ],
+  "plugin_settings": {
+    "sql-query": [
+      {
+        "_id": "0000",
+        "name": "",
+        "sql": "select * FROM Table1"
+      }
+    ]
+  },
+  "plugins": [
+    "sql-query"
+  ],
+  "tables": [
+    {
+      "_id": "0000",
+      "name": "Table1",
+      "rows": [
+        {
+          "_id": "LIFtx50KTKmZVwaRVJkbpw",
+          "_participants": [],
+          "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_ctime": "2024-06-14T02:35:41.866+00:00",
+          "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_mtime": "2024-06-14T03:34:25.264+00:00",
+          "0000": "AA",
+          "CLiI": {
+            "text": "fsfvvcxvvxvzs\n",
+            "preview": "fsfvvcxvvxvzs  ",
+            "images": [],
+            "links": [],
+            "checklist": {
+              "total": 0,
+              "completed": 0
+            }
+          },
+          "14Kh": 10,
+          "0mUT": 1,
+          "nm3S": 100,
+          "h7xf": 90,
+          "Qq8K": 300,
+          "P5o8": 1000,
+          "aj56": 19925,
+          "Lzel": 19.92353535,
+          "DEt9": 94534581,
+          "v8Kw": [
+            "c6580a35560244bb9678c70bcdb55df5@auth.local"
+          ],
+          "9mi7": "2024-06-04",
+          "RvmX": "2024-06-13 10:35",
+          "MOZH": "2024-06-14",
+          "MqA5": "2024-06-12 10:35",
+          "nZ4V": "2024-06-05",
+          "namh": "2024-06-05 10:00",
+          "N7fb": "2024-06-10",
+          "5W7b": "2024-06-14 09:30",
+          "5CQ9": 5400,
+          "08TF": 5456,
+          "WYSm": "860742",
+          "9n2D": [
+            "574289",
+            "364794",
+            "746794"
+          ],
+          "Z9h7": [
+            "https://www.baidu.com/img/PCtm_d9c8750bed0b3c7d089fa7d55720d6cf.png"
+          ],
+          "y7ar": "asdfsf",
+          "5n3O": "www.google.com",
+          "qZSQ": true,
+          "QQE2": 8,
+          "GtLZ": {
+            "province": "\u6c5f\u82cf\u7701",
+            "city": "\u5e38\u5dde\u5e02",
+            "district": "\u65b0\u5317\u533a",
+            "detail": "\u65b0\u5357\u8def\u6c5f\u5357\u5c0f\u533a19\u680b2\u5355\u514322\u53f7"
+          },
+          "5E19": "0001",
+          "6np7": 2
+        },
+        {
+          "_id": "IePYXIZlQQOZpQv0bEinXA",
+          "_participants": [],
+          "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_ctime": "2024-06-14T02:35:41.894+00:00",
+          "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_mtime": "2024-06-14T03:34:26.672+00:00",
+          "0000": "BB",
+          "CLiI": {
+            "text": "sdgrthrturx\n",
+            "preview": "sdgrthrturx  ",
+            "images": [],
+            "links": [],
+            "checklist": {
+              "total": 0,
+              "completed": 0
+            }
+          },
+          "14Kh": 100,
+          "0mUT": 0.001,
+          "nm3S": 90,
+          "h7xf": 120.01,
+          "Qq8K": 1999.1,
+          "P5o8": 89.999,
+          "aj56": 121,
+          "Lzel": 0.8823435,
+          "DEt9": 993450000,
+          "v8Kw": [
+            "c6580a35560244bb9678c70bcdb55df5@auth.local"
+          ],
+          "9mi7": "2024-06-14",
+          "RvmX": "2024-06-14 10:35",
+          "MOZH": "2024-06-03",
+          "MqA5": "2024-06-14 10:35",
+          "nZ4V": "2024-06-09",
+          "namh": "2024-06-24 08:30",
+          "N7fb": "2024-06-09",
+          "5W7b": "2024-06-16 10:00",
+          "5CQ9": 326700,
+          "08TF": 33355,
+          "WYSm": "491347",
+          "9n2D": [
+            "746794"
+          ],
+          "Z9h7": [
+            "http://www.chinanews.com.cn/fileftp/2024/06/2024-06-13/U855P4T47D54283F29951DT20240614085854.jpg"
+          ],
+          "y7ar": "xxzcxc",
+          "5n3O": "http://www.china.com",
+          "QQE2": 4,
+          "GtLZ": {
+            "province": "\u5e7f\u897f\u58ee\u65cf\u81ea\u6cbb\u533a",
+            "city": "\u8d35\u6e2f\u5e02",
+            "district": "\u8983\u5858\u533a",
+            "detail": "\u5dde\u5e38\u67516\u7ec412\u53f7"
+          },
+          "5E19": "0002",
+          "6np7": 1
+        }
+      ],
+      "columns": [
+        {
+          "key": "0000",
+          "name": "name",
+          "type": "text",
+          "width": 200,
+          "editable": true,
+          "resizable": true
+        },
+        {
+          "key": "CLiI",
+          "type": "long-text",
+          "name": "longText",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "enable_fill_default_value": false,
+            "default_value": {}
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "14Kh",
+          "type": "number",
+          "name": "number",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "number",
+            "precision": 2,
+            "enable_precision": false,
+            "enable_fill_default_value": false,
+            "enable_check_format": false,
+            "decimal": "dot",
+            "thousands": "no",
+            "format_min_value": 0,
+            "format_max_value": 1000
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "0mUT",
+          "type": "number",
+          "name": "percent",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "percent",
+            "precision": 2,
+            "enable_precision": false,
+            "enable_fill_default_value": false,
+            "enable_check_format": false,
+            "decimal": "dot",
+            "thousands": "no",
+            "format_min_value": 0,
+            "format_max_value": 1000
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "nm3S",
+          "type": "number",
+          "name": "rmb",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "yuan",
+            "precision": 2,
+            "enable_precision": false,
+            "enable_fill_default_value": false,
+            "enable_check_format": false,
+            "decimal": "dot",
+            "thousands": "no",
+            "format_min_value": 0,
+            "format_max_value": 1000
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "h7xf",
+          "type": "number",
+          "name": "Dollar",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "dollar",
+            "precision": 2,
+            "enable_precision": false,
+            "enable_fill_default_value": false,
+            "enable_check_format": false,
+            "decimal": "dot",
+            "thousands": "no",
+            "format_min_value": 0,
+            "format_max_value": 1000
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "Qq8K",
+          "type": "number",
+          "name": "Europe",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "euro",
+            "precision": 2,
+            "enable_precision": false,
+            "enable_fill_default_value": false,
+            "enable_check_format": false,
+            "decimal": "dot",
+            "thousands": "no",
+            "format_min_value": 0,
+            "format_max_value": 1000
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "P5o8",
+          "type": "number",
+          "name": "customMoney",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "custom_currency",
+            "precision": 2,
+            "enable_precision": false,
+            "enable_fill_default_value": false,
+            "enable_check_format": false,
+            "decimal": "dot",
+            "thousands": "no",
+            "currency_symbol": "#",
+            "currency_symbol_position": "before",
+            "format_min_value": 0,
+            "format_max_value": 1000
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "aj56",
+          "type": "number",
+          "name": "Comma decimal point",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "number",
+            "precision": 2,
+            "enable_precision": true,
+            "enable_fill_default_value": false,
+            "enable_check_format": false,
+            "decimal": "comma",
+            "thousands": "space",
+            "format_min_value": 0,
+            "format_max_value": 1000
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "Lzel",
+          "type": "number",
+          "name": "Long decimal point percentage",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "percent",
+            "precision": 6,
+            "enable_precision": true,
+            "enable_fill_default_value": false,
+            "enable_check_format": false,
+            "decimal": "dot",
+            "thousands": "no",
+            "format_min_value": 0,
+            "format_max_value": 1000
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "DEt9",
+          "type": "number",
+          "name": "Space thousand",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "number",
+            "precision": 2,
+            "enable_precision": false,
+            "enable_fill_default_value": false,
+            "enable_check_format": false,
+            "decimal": "dot",
+            "thousands": "space",
+            "format_min_value": 0,
+            "format_max_value": 1000
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "v8Kw",
+          "type": "collaborator",
+          "name": "person",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "enable_send_notification": false,
+            "enable_fill_default_value": false,
+            "default_value": [],
+            "default_collaborator_type": "specific_users"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "9mi7",
+          "type": "date",
+          "name": "standard date",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "YYYY-MM-DD",
+            "enable_fill_default_value": false,
+            "default_value": "",
+            "default_date_type": "specific_date"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "RvmX",
+          "type": "date",
+          "name": "standard date-time",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "YYYY-MM-DD HH:mm",
+            "enable_fill_default_value": false,
+            "default_value": "",
+            "default_date_type": "specific_date"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "MOZH",
+          "type": "date",
+          "name": "USA date",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "M/D/YYYY",
+            "enable_fill_default_value": false,
+            "default_value": "",
+            "default_date_type": "specific_date"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "MqA5",
+          "type": "date",
+          "name": "USA date-time",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "M/D/YYYY HH:mm",
+            "enable_fill_default_value": false,
+            "default_value": "",
+            "default_date_type": "specific_date"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "nZ4V",
+          "type": "date",
+          "name": "Europe date",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "DD/MM/YYYY",
+            "enable_fill_default_value": false,
+            "default_value": "",
+            "default_date_type": "specific_date"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "namh",
+          "type": "date",
+          "name": "Europe date-time",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "DD/MM/YYYY HH:mm",
+            "enable_fill_default_value": false,
+            "default_value": "",
+            "default_date_type": "specific_date"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "N7fb",
+          "type": "date",
+          "name": "German date",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "DD.MM.YYYY",
+            "enable_fill_default_value": false,
+            "default_value": "",
+            "default_date_type": "specific_date"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {},
+          "editor": {
+            "key": null,
+            "ref": null,
+            "props": {},
+            "_owner": null
+          },
+          "formatter": {
+            "key": null,
+            "ref": null,
+            "props": {},
+            "_owner": null
+          }
+        },
+        {
+          "key": "5W7b",
+          "type": "date",
+          "name": "German date-time",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "DD.MM.YYYY HH:mm",
+            "enable_fill_default_value": false,
+            "default_value": "",
+            "default_date_type": "specific_date"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {},
+          "editor": {
+            "key": null,
+            "ref": null,
+            "props": {},
+            "_owner": null
+          },
+          "formatter": {
+            "key": null,
+            "ref": null,
+            "props": {},
+            "_owner": null
+          }
+        },
+        {
+          "key": "5CQ9",
+          "type": "duration",
+          "name": "duration mintue",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "duration",
+            "duration_format": "h:mm"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "08TF",
+          "type": "duration",
+          "name": "duration seconds",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "duration",
+            "duration_format": "h:mm:ss"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "WYSm",
+          "type": "single-select",
+          "name": "single select",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "options": [
+              {
+                "name": "A",
+                "color": "#59CB74",
+                "textColor": "#FFFFFF",
+                "id": "860742"
+              },
+              {
+                "name": "B",
+                "color": "#4ECCCB",
+                "textColor": "#FFFFFF",
+                "id": "491347"
+              }
+            ]
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "9n2D",
+          "type": "multiple-select",
+          "name": "multi select",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "options": [
+              {
+                "name": "A",
+                "color": "#FBD44A",
+                "textColor": "#FFFFFF",
+                "id": "574289"
+              },
+              {
+                "name": "B",
+                "color": "#DC82D2",
+                "textColor": "#FFFFFF",
+                "id": "364794"
+              },
+              {
+                "name": "C",
+                "color": "#59CB74",
+                "textColor": "#FFFFFF",
+                "id": "746794"
+              }
+            ]
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "Z9h7",
+          "type": "image",
+          "name": "pic",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": null,
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "y7ar",
+          "type": "email",
+          "name": "email",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": null,
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "5n3O",
+          "type": "url",
+          "name": "URL",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": null,
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "qZSQ",
+          "type": "checkbox",
+          "name": "check-box",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "enable_fill_default_value": false,
+            "default_value": false
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "QQE2",
+          "type": "rate",
+          "name": "score",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "rate_max_number": 10,
+            "rate_style_color": "#FF8000",
+            "rate_style_type": "dtable-icon-rate",
+            "enable_fill_default_value": false,
+            "default_value": ""
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "GtLZ",
+          "type": "geolocation",
+          "name": "location",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "geo_format": "geolocation"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "_ctime",
+          "type": "ctime",
+          "name": "crate_time",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": null,
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "_mtime",
+          "type": "mtime",
+          "name": "modify_time",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": null,
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "5E19",
+          "type": "auto-number",
+          "name": "auto_num",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "0000",
+            "max_used_auto_number": 2,
+            "digits": 4,
+            "prefix_type": null,
+            "prefix": null
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "_creator",
+          "type": "creator",
+          "name": "creator",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": null,
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "_last_modifier",
+          "type": "last-modifier",
+          "name": "modifier",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": null,
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "kZcJ",
+          "type": "button",
+          "name": "button",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "button_action_list": [
+              {
+                "_id": "6iU0",
+                "action_type": "open_url",
+                "enable_conditional_execution": false,
+                "filters": [],
+                "filter_conjunction": "And",
+                "current_table_id": "0000",
+                "url_address": "www.baidu.com"
+              }
+            ],
+            "button_name": "AAA",
+            "button_color": "#FFFCB5"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "6np7",
+          "type": "department-single-select",
+          "name": "dpartment",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "enable_fill_default_value": false,
+            "default_value": "",
+            "enable_select_range": false,
+            "selected_range": "",
+            "specific_departments": []
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "ElVx",
+          "type": "formula",
+          "name": "date &",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "{German date-time} & \"AA\"",
+            "operated_columns": [
+              "5W7b"
+            ],
+            "result_type": "string",
+            "format": "YYYY-MM-DD HH:mm"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "XBer",
+          "type": "formula",
+          "name": "refer date",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "YYYY-MM-DD HH:mm",
+            "formula": "{German date-time}",
+            "operated_columns": [
+              "5W7b"
+            ],
+            "result_type": "date"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "dhe0",
+          "type": "formula",
+          "name": "date add",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "DD/MM/YYYY",
+            "formula": "dateADd({German date-time},1,\"day\")",
+            "operated_columns": [
+              "5W7b"
+            ],
+            "result_type": "date"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "gSxs",
+          "type": "formula",
+          "name": "date text formula",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "left({German date-time},100)",
+            "operated_columns": [
+              "5W7b"
+            ],
+            "result_type": "string"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "48yP",
+          "type": "formula",
+          "name": "now &",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "YYYY-MM-DD HH:mm",
+            "formula": "now() & \"AAA\"",
+            "operated_columns": [],
+            "result_type": "string"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "7e9P",
+          "type": "formula",
+          "name": "today &",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "YYYY-MM-DD HH:mm",
+            "formula": "today() & \"AAA\"",
+            "operated_columns": [],
+            "result_type": "string"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "u9B2",
+          "type": "formula",
+          "name": "now text formula",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "right(now(),5)",
+            "operated_columns": [],
+            "result_type": "string"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "2H0U",
+          "type": "formula",
+          "name": "today text formula",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "right(today(),5)",
+            "operated_columns": [],
+            "result_type": "string"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "o4AL",
+          "type": "link",
+          "name": "link",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "display_column_key": "0000",
+            "table_id": "0000",
+            "other_table_id": "0000",
+            "is_internal_link": true,
+            "is_multiple": true,
+            "only_adding_new_record": false,
+            "is_row_from_view": false,
+            "other_view_id": "",
+            "link_id": "7GL4",
+            "array_type": "text",
+            "array_data": null,
+            "result_type": "array",
+            "operated_columns": null
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "Tj4b",
+          "type": "formula",
+          "name": "formula-link-usa-date-time",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "M/D/YYYY HH:mm",
+            "formula": "{link.USA date-time}",
+            "operated_columns": [
+              "o4AL"
+            ],
+            "result_type": "array"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "5kzd",
+          "type": "formula",
+          "name": "link-time &",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "{link.USA date-time}& \"AAA\"",
+            "operated_columns": [
+              "o4AL"
+            ],
+            "result_type": "string"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "uN9t",
+          "type": "formula",
+          "name": "refer-link-formula-date &",
+          "editable": true,
+          "width": 237,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "{link-formula-USA-datetime} & \"AA\"",
+            "operated_columns": [
+              "GciG"
+            ],
+            "result_type": "string"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "kS77",
+          "type": "formula",
+          "name": "formula-refer-lookup &",
+          "editable": true,
+          "width": 267,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "{formula-link-usa-date-time} & \"AAA\"",
+            "operated_columns": [
+              "Tj4b"
+            ],
+            "result_type": "string"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "yleP",
+          "type": "formula",
+          "name": "refer-lookup-formula",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "M/D/YYYY HH:mm",
+            "formula": "{formula-link-usa-date-time}",
+            "operated_columns": [
+              "Tj4b"
+            ],
+            "result_type": "date"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "GciG",
+          "type": "link-formula",
+          "name": "link-formula-USA-datetime",
+          "editable": true,
+          "width": 242,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "lookup",
+            "result_type": "array",
+            "operated_columns": [
+              "o4AL"
+            ],
+            "conditions": [],
+            "link_column_key": "o4AL",
+            "include_condition": false,
+            "condition_conjunction": "And",
+            "level1_linked_table_column_key": "MqA5",
+            "level2_linked_table_column_key": null,
+            "array_type": "date",
+            "array_data": {
+              "format": "M/D/YYYY HH:mm"
+            }
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "OZ6X",
+          "type": "formula",
+          "name": "text-with-link-time",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "left({link.USA date-time},100)",
+            "operated_columns": [
+              "o4AL"
+            ],
+            "result_type": "string"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "eARh",
+          "type": "link-formula",
+          "name": "rollup_concatenate_datetime",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "rollup",
+            "result_type": "string",
+            "operated_columns": [
+              "o4AL"
+            ],
+            "conditions": [],
+            "link_column_key": "o4AL",
+            "include_condition": false,
+            "condition_conjunction": "And",
+            "column_key_in_linked_record": "MqA5",
+            "summary_method": "concatenate"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        },
+        {
+          "key": "P3Xw",
+          "type": "link-formula",
+          "name": "rollup_concatenate_percent",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "rollup",
+            "result_type": "string",
+            "operated_columns": [
+              "o4AL"
+            ],
+            "conditions": [],
+            "link_column_key": "o4AL",
+            "include_condition": false,
+            "condition_conjunction": "And",
+            "column_key_in_linked_record": "0mUT",
+            "summary_method": "concatenate"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "permitted_group": "",
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "edit_metadata_permitted_group": "",
+          "description": null,
+          "colorbys": {}
+        }
+      ],
+      "view_structure": {
+        "folders": [],
+        "view_ids": [
+          "0000"
+        ]
+      },
+      "views": [
+        {
+          "_id": "0000",
+          "name": "\u9ed8\u8ba4\u89c6\u56fe",
+          "type": "table",
+          "is_locked": false,
+          "rows": [],
+          "formula_rows": {},
+          "summaries": {},
+          "filter_conjunction": "And",
+          "filters": [],
+          "sorts": [],
+          "hidden_columns": [],
+          "groupbys": [],
+          "groups": [],
+          "colors": {},
+          "column_colors": {},
+          "link_rows": {}
+        }
+      ],
+      "id_row_map": {}
+    }
+  ],
+  "collaborators": [
+    {
+      "email": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+      "name": "admin",
+      "avatar_url": "http://127.0.0.1:8000/media/avatars/default.png",
+      "contact_email": "kaniucc@qq.com",
+      "id_in_org": "",
+      "name_pinyin": "admin"
+    }
+  ]
+}

@@ -1,0 +1,1614 @@
+package test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/seafileltd/dtable-db/cmd/dtable-db/metabase"
+	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
+	"github.com/seafileltd/dtable-db/cmd/dtable-db/service"
+	"github.com/seafileltd/dtable-db/cmd/dtable-db/worker"
+	"github.com/seafileltd/dtable-db/engine/execute"
+	"github.com/seafileltd/dtable-db/engine/optimizer"
+	"github.com/seafileltd/dtable-db/engine/parser"
+	"github.com/seafileltd/dtable-db/engine/parser/ast"
+	"github.com/seafileltd/dtable-db/engine/sqltypes"
+	bm "github.com/seafileltd/dtable-db/storage/basemanager"
+	"github.com/seafileltd/dtable-db/storage/kvstore"
+)
+
+var testdata = map[string]string{
+	"basic":         "cc9466ee-6286-4244-a01d-ea76851577b4",
+	"large":         "161573ac-ca54-4e2f-b42c-57b268f6dbae",
+	"update":        "33987221-1eb5-472f-8da7-c4b999410973",
+	"metadata":      "cc9466ee-6286-4244-a01d-ea76851577b6",
+	"api-test":      "16c93e0f-9f4a-49c0-b5eb-73cc6de8de4e",
+	"import-worker": "1748ff3c-12d6-42a5-86e7-b72004224b24",
+	"duckdb":        "2c72ad12-9713-4b2f-8cf1-f42f0da0aa08",
+	"join":          "74eba434-2323-41f1-946b-07b92adc13a4",
+	"op_log":        "91a377f3-6bce-4e80-a894-b421b28010ce",
+}
+
+func TestMain(m *testing.M) {
+	defer func() {
+		if err := recover(); err != nil {
+			os.RemoveAll("testdata/data")
+		}
+	}()
+	os.Exit(testMain(m))
+}
+
+func testMain(m *testing.M) int {
+	option.InitDefaultOptions()
+	option.Others.Env = "test"
+	option.Storage.DataDir = "testdata/data"
+	option.SQL.DefaultResultRows = 10000
+	defer os.RemoveAll("testdata/data")
+
+	service.Init()
+	execute.Init(option.Storage.DataDir)
+	optimizer.Init(option.GetDefaultSQLOptions())
+	if err := initBMBase(testdata); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	worker.Init()
+
+	if err := initMock(); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+
+	return m.Run()
+}
+
+func initBMBase(files map[string]string) error {
+	kvstore.Init(option.Storage.DataDir)
+	err := bm.Init(true, nil)
+	if err != nil {
+		return fmt.Errorf("failed to initialize basemanager: %w", err)
+	}
+	metabase.Init()
+	for file, uuid := range files {
+		data, err := os.ReadFile("testdata/" + file + ".bm.json")
+		if err != nil {
+			return fmt.Errorf("failed to init base: %w", err)
+		}
+
+		err = bm.SetBase(uuid, data)
+		if err != nil {
+			err := fmt.Errorf("failed to set base: %w", err)
+			return err
+		}
+
+		base, err := bm.GetBase(uuid, false)
+		if err != nil {
+			return fmt.Errorf("failed to init base: %w", err)
+		}
+		defer base.Close(false)
+
+		tables, err := base.GetTables(nil)
+		if err != nil {
+			return fmt.Errorf("failed to init base: %w", err)
+		}
+		for _, table := range tables {
+			if err := table.UpdateStatistics(); err != nil {
+				return fmt.Errorf("failed to init base: %w", err)
+			}
+		}
+	}
+
+	return nil
+}
+
+type Row map[string]json.RawMessage
+
+func execOnBase(name, sql string, params []interface{}, flags optimizer.Flags) ([]Row, *sqltypes.OutputMetadata, error) {
+	uuid := testdata[name]
+	node, err := parser.Parse(sql)
+	if err != nil {
+		err := fmt.Errorf("failed to parse sql statemnt %s: %v", sql, err)
+		return nil, nil, err
+	}
+
+	kvBase, _ := bm.GetBase(uuid, false)
+	if kvBase != nil {
+		defer kvBase.Close(false)
+	}
+
+	var (
+		ctx  = context.Background()
+		wg   sync.WaitGroup
+		meta *sqltypes.OutputMetadata
+		exec *execute.ExecPlanNode
+	)
+	bases := optimizer.NewBases()
+	bases.KV[kvBase.ID] = kvBase
+	switch x := node.(type) {
+	case *ast.SelectStmt:
+		meta, exec, err = optimizer.OptimizeSelectStmt(ctx, &wg, x, params, bases, flags, nil)
+	case *ast.ExplainStmt:
+		meta, exec, err = optimizer.OptimizeExplainStmt(ctx, &wg, x, params, bases, flags)
+	case *ast.InsertStmt:
+		exec, err = optimizer.OptimizeInsertStmt(ctx, &wg, x, params, kvBase, true, "", "", nil)
+	case *ast.UpdateStmt:
+		exec, err = optimizer.OptimizeUpdateStmt(ctx, &wg, x, params, kvBase, "", "", nil)
+	case *ast.DeleteStmt:
+		exec, err = optimizer.OptimizeDeleteStmt(ctx, &wg, x, params, kvBase, "", nil)
+	default:
+		err = fmt.Errorf("unsupported statement: %T", node)
+	}
+	if err != nil {
+		err := fmt.Errorf("failed to generate exec plan: %s: %v", sql, err)
+		return nil, nil, err
+	}
+
+	op, err := execute.Execute(exec)
+	if err != nil {
+		err := fmt.Errorf("failed to execute plan: %s: %v", sql, err)
+		return nil, nil, err
+	}
+	var rows []Row
+	switch node.(type) {
+	// Only SELECT and EXPLAIN statements return rows.
+	case *ast.SelectStmt, *ast.ExplainStmt:
+		data, err := execute.Output(op)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := json.Unmarshal(data, &rows); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	wg.Wait()
+	if err := execute.Error(ctx, exec); err != nil {
+		return nil, nil, err
+	}
+
+	return rows, meta, nil
+}
+
+func run(sql string) {
+	runOnBase("basic", sql, optimizer.Flags{})
+}
+
+func runExplains(sql string) string {
+	rows, meta, err := execOnBase("large", sql, nil, optimizer.Flags{})
+	if err != nil {
+		return fmt.Sprintln("error: ", err)
+	}
+
+	var buf bytes.Buffer
+	for _, row := range rows {
+		for i, col := range meta.Columns {
+			if i > 0 {
+				fmt.Fprint(&buf, " | ")
+			}
+			var val interface{}
+			json.Unmarshal(row[col.Key], &val)
+			fmt.Fprint(&buf, val)
+		}
+	}
+	return buf.String()
+}
+
+func runConvertKeys(sql string) {
+	flags := optimizer.Flags{ConvertKeys: true}
+	runOnBase("basic", sql, flags)
+}
+
+func runLarge(sql string) {
+	flags := optimizer.Flags{ConvertKeys: true}
+	runOnBase("large", sql, flags)
+}
+
+func runOnBase(name, sql string, flags optimizer.Flags) {
+	rows, meta, err := execOnBase(name, sql, nil, flags)
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+
+	for _, row := range rows {
+		for i, col := range meta.Columns {
+			if col.Key == "_locked" || col.Key == "_locked_by" {
+				continue
+			}
+			if i > 0 {
+				fmt.Print(" | ")
+			}
+			fmt.Print(string(row[col.ID]))
+		}
+		fmt.Print("\n")
+	}
+}
+
+func Example_fields_1() {
+	run("SELECT sum + 1 FROM tb_name;")
+	// Unordered output:
+	// 3
+	// 4
+	// 2
+	// 4
+	// 5
+	// null
+}
+
+func Example_fields_2() {
+	run("SELECT sum + 1 AS s FROM tb_name;")
+	// Unordered output:
+	// 3
+	// 4
+	// 2
+	// 4
+	// 5
+	// null
+}
+
+func Example_fields_3() {
+	run("SELECT sum * 2 FROM tb_name;")
+	// Unordered output:
+	// 4
+	// 6
+	// 2
+	// 6
+	// 8
+	// null
+}
+
+func Example_fields_4() {
+	run("SELECT sum / 3 FROM tb_name;")
+	// Unordered output:
+	// 0.6666666666666666
+	// 1
+	// 0.3333333333333333
+	// 1
+	// 1.3333333333333333
+	// null
+}
+
+func Example_fields_5() {
+	run("SELECT * FROM tb;")
+	// Unordered output:
+	// "a" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z"
+	// "b" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z"
+	// "c" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z"
+	// "d" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z"
+	// "e" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z"
+}
+
+func Example_fields_6() {
+	run("SELECT sum FROM tb_name;")
+	// Unordered output:
+	// 2
+	// 3
+	// 1
+	// 3
+	// 4
+	// null
+}
+
+func Example_fields_7() {
+	run("SELECT sum, name FROM tb_name;")
+	// Unordered output:
+	// 2 | "d"
+	// 3 | "e"
+	// 1 | "a"
+	// 3 | "b"
+	// 4 | "c"
+	// null | null
+}
+
+func Example_fields_8() {
+	run("SELECT MAX(sum) FROM tb_name;")
+	// Unordered output:
+	// 4
+}
+
+func Example_fields_9() {
+	run("SELECT MAX(name) FROM tb_name;")
+	// Unordered output:
+	// "e"
+}
+
+func Example_fields_10() {
+	run("SELECT MIN(sum) FROM tb_name;")
+	// Unordered output:
+	// 1
+}
+
+func Example_fields_11() {
+	run("SELECT COUNT(*) FROM tb_name;")
+	// Unordered output:
+	// 6
+}
+
+func Example_fields_12() {
+	run("SELECT COUNT(sum) FROM tb_name;")
+	// Unordered output:
+	// 5
+}
+
+func Example_fields_13() {
+	run("SELECT COUNT(DISTINCT sum) FROM tb_name;")
+	// Unordered output:
+	// 4
+}
+
+func Example_fields_14() {
+	run("SELECT SUM(sum) FROM tb_name;")
+	// Unordered output:
+	// 13
+}
+
+func Example_fields_15() {
+	run("SELECT SUM(DISTINCT sum) FROM tb_name;")
+}
+
+func Example_fields_16() {
+	run("SELECT AVG(sum) FROM tb_name;")
+	// Unordered output:
+	// 2.6
+}
+
+func Example_fields_17() {
+	run("SELECT AVG(DISTINCT sum) FROM tb_name;")
+	// Unordered output:
+	// 2.5
+}
+
+func Example_fields_18() {
+	run("SELECT sum FROM tb_name ORDER BY sum LIMIT 2;")
+	// Unordered output:
+	// 1
+	// 2
+}
+
+func Example_fields_19() {
+	run("SELECT sum FROM tb_name ORDER BY sum LIMIT 1 OFFSET 2;")
+	// Unordered output:
+	// 3
+}
+
+func Example_fields_23() {
+	run("SELECT sum FROM tb_name LIMIT 0;")
+	// Unordered output:
+}
+
+func Example_fields_30() {
+	run("SELECT province(`address`) FROM tb_name;")
+	// Unordered output:
+	// null
+	// null
+	// "河北省"
+	// null
+	// null
+	// null
+}
+
+func Example_fields_32() {
+	run("SELECT duration FROM tb_name;")
+	// Unordered output:
+	// 6000
+	// null
+	// 108000
+	// 3600
+	// 1800
+	// null
+}
+
+func Example_fields_33() {
+	run("SELECT duration + 1 FROM tb_name;")
+	// Unordered output:
+	// 6001
+	// null
+	// 108001
+	// 3601
+	// 1801
+	// null
+}
+
+func Example_fields_34() {
+	run("SELECT duration > 3600 FROM tb_name;")
+	// Unordered output:
+	// true
+	// false
+	// true
+	// false
+	// false
+	// false
+}
+
+func Example_fields_35() {
+	run("SELECT duration / 2 FROM tb_name;")
+	// Unordered output:
+	// 3000
+	// null
+	// 54000
+	// 1800
+	// 900
+	// null
+}
+
+func Example_table_scan_offset() {
+	run("SELECT id,name FROM tb_name LIMIT 3 OFFSET 2;")
+	// Unordered output:
+	// "111" | "a"
+	// "222" | "b"
+	// "333" | "c"
+}
+
+func Example_table_scan_offset_where() {
+	run("SELECT id,name FROM tb_name WHERE id <> '111' AND name <> 'a' LIMIT 3 OFFSET 1;")
+	// Unordered output:
+	// "555" | "e"
+	// "222" | "b"
+	// "333" | "c"
+}
+
+func Example_index_scan_offset() {
+	run("SELECT sum FROM tb_name ORDER BY sum LIMIT 3 OFFSET 2;")
+	// Unordered output:
+	// 3
+	// 3
+	// 4
+}
+
+func Example_index_scan_offset_where() {
+	run("SELECT sum FROM tb_name WHERE sum > 2 ORDER BY sum LIMIT 3 OFFSET 1;")
+	// Unordered output:
+	// 3
+	// 4
+}
+
+func Example_where_1() {
+	run("SELECT id FROM tb_name WHERE checkbox is true;")
+	// Unordered output:
+	// "111"
+	// "222"
+	// "555"
+}
+
+func Example_where_2() {
+	run("SELECT checkbox FROM tb_name WHERE checkbox is true;")
+	// Unordered output:
+	// true
+	// true
+	// true
+}
+
+func Example_where_3() {
+	run("SELECT id FROM tb_name WHERE single = '111';")
+	// Unordered output:
+	// "111"
+	// "222"
+	// "444"
+}
+
+func Example_where_4() {
+	run("SELECT single FROM tb_name WHERE single = '111';")
+	// Unordered output:
+	// "155697"
+	// "155697"
+	// "155697"
+}
+
+func Example_where_5() {
+	run("SELECT id FROM tb_name WHERE email = '123456@qq.com';")
+	// Unordered output:
+	// "111"
+}
+
+func Example_where_6() {
+	run("SELECT email FROM tb_name WHERE email = '123456@qq.com';")
+	// Unordered output:
+	// "123456@qq.com"
+}
+
+func Example_where_9() {
+	run("SELECT id FROM tb_name WHERE sum = 3;")
+	// Unordered output:
+	// "222"
+	// "555"
+}
+
+func Example_where_10() {
+	run("SELECT id FROM tb_name WHERE sum > 2;")
+	// Unordered output:
+	// "222"
+	// "333"
+	// "555"
+}
+
+func Example_where_11() {
+	run("SELECT id FROM tb_name WHERE sum+1=3;")
+	// Unordered output:
+	// "444"
+}
+
+func Example_where_12() {
+	run("SELECT id FROM tb_name WHERE sum/2=1;")
+	// Unordered output:
+	// "444"
+}
+
+func Example_where_13() {
+	run("SELECT id FROM tb_name WHERE sum-2=1;")
+	// Unordered output:
+	// "222"
+	// "555"
+}
+
+func Example_where_14() {
+	run("SELECT id FROM tb_name WHERE sum*2=4;")
+	// Unordered output:
+	// "444"
+}
+
+func Example_where_15() {
+	run("SELECT id FROM tb_name WHERE (sum+1)*2=4;")
+	// Unordered output:
+	// "111"
+}
+
+func Example_where_16() {
+	run("SELECT id FROM tb_name WHERE sum BETWEEN 2 AND 3;")
+	// Unordered output:
+	// "222"
+	// "444"
+	// "555"
+}
+
+func Example_where_17() {
+	run("SELECT id FROM tb_name WHERE sum NOT BETWEEN 2 AND 3;")
+	// Unordered output:
+	// "111"
+	// "333"
+	// null
+}
+
+func Example_where_18() {
+	run("SELECT id FROM tb_name WHERE id like '%11%';")
+	// Unordered output:
+	// "111"
+}
+
+func Example_where_19() {
+	run("SELECT id FROM tb_name WHERE id NOT like '%11%';")
+	// Unordered output:
+	// "444"
+	// "555"
+	// "222"
+	// "333"
+	// null
+}
+
+func Example_where_20() {
+	run("SELECT id FROM tb_name WHERE id like '%22';")
+	// Unordered output:
+	// "222"
+}
+
+func Example_where_21() {
+	run("SELECT id FROM tb_name WHERE id like '33%';")
+	// Unordered output:
+	// "333"
+}
+
+func Example_where_22() {
+	run("SELECT id FROM tb_name WHERE id like '444';")
+	// Unordered output:
+	// "444"
+}
+
+func Example_where_23() {
+	run("SELECT id FROM tb_name WHERE id like '5_5';")
+	// Unordered output:
+	// "555"
+}
+
+func Example_where_25() {
+	run("SELECT id FROM tb WHERE multi='111';")
+	// Unordered output:
+}
+
+func Example_where_26() {
+	run("SELECT id FROM tb WHERE multi='111' AND multi='222';")
+	// Unordered output:
+}
+
+func Example_where_27() {
+	run("SELECT id FROM tb WHERE multi='333' AND multi='444';")
+	// Unordered output:
+}
+
+func Example_where_28() {
+	run("SELECT id FROM tb WHERE multi='111' OR multi='333';")
+	// Unordered output:
+}
+
+func Example_where_29() {
+	run("SELECT id FROM tb WHERE multi IN ('111','222');")
+	// Unordered output:
+	// "111"
+	// "333"
+	// "555"
+}
+
+func Example_where_30() {
+	run("SELECT id FROM tb WHERE multi NOT IN ('111','222');")
+	// Unordered output:
+	// "222"
+	// "444"
+}
+
+func Example_where_31() {
+	run("SELECT id FROM tb WHERE multi IN ('333','444');")
+	// Unordered output:
+	// "222"
+	// "444"
+}
+
+func Example_where_32() {
+	run("SELECT id FROM tb WHERE multi NOT IN ('333','444');")
+	// Unordered output:
+	// "111"
+	// "333"
+	// "555"
+}
+
+func Example_where_33() {
+	run("SELECT id FROM tb WHERE time BETWEEN '2021-05-25 00:00:00' AND '2021-05-26 11:00:00';")
+	// Unordered output:
+	// "111"
+	// "222"
+	// "333"
+}
+
+func Example_where_34() {
+	run("SELECT id FROM tb WHERE time NOT BETWEEN '2021-05-25 00:00:00' AND '2021-05-26 11:00:00';")
+	// Unordered output:
+	// "444"
+	// "555"
+}
+
+func Example_where_35() {
+	run("SELECT id FROM tb WHERE time BETWEEN '2021-05-25' AND '2021-05-26 11:00:00';")
+	// Unordered output:
+	// "111"
+	// "222"
+	// "333"
+}
+
+func Example_where_36() {
+	run("SELECT id FROM tb WHERE time < '2021-05-26';")
+	// Unordered output:
+	// "111"
+}
+
+func Example_where_37() {
+	run("SELECT id FROM tb_name WHERE single <> '111';")
+	// Unordered output:
+	// "555"
+	// "333"
+	// null
+}
+
+func Example_where_38() {
+	run("SELECT single FROM tb_name WHERE single != '111';")
+	// Unordered output:
+	// null
+	// null
+	// null
+}
+
+func Example_where_39() {
+	run("SELECT id FROM tb WHERE '111' != multi;")
+	// Unordered output:
+	// "111"
+	// "222"
+	// "333"
+	// "444"
+	// "555"
+}
+
+func Example_where_40() {
+	run("SELECT id FROM tb WHERE multi != '111';")
+	// Unordered output:
+	// "111"
+	// "222"
+	// "333"
+	// "444"
+	// "555"
+}
+
+func Example_where_41() {
+	run("SELECT id FROM tb_name WHERE sum/0 = 1;")
+	// Unordered output:
+}
+
+func Example_where_42() {
+	run("SELECT id FROM tb_name WHERE sum%0 = 1;")
+	// Unordered output:
+}
+
+func Example_where_43() {
+	run("SELECT id FROM tb_name WHERE file IS NULL;")
+	// Unordered output:
+	// "444"
+	// "555"
+	// "222"
+	// "333"
+	// null
+}
+
+func Example_where_44() {
+	run("SELECT id FROM tb_name WHERE file IS NOT NULL;")
+	// Unordered output:
+	// "111"
+}
+
+func Example_where_45() {
+	run("SELECT id FROM tb_name WHERE file IS NOT NULL AND sum = 1;")
+	// Unordered output:
+	// "111"
+}
+
+func Example_where_46() {
+	run("SELECT id FROM tb WHERE id IN ('333','444');")
+	// Unordered output:
+	// "333"
+	// "444"
+}
+
+func Example_where_47() {
+	run("SELECT id FROM tb WHERE id NOT IN ('333','444');")
+	// Unordered output:
+	// "111"
+	// "222"
+	// "555"
+}
+
+func Example_where_48() {
+	run("SELECT id FROM tb_name WHERE multiple HAS ANY OF ('333','444');")
+	// Unordered output:
+	// "111"
+	// "222"
+	// "333"
+	// "444"
+}
+
+func Example_where_49() {
+	run("SELECT id FROM tb_name WHERE multiple HAS ALL OF ('333','444');")
+	// Unordered output:
+	// "111"
+}
+
+func Example_where_50() {
+	run("SELECT id FROM tb_name WHERE multiple HAS NONE OF ('333','444');")
+	// Unordered output:
+	// "555"
+	// null
+}
+
+func Example_where_51() {
+	run("SELECT id FROM tb_name WHERE multiple IS EXACTLY ('333','444');")
+	// Unordered output:
+	// "111"
+}
+
+func Example_where_52() {
+	run("SELECT id FROM tb_name WHERE abs(abs(`sum`))+1=2;")
+	// Unordered output:
+	// "111"
+}
+
+func Example_where_53() {
+	run("SELECT date, count(date) FROM tb_name group by date;")
+	// Unordered output:
+	// "2021-04-28T00:00:00Z" | 1
+	// "2021-05-04T00:00:00Z" | 1
+	// "2021-05-05T00:00:00Z" | 1
+	// "2021-05-12T00:00:00Z" | 1
+	// "2021-05-13T00:00:00Z" | 1
+	// null | 0
+}
+
+func Example_where_54() {
+	run("SELECT MIN(`date`) FROM tb_name;")
+	// Unordered output:
+	// "2021-04-28T00:00:00Z"
+}
+
+func Example_where_55() {
+	run("SELECT MAX(`date`) FROM tb_name;")
+	// Unordered output:
+	// "2021-05-13T00:00:00Z"
+}
+
+func Example_where_56() {
+	run("SELECT id FROM tb_name WHERE `long-text` ILIKE '%AaA%';")
+	// Unordered output:
+	// "111"
+	// "444"
+}
+
+func Example_where_57() {
+	run("SELECT id FROM tb_name WHERE `long-text` NOT ILIKE '%AaA%';")
+	// Unordered output:
+	// "555"
+	// "222"
+	// "333"
+	// null
+}
+
+func Example_where_62() {
+	run("SELECT date FROM tb_name where date = '2021-05-05T00:00:00Z';")
+	// Unordered output:
+	// "2021-05-05T00:00:00Z"
+}
+
+func Example_where_63() {
+	run("SELECT duration FROM tb_name where duration BETWEEN 1800 AND 6000;")
+	// Unordered output:
+	// 6000
+	// 3600
+	// 1800
+}
+
+func Example_where_64() {
+	run("SELECT duration FROM tb_name where duration/2 > 3000;")
+	// Unordered output:
+	// 108000
+}
+
+func Example_where_65() {
+	run("SELECT duration FROM tb_name where duration <> 6000;")
+	// Unordered output:
+	// null
+	// 108000
+	// 3600
+	// 1800
+	// null
+}
+
+func Example_where_66() {
+	run("SELECT * FROM tb_name as t1 where t1.sum = 3 OR sum = 2;")
+	// Unordered output:
+	// "d" | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | "afafcccaaa" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null
+	// "e" | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | "afacacacavca" | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null
+	// "b" | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | "12131e11e1ej1oe1jej1ej1ej1ej1ej1ke1e1e1e1e" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
+}
+
+func Example_distinct_1() {
+	run("SELECT DISTINCT * FROM tb;")
+	// Unordered output:
+	// "a" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z"
+	// "b" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z"
+	// "c" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z"
+	// "d" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z"
+	// "e" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z"
+}
+
+func Example_distinct_2() {
+	run("SELECT DISTINCT sum FROM tb_name;")
+	// Unordered output:
+	// 1
+	// 2
+	// 3
+	// 4
+	// null
+}
+
+func Example_distinct_3() {
+	run("SELECT DISTINCT sum + 1 FROM tb_name;")
+	// Unordered output:
+	// 3
+	// 4
+	// 2
+	// 5
+	// null
+}
+
+func Example_distinct_4() {
+	run("SELECT DISTINCT count(sum) FROM tb_name;")
+	// Unordered output:
+	// 5
+}
+
+func Example_group_by_1() {
+	run("SELECT sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// null
+	// 1
+	// 2
+	// 3
+	// 4
+}
+
+func Example_group_by_2() {
+	run("SELECT sum, name FROM tb_name GROUP BY sum, name;")
+	// Unordered output:
+	// null | null
+	// 1 | "a"
+	// 2 | "d"
+	// 3 | "b"
+	// 3 | "e"
+	// 4 | "c"
+}
+
+func Example_group_by_3() {
+	run("SELECT MAX(sum), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// null | null
+	// 1 | 1
+	// 2 | 2
+	// 3 | 3
+	// 4 | 4
+}
+
+func Example_group_by_4() {
+	run("SELECT MAX(DISTINCT sum), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// null | null
+	// 1 | 1
+	// 2 | 2
+	// 3 | 3
+	// 4 | 4
+}
+
+func Example_group_by_5() {
+	run("SELECT MAX(name), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// null | null
+	// "a" | 1
+	// "d" | 2
+	// "e" | 3
+	// "c" | 4
+}
+
+func Example_group_by_6() {
+	run("SELECT MIN(name), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// null | null
+	// "a" | 1
+	// "d" | 2
+	// "b" | 3
+	// "c" | 4
+}
+
+func Example_group_by_7() {
+	run("SELECT MIN(DISTINCT name), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// null | null
+	// "a" | 1
+	// "d" | 2
+	// "b" | 3
+	// "c" | 4
+}
+
+func Example_group_by_8() {
+	run("SELECT COUNT(sum), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// 0 | null
+	// 1 | 1
+	// 1 | 2
+	// 2 | 3
+	// 1 | 4
+}
+
+func Example_group_by_9() {
+	run("SELECT COUNT(DISTINCT sum), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// 1 | 1
+	// 1 | 2
+	// 1 | 3
+	// 1 | 4
+	// 0 | null
+}
+
+func Example_group_by_10() {
+	run("SELECT COUNT(*), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// 1 | null
+	// 1 | 1
+	// 1 | 2
+	// 2 | 3
+	// 1 | 4
+}
+
+func Example_group_by_11() {
+	run("SELECT COUNT(DISTINCT sum, name), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// 1 | 1
+	// 1 | 2
+	// 2 | 3
+	// 1 | 4
+	// 0 | null
+}
+
+func Example_group_by_12() {
+	run("SELECT SUM(sum), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// 0 | null
+	// 1 | 1
+	// 2 | 2
+	// 6 | 3
+	// 4 | 4
+}
+
+func Example_group_by_13() {
+	run("SELECT SUM(DISTINCT sum), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// 0 | null
+	// 1 | 1
+	// 2 | 2
+	// 3 | 3
+	// 4 | 4
+}
+
+func Example_group_by_14() {
+	run("SELECT AVG(sum), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// null | null
+	// 1 | 1
+	// 2 | 2
+	// 3 | 3
+	// 4 | 4
+}
+
+func Example_group_by_15() {
+	run("SELECT AVG(DISTINCT sum), sum FROM tb_name GROUP BY sum;")
+	// Unordered output:
+	// null | null
+	// 1 | 1
+	// 2 | 2
+	// 3 | 3
+	// 4 | 4
+}
+
+func Example_group_by_16() {
+	run("SELECT startofweek(`date`), count(date) FROM tb_name group by startofweek(`date`);")
+	// Unordered output:
+	// null | 0
+	// "2021-04-25T00:00:00Z" | 1
+	// "2021-05-02T00:00:00Z" | 2
+	// "2021-05-09T00:00:00Z" | 2
+}
+
+func Example_group_by_17() {
+	run("SELECT concatenate(year(`date`), '-', month(`date`)), count(date) FROM tb_name group by concatenate(year(`date`), '-', month(`date`));")
+	// Unordered output:
+	// null | 0
+	// "2021-4" | 1
+	// "2021-5" | 4
+}
+
+func Example_group_by_18() {
+	run("SELECT concatenate(year(`date`), '-Q', quarter(`date`)), count(date) FROM tb_name group by concatenate(year(`date`), '-Q', quarter(`date`));")
+	// Unordered output:
+	// null | 0
+	// "2021-Q2" | 5
+}
+
+func Example_group_by_19() {
+	run("SELECT year(`date`), count(date) FROM tb_name group by year(`date`);")
+	// Unordered output:
+	// null | 0
+	// 2021 | 5
+}
+
+func Example_group_by_20() {
+	run("SELECT startofweek(`date`,'monday'), count(date) FROM tb_name group by startofweek(`date`,'monday');")
+	// Unordered output:
+	// null | 0
+	// "2021-04-26T00:00:00Z" | 1
+	// "2021-05-03T00:00:00Z" | 2
+	// "2021-05-10T00:00:00Z" | 2
+}
+
+func Example_group_by_21() {
+	run("SELECT ISODATE(`date`), count(date) FROM tb_name group by ISODATE(`date`);")
+	// Unordered output:
+	// null | 0
+	// "2021-04-28" | 1
+	// "2021-05-04" | 1
+	// "2021-05-05" | 1
+	// "2021-05-12" | 1
+	// "2021-05-13" | 1
+}
+
+func Example_group_by_22() {
+	run("SELECT ISOMONTH(`date`), count(date) FROM tb_name group by ISOMONTH(`date`);")
+	// Unordered output:
+	// null | 0
+	// "2021-04" | 1
+	// "2021-05" | 4
+}
+
+func Example_group_by_23() {
+	run("SELECT sum,count(ISOMonth(`date`)) FROM tb_name group by sum;")
+	// Unordered output:
+	// null | 0
+	// 1 | 1
+	// 2 | 1
+	// 3 | 2
+	// 4 | 1
+}
+
+func Example_group_by_24() {
+	run("SELECT sum,max(ISOMonth(`date`)) FROM tb_name group by sum;")
+	// Unordered output:
+	// null | null
+	// 1 | "2021-04"
+	// 2 | "2021-05"
+	// 3 | "2021-05"
+	// 4 | "2021-05"
+}
+
+func Example_group_by_31() {
+	run("SELECT ISOMONTH(`date`) AS mon, count(*) FROM tb_name GROUP BY mon HAVING mon = '2021-05';")
+	// Unordered output:
+	// "2021-05" | 4
+}
+
+func Example_having_1() {
+	run("SELECT sum FROM tb_name GROUP BY sum HAVING sum > 2;")
+	// Unordered output:
+	// 3
+	// 4
+}
+
+func Example_having_2() {
+	run("SELECT abs(`sum`) FROM tb_name GROUP BY abs(`sum`) HAVING abs(`sum`) > 2;")
+	// Unordered output:
+	// 3
+	// 4
+}
+
+func Example_having_3() {
+	run("SELECT name FROM tb_name GROUP BY name HAVING min(sum) < 3;")
+	// Unordered output:
+	// "a"
+	// "d"
+}
+
+func Example_having_4() {
+	run("SELECT count(*) FROM tb_name HAVING max(sum) > 3;")
+	// Unordered output:
+	// 6
+}
+
+func Example_having_5() {
+	run("SELECT count(*) FROM tb_name HAVING min(sum) > 3;")
+	// Unordered output:
+}
+
+func Example_having_6() {
+	run("SELECT sum, count(*) AS count FROM tb_name GROUP BY sum HAVING count(*) > 1;")
+	// Unordered output:
+	// 3 | 2
+}
+
+func Example_order_by_1() {
+	run("SELECT sum FROM tb_name ORDER BY sum;")
+	// Output:
+	// 1
+	// 2
+	// 3
+	// 3
+	// 4
+	// null
+}
+
+func Example_order_by_2() {
+	run("SELECT sum FROM tb_name ORDER BY sum DESC;")
+	// Output:
+	// 4
+	// 3
+	// 3
+	// 2
+	// 1
+	// null
+}
+
+func Example_order_by_3() {
+	run("SELECT sum FROM tb_name ORDER BY sum ASC;")
+	// Output:
+	// 1
+	// 2
+	// 3
+	// 3
+	// 4
+	// null
+}
+
+func Example_order_by_4() {
+	run("SELECT id, sum FROM tb_name ORDER BY sum DESC, id;")
+	// Output:
+	// "333" | 4
+	// "222" | 3
+	// "555" | 3
+	// "444" | 2
+	// "111" | 1
+	// null | null
+}
+
+func Example_order_by_5() {
+	run("SELECT id FROM tb_name ORDER BY id DESC LIMIT 2;")
+	// Output:
+	// "555"
+	// "444"
+}
+
+func Example_order_by_6() {
+	run("SELECT id FROM tb_name ORDER BY id DESC LIMIT 1 OFFSET 0;")
+	// Output:
+	// "555"
+}
+
+func Example_order_by_7() {
+	run("SELECT id FROM tb_name ORDER BY id DESC LIMIT 2 OFFSET 1;")
+	// Output:
+	// "444"
+	// "333"
+}
+
+func Example_order_by_8() {
+	run("SELECT id FROM tb_name ORDER BY id LIMIT 4 OFFSET 4;")
+	// Output:
+	// "555"
+	// null
+}
+
+func Example_order_by_9() {
+	run("SELECT MAX(name), sum FROM tb_name GROUP BY sum ORDER BY MAX(name);")
+	// Output:
+	// "a" | 1
+	// "c" | 4
+	// "d" | 2
+	// "e" | 3
+	// null | null
+}
+
+func Example_order_by_10() {
+	run("SELECT MAX(name), sum FROM tb_name GROUP BY sum ORDER BY MAX(name) DESC;")
+	// Output:
+	// "e" | 3
+	// "d" | 2
+	// "c" | 4
+	// "a" | 1
+	// null | null
+}
+
+func Example_order_by_11() {
+	run("SELECT startofweek(`date`) FROM tb_name ORDER BY startofweek(`date`) DESC;")
+	// Output:
+	// "2021-05-09T00:00:00Z"
+	// "2021-05-09T00:00:00Z"
+	// "2021-05-02T00:00:00Z"
+	// "2021-05-02T00:00:00Z"
+	// "2021-04-25T00:00:00Z"
+	// null
+}
+
+func Example_order_by_12() {
+	run("SELECT multiple, name FROM tb_name ORDER BY multiple, name")
+	// Output:
+	// ["376384"] | "b"
+	// ["376384","462663"] | "a"
+	// ["462663"] | "c"
+	// ["462663"] | "d"
+	// null | "e"
+	// null | null
+}
+
+func Example_order_by_13() {
+	run("SELECT multiple, name FROM tb_name ORDER BY multiple DESC, name")
+	// Output:
+	// ["462663"] | "c"
+	// ["462663"] | "d"
+	// ["376384","462663"] | "a"
+	// ["376384"] | "b"
+	// null | "e"
+	// null | null
+}
+
+func Example_order_by_14() {
+	run("SELECT multiple, name FROM tb_name ORDER BY multiple, name DESC")
+	// Output:
+	// ["376384"] | "b"
+	// ["376384","462663"] | "a"
+	// ["462663"] | "d"
+	// ["462663"] | "c"
+	// null | "e"
+	// null | null
+}
+
+func Example_m_select() {
+	runLarge("SELECT `multi` FROM explain_table_1 WHERE `multi` HAS ALL OF ('foo','bar','baz') LIMIT 1;")
+	// Unordered Output:
+	// ["foo","bar","baz"]
+}
+
+func Example_group_by_m_select() {
+	runLarge("SELECT `multi` FROM explain_table_1 GROUP BY `multi` ORDER BY `multi` LIMIT 3;")
+	// Output:
+	// ["foo"]
+	// ["bar"]
+	// ["baz"]
+}
+
+func Example_m_select2() {
+	runLarge("SELECT `multi` FROM explain_table_1 WHERE `multi` HAS ALL OF ('foo','bar','baz') LIMIT 1;")
+	// Unordered Output:
+	// ["foo","bar","baz"]
+}
+
+func Example_group_by_m_select2() {
+	runLarge("SELECT `multi` FROM explain_table_1  GROUP BY `multi` ORDER BY `multi` LIMIT 4;")
+	// Output:
+	// ["foo"]
+	// ["bar"]
+	// ["baz"]
+	// null
+}
+
+func Example_name_m_select() {
+	runLarge("SELECT `num`, `multi` FROM explain_table_1 WHERE `multi` is not null ORDER BY `num` LIMIT 3;")
+	// Output:
+	// 1.1492437782230218 | ["bar"]
+	// 1.9088924611102847 | ["foo"]
+	// 1.9362467878411735 | ["foo","bar"]
+}
+
+func Example_group_by_name_m_select() {
+	// with partial sort index
+	runLarge("SELECT `num`, `multi` FROM explain_table_1 GROUP BY `num`,`multi` HAVING `multi` is not null ORDER BY `num`,`multi` LIMIT 6;")
+	// Output:
+	// 1.1492437782230218 | ["bar"]
+	// 1.9088924611102847 | ["foo"]
+	// 1.9362467878411735 | ["foo"]
+	// 1.9362467878411735 | ["bar"]
+	// 2.0006393786257215 | ["foo"]
+	// 2.0348590725818765 | ["bar"]
+}
+
+func Example_group_by_m_select_count() {
+	runLarge("SELECT `multi`,COUNT(*) FROM explain_table_1 GROUP BY `multi` ORDER BY `multi`;")
+	// Output:
+	// ["foo"] | 125
+	// ["bar"] | 130
+	// ["baz"] | 121
+	// null | 309
+}
+
+func Example_group_by_m_select_max() {
+	runLarge("SELECT Max(`multi`) FROM explain_table_1 ;")
+	// Output:
+	// "10403"
+}
+
+func Example_group_by_m_select_min() {
+	runLarge("SELECT Min(`multi`) FROM explain_table_1 ;")
+	// Output:
+	// "10401"
+}
+
+func Example_group_by_m_select_sum() {
+	flags := optimizer.Flags{ConvertKeys: true, SkipDuckDB: true}
+	sql := "SELECT multiple_select_col, SUM(num_compared_col) FROM Table1 GROUP BY multiple_select_col;"
+	runOnBase("duckdb", sql, flags)
+
+	// Unordered output:
+	// ["tag1"] | 55
+	// ["tag2"] | 44
+	// ["tag3"] | 88
+	// ["tag4"] | 22
+	// ["tag5"] | 55
+	// null | 0
+}
+
+func Example_group_by_m_select_avg() {
+	flags := optimizer.Flags{ConvertKeys: true, SkipDuckDB: true}
+	sql := "SELECT multiple_select_col, AVG(num_compared_col) FROM Table1 GROUP BY multiple_select_col;"
+	runOnBase("duckdb", sql, flags)
+
+	// Unordered output:
+	// ["tag1"] | 18.333333333333332
+	// ["tag2"] | 22
+	// ["tag3"] | 22
+	// ["tag4"] | 22
+	// ["tag5"] | 27.5
+	// null | null
+}
+
+func Example_group_by_m_select_all() {
+	flags := optimizer.Flags{ConvertKeys: true, SkipDuckDB: true}
+	sql := "SELECT `multiple_select_col`,COUNT(*),SUM(`num_compared_col`), AVG(`num_compared_col`) FROM Table1 GROUP BY `multiple_select_col` ORDER BY `multiple_select_col`;"
+	runOnBase("duckdb", sql, flags)
+	// Output:
+	// ["tag5"] | 2 | 55 | 27.5
+	// ["tag1"] | 3 | 55 | 18.333333333333332
+	// ["tag2"] | 2 | 44 | 22
+	// ["tag3"] | 4 | 88 | 22
+	// ["tag4"] | 1 | 22 | 22
+	// null | 2 | 0 | null
+}
+
+func Example_group_by_collaborator_count() {
+	runConvertKeys("SELECT `contirbuter` ,COUNT(*) FROM tb_name GROUP BY `contirbuter`;")
+	// Unordered Output:
+	// ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | 3
+	// null | 3
+}
+
+type SQLError struct {
+	sql string
+	err string
+}
+
+func TestSQLError(t *testing.T) {
+	items := []SQLError{
+		{"SELECT * FROM tb_name WHERE sum1 > 100;", "no such column"},
+		{"SELECT * FROM tb_name WHERE sum > 'bbb';", "type mismatch"},
+		{"SELECT * FROM tb_name WHERE address <> '' ORDER BY 1234;", "type mismatch"},
+		{"SELECT * FROM tb_name WHERE address <> '' ORDER BY time DESC;", "type mismatch"},
+		{"SELECT * FROM tb_name WHERE name LIKE 1234;", "only support string pattern for like clause"},
+		{"SELECT .123 + 'aaa';", "type mismatch"},
+		{"SELECT .123 - 'aaa';", "type mismatch"},
+		{"SELECT .123 / 'aaa';", "type mismatch"},
+		{"SELECT 128 & 'aaa';", "type mismatch"},
+		{"SELECT 123 | 'aaa';", "type mismatch"},
+		{"SELECT 123 << 'aaa';", "type mismatch"},
+		{"SELECT 123 >> 'aaa';", "type mismatch"},
+		{"SELECT ~'aaa';", "unary operation don't support non-integer numbers"},
+		{"SELECT NOT 'aaa';", "invalid type for NOT expression"},
+		{"SELECT 1 AND 2;", "logic operations don't support non-bool types"},
+		{"SELECT 1 OR 2;", "logic operations don't support non-bool types"},
+		{"SELECT * FROM table;", "no such table"},
+		{"SELECT a.* FROM tb_name;", "unknown table"},
+		{"SELECT *;", "no tables used"},
+		{"SELECT sum, name FROM tb_name GROUP BY sum;", "columns in group by should match columns in select"},
+		{"SELECT sum, name FROM tb_name GROUP BY sum;", "columns in group by should match columns in select"},
+		{"SELECT sum, * FROM tb_name GROUP BY sum;", "wildcard cannot be used in group by"},
+		{"SELECT sum + 1 FROM tb_name GROUP BY sum;", "is not a column and should not appear in group by"},
+		{"SELECT sum FROM tb_name GROUP BY sum + 1;", "is not a column and should not appear in group by"},
+		{"SELECT sum FROM tb_name GROUP BY sum, name;", "columns in group by should match columns in select"},
+		{"SELECT * FROM tb_name ORDER BY sum + 1;", "is not a column or aggregate function,it should not appear in order by"},
+		{"SELECT * FROM tb_name WHERE sum = '111';", "type mismatch"},
+		{"SELECT * FROM tb_name WHERE name AND id;", "logic operations don't support non-bool types"},
+		{"SELECT * FROM tb_name WHERE name + '111';", "type mismatch"},
+		{"SELECT * FROM tb_name WHERE dname = 'bob';", "no such column"},
+		{"SELECT * FROM tb_name WHERE table.name = 'bob';", "no such table"},
+		{"SELECT * FROM tb_name WHERE sum LIKE '%11%';", "only support strings or links with string display values for like clause"},
+		{"SELECT * FROM tb_name WHERE name LIKE 111;", "only support string pattern for like clause"},
+		{"SELECT * FROM tb_name WHERE checkbox BETWEEN false AND true;", "only support number(duration) or time for between clause"},
+		{"SELECT * FROM tb_name WHERE date BETWEEN 2013 AND 2014;", "failed to parse time string"},
+		{"SELECT * FROM tb_name WHERE + name;", "unary operation don't support non-integer numbers"},
+		{"SELECT * FROM tb_name WHERE + true;", "unary operation don't support non-integer numbers"},
+		{"SELECT * FROM tb_name WHERE date > '2013';", "failed to parse time string"},
+		{"SELECT sum FROM tb_name GROUP BY sum HAVING name = 'a';", "column \"cc9466ee-6286-4244-a01d-ea76851577b4.tb_name.name\" must appear in the GROUP BY clause or be used in an aggregate function"},
+		{"SELECT count(*) FROM tb_name HAVING name = 'a';", "column \"cc9466ee-6286-4244-a01d-ea76851577b4.tb_name.name\" must appear in the GROUP BY clause or be used in an aggregate function"},
+		{"SELECT len(id) AS sum FROM tb_name GROUP BY sum;", "column sum is ambiguous"},
+		{"SELECT sum AS num FROM tb_name WHERE num > 0;", "no such column: num"},
+	}
+
+	for _, item := range items {
+		_, _, err := execOnBase("basic", item.sql, nil, optimizer.Flags{})
+		if err == nil {
+			t.Errorf("%s: expected an error but got nil", item.sql)
+		} else if !strings.Contains(err.Error(), item.err) {
+			t.Errorf("%s: expected error to contain %v but got %v", item.sql, item.err, err)
+		}
+	}
+}
+
+func TestExplain_1(t *testing.T) {
+	str := runExplains("EXPLAIN SELECT * FROM explain_table_1;")
+	if !strings.Contains(str, "Table Scan") {
+		t.Errorf("expected Table Scan but got %v", str)
+	}
+}
+
+func TestExplain_3(t *testing.T) {
+	str := runExplains("EXPLAIN SELECT * FROM explain_table_1 WHERE num > 10;")
+	if !strings.Contains(str, "Table Scan") {
+		t.Errorf("expected Table Scan but got %v", str)
+	}
+}
+
+func TestExplain_6(t *testing.T) {
+	str := runExplains("EXPLAIN SELECT * FROM explain_table_1 WHERE num != 10;")
+	if !strings.Contains(str, "Table Scan") {
+		t.Errorf("expected Table Scan but got %v", str)
+	}
+}
+
+func TestExplain_21(t *testing.T) {
+	str := runExplains("EXPLAIN SELECT * FROM explain_table_1 WHERE num < 10 OR num > 10;")
+	if !strings.Contains(str, "Table Scan") {
+		t.Errorf("expected Table Scan but got %v", str)
+	}
+}
+
+func Example_convert_1() {
+	runConvertKeys("SELECT * FROM tb;")
+	// Unordered output:
+	// "a" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z"
+	// "b" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z"
+	// "c" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z"
+	// "d" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z"
+	// "e" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z"
+}
+
+func Example_convert_2() {
+	runConvertKeys("SELECT single FROM tb_name WHERE single = '111';")
+	// Unordered output:
+	// "111"
+	// "111"
+	// "111"
+}
+
+func Example_convert_3() {
+	runConvertKeys("SELECT DISTINCT * FROM tb;")
+	// Unordered output:
+	// "a" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z"
+	// "b" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z"
+	// "c" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z"
+	// "d" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z"
+	// "e" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z"
+}
+
+func Example_convert_4() {
+	runConvertKeys("SELECT id FROM tb WHERE multi NOT IN ('333','444');")
+	// Unordered output:
+	// "111"
+	// "333"
+	// "555"
+}
+
+type ParametricQuery struct {
+	SQL    string
+	Params []interface{}
+}
+
+func NewParametricQuery(sql string, params ...interface{}) ParametricQuery {
+	return ParametricQuery{SQL: sql, Params: params}
+}
+
+func TestQueryParameters(t *testing.T) {
+	queries := []ParametricQuery{
+		NewParametricQuery("SELECT * FROM tb_name WHERE checkbox = ?", true),
+		NewParametricQuery("SELECT * FROM tb_name WHERE sum = ?", float64(1)),
+		NewParametricQuery("SELECT * FROM tb_name WHERE name = ?", "foo"),
+		NewParametricQuery("SELECT * FROM tb_name WHERE multiple = ?", []interface{}{"333"}),
+
+		NewParametricQuery("SELECT name FROM tb_name WHERE name = ? OR email = ? GROUP BY name HAVING count(*) > ?", "foo", "bar", float64(3)),
+		NewParametricQuery("INSERT INTO tb_name (name) VALUES (?), (?)", "iesha", "wiley"),
+		NewParametricQuery("UPDATE tb_name SET checkbox = ? WHERE name = ?", true, "iesha"),
+		NewParametricQuery("DELETE FROM tb_name WHERE name = ? OR name = ?", "iesha", "wiley"),
+	}
+	for _, query := range queries {
+		_, _, err := execOnBase("basic", query.SQL, query.Params, optimizer.Flags{})
+		if err != nil {
+			t.Fatalf("expected no error but got: %v", err)
+		}
+	}
+
+	_, _, err := execOnBase("basic", "SELECT * FROM tb_name WHERE sum = ?", nil, optimizer.Flags{})
+	if !strings.Contains(err.Error(), "not enough parameters") {
+		t.Fatalf("expected not enough parameters error but got %v", err)
+	}
+	_, _, err = execOnBase("basic", "SELECT * FROM tb_name", []interface{}{"foo"}, optimizer.Flags{})
+	if !strings.Contains(err.Error(), "too many parameters") {
+		t.Fatalf("expected too many parameters error but got %v", err)
+	}
+}

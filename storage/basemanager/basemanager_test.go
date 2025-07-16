@@ -1,0 +1,179 @@
+package basemanager
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
+	"github.com/seafileltd/dtable-db/engine/sqltypes"
+	"github.com/seafileltd/dtable-db/storage/kvstore"
+
+	"github.com/google/uuid"
+)
+
+var base *Base
+
+func TestMain(m *testing.M) {
+	option.Storage.DataDir = "testdata"
+	option.Backup.BackupInterval = 24 * 3600
+	option.Others.Env = "test"
+	os.Exit(m.Run())
+}
+
+func TestImportDTable(t *testing.T) {
+	prepareDatabase(t, "testdata/dtable.json")
+	check(t)
+	clearDatabase(false)
+
+	backupAndLoadDB(t)
+	check(t)
+	clearDatabase(true)
+}
+
+func check(t *testing.T) {
+	checkMetadata(t)
+	checkData(t)
+}
+
+func checkMetadata(t *testing.T) {
+	table, err := base.GetTableByName("Table1", false, nil)
+	if err != nil {
+		t.Fatalf("failed to get table: %v", err)
+	}
+	if table.FormatVersion != CurrentDBFormatVersion {
+		t.Errorf("expected %v but got %v", CurrentDBFormatVersion, table.FormatVersion)
+	}
+	if table.Name != "Table1" {
+		t.Errorf("expected %v but got %v", "Table1", table.Name)
+	}
+}
+
+func checkData(t *testing.T) {
+	tx, _ := base.NewReadTx()
+	defer tx.Discard()
+	table, err := base.GetTableByName("Table1", false, tx)
+	if err != nil {
+		t.Fatalf("failed to get table: %v", err)
+	}
+	row, err := table.ReadRow(1, false, nil)
+	if err != nil {
+		t.Fatalf("failed to read row: %v", err)
+	}
+	for _, column := range table.Columns {
+		switch column.Name {
+		case "Name":
+			if _, ok := row.Get(column.Key).(string); !ok {
+				t.Errorf("expected string but got %T", row.Get(column.Key))
+			}
+		case "number":
+			if _, ok := row.Get(column.Key).(float64); !ok {
+				t.Errorf("expected float64 but got %T", row.Get(column.Key))
+			}
+		case "checkbox":
+			if _, ok := row.Get(column.Key).(bool); !ok {
+				t.Errorf("expected bool but got %T", row.Get(column.Key))
+			}
+		case "date":
+			if _, ok := row.Get(column.Key).(time.Time); !ok {
+				t.Errorf("expected time.Time but got %T", row.Get(column.Key))
+			}
+		case "single select":
+			if _, ok := row.Get(column.Key).(string); !ok {
+				t.Errorf("expected string but got %T", row.Get(column.Key))
+			}
+		case "multi select":
+			if _, ok := row.Get(column.Key).(*sqltypes.SQLSlice); !ok {
+				t.Errorf("expected []interface{} but got %T", row.Get(column.Key))
+			}
+		}
+	}
+}
+
+func prepareDatabase(t *testing.T, filename string) {
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatalf("failed to prepare database: %v", err)
+	}
+	err = Init(true, nil)
+	if err != nil {
+		t.Fatalf("failed to init: %v", err)
+	}
+	kvstore.Init(option.Storage.DataDir)
+
+	UUID := uuid.New().String()
+	base, err = GetBase(UUID, true)
+	if err != nil {
+		t.Fatalf("failed to prepare database: %v", err)
+	}
+
+	var db BaseValue
+	if err := json.Unmarshal(data, &db); err != nil {
+		t.Fatalf("failed to import from dtable: %v", err)
+	}
+
+	for i := range db.Tables {
+		dt := db.Tables[i]
+		tableId, err := CreateTable(UUID, dt.Name)
+		if err != nil {
+			t.Fatalf("failed to create table %s: %v", dt.Name, err)
+		}
+		for _, column := range dt.Columns {
+			if !verifyColumnType(column.Type) {
+				continue
+			}
+			columnData, _ := column.Data.(map[string]any)
+			_, err := CreateColumn(UUID, tableId, column.Name, column.Type, columnData)
+			if err != nil {
+				t.Fatalf("failed to create column %s: %v", column.Name, err)
+			}
+		}
+		table, err := base.GetTableByID(tableId, false, nil)
+		if err != nil {
+			t.Fatalf("failed to get table %s: %v", tableId, err)
+		}
+		rows, err := convertRows(table, dt.Rows, false)
+		if err != nil {
+			t.Fatalf("failed to convert rows: %v", err)
+		}
+		err = table.Insert(context.Background(), rows, UUID, nil)
+		if err != nil {
+			t.Fatalf("failed to insert rows: %v", err)
+		}
+	}
+}
+
+func backupAndLoadDB(t *testing.T) {
+	file, err := os.CreateTemp(option.Storage.DataDir, "backup")
+	if err != nil {
+		t.Errorf("failed to open temp file: %v", err)
+	}
+	defer os.Remove(file.Name())
+	_, err = base.Backup(file, 0)
+	if err != nil {
+		t.Errorf("failed to backup: %v", err)
+	}
+
+	_, err = file.Seek(0, io.SeekStart)
+	if err != nil {
+		t.Errorf("failed to seek file: %v", err)
+	}
+
+	UUID := uuid.New().String()
+	err = Load(file, UUID, true)
+	if err != nil {
+		t.Errorf("failed to restore: %v", err)
+	}
+	base, err = GetBase(UUID, false)
+	if err != nil {
+		t.Errorf("failed to get base %s: %v", UUID, err)
+	}
+}
+
+func clearDatabase(backup bool) {
+	base.Close(backup)
+	os.RemoveAll("testdata/" + base.ID)
+}

@@ -1,0 +1,287 @@
+package optimizer
+
+import (
+	"math"
+	"reflect"
+	"sort"
+
+	"github.com/seafileltd/dtable-db/engine/optimizer/plan"
+	"github.com/seafileltd/dtable-db/engine/parser/ast"
+)
+
+// JoinTree contains TableSet structures, which represent all basic tables of
+// a query, as well as all possible intermediate join tables.
+// For example, if there are 3 tables, the join tree is:
+//
+//	level 0: [t1], [t2], [t3]
+//	level 1: [t1, t2], [t1, t3], [t2, t3]
+//	level 2: [t1, t2, t3]
+//
+// The planner will use the JoinTree to search all possible join paths.
+type JoinTree struct {
+	levels [][]*TableSet
+}
+
+func (tree *JoinTree) Height() int {
+	return len(tree.levels)
+}
+
+func (tree *JoinTree) Level(l int) []*TableSet {
+	return tree.levels[l]
+}
+
+func (tree *JoinTree) Get(level, index int) *TableSet {
+	return tree.levels[level][index]
+}
+
+func (tree *JoinTree) Set(level, index int, tableSet *TableSet) {
+	for i := len(tree.levels); i <= level; i++ {
+		tree.levels = append(tree.levels, []*TableSet{})
+	}
+	for j := len(tree.levels[level]); j <= index; j++ {
+		tree.levels[level] = append(tree.levels[level], nil)
+	}
+	tree.levels[level][index] = tableSet
+}
+
+func (tree *JoinTree) Find(elements ...*TableElement) (*TableSet, bool) {
+	if len(elements) == 0 || len(elements) > tree.Height() {
+		return nil, false
+	}
+
+	sort.Slice(elements, func(i, j int) bool {
+		v1 := TableKey(elements[i].baseID, elements[i].tableID)
+		v2 := TableKey(elements[j].baseID, elements[j].tableID)
+		return v1 < v2
+	})
+	for _, tableSet := range tree.levels[len(elements)-1] {
+		if reflect.DeepEqual(tableSet.tableElems, elements) {
+			return tableSet, true
+		}
+	}
+
+	return nil, false
+}
+
+type TableSet struct {
+	// tableElems is a sorted slice of table elements.
+	tableElems []*TableElement
+
+	// predicates store conditions from WHERE clause. They shall be connected
+	// by AND operators.
+	// Planner simply not push down predicates if there are more than one
+	// table involved. So it will be empty unless the TableSet sits at the top
+	// or bottom level of JoinTree.
+	predicates []ast.ExprNode
+
+	// plans store best possible plans.
+	plans *PlanGroup
+
+	// tableRows is the number of rows in basic tables, or estimated number of
+	// joint rows in join tables. It includes rows that do not satisfy the
+	// predicates.
+	tableRows float64
+
+	// predicatesSelectivity is the selectivity of predicates.
+	predicateSelectivity float64
+}
+
+type TableElement struct {
+	baseID  string
+	tableID string
+}
+
+func newTableSet(elements ...*TableElement) *TableSet {
+	sort.Slice(elements, func(i, j int) bool {
+		v1 := TableKey(elements[i].baseID, elements[i].tableID)
+		v2 := TableKey(elements[j].baseID, elements[j].tableID)
+		return v1 < v2
+	})
+	tableSet := new(TableSet)
+	tableSet.tableElems = elements
+	tableSet.plans = newPlanGroup()
+	return tableSet
+}
+
+type PlanGroup struct {
+	startupItems []PlanGroupItem
+	startupIndex map[string]int
+	overallItems []PlanGroupItem
+	overallIndex map[string]int
+}
+
+type PlanGroupItem struct {
+	Key  string
+	Plan *plan.PlanNode
+}
+
+func newPlanGroup() *PlanGroup {
+	group := new(PlanGroup)
+	group.startupIndex = make(map[string]int)
+	group.overallIndex = make(map[string]int)
+	return group
+}
+
+func (group *PlanGroup) GetSPlan(key string) *plan.PlanNode {
+	i, ok := group.startupIndex[key]
+	if !ok {
+		return nil
+	}
+	return group.startupItems[i].Plan
+}
+
+func (group *PlanGroup) SetSPlan(key string, plan *plan.PlanNode) {
+	item := PlanGroupItem{Key: key, Plan: plan}
+	i, ok := group.startupIndex[key]
+	if ok {
+		group.startupItems[i] = item
+		return
+	}
+	group.startupItems = append(group.startupItems, item)
+	group.startupIndex[key] = len(group.startupItems) - 1
+}
+
+func (group *PlanGroup) GetOPlan(key string) *plan.PlanNode {
+	i, ok := group.overallIndex[key]
+	if !ok {
+		return nil
+	}
+	return group.overallItems[i].Plan
+}
+
+func (group *PlanGroup) SetOPlan(key string, plan *plan.PlanNode) {
+	item := PlanGroupItem{Key: key, Plan: plan}
+	i, ok := group.overallIndex[key]
+	if ok {
+		group.overallItems[i] = item
+		return
+	}
+	group.overallItems = append(group.overallItems, item)
+	group.overallIndex[key] = len(group.overallItems) - 1
+}
+
+func (group *PlanGroup) SItems() []PlanGroupItem {
+	return group.startupItems
+}
+
+func (group *PlanGroup) OItems() []PlanGroupItem {
+	return group.overallItems
+}
+
+func (group *PlanGroup) Plans() []*plan.PlanNode {
+	var plans []*plan.PlanNode
+	for _, item := range group.startupItems {
+		plans = append(plans, item.Plan)
+	}
+	for _, item := range group.overallItems {
+		plans = append(plans, item.Plan)
+	}
+	return plans
+}
+
+func (group *PlanGroup) Size() int {
+	var size int
+	size += len(group.startupItems)
+	size += len(group.overallItems)
+	return size
+}
+
+func mixPredicates(items ...[]ast.ExprNode) ast.ExprNode {
+	expr := new(ast.BoolExpr)
+	expr.BoolOp = ast.AndExprType
+
+	for _, item := range items {
+		expr.Args = append(expr.Args, item...)
+	}
+
+	if len(expr.Args) == 0 {
+		return nil
+	} else if len(expr.Args) == 1 {
+		return expr.Args[0]
+	} else {
+		return expr
+	}
+}
+
+func costSorting(rows float64) float64 {
+	if rows <= 1 {
+		return 0
+	}
+	return rows * math.Log2(rows)
+}
+
+func costHash(rows float64) float64 {
+	if rows <= 0 {
+		return 0
+	}
+	return rows * HashOpCost
+}
+
+func costBuffering(rows float64) float64 {
+	if rows < 100000 {
+		return 0
+	}
+	return BufferFileCost * float64(rows)
+}
+
+func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, cond *JoinCondition, tableStats map[string]*plan.TableStats) float64 {
+	var (
+		cardinality      float64
+		joinsPerOuterRow float64
+	)
+
+	outerTableRowCount := float64(tableStats[TableKey(cond.Base1ID, cond.Table1ID)].RowCount)
+	innerTableRowCount := float64(tableStats[TableKey(cond.Base2ID, cond.Table2ID)].RowCount)
+
+	cardinality1, ok1 := getCardinality(qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
+	cardinality2, ok2 := getCardinality(qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
+
+	innerStats := tableStats[TableKey(cond.Base2ID, cond.Table2ID)]
+
+	if !ok1 && !ok2 {
+		cardinality = min(outerTableRowCount, innerTableRowCount)
+	} else if ok1 && ok2 {
+		cardinality = max(cardinality1, cardinality2)
+	} else if ok1 {
+		cardinality = cardinality1
+	} else {
+		cardinality = cardinality2
+	}
+
+	if cardinality == 0 {
+		joinsPerOuterRow = 1
+	} else {
+		joinsPerOuterRow = innerTableRowCount / cardinality
+	}
+	totalJoins := outerPlan.Cost.OutputRows * joinsPerOuterRow
+
+	// There is a special case that the inner table is small enough to fit in
+	// memory, where the max number of KV lookups is limited to
+	// innerTableRowCount.
+	if innerTableRowCount < 1000 {
+		totalJoins = min(totalJoins, innerTableRowCount)
+	}
+
+	overallCost := outerPlan.Cost.OverallCost + RandKVCost*totalJoins + RandKVCost*innerStats.LinksPerRow + RandKVCost*2*innerStats.LinkedRowsPerRow
+
+	return overallCost
+}
+
+func contains(list []*TableElement, str string) bool {
+	for _, item := range list {
+		key := TableKey(item.baseID, item.tableID)
+		if key == str {
+			return true
+		}
+	}
+	return false
+}
+
+func containsString(list []string, str string) bool {
+	for _, item := range list {
+		if item == str {
+			return true
+		}
+	}
+	return false
+}

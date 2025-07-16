@@ -1,0 +1,1236 @@
+package optimizer
+
+import (
+	"errors"
+	"fmt"
+
+	formulaAST "github.com/seafileltd/dtable-db/engine/formula/parser"
+	plans "github.com/seafileltd/dtable-db/engine/optimizer/plan"
+	"github.com/seafileltd/dtable-db/engine/parser/ast"
+	"github.com/seafileltd/dtable-db/engine/sqltypes"
+	bm "github.com/seafileltd/dtable-db/storage/basemanager"
+)
+
+var (
+	SeqKVCost      float64
+	RandKVCost     float64
+	CpuOpCost      float64
+	HashOpCost     float64
+	BufferFileCost float64
+
+	ErrExecCostExceeded = errors.New("execution cost exceeded")
+)
+
+type SelectPlanner struct {
+	qc   *queryContext
+	stmt *ast.SelectStmt
+	tree *JoinTree
+
+	tableStats map[string]*plans.TableStats
+	linkStats  map[string]*plans.LinkStats
+
+	// interestingOrders is a map from table ID to a list of column keys.
+	interestingOrders map[string][]string
+}
+
+func newPlanner(qc *queryContext) *SelectPlanner {
+	planner := new(SelectPlanner)
+	planner.qc = qc
+	planner.tree = new(JoinTree)
+	planner.tableStats = make(map[string]*plans.TableStats)
+	planner.linkStats = make(map[string]*plans.LinkStats)
+	return planner
+}
+
+func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.PlanNode, error) {
+	planner.stmt = stmt
+
+	for _, kvBase := range planner.qc.bases.KV {
+		if kvBase == nil {
+			continue
+		}
+		tx, err := kvBase.NewReadTx()
+		if err != nil {
+			return nil, fmt.Errorf("failed to start read tx: %w", err)
+		}
+		defer tx.Discard()
+		planner.qc.txById[kvBase.ID] = tx
+	}
+
+	err := planner.buildJoinTree()
+	if err != nil {
+		return nil, fmt.Errorf("failed to build join tree: %w", err)
+	}
+	planner.preprocessPredicates()
+	err = planner.attachStatistics()
+	if err != nil {
+		return nil, fmt.Errorf("failed to attach property and stats: %w", err)
+	}
+	planner.findInterestingSortOrders()
+
+	node, ok := planner.optimizeCountingTable()
+	if ok {
+		return node, nil
+	}
+
+	planner.searchPrimitivePlans()
+	planner.searchIntermediatePlans()
+	plan, err := planner.searchAggregationPlans()
+	if err != nil {
+		return nil, err
+	}
+
+	return plan, nil
+}
+
+func (planner *SelectPlanner) buildJoinTree() error {
+	if planner.stmt.From == nil {
+		return nil
+	}
+
+	// For the first level, we only need to add basic tables.
+	for i, ref := range planner.stmt.From.Refs.List {
+		baseID := ref.Name.Schema
+		kvBase, ok := planner.qc.bases.KV[baseID]
+		if !ok {
+			return fmt.Errorf("failed to get base %s", ref.Name.Schema)
+		}
+		table, err := kvBase.GetTableByName(ref.Name.Name, false, nil)
+		if err != nil {
+			return fmt.Errorf("failed to get dc table %s: %w", ref.Name.Name, err)
+		}
+		planner.tree.Set(0, i, newTableSet(&TableElement{kvBase.ID, table.Id}))
+	}
+
+	// For the rest levels, we need to add combinations of basic tables.
+	n := len(planner.tree.Level(0))
+	for i := 1; i < n; i++ {
+		cbs := planner.combinations(0, n, i+1, nil, nil)
+
+		for j, cb := range cbs {
+			var elements []*TableElement
+			for _, k := range cb {
+				element := planner.tree.Get(0, k).tableElems[0]
+				elements = append(elements, element)
+			}
+			planner.tree.Set(i, j, newTableSet(elements...))
+		}
+	}
+
+	return nil
+}
+
+// combinations returns all combinations of n elements.
+// For example, combinations(0, 3, 2, nil, nil) returns: [[0, 1], [0, 2], [1, 2]]
+// The _start_ and _end_ parameter required to be 0 and n respectively.
+// The _stack_ and _results_ parameter required to be nil.
+// The _size_ parameter should between _start_ and _end_.
+func (planner *SelectPlanner) combinations(start, end, size int, stack []int, results [][]int) [][]int {
+	if size == 0 {
+		return append(results, append([]int{}, stack...))
+	}
+
+	for i := start; i < end-size+1; i++ {
+		stack = append(stack, i)
+		results = planner.combinations(i+1, end, size-1, stack, results)
+		stack = stack[:len(stack)-1]
+	}
+
+	return results
+}
+
+func (planner *SelectPlanner) preprocessPredicates() {
+	if planner.stmt.Where == nil {
+		return
+	}
+
+	node := eliminateParenthesesExpr(planner.stmt.Where)
+	node = distributeNotOp(node)
+	planner.pushdownPredicates(node)
+}
+
+func (planner *SelectPlanner) pushdownPredicates(node ast.ExprNode) {
+	// Predicates are split by AND expressions, and leave others
+	// (including OR expressions) as a whole.
+	expr, ok := node.(*ast.BoolExpr)
+	if ok && expr.BoolOp == ast.AndExprType {
+		for _, arg := range expr.Args {
+			planner.pushdownPredicates(arg)
+		}
+		return
+	}
+
+	var elements []*TableElement
+	node.Walk(func(node formulaAST.Walkable) bool {
+		switch expr := node.(type) {
+		case *ast.ColumnNameExpr:
+			elements = append(elements, &TableElement{expr.BaseID, expr.TableID})
+		case *formulaAST.SQLColumnExpr:
+			elements = append(elements, &TableElement{expr.BaseID, expr.TableID})
+		}
+		return true
+	})
+
+	ts, ok := planner.tree.Find(elements...)
+	if !ok || len(elements) != 1 {
+		ts = planner.tree.Get(planner.tree.Height()-1, 0)
+	}
+	ts.predicates = append(ts.predicates, node)
+}
+
+func (planner *SelectPlanner) attachStatistics() error {
+	for _, kvBase := range planner.qc.bases.KV {
+		tables, err := kvBase.GetTables(nil)
+		if err != nil {
+			return err
+		}
+		for _, table := range tables {
+			stats := new(plans.TableStats)
+			planner.tableStats[TableKey(kvBase.ID, table.Id)] = stats
+
+			stats.BaseID = kvBase.ID
+			stats.TableID = table.Id
+			stats.Name = table.Name
+			stats.RowCount += table.RowCount
+		}
+	}
+
+	if planner.tree.Height() == 0 {
+		return nil
+	}
+
+	for _, ts := range planner.tree.Level(0) {
+		element := ts.tableElems[0]
+		ts.tableRows = float64(planner.tableStats[TableKey(element.baseID, element.tableID)].RowCount)
+		ts.predicateSelectivity = estimateSelectivity(planner.qc, mixPredicates(ts.predicates))
+	}
+
+	for i := 1; i < planner.tree.Height(); i++ {
+		for _, ts := range planner.tree.Level(i) {
+			planner.calculateIntermediateRows(ts)
+			ts.predicateSelectivity = 1.0
+		}
+	}
+
+	return nil
+}
+
+func (planner *SelectPlanner) calculateIntermediateRows(ts *TableSet) {
+	var rows float64 = 1.0
+
+	for _, te := range ts.tableElems {
+		t, _ := planner.tree.Find(te)
+		rows *= t.tableRows * t.predicateSelectivity
+	}
+
+	for _, cond := range planner.qc.joinConditions {
+		if !contains(ts.tableElems, TableKey(cond.Base1ID, cond.Table1ID)) ||
+			!contains(ts.tableElems, TableKey(cond.Base2ID, cond.Table2ID)) {
+			continue
+		}
+
+		cardinality1, ok1 := getCardinality(planner.qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
+		cardinality2, ok2 := getCardinality(planner.qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
+
+		var cardinality float64
+		if !ok1 && !ok2 {
+			t1RowCount := planner.tableStats[TableKey(cond.Base1ID, cond.Table1ID)].RowCount
+			t2RowCount := planner.tableStats[TableKey(cond.Base2ID, cond.Table2ID)].RowCount
+			cardinality = float64(min(t1RowCount, t2RowCount))
+		} else if ok1 && ok2 {
+			cardinality = max(cardinality1, cardinality2)
+		} else if ok1 {
+			cardinality = cardinality1
+		} else {
+			cardinality = cardinality2
+		}
+
+		if cardinality != 0 {
+			rows /= cardinality
+		}
+	}
+
+	ts.tableRows = max(rows, 0)
+}
+
+func (planner *SelectPlanner) findInterestingSortOrders() {
+	orders := make(map[string][]string)
+
+	for _, cond := range planner.qc.joinConditions {
+		key1 := TableKey(cond.Base1ID, cond.Table1ID)
+		key2 := TableKey(cond.Base2ID, cond.Table2ID)
+		if !containsString(orders[key1], cond.Column1Key) {
+			orders[key1] = append(orders[key1], cond.Column1Key)
+		}
+		if !containsString(orders[key2], cond.Column2Key) {
+			orders[key2] = append(orders[key2], cond.Column2Key)
+		}
+	}
+
+	if planner.stmt.Distinct {
+		expr, ok := planner.qc.selectList[0].Expr.(*ast.ColumnNameExpr)
+		if ok && expr.TableID != "" {
+			key := TableKey(expr.BaseID, expr.TableID)
+			if !containsString(orders[key], expr.Key) {
+				orders[key] = append(orders[key], expr.Key)
+			}
+		}
+	}
+
+	if planner.stmt.OrderBy != nil {
+		expr, ok := planner.stmt.OrderBy.Items.List[0].Expr.(*ast.ColumnNameExpr)
+		if ok && expr.TableID != "" {
+			key := TableKey(expr.BaseID, expr.TableID)
+			if !containsString(orders[key], expr.Key) {
+				orders[key] = append(orders[key], expr.Key)
+			}
+		}
+	}
+
+	planner.interestingOrders = orders
+}
+
+func (planner *SelectPlanner) optimizeCountingTable() (*plans.PlanNode, bool) {
+	if len(planner.stmt.From.Refs.List) != 1 {
+		return nil, false
+	}
+	if planner.stmt.Fields == nil {
+		return nil, false
+	}
+	if len(planner.stmt.Fields.Fields) != 1 {
+		return nil, false
+	}
+	expr, ok := planner.stmt.Fields.Fields[0].Expr.(*ast.AggCountFuncExpr)
+	if !ok || !expr.WildCard {
+		return nil, false
+	}
+	if planner.stmt.Where != nil ||
+		planner.stmt.GroupBy != nil ||
+		planner.stmt.Having != nil ||
+		planner.stmt.OrderBy != nil {
+		return nil, false
+	}
+
+	plan := plans.NewResultPlan(sqltypes.Row{
+		"COUNT(*)": planner.tree.Get(0, 0).tableRows,
+	})
+	plan = plans.NewLimitPlan(
+		planner.stmt.Limit.Offset,
+		planner.stmt.Limit.Count,
+		planner.stmt.Limit.Skip,
+	).AddChild(plan)
+	return plan, true
+}
+
+func (planner *SelectPlanner) searchPrimitivePlans() {
+	if planner.tree.Height() < 1 {
+		return
+	}
+	for _, ts := range planner.tree.Level(0) {
+		planner.buildTableScanPlans(ts)
+		planner.buildIndexScanPlans(ts)
+		planner.buildLinkScanPlans(ts)
+	}
+}
+
+func (planner *SelectPlanner) buildTableScanPlans(ts *TableSet) {
+	baseID := ts.tableElems[0].baseID
+	tableID := ts.tableElems[0].tableID
+	tableKey := TableKey(baseID, tableID)
+	stats := planner.tableStats[tableKey]
+	predicates := mixPredicates(ts.predicates)
+
+	joinIndex := planner.qc.tableJoinIndex[tableKey]
+
+	outputRows := ts.tableRows * ts.predicateSelectivity
+	overallCost := SeqKVCost*float64(stats.KVRowCount) + RandKVCost*(outputRows*stats.LinksPerRow) + (RandKVCost*2)*(outputRows*stats.LinkedRowsPerRow)
+
+	plan := plans.NewTableScanPlan(joinIndex, baseID, tableID, stats.Name, predicates)
+	plan.Cost.StartUpCost = 0
+	plan.Cost.OverallCost = overallCost
+	plan.Cost.OutputRows = outputRows
+
+	ts.plans.SetSPlan("", plan)
+	ts.plans.SetOPlan("", plan)
+}
+
+func (planner *SelectPlanner) buildIndexScanPlans(ts *TableSet) {
+	element := ts.tableElems[0]
+	baseID := element.baseID
+	tableID := element.tableID
+	kvBase, ok := planner.qc.bases.KV[baseID]
+	if !ok {
+		return
+	}
+
+	tableKey := TableKey(baseID, tableID)
+	stats := planner.tableStats[tableKey]
+	table, err := kvBase.GetTableByID(tableID, false, planner.qc.txById[kvBase.ID])
+	if err != nil {
+		return
+	}
+
+	for _, columnKey := range planner.interestingOrders[tableKey] {
+		index, err := table.GetIndexMatch(true, columnKey)
+		if err != nil || index == nil {
+			continue
+		}
+		column := table.ColumnsByKey[columnKey]
+
+		// The index of KindSlice column or single-select column doesn't
+		// produce a useful order.
+		if column.Kind == sqltypes.KindSlice ||
+			column.Type == "single-select" {
+			continue
+		}
+
+		qual := plans.NewRangeQual(column.Kind, nil, nil, false, false)
+		outputRows := ts.tableRows * ts.predicateSelectivity
+		overallCost := RandKVCost*float64(stats.KVRowCount) + RandKVCost*(outputRows*stats.LinksPerRow) + (RandKVCost*2)*(outputRows*stats.LinkedRowsPerRow)
+
+		joinIndex := planner.qc.tableJoinIndex[tableKey]
+		plan := plans.NewIndexScanPlan(joinIndex, baseID, table.Id, table.Name, column.Key, column.Name, index.Id, qual, mixPredicates(ts.predicates), 1)
+		plan.Cost.StartUpCost = 0
+		plan.Cost.OverallCost = overallCost
+		plan.Cost.OutputRows = outputRows
+
+		ts.plans.SetSPlan(TableKey(baseID, tableID, columnKey), plan)
+		ts.plans.SetOPlan(TableKey(baseID, tableID, columnKey), plan)
+	}
+
+	planner.buildConditionalPlans(ts, baseID, table)
+}
+
+func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, baseID string, table *bm.Table) {
+	conds := make(map[string]*columnConds)
+	// In some cases, the where condition is directly the column name, such as "WHERE A"
+	// A would be parsed as ast.ColumnNameExpr
+	// if A is kindFloat it will be true only it not equal to 0, for this case, index doesn't work.
+	// if A is kindBool, we won't create Index and Statistics for this type, so it should be tableScan.
+	// Furthermore, conditions within an OR expression are not being considered.
+	for _, node := range ts.predicates {
+		switch x := node.(type) {
+		case *ast.BinaryOpExpr:
+			resolveBinaryExpr(x, conds)
+		case *ast.BetweenExpr:
+			resolveBetweenExpr(x, conds)
+		case *ast.PatternInExpr:
+			resolveInExpr(x, conds)
+		case *ast.PatternLikeExpr:
+			resolveLikeExpr(x, conds)
+		case *ast.ExtendedSliceExpr:
+			resolveSliceExpr(x, conds)
+		}
+	}
+
+	tableKey := TableKey(baseID, table.Id)
+	stats := planner.tableStats[tableKey]
+	predicates := mixPredicates(ts.predicates)
+	outputRows := ts.tableRows * ts.predicateSelectivity
+
+	joinIndex := planner.qc.tableJoinIndex[tableKey]
+
+	// If there are multiple conditions, one with smallest selectivity will be
+	// chosen.
+	// Precedence:
+	//  1. =, has all of，is exactly
+	//  2. in, has any of
+	//  3. like, range
+	for key, cond := range conds {
+		name := table.ColumnsByKey[key].Name
+		index, err := table.GetIndexMatch(true, key)
+		if err != nil || index == nil {
+			continue
+		}
+		ht, ok := getStats(planner.qc, baseID, table.Id, key)
+		if !ok {
+			continue
+		}
+
+		var (
+			selectivity float64
+			overallCost float64
+			planKey     string
+			qual        plans.Qualifier
+		)
+		switch {
+		case cond.hasEqual:
+			selectivity = getValueSelectivity(cond.eqValue, ht)
+			overallCost = RandKVCost * float64(stats.KVRowCount) * selectivity
+			qual = plans.NewEqualQual(cond.eqKind, cond.eqValue)
+
+		case cond.hasEXACTLY || cond.hasALL:
+			var values []string
+			for _, value := range cond.exactlyValues {
+				s := getValueSelectivity(value, ht)
+				if len(values) == 0 || s < selectivity {
+					values = []string{value}
+					selectivity = s
+				}
+			}
+			for _, value := range cond.allValues {
+				s := getValueSelectivity(value, ht)
+				if len(values) == 0 || s < selectivity {
+					values = []string{value}
+					selectivity = s
+				}
+			}
+			overallCost = RandKVCost * float64(stats.KVRowCount) * selectivity
+			qual = plans.NewSliceQual(values...)
+
+		case cond.hasIN:
+			for _, value := range cond.inValues {
+				selectivity += getValueSelectivity(value, ht)
+			}
+			overallCost = RandKVCost * float64(stats.KVRowCount) * selectivity
+			qual = plans.NewEqualQual(cond.inKind, cond.inValues...)
+
+		case cond.hasANY:
+			for _, value := range cond.anyValues {
+				selectivity += getValueSelectivity(value, ht)
+			}
+			overallCost = RandKVCost * float64(stats.KVRowCount) * selectivity
+			qual = plans.NewSliceQual(cond.anyValues...)
+
+		case cond.hasLIKE:
+			selectivity = getPrefixSelectivity(cond.likeValue, ht)
+			overallCost = RandKVCost * float64(stats.KVRowCount) * selectivity
+			planKey = TableKey(baseID, table.Id, key)
+			qual = plans.NewLikeQual(cond.likeValue)
+
+		case cond.hasLower || cond.hasUpper:
+			kind := index.ColumnKinds[0]
+			if kind != sqltypes.KindTime &&
+				kind != sqltypes.KindFloat &&
+				kind != sqltypes.KindDuration {
+				continue
+			}
+
+			selectivity = getRangeSelectivity(cond.loValue, cond.upValue, ht)
+			overallCost = RandKVCost * float64(stats.KVRowCount) * selectivity
+			planKey = TableKey(baseID, table.Id, key)
+			qual = plans.NewRangeQual(cond.rangeKind, cond.loValue, cond.upValue, cond.lowerInc, cond.upperInc)
+		}
+
+		// Additional cost of link columns is included.
+		overallCost += RandKVCost*(outputRows*stats.LinksPerRow) + (RandKVCost*2)*(outputRows*stats.LinkedRowsPerRow)
+
+		if ts.plans.GetOPlan(planKey) == nil || overallCost < ts.plans.GetOPlan(planKey).Cost.OverallCost {
+			plan := plans.NewIndexScanPlan(joinIndex, baseID, table.Id, table.Name, key, name, index.Id, qual, predicates, selectivity)
+			plan.Cost.StartUpCost = 0
+			plan.Cost.OverallCost = overallCost
+			plan.Cost.OutputRows = outputRows
+
+			ts.plans.SetSPlan(planKey, plan)
+			ts.plans.SetOPlan(planKey, plan)
+		}
+	}
+}
+
+func (planner *SelectPlanner) buildLinkScanPlans(ts *TableSet) {
+	conds := make(map[string]*columnConds)
+	for _, node := range ts.predicates {
+		switch x := node.(type) {
+		case *ast.BinaryOpExpr:
+			resolveBinaryExpr(x, conds)
+		case *ast.BetweenExpr:
+			resolveBetweenExpr(x, conds)
+		case *ast.PatternInExpr:
+			resolveInExpr(x, conds)
+		case *ast.PatternLikeExpr:
+			resolveLikeExpr(x, conds)
+		case *ast.ExtendedSliceExpr:
+			resolveSliceExpr(x, conds)
+		}
+	}
+}
+
+func (planner *SelectPlanner) searchIntermediatePlans() {
+	for i := 1; i < planner.tree.Height(); i++ {
+		for _, ts := range planner.tree.Level(i) {
+			planner.searchLoopJoinPlans(ts)
+			planner.searchMergeJoinPlans(ts)
+		}
+	}
+}
+
+func (planner *SelectPlanner) searchLoopJoinPlans(ts *TableSet) {
+	// We take each table from the table set as innertable, and check if it's
+	// useful.
+	for i, innerTableElem := range ts.tableElems {
+		outerTableElems := append([]*TableElement(nil), ts.tableElems...)
+		copy(outerTableElems[i:], outerTableElems[i+1:])
+		outerTableElems = outerTableElems[:len(ts.tableElems)-1]
+		outerTable, _ := planner.tree.Find(outerTableElems...)
+		if outerTable.plans.Size() == 0 {
+			continue
+		}
+		innerTable, _ := planner.tree.Find(innerTableElem)
+
+		// select the join condition that matches innertable and outertable
+		for _, condition := range planner.qc.joinConditions {
+			if condition.Base1ID+condition.Table1ID == innerTableElem.baseID+innerTableElem.tableID {
+				condition.SwapT1T2()
+			} else if condition.Base2ID+condition.Table2ID == innerTableElem.baseID+innerTableElem.tableID {
+				// do nothing
+			} else {
+				continue
+			}
+			if !contains(outerTableElems, TableKey(condition.Base1ID, condition.Table1ID)) {
+				continue
+			}
+
+			if !checkJoinColumn(planner.qc, condition.Base2ID, condition.Table2ID, condition.Column2Key) {
+				continue
+			}
+			planner.buildLoopJoinPlans(ts, outerTable, innerTable, &condition)
+		}
+	}
+}
+
+func (planner *SelectPlanner) buildLoopJoinPlans(ts, outerTable, innerTable *TableSet, cond *JoinCondition) {
+	outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
+	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+
+	// Presorting is not required for loop joins. So we only consider the
+	// minimum overall-cost plans.
+	for _, item := range outerTable.plans.OItems() {
+		overallCost := costLoopJoins(planner.qc, item.Plan, cond, planner.tableStats)
+
+		plan := plans.NewLoopJoinPlan(
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(innerTable.predicates), mixPredicates(ts.predicates),
+		).AddChild(item.Plan)
+		plan.Cost.StartUpCost = item.Plan.Cost.StartUpCost
+		plan.Cost.OverallCost = overallCost
+		plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
+
+		// The generated plan is compared with existing plan of same presorted
+		// key, and the cheaper one is kept.
+		if p := ts.plans.GetSPlan(item.Key); p == nil || plan.Cost.StartUpCost < p.Cost.StartUpCost {
+			ts.plans.SetSPlan(item.Key, plan)
+		}
+		if p := ts.plans.GetOPlan(item.Key); p == nil || plan.Cost.OverallCost < p.Cost.OverallCost {
+			ts.plans.SetOPlan(item.Key, plan)
+		}
+	}
+}
+
+func (planner *SelectPlanner) searchMergeJoinPlans(ts *TableSet) {
+	// We generate a special list of combination numbers, that the n'th element
+	// and the (len(cbs)-n-1)'th element are complementary. For example:
+	// [[0], [1], [2], [0 1], [0 2], [1 2]] for a 3 table ts.
+	var cbs [][]int
+	for i := 1; i < len(ts.tableElems); i++ {
+		cbs = planner.combinations(0, len(ts.tableElems), i, nil, cbs)
+	}
+
+	// Then, we pick up two complementary combinations and map them to
+	// outerTableIDs and innerTableIDs respectively in each iteration.
+	for i, j := 0, len(cbs)-1; i < j; i, j = i+1, j-1 {
+		var outerTableElems []*TableElement
+		for _, k := range cbs[i] {
+			outerTableElems = append(outerTableElems, ts.tableElems[k])
+		}
+		outerTable, _ := planner.tree.Find(outerTableElems...)
+		if outerTable.plans.Size() == 0 {
+			continue
+		}
+
+		var innerTableElems []*TableElement
+		for _, k := range cbs[j] {
+			innerTableElems = append(innerTableElems, ts.tableElems[k])
+		}
+		innerTable, _ := planner.tree.Find(innerTableElems...)
+		if innerTable.plans.Size() == 0 {
+			continue
+		}
+
+		// select the join condition that matches innertable and outertable
+		for _, condition := range planner.qc.joinConditions {
+			if contains(outerTableElems, TableKey(condition.Base1ID, condition.Table1ID)) &&
+				contains(innerTableElems, TableKey(condition.Base2ID, condition.Table2ID)) {
+				// do nothing
+			} else if contains(outerTableElems, TableKey(condition.Base2ID, condition.Table2ID)) &&
+				contains(innerTableElems, TableKey(condition.Base1ID, condition.Table1ID)) {
+				condition.SwapT1T2()
+			} else {
+				continue
+			}
+
+			planner.buildMergeJoinPlans(ts, outerTable, innerTable, &condition)
+		}
+	}
+}
+
+func (planner *SelectPlanner) buildMergeJoinPlans(ts, outerTable, innerTable *TableSet, cond *JoinCondition) {
+	var (
+		key1 = TableKey(cond.Base1ID, cond.Table1ID, cond.Column1Key)
+		key2 = TableKey(cond.Base2ID, cond.Table2ID, cond.Column2Key)
+
+		// The splan1 and splan2 are the cheapest start-up cost plans for
+		// innertable and outertable.
+		// The oplan1 and oplan2 are the cheapest overall cost plans for
+		// innertable and outertable.
+		splan1 *plans.PlanNode
+		oplan1 *plans.PlanNode
+		splan2 *plans.PlanNode
+		oplan2 *plans.PlanNode
+
+		cheapest PlanGroupItem
+	)
+
+	for i, item := range outerTable.plans.OItems() {
+		if i == 0 || item.Plan.Cost.OverallCost < cheapest.Plan.Cost.OverallCost {
+			cheapest = item
+		}
+	}
+	// If the cheapest plan is already sorted on the join column, we use it
+	// directly. Otherwise, we add an explicit sort plan to sort it.
+	if cheapest.Key == key1 {
+		oplan1 = cheapest.Plan
+	} else {
+		sortKeys := []plans.SortKey{getSortKey(planner.qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)}
+
+		plan := plans.NewSortPlan(sortKeys, 0).AddChild(cheapest.Plan)
+		plan.Cost.StartUpCost = cheapest.Plan.Cost.OverallCost + costSorting(cheapest.Plan.Cost.OutputRows)
+		plan.Cost.OverallCost = plan.Cost.StartUpCost
+		plan.Cost.OutputRows = cheapest.Plan.Cost.OutputRows
+
+		// If the presorted plan is cheaper than the explicit sort plan, we use
+		// the presorted one.
+		if p := outerTable.plans.GetOPlan(key1); p == nil || plan.Cost.OverallCost < p.Cost.OverallCost {
+			oplan1 = plan
+		} else {
+			oplan1 = p
+		}
+	}
+
+	// If the presorted start-up cost plan exists and is cheaper than the
+	// explicit sort plan, we use the presorted one.
+	if p := outerTable.plans.GetSPlan(key1); p == nil || oplan1.Cost.StartUpCost < p.Cost.StartUpCost {
+		splan1 = oplan1
+	} else {
+		splan1 = p
+	}
+
+	// We do the same thing for innertable.
+	for i, item := range innerTable.plans.OItems() {
+		if i == 0 || item.Plan.Cost.OverallCost < cheapest.Plan.Cost.OverallCost {
+			cheapest = item
+		}
+	}
+	if cheapest.Key == key2 {
+		oplan2 = cheapest.Plan
+	} else {
+		sortKeys := []plans.SortKey{getSortKey(planner.qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)}
+
+		plan := plans.NewSortPlan(sortKeys, 0).AddChild(cheapest.Plan)
+		plan.Cost.StartUpCost = cheapest.Plan.Cost.OverallCost + costSorting(cheapest.Plan.Cost.OutputRows)
+		plan.Cost.OverallCost = plan.Cost.StartUpCost
+		plan.Cost.OutputRows = cheapest.Plan.Cost.OutputRows
+
+		if p := innerTable.plans.GetOPlan(key2); p == nil || plan.Cost.OverallCost < p.Cost.OverallCost {
+			oplan2 = plan
+		} else {
+			oplan2 = p
+		}
+	}
+
+	if p := innerTable.plans.GetSPlan(key2); p == nil || oplan2.Cost.StartUpCost < p.Cost.StartUpCost {
+		splan2 = oplan2
+	} else {
+		splan2 = p
+	}
+
+	startupCost := splan1.Cost.StartUpCost + splan2.Cost.StartUpCost
+	overallCost := oplan1.Cost.OverallCost + oplan2.Cost.OverallCost
+	for _, key := range []string{key1, key2} {
+		// The generated plan is compared with existing plan of same presorted
+		// key, and the cheaper one is kept.
+		if p := ts.plans.GetSPlan(key); p == nil || startupCost < p.Cost.StartUpCost {
+			outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
+			innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+
+			plan := plans.NewMergeJoinPlan(
+				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates),
+			).AddChild(splan1, splan2)
+			plan.Cost.StartUpCost = startupCost
+			plan.Cost.OverallCost = splan1.Cost.OverallCost + splan2.Cost.OverallCost
+			plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
+
+			ts.plans.SetSPlan(key, plan)
+		}
+
+		// The generated plan is compared with existing plan of same presorted
+		// key, and the cheaper one is kept.
+		if p := ts.plans.GetOPlan(key); p == nil || overallCost < p.Cost.OverallCost {
+			outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
+			innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+
+			plan := plans.NewMergeJoinPlan(
+				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates),
+			).AddChild(oplan1, oplan2)
+			plan.Cost.StartUpCost = oplan1.Cost.StartUpCost + oplan2.Cost.StartUpCost
+			plan.Cost.OverallCost = overallCost
+			plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
+
+			ts.plans.SetOPlan(key, plan)
+		}
+	}
+}
+
+func (planner *SelectPlanner) searchAggregationPlans() (*plans.PlanNode, error) {
+	var group *PlanGroup
+	if planner.tree.Height() > 0 {
+		group = planner.tree.Get(planner.tree.Height()-1, 0).plans
+	}
+	if group == nil || group.Size() == 0 {
+		return nil, fmt.Errorf("failed to get plans from join tree")
+	}
+
+	// Select list expressions should be evaluated after all joins have been
+	// performed.
+	for _, plan := range group.Plans() {
+		switch x := plan.Op.(type) {
+		case *plans.TableScanOp:
+			x.SelectList = planner.qc.selectList
+		case *plans.IndexScanOp:
+			x.SelectList = planner.qc.selectList
+		case *plans.LinkScanOp:
+			x.SelectList = planner.qc.selectList
+		case *plans.LoopJoinOp:
+			x.SelectList = planner.qc.selectList
+		case *plans.MergeJoinOp:
+			x.SelectList = planner.qc.selectList
+		default:
+			return nil, fmt.Errorf("failed to set select list")
+		}
+	}
+
+	group = planner.buildGroupPlan(group)
+	group = planner.buildOrderPlan(group)
+	group = planner.buildDedupPlan(group)
+	plan := planner.buildLimitPlan(group)
+
+	return plan, nil
+}
+
+func (planner *SelectPlanner) buildGroupPlan(group *PlanGroup) *PlanGroup {
+	if planner.stmt.GroupBy == nil && len(planner.qc.aggFuncList) == 0 {
+		return group
+	}
+
+	var (
+		groupPlan *plans.PlanNode
+	)
+
+	sortKeys, _ := getSortKeysFromGroup(planner.qc, planner.stmt.GroupBy)
+	cartesianProduct := getCartesianProduct(planner.qc, sortKeys)
+
+	var (
+		multiValueGroupKeys = make([]string, 0)
+	)
+
+	for _, k := range sortKeys {
+		if k.MultiValueGroup {
+			multiValueGroupKeys = append(multiValueGroupKeys, k.ColumnKey)
+		}
+	}
+
+	if group.Size() > 0 {
+		var (
+			extendedFields    []plans.ExtendedField
+			assistsAvgKeysMap map[string][]string
+		)
+
+		if len(multiValueGroupKeys) > 0 {
+			extendedFields, assistsAvgKeysMap = checkExtendedFields(planner.qc, planner.qc.selectList)
+		}
+
+		var child *plans.PlanNode
+		for _, item := range group.OItems() {
+			if child == nil || child.Cost.OverallCost > item.Plan.Cost.OverallCost {
+				child = item.Plan
+			}
+		}
+		groupPlan = plans.NewHashGroupPlan(
+			planner.stmt.GroupBy, planner.stmt.Having, planner.qc.aggFuncList, sortKeys,
+		).AddChild(child)
+		if planner.stmt.GroupBy == nil {
+			groupPlan.Cost.StartUpCost = child.Cost.OverallCost
+			groupPlan.Cost.OverallCost = child.Cost.OverallCost
+			groupPlan.Cost.OutputRows = 1
+		} else {
+			groupPlan.Cost.StartUpCost = child.Cost.OverallCost + costHash(child.Cost.OutputRows)
+			groupPlan.Cost.OverallCost = groupPlan.Cost.StartUpCost
+			groupPlan.Cost.OutputRows = min(child.Cost.OutputRows, cartesianProduct)
+		}
+		if len(multiValueGroupKeys) > 0 {
+			child := groupPlan
+			groupPlan = plans.NewMultiValueGroupPlan(extendedFields, multiValueGroupKeys, assistsAvgKeysMap).AddChild(child)
+			groupPlan.Cost.StartUpCost = child.Cost.OverallCost + costHash(child.Cost.OutputRows)
+			groupPlan.Cost.OverallCost = groupPlan.Cost.StartUpCost
+			// Theoretically, the multi-value group will expand the number of output rows,
+			// but we simplify by assuming that the number of output rows is the same as the number of input rows.
+			groupPlan.Cost.OutputRows = child.Cost.OutputRows
+		}
+	}
+
+	group = newPlanGroup()
+
+	group.SetSPlan("", groupPlan)
+	group.SetOPlan("", groupPlan)
+
+	return group
+}
+
+func (planner *SelectPlanner) buildDedupPlan(group *PlanGroup) *PlanGroup {
+	if !planner.stmt.Distinct {
+		return group
+	}
+
+	var (
+		key   string
+		splan *plans.PlanNode
+		oplan *plans.PlanNode
+	)
+
+	sortKeys, exprs := getSortKeysFromDistinct(planner.qc, planner.qc.selectList)
+	cartesianProduct := getCartesianProduct(planner.qc, sortKeys)
+	if len(sortKeys) > 0 && sortKeys[0].TableID != "" {
+		key = TableKey(sortKeys[0].BaseID, sortKeys[0].TableID, sortKeys[0].ColumnKey)
+	}
+
+	if key != "" && group.GetSPlan(key) != nil {
+		child := group.GetSPlan(key)
+		sortPrefix := 1
+		if len(child.SortKeys) != 0 {
+			sortPrefix = commonSortPrefix(sortKeys, child.SortKeys, exprs)
+		}
+
+		// The sorting cost of extra sort keys is ignored, because we assumed
+		// that the increasing sort will fit in memory and the cost is almost
+		// zero.
+		splan = plans.NewDedupPlan(sortKeys, sortPrefix).AddChild(child)
+		splan.Cost.StartUpCost = child.Cost.StartUpCost
+		splan.Cost.OverallCost = child.Cost.OverallCost
+		splan.Cost.OutputRows = min(child.Cost.OutputRows, cartesianProduct)
+		splan.SortKeys = sortKeys
+	}
+
+	if group.Size() > 0 {
+		var child *plans.PlanNode
+		for _, item := range group.OItems() {
+			if child == nil || child.Cost.OverallCost > item.Plan.Cost.OverallCost {
+				child = item.Plan
+			}
+		}
+		oplan = plans.NewDedupPlan(sortKeys, 0).AddChild(child)
+		oplan.Cost.StartUpCost = child.Cost.OverallCost + costSorting(child.Cost.OutputRows)
+		oplan.Cost.OverallCost = oplan.Cost.StartUpCost + costBuffering(child.Cost.OutputRows)
+		oplan.Cost.OutputRows = min(child.Cost.OutputRows, cartesianProduct)
+		oplan.SortKeys = sortKeys
+	}
+
+	group = newPlanGroup()
+	if splan != nil {
+		group.SetSPlan(key, splan)
+	} else {
+		group.SetSPlan(key, oplan)
+	}
+	group.SetOPlan(key, oplan)
+
+	return group
+}
+
+func (planner *SelectPlanner) buildOrderPlan(group *PlanGroup) *PlanGroup {
+	if planner.stmt.OrderBy == nil {
+		return group
+	}
+
+	var (
+		key   string
+		splan *plans.PlanNode
+		oplan *plans.PlanNode
+	)
+
+	sortKeys, exprs := getSortKeysFromOrder(planner.qc, planner.stmt.OrderBy)
+	if len(sortKeys) > 0 && sortKeys[0].TableID != "" {
+		key = TableKey(sortKeys[0].BaseID, sortKeys[0].TableID, sortKeys[0].ColumnKey)
+	}
+
+	if key != "" && group.GetSPlan(key) != nil {
+		child := group.GetSPlan(key)
+		sortPrefix := 1
+		if len(child.SortKeys) != 0 {
+			sortPrefix = commonSortPrefix(sortKeys, child.SortKeys, exprs)
+		}
+
+		// The sorting cost of extra sort keys is ignored, because we assumed
+		// that the increasing sort will fit in memory and the cost is almost
+		// zero.
+		splan = plans.NewSortPlan(sortKeys, sortPrefix).AddChild(child)
+		splan.Cost.StartUpCost = child.Cost.StartUpCost
+		splan.Cost.OverallCost = child.Cost.OverallCost
+		splan.Cost.OutputRows = child.Cost.OutputRows
+		splan.SortKeys = sortKeys
+
+		if sortKeys[0].Reverse {
+			planner.setDescendings(child)
+		}
+	}
+
+	if group.Size() > 0 {
+		var child *plans.PlanNode
+		for _, item := range group.OItems() {
+			if child == nil || child.Cost.OverallCost > item.Plan.Cost.OverallCost {
+				child = item.Plan
+			}
+		}
+		oplan = plans.NewSortPlan(sortKeys, 0).AddChild(child)
+		oplan.Cost.StartUpCost = child.Cost.OverallCost + costSorting(child.Cost.OutputRows)
+		oplan.Cost.OverallCost = oplan.Cost.StartUpCost + costBuffering(child.Cost.OutputRows)
+		oplan.Cost.OutputRows = child.Cost.OutputRows
+		oplan.SortKeys = sortKeys
+	}
+
+	group = newPlanGroup()
+	if splan != nil {
+		group.SetSPlan(key, splan)
+	} else {
+		group.SetSPlan(key, oplan)
+	}
+	group.SetOPlan(key, oplan)
+
+	return group
+}
+
+// setDescendings sets the descending flag for the plan tree.
+// The reverse sort order is considered when searching for the sort plan.
+// However, it's too late that sub-plans are already generated with presorted
+// orders. So we must traverse the plan tree to set the descending flag.
+func (planner *SelectPlanner) setDescendings(node *plans.PlanNode) {
+	// A implicit problem is that how to ensure the sort order is based on the
+	// same column while traversing the plan tree?
+	// Since the plan node in parameter is retrieved from a presorted plan, it
+	// should have the same sort key it is passed along the planner (i.e. one
+	// that has different sort key will be gathered in the unsorted group).
+	// Also the explicit sort plan is always generated if the required sort key
+	// is not found in the plan group.
+
+	switch x := node.Op.(type) {
+	case *plans.SortOp:
+		x.SortKeys[0].Reverse = true
+	case *plans.MultiValueGroupOp:
+		return
+	case *plans.HashGroupOp:
+		return
+	case *plans.MergeJoinOp:
+		x.Descending = true
+		planner.setDescendings(node.Children[0])
+		planner.setDescendings(node.Children[1])
+	case *plans.LoopJoinOp:
+		planner.setDescendings(node.Children[0])
+	case *plans.LinkScanOp:
+		return
+	case *plans.IndexScanOp:
+		switch x.IndexQual.(type) {
+		case *plans.RangeQual:
+			x.Descending = true
+		case *plans.LikeQual:
+			x.Descending = true
+		}
+		return
+	case *plans.TableScanOp:
+		return
+	}
+}
+
+func (planner *SelectPlanner) buildLimitPlan(group *PlanGroup) *plans.PlanNode {
+	var (
+		bestPlan *plans.PlanNode
+		bestCost float64
+	)
+
+	if planner.stmt.Limit == nil {
+		for _, item := range group.OItems() {
+			if bestPlan == nil || bestCost > item.Plan.Cost.OverallCost {
+				bestPlan = item.Plan
+			}
+		}
+		return bestPlan
+	}
+
+	for _, path := range group.Plans() {
+		offset := planner.stmt.Limit.Offset
+		count := planner.stmt.Limit.Count
+		skip := planner.stmt.Limit.Skip
+
+		// The offset optimization allows skipping rows in TableScanOp (instead
+		// of LimitOp), which reduces the formula calculation cost of skipped
+		// rows. It's effective when the child plan is a table scan and there's
+		// no filter.
+		if op, ok := path.Op.(*plans.TableScanOp); ok {
+			if op.Filter == nil {
+				op.Offset = offset
+				offset = 0
+			}
+		}
+
+		var startupScale float64
+		outputRows := int64(path.Cost.OutputRows)
+		if outputRows <= 0 {
+			startupScale = 1.0
+		} else if offset >= outputRows {
+			startupScale = 1.0
+		} else {
+			startupScale = float64(offset) / path.Cost.OutputRows
+		}
+		startupCost := path.Cost.StartUpCost + (path.Cost.OverallCost-path.Cost.StartUpCost)*startupScale
+
+		var overallScale float64
+		if outputRows <= 0 {
+			overallScale = 1.0
+		} else if count+offset >= outputRows {
+			overallScale = 1.0
+		} else {
+			overallScale = float64(count+offset) / path.Cost.OutputRows
+		}
+		overallCost := path.Cost.StartUpCost + (path.Cost.OverallCost-path.Cost.StartUpCost)*overallScale
+
+		if bestPlan == nil || bestCost > overallCost {
+			bestPlan = plans.NewLimitPlan(offset, count, skip).AddChild(path)
+			bestPlan.Cost.StartUpCost = startupCost
+			bestPlan.Cost.OverallCost = overallCost
+			bestPlan.Cost.OutputRows = float64(min(count, max(outputRows-offset, 0)))
+			bestCost = overallCost
+		}
+	}
+
+	return bestPlan
+}
+
+type PlanError struct {
+	Err     error
+	Explain string
+}
+
+func (err *PlanError) Error() string {
+	return err.Err.Error()
+}
+
+func (err *PlanError) Unwrap() error {
+	return err.Err
+}
+
+func buildSelectPlan(qc *queryContext, stmt *ast.SelectStmt) (*plans.PlanNode, error) {
+	planner := newPlanner(qc)
+
+	plan, err := planner.buildSelectPlan(stmt)
+	if err != nil {
+		return nil, err
+	}
+
+	final := plans.NewSelectPlan(qc.projections).AddChild(plan)
+	final.Cost.StartUpCost = plan.Cost.OverallCost
+	final.Cost.OverallCost = plan.Cost.OverallCost
+	final.Cost.OutputRows = plan.Cost.OutputRows
+
+	if SQLConfig.ExecCostHardLimit != 0 && final.Cost.OverallCost > SQLConfig.ExecCostHardLimit {
+		return nil, &PlanError{Err: ErrExecCostExceeded, Explain: final.Explain()}
+	}
+
+	return final, nil
+}
+
+func buildInsertPlan(qc *queryContext, stmt *ast.InsertStmt, kv bool, uid, token string) (*plans.PlanNode, error) {
+	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.tx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
+	}
+
+	var rows []sqltypes.Row
+	for _, tuple := range stmt.Insert.Values {
+		row := make(sqltypes.Row)
+		if !kv {
+			for i, key := range stmt.Insert.ColumnKeys {
+				if tuple.Values[i].K == sqltypes.KindNULL {
+					continue
+				}
+				col := kvTable.ColumnsByKey[key]
+				row[col.Name] = tuple.Values[i].V
+			}
+		} else {
+			for i, key := range stmt.Insert.ColumnKeys {
+				if tuple.Values[i].K == sqltypes.KindNULL {
+					continue
+				}
+				row[key] = tuple.Values[i].V
+			}
+		}
+		rows = append(rows, row)
+	}
+
+	plan := plans.NewInsertPlan(kvTable.Id, rows, kv, uid, token)
+	return plan, nil
+}
+
+func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) (*plans.PlanNode, error) {
+	subquery := new(ast.SelectStmt)
+	subquery.From = &ast.TableRefsClause{Refs: &ast.TableRefs{List: []*ast.TableRef{{Name: &ast.TableName{Schema: qc.kvBase.ID, Name: stmt.Table.Name.Name}}}}}
+	subquery.Where = stmt.Where
+
+	plan, err := newPlanner(qc).buildSelectPlan(subquery)
+	if err != nil {
+		return nil, err
+	}
+
+	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.tx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
+	}
+	row := make(sqltypes.Row)
+	for i, key := range stmt.Set.ColumnKeys {
+		row.Set(key, stmt.Set.Values[i].V)
+	}
+
+	plan = plans.NewUpdatePlan(kvTable.Id, row, uid, token).AddChild(plan)
+	return plan, nil
+}
+
+func buildDeletePlan(qc *queryContext, stmt *ast.DeleteStmt, token string) (*plans.PlanNode, error) {
+	subquery := new(ast.SelectStmt)
+	subquery.From = &ast.TableRefsClause{Refs: &ast.TableRefs{List: []*ast.TableRef{{Name: &ast.TableName{Schema: qc.kvBase.ID, Name: stmt.Table.Name.Name}}}}}
+	subquery.Where = stmt.Where
+
+	plan, err := newPlanner(qc).buildSelectPlan(subquery)
+	if err != nil {
+		return nil, err
+	}
+
+	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.tx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
+	}
+	plan = plans.NewDeletePlan(kvTable.Id, token).AddChild(plan)
+	return plan, nil
+}
+
+func buildExplainPlan(qc *queryContext, stmt *ast.ExplainStmt) (*plans.PlanNode, error) {
+	plan, err := buildSelectPlan(qc, stmt.Select)
+	if err != nil && !errors.Is(err, ErrExecCostExceeded) {
+		return nil, err
+	}
+
+	qc.metadata.Columns = []sqltypes.OutputColumn{{
+		ID:   "0001",
+		Key:  "0001",
+		Name: "Plan",
+		Type: "long-text",
+	}}
+	plan = plans.NewResultPlan(sqltypes.Row{
+		"0001": plan.Explain(),
+	})
+
+	return plan, nil
+}

@@ -1,0 +1,17 @@
+[general]
+log_dir = .
+log_level = debug
+
+[storage]
+data_dir = tmp/test-data
+
+[raft]
+port = 8080
+snapshot_after_entries = 10000
+# peer address in peer id order, the first for node 1, second for node 2, etc.
+peers = "192.168.0.1:9000;192.168.0.2:9000;192.168.0.3:9000"
+# my id in the raft group
+my_id = 1
+# contains raft write-ahead logs (WALs) for each raft group
+wal_dir = tmp/wal_dir
+httpPort = 8090

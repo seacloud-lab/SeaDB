@@ -1,0 +1,413 @@
+{
+    "version": 212,
+    "format_version": 7,
+    "statistics": [],
+    "links": [
+        {
+            "_id": "0YVd",
+            "table2_id": "0000",
+            "table2_table1_map": {
+                "RWuo2QFaSZeudFV-M2Sx_g": [
+                    "RWuo2QFaSZeudFV-M2Sx_g"
+                ],
+                "awV3uGiDSHKFPVLi8PMIcA": [
+                    "RWuo2QFaSZeudFV-M2Sx_g",
+                    "WT6Ze2UtS1Wh-_UJ7QIHHg"
+                ]
+            }
+        }
+    ],
+    "tables": [
+        {
+            "_id": "Table1",
+            "name": "Table1",
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "Name",
+                    "type": "text"
+                },
+                {
+                    "key": "1111",
+                    "name": "guose",
+                    "type": "text"
+                },
+                {
+                    "key": "2222",
+                    "name": "tianxiang",
+                    "type": "text"
+                },
+                {
+                    "key": "3333",
+                    "name": "Formula",
+                    "type": "formula",
+                    "data": {
+                        "formula": "{Date1}",
+                        "result_type": "date",
+                        "operated_columns": [
+                            "4444"
+                        ]
+                    }
+                },
+                {
+                    "key": "4444",
+                    "name": "Number1",
+                    "type": "number"
+                },
+                {
+                    "key": "5555",
+                    "name": "String1",
+                    "type": "text"
+                },
+                {
+                    "key": "6666",
+                    "name": "Date1",
+                    "type": "date",
+                    "data": {
+                        "format": "YYYY-MM-DD HH:mm"
+                    }
+                },
+                {
+                    "key": "7777",
+                    "name": "Date2",
+                    "type": "date",
+                    "data": {
+                        "format": "YYYY-MM-DD"
+                    }
+                },
+                {
+                    "key": "8888",
+                    "name": "Detail",
+                    "type": "date",
+                    "data": {
+                        "format": "YYYY-MM-DD HH:mm"
+                    }
+                },
+                {
+                    "key": "9999",
+                    "type": "duration",
+                    "name": "duration",
+                    "data": {
+                        "format": "duration",
+                        "duration_format": "h:mm:ss"
+                    }
+                },
+                {
+                    "key": "wqew",
+                    "name": "binaryAndFormatNum_col",
+                    "type": "number",
+                    "data": {
+                        "currency_symbol": "K",
+                        "currency_symbol_position": "after",
+                        "decimal": "comma",
+                        "enable_fill_default_value": false,
+                        "enable_precision": true,
+                        "format": "custom_currency",
+                        "precision": 3,
+                        "thousands": "dot"
+                    }
+                },
+                {
+                    "key": "KKNN",
+                    "type": "text",
+                    "name": "text-num3"
+                }
+            ],
+            "rows": [
+                {
+                    "1111": "小美0",
+                    "2222": "很好0",
+                    "4444": 10,
+                    "7777": "2000-12-06",
+                    "_id": "123222",
+                    "0000": "小强0",
+                    "7TDh": {
+                        "name": "时间2",
+                        "color": "#FFE7D1",
+                        "ID": "768390"
+                    },
+                    "8TDh": [
+                        "768390",
+                        "768391"
+                    ],
+                    "9999": 86400,
+                    "wqew": 7323423452.322,
+                    "KKNN": "True"
+                },
+                {
+                    "1111": "小美1",
+                    "2222": "很好1",
+                    "4444": 2,
+                    "5555": "SeaTable",
+                    "6666": "2019-08-26 12:23",
+                    "7777": "2012-06-06",
+                    "8888": "2015-08-02 21:23",
+                    "9999": 43300,
+                    "_id": "123223",
+                    "0000": "小强1",
+                    "wqew": 500,
+                    "KKNN": "12%"
+                },
+                {
+                    "1111": "小美2",
+                    "2222": "很好2",
+                    "4444": 10,
+                    "5555": "超级表格",
+                    "6666": "2016-08-24 12:23",
+                    "7777": "2015-09-13",
+                    "9999": 86399,
+                    "_id": "123224",
+                    "0000": "小强2",
+                    "wqew": 0.322445,
+                    "KKNN": "False"
+                },
+                {
+                    "1111": "小美2",
+                    "2222": "很好2",
+                    "5555": "Winter is coming",
+                    "6666": "2019-11-18 12:23",
+                    "7777": "2019-08-26",
+                    "9999": 3600,
+                    "_id": "123225",
+                    "0000": "小强2",
+                    "wqew": 6.3229981223321,
+                    "KKNN": "100%"
+                },
+                {
+                    "1111": "小美2",
+                    "2222": "很好2",
+                    "4444": -4,
+                    "5555": " formula of strings ",
+                    "6666": "2020-01-02 12:23",
+                    "8888": "2010-01-11 08:15",
+                    "9999": 30,
+                    "_id": "123226",
+                    "0000": "小强2",
+                    "wqew": -246.892783891823
+                },
+                {
+                    "1111": "小美2",
+                    "2222": "很好2",
+                    "4444": 66.66,
+                    "6666": "2018-08-08 00:00",
+                    "7777": "2019-10-31",
+                    "8888": "2019-11-18 09:10",
+                    "9999": 172800,
+                    "_id": "123227",
+                    "0000": "小强2",
+                    "KKNN": "%112"
+                },
+                {
+                    "_id": "123228",
+                    "KKNN": "20.5%"
+                }
+            ],
+            "views": [
+                {
+                    "_id": "0000",
+                    "name": "Default_View"
+                }
+            ]
+        },
+        {
+            "_id": "Table2",
+            "name": "Table2",
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "Name",
+                    "type": "text"
+                },
+                {
+                    "key": "1111",
+                    "name": "guose",
+                    "type": "text"
+                },
+                {
+                    "key": "2222",
+                    "name": "tianxiang",
+                    "type": "text"
+                },
+                {
+                    "key": "3333",
+                    "name": "yText",
+                    "type": "text"
+                },
+                {
+                    "key": "4444",
+                    "name": "mText",
+                    "type": "text"
+                },
+                {
+                    "key": "5555",
+                    "name": "dNumber",
+                    "type": "number"
+                },
+                {
+                    "key": "VQC3",
+                    "type": "single-select",
+                    "name": "single_select_col",
+                    "data": {
+                        "options": [
+                            {
+                                "name": "tag1",
+                                "id": "282123"
+                            },
+                            {
+                                "name": "tag2",
+                                "id": "519232"
+                            },
+                            {
+                                "name": "tag3",
+                                "id": "780966"
+                            },
+                            {
+                                "name": "tag4",
+                                "id": "866420"
+                            },
+                            {
+                                "name": "tag5",
+                                "id": "831760"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "key": "072O",
+                    "type": "multiple-select",
+                    "name": "multiple_select_col",
+                    "data": {
+                        "options": [
+                            {
+                                "name": "tag1",
+                                "id": "905220"
+                            },
+                            {
+                                "name": "tag2",
+                                "id": "55722"
+                            },
+                            {
+                                "name": "tag3",
+                                "id": "523800"
+                            },
+                            {
+                                "name": "tag4",
+                                "id": "878992"
+                            },
+                            {
+                                "name": "tag5",
+                                "id": "92667"
+                            }
+                        ]
+                    }
+                }
+            ],
+            "rows": [
+                {
+                    "1111": "小美0",
+                    "2222": "很好0",
+                    "_id": "123222",
+                    "0000": "小强0",
+                    "3333": "2022",
+                    "4444": "8",
+                    "VQC3": null,
+                    "072O": [],
+                    "5555": 29
+                },
+                {
+                    "1111": "小美1",
+                    "2222": "很好1",
+                    "_id": "123223",
+                    "0000": "小强1",
+                    "3333": "2021",
+                    "VQC3": "282123",
+                    "072O": [
+                        "905220",
+                        "55722",
+                        "523800"
+                    ],
+                    "5555": 29
+                },
+                {
+                    "1111": "小美2",
+                    "2222": "很好2",
+                    "_id": "123224",
+                    "0000": "小强2",
+                    "3333": "2022",
+                    "VQC3": "519232",
+                    "072O": [
+                        "905220",
+                        "92667",
+                        "523800"
+                    ],
+                    "4444": "8"
+                },
+                {
+                    "_id": "123225"
+                }
+            ]
+        },
+        {
+            "_id": "Table3",
+            "name": "Table3",
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "text-Num1",
+                    "type": "text"
+                },
+                {
+                    "key": "1111",
+                    "name": "text-Num2",
+                    "type": "text"
+                },
+                {
+                    "key": "0001",
+                    "name": "duration-col1",
+                    "type": "duration"
+                },
+                {
+                    "key": "0002",
+                    "name": "duration-col2",
+                    "type": "duration"
+                },
+                {
+                    "key": "2221",
+                    "name": "number1",
+                    "type": "number"
+                },
+                {
+                    "key": "2222",
+                    "name": "number2",
+                    "type": "number"
+                }
+            ],
+            "rows": [
+                {
+                    "0000": "100",
+                    "1111": "10",
+                    "0001": 10,
+                    "0002": 5,
+                    "2221": 2,
+                    "2222": 5
+                },
+                {
+                    "0000": "-12",
+                    "1111": "3",
+                    "0001": 60,
+                    "0002": 2,
+                    "2221": -1,
+                    "2222": -6
+                },
+                {
+                    "0000": "5.5",
+                    "1111": "3",
+                    "0001": 30,
+                    "0002": 2,
+                    "2221": 0.5,
+                    "2222": 5
+                }
+            ]
+        }
+    ]
+}

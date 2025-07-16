@@ -1,0 +1,249 @@
+package execute
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"sync"
+
+	"github.com/seafileltd/dtable-db/engine/optimizer/plan"
+	"github.com/seafileltd/dtable-db/engine/parser/ast"
+	"github.com/seafileltd/dtable-db/engine/sqltypes"
+)
+
+// HashGroupOp implements group by operation
+type HashGroupOp struct {
+	basicOperator
+	plan *plan.HashGroupOp
+	buf  *bytes.Buffer
+}
+
+func NewHashGroupOp(plan *plan.HashGroupOp, ctx context.Context, wg *sync.WaitGroup) *HashGroupOp {
+	op := new(HashGroupOp)
+	op.initBasicOperator(ctx, wg)
+	op.plan = plan
+	op.buf = &bytes.Buffer{}
+	return op
+}
+
+// Start implements the operator interface
+func (op *HashGroupOp) Start() {
+	op.wg.Add(1)
+	go op.start()
+}
+
+func (op *HashGroupOp) start() {
+	defer op.close()
+
+	if op.plan.GroupClause == nil {
+		op.fullTableGroup()
+		return
+	}
+
+	op.group()
+}
+
+func (op *HashGroupOp) close() {
+	op.basicOperator.close("hash group operator")
+}
+
+// fullTableGroup performs group operation on the entire table,
+// thus the buffering/sorting can be skipped.
+func (op *HashGroupOp) fullTableGroup() {
+	var count int
+	aggs := op.cloneAggNodes()
+	for row := range op.input {
+		for _, fn := range aggs {
+			if err := fn.Update(row); err != nil {
+				op.err = fmt.Errorf("hash group operator: %w", err)
+				return
+			}
+		}
+		count++
+	}
+
+	row := make(sqltypes.Row)
+	for _, fn := range aggs {
+		if count != 0 {
+			row[fn.Text()] = outputAggNode(fn)
+		} else if _, ok := fn.(*ast.AggCountFuncExpr); ok {
+			row[fn.Text()] = 0
+		} else {
+			row[fn.Text()] = nil
+		}
+	}
+
+	if op.plan.HavingClause != nil {
+		kind, val, err := op.plan.HavingClause.Expr.Eval(row)
+		if err != nil {
+			op.err = fmt.Errorf("hash group operator: failed to evaluate having clause: %w", err)
+			return
+		}
+
+		switch kind {
+		case sqltypes.KindBool:
+			if v, _ := val.(bool); !v {
+				return
+			}
+		case sqltypes.KindFloat, sqltypes.KindDuration:
+			if v, _ := val.(float64); v == 0 {
+				return
+			}
+		default:
+			op.err = fmt.Errorf("hash group operator: having clause must return a boolean expression")
+			return
+		}
+	}
+
+	if err := writeRow(op.ctx, op.output, row); err != nil {
+		op.err = fmt.Errorf("hash group operator: %w", err)
+		return
+	}
+}
+
+func (op *HashGroupOp) group() {
+	hashMap := make(map[string]groupItem)
+	for row := range op.input {
+		hashCode := encodeHashKey(op.buf, op.plan.SortKeys, row)
+		if item, ok := hashMap[hashCode]; ok {
+			for _, fn := range item.aggs {
+				if err := fn.Update(row); err != nil {
+					op.err = fmt.Errorf("hash group operator: %w", err)
+					return
+				}
+			}
+		} else {
+			aggs := op.cloneAggNodes()
+
+			for _, fn := range aggs {
+				if err := fn.Update(row); err != nil {
+					op.err = fmt.Errorf("hash group operator: %w", err)
+					return
+				}
+			}
+			hashMap[hashCode] = groupItem{
+				aggs: aggs,
+				row:  op.makeOutRow(row),
+			}
+		}
+	}
+
+	for _, item := range hashMap {
+		for _, fn := range item.aggs {
+			item.row.Set(fn.Text(), outputAggNode(fn))
+		}
+		err := op.sendAggregatedRow(item.row)
+		if err != nil {
+			op.err = fmt.Errorf("hash group operator: %w", err)
+			return
+		}
+	}
+}
+
+func (op *HashGroupOp) makeOutRow(row sqltypes.SQLRow) sqltypes.Row {
+	out := make(sqltypes.Row)
+	for _, key := range op.plan.SortKeys {
+		if jointRow, ok := row.(*sqltypes.JointRow); ok && key.TableID != "" {
+			out[key.ColumnKey] = jointRow.Gets(key.JoinIndex, key.ColumnKey)
+		} else {
+			out[key.ColumnKey] = row.Get(key.ColumnKey)
+		}
+	}
+	return out
+}
+
+func (op *HashGroupOp) sendAggregatedRow(out sqltypes.SQLRow) error {
+	if op.plan.HavingClause != nil {
+		kind, val, err := op.plan.HavingClause.Expr.Eval(out)
+		if err != nil {
+			return fmt.Errorf("failed to evaluate having clause: %w", err)
+		}
+		switch kind {
+		case sqltypes.KindBool:
+			if v, _ := val.(bool); !v {
+				return nil
+			}
+		case sqltypes.KindFloat, sqltypes.KindDuration:
+			if v, _ := val.(float64); v == 0 {
+				return nil
+			}
+		default:
+			return fmt.Errorf("having clause must return a boolean expression")
+		}
+	}
+
+	return writeRow(op.ctx, op.output, out)
+}
+
+type groupItem struct {
+	row  sqltypes.SQLRow
+	aggs []ast.AggFuncNode
+}
+
+func outputAggNode(fn ast.AggFuncNode) interface{} {
+	switch x := fn.(type) {
+	case *ast.AggMaxFuncExpr:
+		return x.Max
+	case *ast.AggMinFuncExpr:
+		return x.Min
+	case *ast.AggCountFuncExpr:
+		return float64(x.Count.Count)
+	case *ast.AggSumFuncExpr:
+		return x.Sum.Sum
+	case *ast.AggAvgFuncExpr:
+		if x.Avg.Num == 0 {
+			return nil
+		}
+		return x.Avg.Sum / x.Avg.Num
+	}
+	return nil
+}
+
+func encodeHashKey(buf *bytes.Buffer, keys []plan.SortKey, row sqltypes.SQLRow) string {
+	buf.Reset()
+
+	for _, key := range keys {
+		var value interface{}
+		if jointRow, ok := row.(*sqltypes.JointRow); ok && key.TableID != "" {
+			value = jointRow.Gets(key.JoinIndex, key.ColumnKey)
+		} else {
+			value = row.Get(key.ColumnKey)
+		}
+		if c, ok := value.(sqltypes.StringConverter); ok {
+			fmt.Fprint(buf, key.TableID, key.ColumnKey, c.ConvertToString())
+		} else {
+			fmt.Fprint(buf, key.TableID, key.ColumnKey, value)
+		}
+	}
+
+	return buf.String()
+}
+
+func (op *HashGroupOp) cloneAggNodes() []ast.AggFuncNode {
+	var aggs []ast.AggFuncNode
+	for _, fn := range op.plan.AggFunctions {
+		switch x := fn.(type) {
+		case *ast.AggMaxFuncExpr:
+			aggs = append(aggs, &ast.AggMaxFuncExpr{
+				Expr: x.Expr, Distinct: x.Distinct,
+			})
+		case *ast.AggMinFuncExpr:
+			aggs = append(aggs, &ast.AggMinFuncExpr{
+				Expr: x.Expr, Distinct: x.Distinct,
+			})
+		case *ast.AggCountFuncExpr:
+			aggs = append(aggs, &ast.AggCountFuncExpr{
+				List: x.List, Expr: x.Expr, WildCard: x.WildCard, Distinct: x.Distinct,
+			})
+		case *ast.AggSumFuncExpr:
+			aggs = append(aggs, &ast.AggSumFuncExpr{
+				Expr: x.Expr, Distinct: x.Distinct,
+			})
+		case *ast.AggAvgFuncExpr:
+			aggs = append(aggs, &ast.AggAvgFuncExpr{
+				Expr: x.Expr, Distinct: x.Distinct,
+			})
+		}
+	}
+	return aggs
+}

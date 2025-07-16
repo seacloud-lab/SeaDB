@@ -1,0 +1,1507 @@
+{
+    "version": 148,
+    "format_version": 9,
+    "statistics": [],
+    "links": [
+        {
+            "_id": "X1TY",
+            "table1_id": "0000",
+            "table1_table2_map": {
+                "J1VQ-8g7QLWlHJaSXUrQBw": [
+                    "RQt99-ZeTsi8c1iO5sLCQQ"
+                ],
+                "ehTTYMaKRJSI2oEWRJ95UA": [
+                    "bbKLG18XRom5cIPhdmctrg"
+                ],
+                "L0-gGOBzSByyDRBi9HpuAg": [
+                    "SfE3Bj_fTtiXmH-vNe5AvA"
+                ],
+                "GF_uvJD9T7i-_I9sfMD8zg": [
+                    "INLjkAr0T76VMd7hkqZUgQ"
+                ]
+            },
+            "table2_id": "RhpM",
+            "table2_table1_map": {
+                "RQt99-ZeTsi8c1iO5sLCQQ": [
+                    "J1VQ-8g7QLWlHJaSXUrQBw"
+                ],
+                "bbKLG18XRom5cIPhdmctrg": [
+                    "ehTTYMaKRJSI2oEWRJ95UA"
+                ],
+                "SfE3Bj_fTtiXmH-vNe5AvA": [
+                    "L0-gGOBzSByyDRBi9HpuAg"
+                ],
+                "INLjkAr0T76VMd7hkqZUgQ": [
+                    "GF_uvJD9T7i-_I9sfMD8zg"
+                ]
+            }
+        },
+        {
+            "_id": "WsM4",
+            "table1_id": "0000",
+            "table1_table2_map": {
+                "J1VQ-8g7QLWlHJaSXUrQBw": [
+                    "RQt99-ZeTsi8c1iO5sLCQQ"
+                ],
+                "ehTTYMaKRJSI2oEWRJ95UA": [
+                    "bbKLG18XRom5cIPhdmctrg"
+                ],
+                "L0-gGOBzSByyDRBi9HpuAg": [
+                    "SfE3Bj_fTtiXmH-vNe5AvA"
+                ],
+                "GF_uvJD9T7i-_I9sfMD8zg": [
+                    "INLjkAr0T76VMd7hkqZUgQ"
+                ]
+            },
+            "table2_id": "RhpM",
+            "table2_table1_map": {
+                "RQt99-ZeTsi8c1iO5sLCQQ": [
+                    "J1VQ-8g7QLWlHJaSXUrQBw"
+                ],
+                "bbKLG18XRom5cIPhdmctrg": [
+                    "ehTTYMaKRJSI2oEWRJ95UA"
+                ],
+                "SfE3Bj_fTtiXmH-vNe5AvA": [
+                    "L0-gGOBzSByyDRBi9HpuAg"
+                ],
+                "INLjkAr0T76VMd7hkqZUgQ": [
+                    "GF_uvJD9T7i-_I9sfMD8zg"
+                ]
+            }
+        },
+        {
+            "_id": "YSr7",
+            "table1_id": "0000",
+            "table1_table2_map": {
+                "J1VQ-8g7QLWlHJaSXUrQBw": [
+                    "RQt99-ZeTsi8c1iO5sLCQQ"
+                ],
+                "ehTTYMaKRJSI2oEWRJ95UA": [
+                    "bbKLG18XRom5cIPhdmctrg"
+                ],
+                "L0-gGOBzSByyDRBi9HpuAg": [
+                    "SfE3Bj_fTtiXmH-vNe5AvA"
+                ],
+                "GF_uvJD9T7i-_I9sfMD8zg": [
+                    "INLjkAr0T76VMd7hkqZUgQ"
+                ]
+            },
+            "table2_id": "RhpM",
+            "table2_table1_map": {
+                "RQt99-ZeTsi8c1iO5sLCQQ": [
+                    "J1VQ-8g7QLWlHJaSXUrQBw"
+                ],
+                "bbKLG18XRom5cIPhdmctrg": [
+                    "ehTTYMaKRJSI2oEWRJ95UA"
+                ],
+                "SfE3Bj_fTtiXmH-vNe5AvA": [
+                    "L0-gGOBzSByyDRBi9HpuAg"
+                ],
+                "INLjkAr0T76VMd7hkqZUgQ": [
+                    "GF_uvJD9T7i-_I9sfMD8zg"
+                ]
+            }
+        },
+        {
+            "_id": "n2po",
+            "table1_id": "0000",
+            "table1_table2_map": {
+                "J1VQ-8g7QLWlHJaSXUrQBw": [
+                    "RQt99-ZeTsi8c1iO5sLCQQ"
+                ],
+                "ehTTYMaKRJSI2oEWRJ95UA": [
+                    "bbKLG18XRom5cIPhdmctrg"
+                ],
+                "L0-gGOBzSByyDRBi9HpuAg": [
+                    "SfE3Bj_fTtiXmH-vNe5AvA"
+                ],
+                "GF_uvJD9T7i-_I9sfMD8zg": [
+                    "INLjkAr0T76VMd7hkqZUgQ"
+                ]
+            },
+            "table2_id": "RhpM",
+            "table2_table1_map": {
+                "RQt99-ZeTsi8c1iO5sLCQQ": [
+                    "J1VQ-8g7QLWlHJaSXUrQBw"
+                ],
+                "bbKLG18XRom5cIPhdmctrg": [
+                    "ehTTYMaKRJSI2oEWRJ95UA"
+                ],
+                "SfE3Bj_fTtiXmH-vNe5AvA": [
+                    "L0-gGOBzSByyDRBi9HpuAg"
+                ],
+                "INLjkAr0T76VMd7hkqZUgQ": [
+                    "GF_uvJD9T7i-_I9sfMD8zg"
+                ]
+            }
+        }
+    ],
+    "tables": [
+        {
+            "_id": "0000",
+            "name": "Table1",
+            "rows": [
+                {
+                    "_id": "J1VQ-8g7QLWlHJaSXUrQBw",
+                    "_participants": [],
+                    "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_ctime": "2024-01-11T07:58:52.687+00:00",
+                    "_last_modifier": "430ffbeeee3645d3ad23ea1d077eabc2@auth.local",
+                    "_mtime": "2025-05-16T08:25:22.533+00:00",
+                    "0000": "A",
+                    "qs12": "T1",
+                    "hrvC": {
+                        "province": "\u4e0a\u6d77\u5e02",
+                        "city": "\u4e0a\u6d77\u5e02",
+                        "district": "\u666e\u9640\u533a"
+                    },
+                    "6BZA": "354489",
+                    "66l3": [
+                        "154017",
+                        "785807"
+                    ],
+                    "bLd8": "2024-01-01",
+                    "7Jc0": [
+                        "c6580a35560244bb9678c70bcdb55df5@auth.local"
+                    ],
+                    "x0a0": null,
+                    "Ial0": 1
+                },
+                {
+                    "_id": "ehTTYMaKRJSI2oEWRJ95UA",
+                    "_participants": [],
+                    "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_ctime": "2024-01-11T07:58:52.708+00:00",
+                    "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_mtime": "2024-01-11T08:45:18.902+00:00",
+                    "0000": "B",
+                    "qs12": "T2",
+                    "Ytci": 14,
+                    "6BZA": "307636",
+                    "66l3": [
+                        "614799"
+                    ],
+                    "vkAH": true,
+                    "x0a0": null
+                },
+                {
+                    "_id": "L0-gGOBzSByyDRBi9HpuAg",
+                    "_participants": [],
+                    "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_ctime": "2024-01-11T07:58:52.710+00:00",
+                    "_last_modifier": "430ffbeeee3645d3ad23ea1d077eabc2@auth.local",
+                    "_mtime": "2025-05-16T08:25:24.768+00:00",
+                    "0000": "C",
+                    "hrvC": {
+                        "province": "\u91cd\u5e86\u5e02",
+                        "city": "\u91cd\u5e86\u5e02",
+                        "district": "\u5df4\u5357\u533a"
+                    },
+                    "Ytci": 12,
+                    "6BZA": "365914",
+                    "bLd8": "2024-01-11",
+                    "x0a0": null,
+                    "Ial0": 2
+                },
+                {
+                    "_id": "GF_uvJD9T7i-_I9sfMD8zg",
+                    "_participants": [],
+                    "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_ctime": "2024-01-11T08:43:37.138+00:00",
+                    "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_mtime": "2024-01-11T08:46:06.565+00:00",
+                    "0000": "D",
+                    "66l3": [
+                        "154017",
+                        "785807",
+                        "614799"
+                    ],
+                    "bLd8": "2024-01-31",
+                    "vkAH": true,
+                    "7Jc0": [
+                        "c6580a35560244bb9678c70bcdb55df5@auth.local"
+                    ],
+                    "x0a0": null
+                }
+            ],
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "\u540d\u79f0",
+                    "type": "text",
+                    "width": 200,
+                    "editable": true,
+                    "resizable": true
+                },
+                {
+                    "key": "qs12",
+                    "type": "text",
+                    "name": "Text",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_fill_default_value": false,
+                        "enable_check_format": false,
+                        "format_specification_value": null,
+                        "default_value": "",
+                        "format_check_type": "chinese_id_card"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "hrvC",
+                    "type": "geolocation",
+                    "name": "Location",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "geo_format": "province_city_district"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "Ytci",
+                    "type": "number",
+                    "name": "Number",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "number",
+                        "precision": 2,
+                        "enable_precision": false,
+                        "enable_fill_default_value": false,
+                        "enable_check_format": false,
+                        "decimal": "dot",
+                        "thousands": "no",
+                        "format_min_value": 0,
+                        "format_max_value": 1000
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "6BZA",
+                    "type": "single-select",
+                    "name": "SingleSelect",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_fill_default_value": false,
+                        "default_value": null,
+                        "options": [
+                            {
+                                "name": "A",
+                                "color": "#F4667C",
+                                "textColor": "#FFFFFF",
+                                "id": "354489"
+                            },
+                            {
+                                "name": "B",
+                                "color": "#DC82D2",
+                                "textColor": "#FFFFFF",
+                                "id": "307636"
+                            },
+                            {
+                                "name": "C",
+                                "color": "#4ECCCB",
+                                "textColor": "#FFFFFF",
+                                "id": "365914"
+                            }
+                        ]
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "66l3",
+                    "type": "multiple-select",
+                    "name": "MultiSelect",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "options": [
+                            {
+                                "name": "1",
+                                "color": "#46A1FD",
+                                "textColor": "#FFFFFF",
+                                "id": "154017"
+                            },
+                            {
+                                "name": "2",
+                                "color": "#FBD44A",
+                                "textColor": "#FFFFFF",
+                                "id": "785807"
+                            },
+                            {
+                                "name": "3",
+                                "color": "#59CB74",
+                                "textColor": "#FFFFFF",
+                                "id": "614799"
+                            }
+                        ]
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "bLd8",
+                    "type": "date",
+                    "name": "Date",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "YYYY-MM-DD",
+                        "enable_fill_default_value": false,
+                        "default_value": "",
+                        "default_date_type": "specific_date"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "vkAH",
+                    "type": "checkbox",
+                    "name": "CheckBox",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_fill_default_value": false,
+                        "default_value": false
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "7Jc0",
+                    "type": "collaborator",
+                    "name": "Collaborator",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_send_notification": false,
+                        "enable_fill_default_value": false,
+                        "default_value": [],
+                        "default_collaborator_type": "specific_users"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "7gjA",
+                    "type": "link",
+                    "name": "Link-Name",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "0000",
+                        "other_table_id": "RhpM",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "only_adding_new_record": false,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "X1TY",
+                        "array_type": "text",
+                        "array_data": null,
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "qv11",
+                    "type": "formula",
+                    "name": "formula-Name",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "{\u540d\u79f0}",
+                        "operated_columns": [
+                            "0000"
+                        ],
+                        "result_type": "string"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "C7GX",
+                    "type": "formula",
+                    "name": "formula-link-Name",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "{Link-Name.\u540d\u79f0}",
+                        "operated_columns": [
+                            "7gjA"
+                        ],
+                        "result_type": "array",
+                        "array_type": "text",
+                        "array_data": null
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "o3rw",
+                    "type": "link-formula",
+                    "name": "link-formula-Name",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "lookup",
+                        "result_type": "array",
+                        "operated_columns": [
+                            "7gjA"
+                        ],
+                        "conditions": [],
+                        "link_column_key": "7gjA",
+                        "include_condition": false,
+                        "condition_conjunction": "And",
+                        "level1_linked_table_column_key": "0000",
+                        "level2_linked_table_column_key": null,
+                        "array_type": "text",
+                        "array_data": null
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "HKrO",
+                    "type": "link",
+                    "name": "Link-Number",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "xCUa",
+                        "table_id": "0000",
+                        "other_table_id": "RhpM",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "only_adding_new_record": false,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "WsM4",
+                        "array_type": "number",
+                        "array_data": {
+                            "format": "number",
+                            "decimal": "dot",
+                            "enable_precision": false,
+                            "precision": 2,
+                            "thousands": "no"
+                        },
+                        "result_type": "array",
+                        "operated_columns": null
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "AaEh",
+                    "type": "formula",
+                    "name": "formula-Number",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "number",
+                        "decimal": "dot",
+                        "enable_precision": false,
+                        "precision": 2,
+                        "thousands": "no",
+                        "formula": "{Number}",
+                        "operated_columns": [
+                            "Ytci"
+                        ],
+                        "result_type": "number"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "X1D2",
+                    "type": "formula",
+                    "name": "formula-link-Number",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "{Link-Number.Number}",
+                        "operated_columns": [
+                            "HKrO"
+                        ],
+                        "result_type": "array",
+                        "array_type": "number",
+                        "array_data": {
+                            "format": "number",
+                            "decimal": "dot",
+                            "enable_precision": false,
+                            "precision": 2,
+                            "thousands": "no"
+                        }
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "Lj1n",
+                    "type": "link-formula",
+                    "name": "link-formula-Number",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "lookup",
+                        "result_type": "array",
+                        "operated_columns": [
+                            "HKrO"
+                        ],
+                        "conditions": [],
+                        "link_column_key": "HKrO",
+                        "include_condition": false,
+                        "condition_conjunction": "And",
+                        "level1_linked_table_column_key": "xCUa",
+                        "level2_linked_table_column_key": null,
+                        "array_type": "number",
+                        "array_data": {
+                            "format": "number",
+                            "decimal": "dot",
+                            "enable_precision": false,
+                            "precision": 2,
+                            "thousands": "no"
+                        }
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "p233",
+                    "type": "link",
+                    "name": "Link-Date",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "tD56",
+                        "table_id": "0000",
+                        "other_table_id": "RhpM",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "only_adding_new_record": false,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "YSr7",
+                        "array_type": "date",
+                        "array_data": {
+                            "format": "YYYY-MM-DD"
+                        },
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "x0a0",
+                    "type": "formula",
+                    "name": "formula-Date",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "YYYY-MM-DD",
+                        "enable_fill_default_value": false,
+                        "default_value": "",
+                        "default_date_type": "specific_date",
+                        "formula": "{Date}",
+                        "operated_columns": [
+                            "bLd8"
+                        ],
+                        "result_type": "date"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null,
+                    "editor": {
+                        "key": null,
+                        "ref": null,
+                        "props": {},
+                        "_owner": null
+                    },
+                    "formatter": {
+                        "key": null,
+                        "ref": null,
+                        "props": {},
+                        "_owner": null
+                    }
+                },
+                {
+                    "key": "diLo",
+                    "type": "formula",
+                    "name": "formula-link-Date",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "{Link-Date.Date}",
+                        "operated_columns": [
+                            "p233"
+                        ],
+                        "result_type": "array",
+                        "array_type": "date",
+                        "array_data": {
+                            "format": "YYYY-MM-DD"
+                        }
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "2mHP",
+                    "type": "link-formula",
+                    "name": "link-formula-Date",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "lookup",
+                        "result_type": "array",
+                        "operated_columns": [
+                            "7gjA"
+                        ],
+                        "conditions": [],
+                        "link_column_key": "7gjA",
+                        "include_condition": false,
+                        "condition_conjunction": "And",
+                        "level1_linked_table_column_key": "tD56",
+                        "level2_linked_table_column_key": null,
+                        "array_type": "date",
+                        "array_data": {
+                            "format": "YYYY-MM-DD"
+                        }
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "7YYR",
+                    "type": "link",
+                    "name": "Link-Select",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "7zxf",
+                        "table_id": "0000",
+                        "other_table_id": "RhpM",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "only_adding_new_record": false,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "n2po",
+                        "array_type": "single-select",
+                        "array_data": {
+                            "options": [
+                                {
+                                    "name": "A",
+                                    "color": "#4ECCCB",
+                                    "textColor": "#FFFFFF",
+                                    "id": "898292"
+                                },
+                                {
+                                    "name": "B",
+                                    "color": "#ADDF84",
+                                    "textColor": "#FFFFFF",
+                                    "id": "617309"
+                                },
+                                {
+                                    "name": "C",
+                                    "color": "#EAA775",
+                                    "textColor": "#FFFFFF",
+                                    "id": "33836"
+                                },
+                                {
+                                    "name": "D",
+                                    "color": "#C2C2C2",
+                                    "textColor": "#FFFFFF",
+                                    "id": "73770"
+                                }
+                            ]
+                        },
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "9JDU",
+                    "type": "formula",
+                    "name": "formula-select",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "{SingleSelect}",
+                        "operated_columns": [
+                            "6BZA"
+                        ],
+                        "result_type": "string"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "wvsY",
+                    "type": "formula",
+                    "name": "formula-link-select",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "{Link-Select.Select}",
+                        "operated_columns": [
+                            "7YYR"
+                        ],
+                        "result_type": "array",
+                        "array_type": "single-select",
+                        "array_data": {
+                            "options": [
+                                {
+                                    "name": "A",
+                                    "color": "#4ECCCB",
+                                    "textColor": "#FFFFFF",
+                                    "id": "898292"
+                                },
+                                {
+                                    "name": "B",
+                                    "color": "#ADDF84",
+                                    "textColor": "#FFFFFF",
+                                    "id": "617309"
+                                },
+                                {
+                                    "name": "C",
+                                    "color": "#EAA775",
+                                    "textColor": "#FFFFFF",
+                                    "id": "33836"
+                                },
+                                {
+                                    "name": "D",
+                                    "color": "#C2C2C2",
+                                    "textColor": "#FFFFFF",
+                                    "id": "73770"
+                                }
+                            ]
+                        }
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "Y69c",
+                    "type": "link-formula",
+                    "name": "link-formula-Select",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "lookup",
+                        "result_type": "array",
+                        "operated_columns": [
+                            "7gjA"
+                        ],
+                        "conditions": [],
+                        "link_column_key": "7gjA",
+                        "include_condition": false,
+                        "condition_conjunction": "And",
+                        "level1_linked_table_column_key": "7zxf",
+                        "level2_linked_table_column_key": null,
+                        "array_type": "single-select",
+                        "array_data": {
+                            "options": [
+                                {
+                                    "name": "A",
+                                    "color": "#4ECCCB",
+                                    "textColor": "#FFFFFF",
+                                    "id": "898292"
+                                },
+                                {
+                                    "name": "B",
+                                    "color": "#ADDF84",
+                                    "textColor": "#FFFFFF",
+                                    "id": "617309"
+                                },
+                                {
+                                    "name": "C",
+                                    "color": "#EAA775",
+                                    "textColor": "#FFFFFF",
+                                    "id": "33836"
+                                },
+                                {
+                                    "name": "D",
+                                    "color": "#C2C2C2",
+                                    "textColor": "#FFFFFF",
+                                    "id": "73770"
+                                }
+                            ]
+                        }
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "5BGn",
+                    "type": "formula",
+                    "name": "formula-checkBox",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "{CheckBox}",
+                        "operated_columns": [
+                            "vkAH"
+                        ],
+                        "result_type": "bool"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "3OEB",
+                    "type": "formula",
+                    "name": "formula-link-checkBox",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "{Link-Name.CheckBox}",
+                        "operated_columns": [
+                            "7gjA"
+                        ],
+                        "result_type": "array",
+                        "array_type": "checkbox",
+                        "array_data": null
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "yPIA",
+                    "type": "link-formula",
+                    "name": "link-formula-checkbox",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "lookup",
+                        "result_type": "array",
+                        "operated_columns": [
+                            "7gjA"
+                        ],
+                        "conditions": [],
+                        "link_column_key": "7gjA",
+                        "include_condition": false,
+                        "condition_conjunction": "And",
+                        "level1_linked_table_column_key": "4h6S",
+                        "level2_linked_table_column_key": null,
+                        "array_type": "checkbox",
+                        "array_data": null
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "Ial0",
+                    "type": "department-single-select",
+                    "name": "department-select",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_fill_default_value": false,
+                        "default_value": "",
+                        "enable_select_range": false,
+                        "selected_range": "",
+                        "specific_departments": []
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": [],
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": [],
+                    "description": null,
+                    "colorbys": {}
+                }
+            ],
+            "view_structure": {
+                "folders": [],
+                "view_ids": [
+                    "0000"
+                ]
+            },
+            "views": [
+                {
+                    "_id": "0000",
+                    "name": "\u9ed8\u8ba4\u89c6\u56fe",
+                    "type": "table",
+                    "is_locked": false,
+                    "rows": [],
+                    "formula_rows": {},
+                    "summaries": {},
+                    "filter_conjunction": "And",
+                    "filters": [
+                        {
+                            "column_key": "bLd8",
+                            "filter_predicate": "is",
+                            "filter_term": "",
+                            "filter_term_modifier": "exact_date"
+                        }
+                    ],
+                    "sorts": [],
+                    "hidden_columns": [],
+                    "groupbys": [],
+                    "groups": [],
+                    "colors": {},
+                    "column_colors": {},
+                    "link_rows": {}
+                }
+            ],
+            "id_row_map": {}
+        },
+        {
+            "_id": "RhpM",
+            "name": "Table2",
+            "rows": [
+                {
+                    "_id": "RQt99-ZeTsi8c1iO5sLCQQ",
+                    "_participants": [],
+                    "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_ctime": "2024-04-15T01:40:00.913+00:00",
+                    "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_mtime": "2024-04-15T01:57:47.453+00:00",
+                    "0000": "1x",
+                    "xCUa": 1,
+                    "tD56": "2024-04-01",
+                    "7zxf": "898292",
+                    "4h6S": true
+                },
+                {
+                    "_id": "bbKLG18XRom5cIPhdmctrg",
+                    "_participants": [],
+                    "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_ctime": "2024-04-15T01:40:01.510+00:00",
+                    "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_mtime": "2024-04-15T01:51:39.217+00:00",
+                    "0000": "2x",
+                    "xCUa": 2,
+                    "tD56": "2024-04-15",
+                    "7zxf": "617309"
+                },
+                {
+                    "_id": "SfE3Bj_fTtiXmH-vNe5AvA",
+                    "_participants": [],
+                    "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_ctime": "2024-04-15T01:40:02.154+00:00",
+                    "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_mtime": "2024-04-15T01:57:48.663+00:00",
+                    "0000": "3x",
+                    "xCUa": 3,
+                    "tD56": "2024-04-06",
+                    "7zxf": "33836",
+                    "4h6S": true
+                },
+                {
+                    "_id": "INLjkAr0T76VMd7hkqZUgQ",
+                    "_participants": [],
+                    "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_ctime": "2024-04-15T01:40:02.866+00:00",
+                    "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+                    "_mtime": "2024-04-15T01:51:43.297+00:00",
+                    "0000": "4x",
+                    "xCUa": 4,
+                    "tD56": "2024-04-25",
+                    "7zxf": "73770"
+                }
+            ],
+            "columns": [
+                {
+                    "key": "0000",
+                    "type": "text",
+                    "name": "\u540d\u79f0",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": null,
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "WPka",
+                    "type": "link",
+                    "name": "Table1",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "0000",
+                        "other_table_id": "RhpM",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "only_adding_new_record": false,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "X1TY"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "xCUa",
+                    "type": "number",
+                    "name": "Number",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "number",
+                        "precision": 2,
+                        "enable_precision": false,
+                        "enable_fill_default_value": false,
+                        "enable_check_format": false,
+                        "decimal": "dot",
+                        "thousands": "no",
+                        "format_min_value": 0,
+                        "format_max_value": 1000
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "K9wT",
+                    "type": "link",
+                    "name": "Table1 1",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "0000",
+                        "other_table_id": "RhpM",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "only_adding_new_record": false,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "WsM4"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "tD56",
+                    "type": "date",
+                    "name": "Date",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "YYYY-MM-DD",
+                        "enable_fill_default_value": false,
+                        "default_value": "",
+                        "default_date_type": "specific_date"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "HJ7j",
+                    "type": "link",
+                    "name": "Table1 2",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "0000",
+                        "other_table_id": "RhpM",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "only_adding_new_record": false,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "YSr7"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "7zxf",
+                    "type": "single-select",
+                    "name": "Select",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_fill_default_value": false,
+                        "default_value": null,
+                        "options": [
+                            {
+                                "name": "A",
+                                "color": "#4ECCCB",
+                                "textColor": "#FFFFFF",
+                                "id": "898292"
+                            },
+                            {
+                                "name": "B",
+                                "color": "#ADDF84",
+                                "textColor": "#FFFFFF",
+                                "id": "617309"
+                            },
+                            {
+                                "name": "C",
+                                "color": "#EAA775",
+                                "textColor": "#FFFFFF",
+                                "id": "33836"
+                            },
+                            {
+                                "name": "D",
+                                "color": "#C2C2C2",
+                                "textColor": "#FFFFFF",
+                                "id": "73770"
+                            }
+                        ]
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "key": "224M",
+                    "type": "link",
+                    "name": "Table1 3",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "0000",
+                        "other_table_id": "RhpM",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "only_adding_new_record": false,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "n2po"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null
+                },
+                {
+                    "rowType": "header",
+                    "key": "4h6S",
+                    "type": "checkbox",
+                    "name": "CheckBox",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_fill_default_value": false,
+                        "default_value": false
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "permitted_group": "",
+                    "edit_metadata_permission_type": "",
+                    "edit_metadata_permitted_users": [],
+                    "edit_metadata_permitted_group": "",
+                    "description": null,
+                    "editor": {
+                        "key": null,
+                        "ref": null,
+                        "props": {},
+                        "_owner": null
+                    },
+                    "formatter": {
+                        "key": null,
+                        "ref": null,
+                        "props": {},
+                        "_owner": null
+                    },
+                    "idx": 9,
+                    "left": 1680,
+                    "last_frozen": false
+                }
+            ],
+            "view_structure": {
+                "folders": [],
+                "view_ids": [
+                    "0000"
+                ]
+            },
+            "views": [
+                {
+                    "_id": "0000",
+                    "name": "\u9ed8\u8ba4\u89c6\u56fe",
+                    "type": "table",
+                    "private_for": null,
+                    "is_locked": false,
+                    "row_height": "default",
+                    "filter_conjunction": "And",
+                    "filters": [],
+                    "sorts": [],
+                    "groupbys": [],
+                    "colorbys": {},
+                    "hidden_columns": [],
+                    "rows": [],
+                    "formula_rows": {},
+                    "link_rows": {},
+                    "summaries": {},
+                    "colors": {},
+                    "column_colors": {},
+                    "groups": []
+                }
+            ],
+            "id_row_map": {},
+            "summary_configs": {},
+            "is_header_locked": false,
+            "header_settings": {}
+        }
+    ],
+    "collaborators": [
+        {
+            "email": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+            "name": "admin",
+            "avatar_url": "http://127.0.0.1:8000/media/avatars/default.png",
+            "contact_email": "kaniucc@qq.com",
+            "id_in_org": "",
+            "name_pinyin": "admin"
+        }
+    ]
+}

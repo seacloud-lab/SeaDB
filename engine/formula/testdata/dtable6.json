@@ -1,0 +1,2274 @@
+{
+    "version": 141,
+    "format_version": 9,
+    "statistics": [],
+    "links": [
+        {
+            "_id": "4CJ3",
+            "table1_id": "0000",
+            "table1_table2_map": {
+                "KhC5l4s7Q7aKoHxEvsrKrQ": [
+                    "XKQqlGTVS3qHcXce_2SOhQ",
+                    "fUF1v4ngSBmpLmRy0CyVJg"
+                ],
+                "P5UOdlMcTPKKtToBpCpvoQ": [
+                    "XKQqlGTVS3qHcXce_2SOhQ"
+                ]
+            },
+            "table2_id": "oLhc",
+            "table2_table1_map": {
+                "XKQqlGTVS3qHcXce_2SOhQ": [
+                    "KhC5l4s7Q7aKoHxEvsrKrQ",
+                    "P5UOdlMcTPKKtToBpCpvoQ"
+                ],
+                "fUF1v4ngSBmpLmRy0CyVJg": [
+                    "KhC5l4s7Q7aKoHxEvsrKrQ"
+                ]
+            }
+        },
+        {
+            "_id": "87gm",
+            "table1_id": "0000",
+            "table1_table2_map": {
+                "KhC5l4s7Q7aKoHxEvsrKrQ": [
+                    "BiC568-_SzOcAT5v_8zjuQ"
+                ]
+            },
+            "table2_id": "MLIT",
+            "table2_table1_map": {
+                "BiC568-_SzOcAT5v_8zjuQ": [
+                    "KhC5l4s7Q7aKoHxEvsrKrQ"
+                ]
+            }
+        },
+        {
+            "_id": "zu42",
+            "table1_id": "MLIT",
+            "table1_table2_map": {
+                "BiC568-_SzOcAT5v_8zjuQ": [
+                    "XKQqlGTVS3qHcXce_2SOhQ"
+                ]
+            },
+            "table2_id": "oLhc",
+            "table2_table1_map": {
+                "XKQqlGTVS3qHcXce_2SOhQ": [
+                    "BiC568-_SzOcAT5v_8zjuQ"
+                ]
+            }
+        }
+    ],
+    "settings": {
+        "enable_archive": true
+    },
+    "tables": [
+        {
+            "_id": "0000",
+            "name": "Table1",
+            "rows": [
+                {
+                    "_id": "KhC5l4s7Q7aKoHxEvsrKrQ",
+                    "_participants": [],
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-12-01T08:52:58.892+00:00",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-12-01T12:58:18.615+00:00",
+                    "2u1X": {},
+                    "Piwg": "288014",
+                    "TLkm": [
+                        "154871",
+                        "15313",
+                        "617704"
+                    ],
+                    "cklE": 5,
+                    "0000": "T1R1",
+                    "k0qu": "2022-12-01",
+                    "CBrb": "",
+                    "4Pgn": 1,
+                    "Rkuu": 60,
+                    "27mi": "123"
+                },
+                {
+                    "_id": "P5UOdlMcTPKKtToBpCpvoQ",
+                    "_participants": [],
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-12-01T08:52:59.304+00:00",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-12-01T09:14:42.155+00:00",
+                    "2u1X": {},
+                    "Piwg": "8574",
+                    "0000": "T1R2"
+                },
+                {
+                    "_id": "WoUiTR4rQWOT397H88UjXQ",
+                    "_participants": [],
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-12-01T08:52:59.310+00:00",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-12-01T08:52:59.310+00:00",
+                    "2u1X": {}
+                }
+            ],
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "\u540d\u79f0",
+                    "type": "text",
+                    "width": 200,
+                    "editable": true,
+                    "resizable": true
+                },
+                {
+                    "key": "k0qu",
+                    "type": "date",
+                    "name": "date_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "YYYY-MM-DD",
+                        "enable_fill_default_value": false,
+                        "default_value": "",
+                        "default_date_type": "specific_date"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "Rkuu",
+                    "type": "duration",
+                    "name": "duration_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "duration",
+                        "duration_format": "h:mm"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "4Pgn",
+                    "type": "number",
+                    "name": "num_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "number",
+                        "precision": 2,
+                        "enable_precision": false,
+                        "enable_fill_default_value": false,
+                        "decimal": "dot",
+                        "thousands": "no"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "27mi",
+                    "type": "text",
+                    "name": "text_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_fill_default_value": false,
+                        "enable_check_format": false,
+                        "format_specification_value": null,
+                        "default_value": "",
+                        "format_check_type": "chinese_id_card"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "2u1X",
+                    "type": "long-text",
+                    "name": "longText_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_fill_default_value": false,
+                        "default_value": {}
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null,
+                    "editor": {
+                        "key": null,
+                        "ref": null,
+                        "props": {},
+                        "_owner": null,
+                        "_store": {}
+                    },
+                    "formatter": {
+                        "key": null,
+                        "ref": null,
+                        "props": {},
+                        "_owner": null,
+                        "_store": {}
+                    }
+                },
+                {
+                    "key": "Piwg",
+                    "type": "single-select",
+                    "name": "single_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_fill_default_value": true,
+                        "default_value": "288014",
+                        "options": [
+                            {
+                                "name": "stag1",
+                                "id": "288014",
+                                "color": "#FFFCB5",
+                                "textColor": "#202428"
+                            },
+                            {
+                                "name": "stag2",
+                                "color": "#ADDF84",
+                                "textColor": "#FFFFFF",
+                                "borderColor": "#9CCF72",
+                                "id": "539176"
+                            },
+                            {
+                                "name": "stag3",
+                                "color": "#4ECCCB",
+                                "textColor": "#FFFFFF",
+                                "borderColor": "#45BAB9",
+                                "id": "8574"
+                            },
+                            {
+                                "name": "stag4",
+                                "color": "#89D2EA",
+                                "textColor": "#FFFFFF",
+                                "borderColor": "#7BC0D6",
+                                "id": "123306"
+                            }
+                        ]
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "TLkm",
+                    "type": "multiple-select",
+                    "name": "multi_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "options": [
+                            {
+                                "name": "tag1",
+                                "color": "#EAA775",
+                                "textColor": "#FFFFFF",
+                                "borderColor": "#D59361",
+                                "id": "154871"
+                            },
+                            {
+                                "name": "tag2",
+                                "color": "#4ECCCB",
+                                "textColor": "#FFFFFF",
+                                "borderColor": "#45BAB9",
+                                "id": "15313"
+                            },
+                            {
+                                "name": "tag3",
+                                "color": "#9860E5",
+                                "textColor": "#FFFFFF",
+                                "borderColor": "#844BD2",
+                                "id": "617704"
+                            }
+                        ]
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "ePbK",
+                    "type": "image",
+                    "name": "image_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": null,
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "9E3W",
+                    "type": "file",
+                    "name": "file_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": null,
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "ROJM",
+                    "type": "email",
+                    "name": "mail_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": null,
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "CBrb",
+                    "type": "url",
+                    "name": "url_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": null,
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "1Ar4",
+                    "type": "checkbox",
+                    "name": "checkBox_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_fill_default_value": false,
+                        "default_value": false
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "cklE",
+                    "type": "rate",
+                    "name": "rate_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "rate_max_number": 5,
+                        "rate_style_color": "#FF8000",
+                        "rate_style_type": "dtable-icon-rate",
+                        "enable_fill_default_value": false,
+                        "default_value": ""
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "z2YU",
+                    "type": "link",
+                    "name": "linkToT2",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "0000",
+                        "other_table_id": "oLhc",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "4CJ3",
+                        "array_type": "text",
+                        "array_data": null,
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "o76k",
+                    "type": "link",
+                    "name": "Table3",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "MLIT",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "87gm",
+                        "array_type": "text",
+                        "array_data": null,
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "L77j",
+                    "type": "formula",
+                    "name": "date_columnName_formula",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "YYYY-MM-DD",
+                        "enable_fill_default_value": false,
+                        "default_value": "",
+                        "default_date_type": "specific_date",
+                        "formula": "{date_col}",
+                        "operated_columns": [
+                            "k0qu"
+                        ],
+                        "result_type": "date"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "ztEI",
+                    "type": "formula",
+                    "name": "num_columnName_formula",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "number",
+                        "precision": 2,
+                        "enable_precision": false,
+                        "enable_fill_default_value": false,
+                        "decimal": "dot",
+                        "thousands": "no",
+                        "formula": "{num_col}",
+                        "operated_columns": [
+                            "4Pgn"
+                        ],
+                        "result_type": "number"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "vN3W",
+                    "type": "formula",
+                    "name": "numResult_formula",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "{duration_col} + {num_col}",
+                        "operated_columns": [
+                            "Rkuu",
+                            "4Pgn"
+                        ],
+                        "result_type": "number"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "n877",
+                    "type": "formula",
+                    "name": "multi_colName_formula",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "options": [
+                            {
+                                "name": "tag1",
+                                "color": "#EAA775",
+                                "textColor": "#FFFFFF",
+                                "borderColor": "#D59361",
+                                "id": "154871"
+                            },
+                            {
+                                "name": "tag2",
+                                "color": "#4ECCCB",
+                                "textColor": "#FFFFFF",
+                                "borderColor": "#45BAB9",
+                                "id": "15313"
+                            },
+                            {
+                                "name": "tag3",
+                                "color": "#9860E5",
+                                "textColor": "#FFFFFF",
+                                "borderColor": "#844BD2",
+                                "id": "617704"
+                            }
+                        ],
+                        "formula": "{multi_col}",
+                        "operated_columns": [
+                            "TLkm"
+                        ],
+                        "result_type": "string"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "3M7V",
+                    "type": "formula",
+                    "name": "text_result_formula",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "{num_col} & '-'",
+                        "operated_columns": [
+                            "4Pgn"
+                        ],
+                        "result_type": "string"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "8Vrn",
+                    "type": "link",
+                    "name": "Table2",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "oLhc",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "4dPF"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "zkmQ",
+                    "type": "link",
+                    "name": "Table2 1",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "oLhc",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "NLhg"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "18db",
+                    "type": "link",
+                    "name": "Table2 2",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "oLhc",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "oYyy"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "Bm4w",
+                    "type": "link",
+                    "name": "Table2 3",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "oLhc",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "46X4"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "HpPv",
+                    "type": "link",
+                    "name": "Table2 4",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "oLhc",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "6pwJ"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                }
+            ],
+            "view_structure": {
+                "folders": [],
+                "view_ids": [
+                    "0000"
+                ]
+            },
+            "views": [
+                {
+                    "_id": "0000",
+                    "name": "\u9ed8\u8ba4\u89c6\u56fe",
+                    "type": "table",
+                    "is_locked": false,
+                    "rows": [],
+                    "formula_rows": {},
+                    "summaries": {},
+                    "filter_conjunction": "And",
+                    "filters": [],
+                    "sorts": [],
+                    "hidden_columns": [],
+                    "groupbys": [],
+                    "groups": [],
+                    "colors": {},
+                    "column_colors": {},
+                    "link_rows": {}
+                }
+            ],
+            "id_row_map": {}
+        },
+        {
+            "_id": "oLhc",
+            "name": "Table2",
+            "rows": [
+                {
+                    "_id": "XKQqlGTVS3qHcXce_2SOhQ",
+                    "_participants": [],
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-12-01T09:12:16.275+00:00",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-12-01T11:42:26.830+00:00",
+                    "0000": "T2R1",
+                    "Kv6p": "\u5bf9\u666e\u901a\u516c\u5f0f\u8fc7\u6ee4\u6d4b\u8bd5"
+                },
+                {
+                    "_id": "fUF1v4ngSBmpLmRy0CyVJg",
+                    "_participants": [],
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-12-01T09:12:17.198+00:00",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-12-01T09:12:38.214+00:00",
+                    "0000": "T2R2"
+                }
+            ],
+            "columns": [
+                {
+                    "key": "0000",
+                    "type": "text",
+                    "name": "\u540d\u79f0",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": null,
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "t9K7",
+                    "type": "link",
+                    "name": "Table3",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "MLIT",
+                        "other_table_id": "oLhc",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "zu42",
+                        "array_type": "text",
+                        "array_data": null,
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "Qcht",
+                    "type": "link",
+                    "name": "linkT1DisplaySingle",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "Piwg",
+                        "table_id": "0000",
+                        "other_table_id": "oLhc",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "4CJ3",
+                        "array_type": "single-select",
+                        "array_data": {
+                            "options": [
+                                {
+                                    "name": "stag1",
+                                    "id": "288014",
+                                    "color": "#FFFCB5",
+                                    "textColor": "#202428"
+                                },
+                                {
+                                    "name": "stag2",
+                                    "color": "#ADDF84",
+                                    "textColor": "#FFFFFF",
+                                    "borderColor": "#9CCF72",
+                                    "id": "539176"
+                                },
+                                {
+                                    "name": "stag3",
+                                    "color": "#4ECCCB",
+                                    "textColor": "#FFFFFF",
+                                    "borderColor": "#45BAB9",
+                                    "id": "8574"
+                                },
+                                {
+                                    "name": "stag4",
+                                    "color": "#89D2EA",
+                                    "textColor": "#FFFFFF",
+                                    "borderColor": "#7BC0D6",
+                                    "id": "123306"
+                                }
+                            ]
+                        },
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "5rCk",
+                    "type": "link-formula",
+                    "name": "single_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "lookup",
+                        "result_type": "array",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "level1_linked_table_column_key": "Piwg",
+                        "array_type": "single-select",
+                        "array_data": {
+                            "options": [
+                                {
+                                    "name": "stag1",
+                                    "id": "288014",
+                                    "color": "#FFFCB5",
+                                    "textColor": "#202428"
+                                },
+                                {
+                                    "name": "stag2",
+                                    "color": "#ADDF84",
+                                    "textColor": "#FFFFFF",
+                                    "borderColor": "#9CCF72",
+                                    "id": "539176"
+                                },
+                                {
+                                    "name": "stag3",
+                                    "color": "#4ECCCB",
+                                    "textColor": "#FFFFFF",
+                                    "borderColor": "#45BAB9",
+                                    "id": "8574"
+                                },
+                                {
+                                    "name": "stag4",
+                                    "color": "#89D2EA",
+                                    "textColor": "#FFFFFF",
+                                    "borderColor": "#7BC0D6",
+                                    "id": "123306"
+                                }
+                            ]
+                        }
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "76eh",
+                    "type": "link-formula",
+                    "name": "date_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "lookup",
+                        "result_type": "array",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "level1_linked_table_column_key": "k0qu",
+                        "array_type": "date",
+                        "array_data": {
+                            "format": "YYYY-MM-DD"
+                        }
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "u2fc",
+                    "type": "link-formula",
+                    "name": "multi_concatenate_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "rollup",
+                        "result_type": "string",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "column_key_in_linked_record": "0000",
+                        "summary_method": "concatenate",
+                        "include_condition": false,
+                        "conditions": [],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "Kv6p",
+                    "type": "text",
+                    "name": "comment",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_fill_default_value": false,
+                        "enable_check_format": false,
+                        "format_specification_value": null,
+                        "default_value": "",
+                        "format_check_type": "chinese_id_card"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "2FLT",
+                    "type": "link-formula",
+                    "name": "condition_date_is_lf",
+                    "editable": true,
+                    "width": 218,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "rollup",
+                        "result_type": "string",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "column_key_in_linked_record": "0000",
+                        "summary_method": "concatenate",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "k0qu",
+                                "filter_predicate": "is",
+                                "filter_term": "2022-12-02",
+                                "filter_term_modifier": "exact_date"
+                            },
+                            {
+                                "column_key": "k0qu",
+                                "filter_predicate": "is_empty",
+                                "filter_term": "",
+                                "filter_term_modifier": "exact_date"
+                            },
+                            {
+                                "column_key": "k0qu",
+                                "filter_predicate": "is_not_empty",
+                                "filter_term": "",
+                                "filter_term_modifier": "exact_date"
+                            }
+                        ],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null,
+                    "editor": {
+                        "key": null,
+                        "ref": null,
+                        "props": {},
+                        "_owner": null,
+                        "_store": {}
+                    },
+                    "formatter": {
+                        "key": null,
+                        "ref": null,
+                        "props": {},
+                        "_owner": null,
+                        "_store": {}
+                    }
+                },
+                {
+                    "key": "BA2t",
+                    "type": "link-formula",
+                    "name": "condition_date_in_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "rollup",
+                        "result_type": "string",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "column_key_in_linked_record": "0000",
+                        "summary_method": "concatenate",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "k0qu",
+                                "filter_predicate": "is_within",
+                                "filter_term": "",
+                                "filter_term_modifier": "the_past_week"
+                            },
+                            {
+                                "column_key": "k0qu",
+                                "filter_predicate": "is_within",
+                                "filter_term": "",
+                                "filter_term_modifier": "this_year"
+                            },
+                            {
+                                "column_key": "k0qu",
+                                "filter_predicate": "is_within",
+                                "filter_term": "",
+                                "filter_term_modifier": "the_next_month"
+                            },
+                            {
+                                "column_key": "k0qu",
+                                "filter_predicate": "is_within",
+                                "filter_term": "",
+                                "filter_term_modifier": "this_month"
+                            }
+                        ],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "kJsq",
+                    "type": "link-formula",
+                    "name": "condition_date_after_before_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "count_links",
+                        "result_type": "number",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "k0qu",
+                                "filter_predicate": "is_after",
+                                "filter_term": "2022-12-01",
+                                "filter_term_modifier": "exact_date"
+                            },
+                            {
+                                "column_key": "k0qu",
+                                "filter_predicate": "is_on_or_before",
+                                "filter_term": "2022-12-31",
+                                "filter_term_modifier": "exact_date"
+                            }
+                        ],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null,
+                    "editor": {
+                        "key": null,
+                        "ref": null,
+                        "props": {},
+                        "_owner": null,
+                        "_store": {}
+                    },
+                    "formatter": {
+                        "key": null,
+                        "ref": null,
+                        "props": {},
+                        "_owner": null,
+                        "_store": {}
+                    }
+                },
+                {
+                    "key": "2phj",
+                    "type": "link-formula",
+                    "name": "condition_duration_is_if",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "count_links",
+                        "result_type": "number",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "Rkuu",
+                                "filter_predicate": "is_empty",
+                                "filter_term": ""
+                            },
+                            {
+                                "column_key": "Rkuu",
+                                "filter_predicate": "is_not_empty",
+                                "filter_term": ""
+                            }
+                        ],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "5wbl",
+                    "type": "link-formula",
+                    "name": "condition_duration_compare_if",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "rollup",
+                        "result_type": "string",
+                        "operated_columns": [],
+                        "link_column_key": "Qcht",
+                        "column_key_in_linked_record": "0000",
+                        "summary_method": "concatenate",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "Rkuu",
+                                "filter_predicate": "equal",
+                                "filter_term": 48000
+                            },
+                            {
+                                "column_key": "Rkuu",
+                                "filter_predicate": "less_or_equal",
+                                "filter_term": 540000
+                            },
+                            {
+                                "column_key": "Rkuu",
+                                "filter_predicate": "greater_or_equal",
+                                "filter_term": 1140000
+                            },
+                            {
+                                "column_key": "Rkuu",
+                                "filter_predicate": "not_equal",
+                                "filter_term": 0
+                            },
+                            {
+                                "column_key": "Rkuu",
+                                "filter_predicate": "greater",
+                                "filter_term": 60
+                            }
+                        ],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "0RU9",
+                    "type": "link-formula",
+                    "name": "condition_num_compare_if",
+                    "editable": true,
+                    "width": 206,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "count_links",
+                        "result_type": "number",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "4Pgn",
+                                "filter_predicate": "not_equal",
+                                "filter_term": 0
+                            },
+                            {
+                                "column_key": "4Pgn",
+                                "filter_predicate": "less_or_equal",
+                                "filter_term": 90
+                            },
+                            {
+                                "column_key": "4Pgn",
+                                "filter_predicate": "not_equal",
+                                "filter_term": 100
+                            }
+                        ],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "5ugU",
+                    "type": "link-formula",
+                    "name": "condition_text_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "count_links",
+                        "result_type": "number",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "27mi",
+                                "filter_predicate": "contains",
+                                "filter_term": "test"
+                            },
+                            {
+                                "column_key": "27mi",
+                                "filter_predicate": "is_not_empty",
+                                "filter_term": ""
+                            },
+                            {
+                                "column_key": "27mi",
+                                "filter_predicate": "is",
+                                "filter_term": "testText"
+                            }
+                        ],
+                        "condition_conjunction": "Or"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "AxAl",
+                    "type": "link-formula",
+                    "name": "condition_single_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "rollup",
+                        "result_type": "string",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "column_key_in_linked_record": "0000",
+                        "summary_method": "concatenate",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "Piwg",
+                                "filter_predicate": "is",
+                                "filter_term": "288014"
+                            },
+                            {
+                                "column_key": "Piwg",
+                                "filter_predicate": "is_not",
+                                "filter_term": "539176"
+                            },
+                            {
+                                "column_key": "Piwg",
+                                "filter_predicate": "is_any_of",
+                                "filter_term": [
+                                    "8574",
+                                    "123306"
+                                ]
+                            },
+                            {
+                                "column_key": "Piwg",
+                                "filter_predicate": "is_not_empty",
+                                "filter_term": ""
+                            },
+                            {
+                                "column_key": "Piwg",
+                                "filter_predicate": "is_empty",
+                                "filter_term": ""
+                            }
+                        ],
+                        "condition_conjunction": "Or"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "AOkL",
+                    "type": "link-formula",
+                    "name": "condition_multi_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "count_links",
+                        "result_type": "number",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "TLkm",
+                                "filter_predicate": "has_any_of",
+                                "filter_term": [
+                                    "154871",
+                                    "15313"
+                                ]
+                            },
+                            {
+                                "column_key": "TLkm",
+                                "filter_predicate": "has_all_of",
+                                "filter_term": [
+                                    "15313",
+                                    "617704"
+                                ]
+                            },
+                            {
+                                "column_key": "TLkm",
+                                "filter_predicate": "has_none_of",
+                                "filter_term": [
+                                    "617704",
+                                    "15313"
+                                ]
+                            },
+                            {
+                                "column_key": "TLkm",
+                                "filter_predicate": "is_exactly",
+                                "filter_term": [
+                                    "154871",
+                                    "617704"
+                                ]
+                            },
+                            {
+                                "column_key": "TLkm",
+                                "filter_predicate": "is_empty",
+                                "filter_term": []
+                            },
+                            {
+                                "column_key": "TLkm",
+                                "filter_predicate": "is_not_empty",
+                                "filter_term": []
+                            }
+                        ],
+                        "condition_conjunction": "Or"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "1376",
+                    "type": "link-formula",
+                    "name": "condition_file_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "count_links",
+                        "result_type": "number",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "9E3W",
+                                "filter_predicate": "is_empty",
+                                "filter_term": ""
+                            },
+                            {
+                                "column_key": "9E3W",
+                                "filter_predicate": "is_not_empty",
+                                "filter_term": ""
+                            }
+                        ],
+                        "condition_conjunction": "Or"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "9pJ0",
+                    "type": "link-formula",
+                    "name": "condition_url_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "count_links",
+                        "result_type": "number",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "CBrb",
+                                "filter_predicate": "contains",
+                                "filter_term": "www"
+                            },
+                            {
+                                "column_key": "CBrb",
+                                "filter_predicate": "does_not_contain",
+                                "filter_term": "qqq"
+                            },
+                            {
+                                "column_key": "CBrb",
+                                "filter_predicate": "is_not",
+                                "filter_term": "test"
+                            }
+                        ],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null,
+                    "editor": {
+                        "key": null,
+                        "ref": null,
+                        "props": {},
+                        "_owner": null,
+                        "_store": {}
+                    },
+                    "formatter": {
+                        "key": null,
+                        "ref": null,
+                        "props": {},
+                        "_owner": null,
+                        "_store": {}
+                    }
+                },
+                {
+                    "key": "idG0",
+                    "type": "link-formula",
+                    "name": "condition_checkBox_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "rollup",
+                        "result_type": "string",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "column_key_in_linked_record": "0000",
+                        "summary_method": "concatenate",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "1Ar4",
+                                "filter_predicate": "is",
+                                "filter_term": true
+                            },
+                            {
+                                "column_key": "1Ar4",
+                                "filter_predicate": "is",
+                                "filter_term": false
+                            }
+                        ],
+                        "condition_conjunction": "Or"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "7XW5",
+                    "type": "link-formula",
+                    "name": "condition_rate_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "findmax",
+                        "result_type": "array",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "column_key_in_linked_record": "0000",
+                        "column_key_for_comparison": "Rkuu",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "cklE",
+                                "filter_predicate": "equal",
+                                "filter_term": 4
+                            },
+                            {
+                                "column_key": "cklE",
+                                "filter_predicate": "less",
+                                "filter_term": 5
+                            },
+                            {
+                                "column_key": "cklE",
+                                "filter_predicate": "greater_or_equal",
+                                "filter_term": 1
+                            },
+                            {
+                                "column_key": "cklE",
+                                "filter_predicate": "is_not_empty",
+                                "filter_term": 5
+                            }
+                        ],
+                        "condition_conjunction": "Or",
+                        "array_type": "text",
+                        "array_data": null
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "GGTU",
+                    "type": "link-formula",
+                    "name": "noCondition_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "rollup",
+                        "result_type": "string",
+                        "operated_columns": [
+                            "t9K7"
+                        ],
+                        "link_column_key": "t9K7",
+                        "column_key_in_linked_record": "0000",
+                        "summary_method": "concatenate",
+                        "include_condition": true,
+                        "conditions": [],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "CYLY",
+                    "type": "link",
+                    "name": "linkT1Display_date_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "k0qu",
+                        "table_id": "oLhc",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "4dPF",
+                        "array_type": "date",
+                        "array_data": {
+                            "format": "YYYY-MM-DD"
+                        },
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "Vkjl",
+                    "type": "link",
+                    "name": "linkT1Display_num_col",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "4Pgn",
+                        "table_id": "oLhc",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "NLhg",
+                        "array_type": "number",
+                        "array_data": {
+                            "format": "number",
+                            "decimal": "dot",
+                            "enable_precision": false,
+                            "precision": 2,
+                            "thousands": "no"
+                        },
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "Fbvx",
+                    "type": "link",
+                    "name": "linkT1Display_num_formula",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "vN3W",
+                        "table_id": "oLhc",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "oYyy",
+                        "array_type": "number",
+                        "array_data": {},
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "BaCG",
+                    "type": "link",
+                    "name": "linkT1Display_multi_formula",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "n877",
+                        "table_id": "oLhc",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "46X4",
+                        "array_type": "string",
+                        "array_data": null,
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "Gt4z",
+                    "type": "link",
+                    "name": "linkT1Display_textResultFormula",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "3M7V",
+                        "table_id": "oLhc",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "6pwJ",
+                        "array_type": "string",
+                        "array_data": null,
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "75k5",
+                    "type": "link-formula",
+                    "name": "multi_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "lookup",
+                        "result_type": "array",
+                        "operated_columns": [
+                            "Qcht"
+                        ],
+                        "link_column_key": "Qcht",
+                        "level1_linked_table_column_key": "TLkm",
+                        "array_type": "multiple-select",
+                        "array_data": {
+                            "options": [
+                                {
+                                    "name": "tag1",
+                                    "color": "#EAA775",
+                                    "textColor": "#FFFFFF",
+                                    "borderColor": "#D59361",
+                                    "id": "154871"
+                                },
+                                {
+                                    "name": "tag2",
+                                    "color": "#4ECCCB",
+                                    "textColor": "#FFFFFF",
+                                    "borderColor": "#45BAB9",
+                                    "id": "15313"
+                                },
+                                {
+                                    "name": "tag3",
+                                    "color": "#9860E5",
+                                    "textColor": "#FFFFFF",
+                                    "borderColor": "#844BD2",
+                                    "id": "617704"
+                                }
+                            ]
+                        }
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                }
+            ],
+            "view_structure": {
+                "folders": [],
+                "view_ids": [
+                    "0000",
+                    "nMy3"
+                ]
+            },
+            "views": [
+                {
+                    "_id": "0000",
+                    "name": "\u9ed8\u8ba4\u89c6\u56fe",
+                    "type": "table",
+                    "private_for": null,
+                    "is_locked": false,
+                    "row_height": "default",
+                    "filter_conjunction": "And",
+                    "filters": [],
+                    "sorts": [],
+                    "groupbys": [],
+                    "colorbys": {},
+                    "hidden_columns": [],
+                    "rows": [],
+                    "formula_rows": {},
+                    "link_rows": {},
+                    "summaries": {},
+                    "colors": {},
+                    "column_colors": {},
+                    "groups": []
+                },
+                {
+                    "_id": "nMy3",
+                    "name": "d2",
+                    "type": "archive",
+                    "private_for": null,
+                    "is_locked": false,
+                    "row_height": "default",
+                    "filter_conjunction": "And",
+                    "filters": [],
+                    "sorts": [],
+                    "groupbys": [],
+                    "colorbys": {},
+                    "hidden_columns": [],
+                    "rows": [],
+                    "formula_rows": {},
+                    "link_rows": {},
+                    "summaries": {},
+                    "colors": {},
+                    "column_colors": {},
+                    "groups": []
+                }
+            ],
+            "id_row_map": {},
+            "summary_configs": {},
+            "is_header_locked": false,
+            "header_settings": {}
+        },
+        {
+            "_id": "MLIT",
+            "name": "Table3",
+            "rows": [
+                {
+                    "0000": "T3R1",
+                    "1j1A": "264419",
+                    "AUxK": "\u5bf9link\uff0clink-formula\uff0c formula \u6761\u4ef6\u8fc7\u6ee4",
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-12-01T11:28:04.032Z",
+                    "_id": "BiC568-_SzOcAT5v_8zjuQ",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-12-01T11:49:00.274Z",
+                    "_participants": [],
+                    "muVl": [
+                        "363068",
+                        "226575"
+                    ]
+                }
+            ],
+            "columns": [
+                {
+                    "key": "0000",
+                    "type": "text",
+                    "name": "\u540d\u79f0",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": null,
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "5L5k",
+                    "type": "link",
+                    "name": "linkToT1",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "MLIT",
+                        "other_table_id": "0000",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "87gm",
+                        "array_type": "text",
+                        "array_data": null,
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "8Mtq",
+                    "type": "link",
+                    "name": "linkToT2",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "display_column_key": "0000",
+                        "table_id": "MLIT",
+                        "other_table_id": "oLhc",
+                        "is_internal_link": true,
+                        "is_multiple": true,
+                        "is_row_from_view": false,
+                        "other_view_id": "",
+                        "link_id": "zu42",
+                        "array_type": "text",
+                        "array_data": null,
+                        "result_type": "array"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "AUxK",
+                    "type": "text",
+                    "name": "comment",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "enable_fill_default_value": false,
+                        "enable_check_format": false,
+                        "format_specification_value": null,
+                        "default_value": "",
+                        "format_check_type": "chinese_id_card"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "wp0m",
+                    "type": "link-formula",
+                    "name": "condition_singleLink_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "count_links",
+                        "result_type": "number",
+                        "operated_columns": [
+                            "8Mtq"
+                        ],
+                        "link_column_key": "8Mtq",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "Qcht",
+                                "filter_predicate": "has_any_of",
+                                "filter_term": [
+                                    "288014",
+                                    "8574"
+                                ]
+                            },
+                            {
+                                "column_key": "Qcht",
+                                "filter_predicate": "is_not_empty",
+                                "filter_term": []
+                            },
+                            {
+                                "column_key": "Qcht",
+                                "filter_predicate": "has_none_of",
+                                "filter_term": [
+                                    "123306"
+                                ]
+                            }
+                        ],
+                        "condition_conjunction": "Or"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "n3Ra",
+                    "type": "link-formula",
+                    "name": "condition_dateLink_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "rollup",
+                        "result_type": "string",
+                        "operated_columns": [],
+                        "link_column_key": "8Mtq",
+                        "column_key_in_linked_record": "0000",
+                        "summary_method": "concatenate",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "CYLY",
+                                "filter_predicate": "is_not_empty",
+                                "filter_term": "",
+                                "filter_term_modifier": "exact_date"
+                            },
+                            {
+                                "column_key": "CYLY",
+                                "filter_predicate": "is_on_or_before",
+                                "filter_term": "2022-12-01",
+                                "filter_term_modifier": "exact_date"
+                            },
+                            {
+                                "column_key": "CYLY",
+                                "filter_predicate": "is",
+                                "filter_term": "2022-12-03",
+                                "filter_term_modifier": "exact_date"
+                            },
+                            {
+                                "column_key": "CYLY",
+                                "filter_predicate": "is_after",
+                                "filter_term": "2022-12-30",
+                                "filter_term_modifier": "exact_date"
+                            },
+                            {
+                                "column_key": "CYLY",
+                                "filter_predicate": "is_before",
+                                "filter_term": "1",
+                                "filter_term_modifier": "number_of_days_from_now"
+                            }
+                        ],
+                        "condition_conjunction": "Or"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "4R7m",
+                    "type": "link-formula",
+                    "name": "condition_numLink_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "count_links",
+                        "result_type": "number",
+                        "operated_columns": [
+                            "8Mtq"
+                        ],
+                        "link_column_key": "8Mtq",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "Vkjl",
+                                "filter_predicate": "not_equal",
+                                "filter_term": 0
+                            },
+                            {
+                                "column_key": "Vkjl",
+                                "filter_predicate": "is_not_empty",
+                                "filter_term": ""
+                            },
+                            {
+                                "column_key": "Vkjl",
+                                "filter_predicate": "less_or_equal",
+                                "filter_term": 99
+                            }
+                        ],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "x978",
+                    "type": "link-formula",
+                    "name": "condition_numLinkF_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "rollup",
+                        "result_type": "string",
+                        "operated_columns": [
+                            "8Mtq"
+                        ],
+                        "link_column_key": "8Mtq",
+                        "column_key_in_linked_record": "0000",
+                        "summary_method": "concatenate",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "Fbvx",
+                                "filter_predicate": "less_or_equal",
+                                "filter_term": 100
+                            },
+                            {
+                                "column_key": "Fbvx",
+                                "filter_predicate": "not_equal",
+                                "filter_term": 0
+                            }
+                        ],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "54VI",
+                    "type": "link-formula",
+                    "name": "condition_multiLinkF_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "rollup",
+                        "result_type": "string",
+                        "operated_columns": [
+                            "8Mtq"
+                        ],
+                        "link_column_key": "8Mtq",
+                        "column_key_in_linked_record": "0000",
+                        "summary_method": "concatenate",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "BaCG",
+                                "filter_predicate": "is",
+                                "filter_term": "\u94fe\u63a5\u7684display\u4e3a{multi_col}\u516c\u5f0f"
+                            },
+                            {
+                                "column_key": "BaCG",
+                                "filter_predicate": "contains",
+                                "filter_term": "test"
+                            }
+                        ],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "MXbr",
+                    "type": "link-formula",
+                    "name": "condition_textLinkF_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "count_links",
+                        "result_type": "number",
+                        "operated_columns": [
+                            "5L5k"
+                        ],
+                        "link_column_key": "5L5k",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "3M7V",
+                                "filter_predicate": "is_not_empty",
+                                "filter_term": ""
+                            },
+                            {
+                                "column_key": "3M7V",
+                                "filter_predicate": "is_not",
+                                "filter_term": "text"
+                            }
+                        ],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                },
+                {
+                    "key": "BeL9",
+                    "type": "link-formula",
+                    "name": "condition_multiLF_lf",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "formula": "count_links",
+                        "result_type": "number",
+                        "operated_columns": [
+                            "8Mtq"
+                        ],
+                        "link_column_key": "8Mtq",
+                        "include_condition": true,
+                        "conditions": [
+                            {
+                                "column_key": "75k5",
+                                "filter_predicate": "has_any_of",
+                                "filter_term": [
+                                    "154871",
+                                    "617704"
+                                ]
+                            },
+                            {
+                                "column_key": "75k5",
+                                "filter_predicate": "is_not_empty",
+                                "filter_term": []
+                            }
+                        ],
+                        "condition_conjunction": "And"
+                    },
+                    "permission_type": "",
+                    "permitted_users": [],
+                    "description": null
+                }
+            ],
+            "view_structure": {
+                "folders": [],
+                "view_ids": [
+                    "0000",
+                    "oG1n"
+                ]
+            },
+            "views": [
+                {
+                    "_id": "0000",
+                    "name": "\u9ed8\u8ba4\u89c6\u56fe",
+                    "type": "table",
+                    "private_for": null,
+                    "is_locked": false,
+                    "row_height": "default",
+                    "filter_conjunction": "And",
+                    "filters": [],
+                    "sorts": [],
+                    "groupbys": [],
+                    "colorbys": {},
+                    "hidden_columns": [],
+                    "rows": [],
+                    "formula_rows": {},
+                    "link_rows": {},
+                    "summaries": {},
+                    "colors": {},
+                    "column_colors": {},
+                    "groups": []
+                },
+                {
+                    "_id": "oG1n",
+                    "name": "d3",
+                    "type": "archive",
+                    "private_for": null,
+                    "is_locked": false,
+                    "row_height": "default",
+                    "filter_conjunction": "And",
+                    "filters": [],
+                    "sorts": [],
+                    "groupbys": [],
+                    "colorbys": {},
+                    "hidden_columns": [],
+                    "rows": [],
+                    "formula_rows": {},
+                    "link_rows": {},
+                    "summaries": {},
+                    "colors": {},
+                    "column_colors": {},
+                    "groups": []
+                }
+            ],
+            "id_row_map": {},
+            "summary_configs": {},
+            "is_header_locked": false,
+            "header_settings": {},
+            "has_archived": true
+        }
+    ],
+    "collaborators": [
+        {
+            "email": "25047b1824724d689e201dd820640d2b@auth.local",
+            "name": "admin",
+            "avatar_url": "http://127.0.0.1/media/avatars/default.png",
+            "contact_email": "l65775622@gmail.com",
+            "id_in_org": "",
+            "name_pinyin": "admin"
+        }
+    ]
+}

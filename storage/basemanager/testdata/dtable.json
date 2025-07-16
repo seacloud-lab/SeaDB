@@ -1,0 +1,364 @@
+{
+  "version": 51,
+  "format_version": 7,
+  "statistics": [],
+  "links": [
+    {
+      "_id": "ML8d",
+      "table1_id": "0000",
+      "table1_table2_map": {
+        "KIAe9IXlSQmPNabhBBL7UA": [
+          "VsPq-Wd9SUmCjRJxHNYKZg"
+        ],
+        "RkkmVUW4SzyVnuh7VLLPcA": [
+          "VsPq-Wd9SUmCjRJxHNYKZg"
+        ]
+      },
+      "table2_id": "1snj",
+      "table2_table1_map": {
+        "VsPq-Wd9SUmCjRJxHNYKZg": [
+          "KIAe9IXlSQmPNabhBBL7UA",
+          "RkkmVUW4SzyVnuh7VLLPcA"
+        ]
+      }
+    }
+  ],
+  "tables": [
+    {
+      "_id": "0000",
+      "name": "Table1",
+      "rows": [
+        {
+          "_id": "KIAe9IXlSQmPNabhBBL7UA",
+          "_participants": [],
+          "_creator": "cb1d6cf98e2a403b9c778a2fb5254999@auth.local",
+          "_ctime": "2021-03-26T05:45:53.154+00:00",
+          "_last_modifier": "cb1d6cf98e2a403b9c778a2fb5254999@auth.local",
+          "_mtime": "2021-03-27T10:17:34.476+00:00",
+          "Name": "a",
+          "number": 0,
+          "checkbox": true,
+          "date": "2021-03-26",
+          "single select": "202430",
+          "j7SJ": {
+            "text": "sdfsdfl\n\n\n",
+            "preview": "sdfsdfl  ",
+            "links": [],
+            "images": [],
+            "checklist": {
+              "total": 0,
+              "completed": 0
+            }
+          },
+          "multi select": [
+            "943855",
+            "601239"
+          ],
+          "5r06": [
+            "http://127.0.0.1:8000/workspace/1/asset/199b489a-af9c-48b1-80cb-85538611387f/images/2021-03/JonathanXu.JPG"
+          ]
+        },
+        {
+          "_id": "RkkmVUW4SzyVnuh7VLLPcA",
+          "_participants": [],
+          "_creator": "cb1d6cf98e2a403b9c778a2fb5254999@auth.local",
+          "_ctime": "2021-03-26T05:47:44.652+00:00",
+          "_last_modifier": "cb1d6cf98e2a403b9c778a2fb5254999@auth.local",
+          "_mtime": "2021-03-26T09:09:38.196+00:00",
+          "Name": "b",
+          "number": -0.3,
+          "checkbox": false,
+          "date": "2021-03-27",
+          "single select": "571189",
+          "j7SJ": {
+            "text": "eerere\n\n\n",
+            "preview": "eerere  ",
+            "links": [],
+            "images": [],
+            "checklist": {
+              "total": 0,
+              "completed": 0
+            }
+          },
+          "multi select": [
+            "601239",
+            "830269"
+          ]
+        },
+        {
+          "_id": "3LKqr1xdSqhMEtmUEILvMr",
+          "Name": "测试",
+          "number": 0.01
+        }
+      ],
+      "columns": [
+        {
+          "key": "0000",
+          "name": "Name",
+          "type": "text",
+          "width": 200,
+          "editable": true,
+          "resizable": true
+        },
+        {
+          "key": "0kcG",
+          "type": "number",
+          "name": "number",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "number",
+            "precision": 2,
+            "enable_precision": false,
+            "decimal": "dot",
+            "thousands": "no"
+          },
+          "permission_type": "",
+          "permitted_users": []
+        },
+        {
+          "key": "J9Y9",
+          "type": "checkbox",
+          "name": "checkbox",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": null,
+          "permission_type": "",
+          "permitted_users": []
+        },
+        {
+          "key": "rZu4",
+          "type": "date",
+          "name": "date",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "format": "YYYY-MM-DD"
+          },
+          "permission_type": "",
+          "permitted_users": []
+        },
+        {
+          "key": "sPeI",
+          "type": "single-select",
+          "name": "single select",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "options": [
+              {
+                "name": "option1",
+                "color": "#FFFCB5",
+                "textColor": "#202428",
+                "borderColor": "#E8E79D",
+                "id": "202430"
+              },
+              {
+                "name": "option2",
+                "color": "#59CB74",
+                "textColor": "#FFFFFF",
+                "borderColor": "#4EB867",
+                "id": "571189"
+              }
+            ]
+          },
+          "permission_type": "",
+          "permitted_users": []
+        },
+        {
+          "key": "j7SJ",
+          "type": "long-text",
+          "name": "long text",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": null,
+          "permission_type": "",
+          "permitted_users": []
+        },
+        {
+          "key": "Fk6j",
+          "type": "link",
+          "name": "Table2",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "display_column_key": "0000",
+            "table_id": "1snj",
+            "other_table_id": "0000",
+            "is_internal_link": true,
+            "link_id": "ML8d"
+          },
+          "permission_type": "",
+          "permitted_users": []
+        },
+        {
+          "key": "Dk2u",
+          "type": "multiple-select",
+          "name": "multi select",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "options": [
+              {
+                "name": "select 1",
+                "color": "#FFFCB5",
+                "textColor": "#202428",
+                "borderColor": "#E8E79D",
+                "id": "943855"
+              },
+              {
+                "name": "select 2",
+                "color": "#F4667C",
+                "textColor": "#FFFFFF",
+                "borderColor": "#DC556A",
+                "id": "601239"
+              },
+              {
+                "name": "select 3",
+                "color": "#46A1FD",
+                "textColor": "#FFFFFF",
+                "borderColor": "#3C8FE4",
+                "id": "830269"
+              }
+            ]
+          },
+          "permission_type": "",
+          "permitted_users": []
+        },
+        {
+          "key": "kkCX",
+          "type": "formula",
+          "name": "formula",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "{number}+1",
+            "operated_columns": [
+              "0kcG"
+            ],
+            "result_type": "number"
+          },
+          "permission_type": "",
+          "permitted_users": []
+        },
+        {
+          "key": "5r06",
+          "type": "image",
+          "name": "image",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": null,
+          "permission_type": "",
+          "permitted_users": []
+        }
+      ],
+      "views": [
+        {
+          "_id": "0000",
+          "name": "Default View",
+          "type": "table",
+          "is_locked": false,
+          "rows": [],
+          "formula_rows": {},
+          "summaries": [],
+          "filter_conjunction": "And",
+          "filters": [],
+          "sorts": [],
+          "hidden_columns": [],
+          "groupbys": [],
+          "groups": []
+        }
+      ],
+      "id_row_map": {}
+    },
+    {
+      "_id": "1snj",
+      "name": "Table2",
+      "rows": [
+        {
+          "_id": "VsPq-Wd9SUmCjRJxHNYKZg",
+          "_participants": [],
+          "_creator": "cb1d6cf98e2a403b9c778a2fb5254999@auth.local",
+          "_ctime": "2021-03-26T08:45:14.157+00:00",
+          "_last_modifier": "cb1d6cf98e2a403b9c778a2fb5254999@auth.local",
+          "_mtime": "2021-03-26T08:45:16.598+00:00",
+          "0000": "a"
+        }
+      ],
+      "columns": [
+        {
+          "key": "0000",
+          "type": "text",
+          "name": "Name",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": null,
+          "permission_type": "",
+          "permitted_users": []
+        },
+        {
+          "key": "6aLy",
+          "type": "link",
+          "name": "link",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "display_column_key": "0000",
+            "table_id": "1snj",
+            "other_table_id": "0000",
+            "is_internal_link": true,
+            "link_id": "ML8d"
+          },
+          "permission_type": "",
+          "permitted_users": []
+        }
+      ],
+      "views": [
+        {
+          "_id": "0000",
+          "name": "Default View",
+          "type": "table",
+          "is_locked": false,
+          "filter_conjunction": "And",
+          "filters": [],
+          "sorts": [],
+          "groupbys": [],
+          "group_rows": [],
+          "groups": [],
+          "colorbys": {},
+          "hidden_columns": [],
+          "rows": [],
+          "formula_rows": {},
+          "link_rows": {},
+          "summaries": {},
+          "colors": {}
+        }
+      ],
+      "id_row_map": {},
+      "summary_configs": {},
+      "is_header_locked": false
+    }
+  ]
+}

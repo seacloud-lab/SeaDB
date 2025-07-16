@@ -1,0 +1,685 @@
+{
+    "version": 0,
+    "format_version": 1,
+    "links": [],
+    "tables": [
+        {
+            "_id": "6kcd",
+            "name": "DeleteTable",
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "\u540d\u79f0",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "SNwN",
+                    "name": "text_col",
+                    "type": "text",
+                    "data": {
+                        "default_value": "",
+                        "enable_check_format": false,
+                        "enable_fill_default_value": false,
+                        "format_check_type": "chinese_id_card",
+                        "format_specification_value": null
+                    }
+                },
+                {
+                    "key": "Lp5u",
+                    "name": "num_col",
+                    "type": "number",
+                    "data": {
+                        "decimal": "dot",
+                        "enable_fill_default_value": false,
+                        "enable_precision": false,
+                        "format": "number",
+                        "precision": 2,
+                        "thousands": "no"
+                    }
+                },
+                {
+                    "key": "Yx9e",
+                    "name": "date_col",
+                    "type": "date",
+                    "data": {
+                        "default_date_type": "specific_date",
+                        "default_value": "",
+                        "enable_fill_default_value": false,
+                        "format": "YYYY-MM-DD"
+                    }
+                },
+                {
+                    "key": "Q8bE",
+                    "name": "duration_col",
+                    "type": "duration",
+                    "data": {
+                        "duration_format": "h:mm:ss",
+                        "format": "duration"
+                    }
+                },
+                {
+                    "key": "twLK",
+                    "name": "single_col",
+                    "type": "single-select",
+                    "data": {
+                        "options": [
+                            {
+                                "borderColor": "#D166C5",
+                                "color": "#DC82D2",
+                                "id": "655007",
+                                "name": "stag1",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#844BD2",
+                                "color": "#9860E5",
+                                "id": "285054",
+                                "name": "stag2",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#DC556A",
+                                "color": "#F4667C",
+                                "id": "173579",
+                                "name": "stag3",
+                                "textColor": "#FFFFFF"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "key": "BCG1",
+                    "name": "multi_col",
+                    "type": "multiple-select",
+                    "data": {
+                        "options": [
+                            {
+                                "borderColor": "#3C8FE4",
+                                "color": "#46A1FD",
+                                "id": "466916",
+                                "name": "tag1",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#45BAB9",
+                                "color": "#4ECCCB",
+                                "id": "580514",
+                                "name": "tag2",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#D166C5",
+                                "color": "#DC82D2",
+                                "id": "980779",
+                                "name": "tag3",
+                                "textColor": "#FFFFFF"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "key": "aoRC",
+                    "name": "mail_col",
+                    "type": "email",
+                    "data": null
+                },
+                {
+                    "key": "AYRo",
+                    "name": "url_col",
+                    "type": "url",
+                    "data": null
+                },
+                {
+                    "key": "15pu",
+                    "name": "checkBox_col",
+                    "type": "checkbox",
+                    "data": {
+                        "default_value": false,
+                        "enable_fill_default_value": false
+                    }
+                },
+                {
+                    "key": "Puvx",
+                    "name": "rate_col",
+                    "type": "rate",
+                    "data": {
+                        "default_value": "",
+                        "enable_fill_default_value": false,
+                        "rate_max_number": 5,
+                        "rate_style_color": "#FF8000",
+                        "rate_style_type": "dtable-icon-rate"
+                    }
+                },
+                {
+                    "key": "_creator",
+                    "name": "_creator",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "_ctime",
+                    "name": "_ctime",
+                    "type": "ctime",
+                    "data": null
+                },
+                {
+                    "key": "_last_modifier",
+                    "name": "_last_modifier",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "_mtime",
+                    "name": "_mtime",
+                    "type": "mtime",
+                    "data": null
+                },
+                {
+                    "key": "_id",
+                    "name": "_id",
+                    "type": "text",
+                    "data": null
+                }
+            ],
+            "rows": [
+                {
+                    "0000": "text_col",
+                    "SNwN": "text delete",
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-14T09:21:44.492Z",
+                    "_id": "IuWr3n7tQumwj_Mvwwjqyg",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-15T06:57:05.432Z"
+                },
+                {
+                    "0000": "num_col",
+                    "Lp5u": 88.88,
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-14T09:21:45.114Z",
+                    "_id": "Wt5-zwolQaK-O84hO0A-6A",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-15T06:57:08.875Z"
+                },
+                {
+                    "0000": "date_col",
+                    "Yx9e": "2022-11-15T00:00:00+08:00",
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-14T09:24:46.097Z",
+                    "_id": "Urp8ET2JQw2WCs6wxD-SUw",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-15T06:57:12.763Z"
+                },
+                {
+                    "0000": "duration_col",
+                    "Q8bE": 103019,
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-14T09:25:00.632Z",
+                    "_id": "W8WGwjMwQd2uw3oyCqZMYA",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-15T06:57:16.195Z"
+                },
+                {
+                    "0000": "single_col",
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-14T09:25:01.145Z",
+                    "_id": "Kznqf97kTkuG7V4eF7jn2A",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-15T06:57:19.541Z",
+                    "twLK": "285054"
+                },
+                {
+                    "0000": "multi_col",
+                    "BCG1": [
+                        "466916",
+                        "980779"
+                    ],
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-14T09:25:01.605Z",
+                    "_id": "IEfo4XD7TtOffJI5sUephA",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-15T06:57:22.339Z"
+                },
+                {
+                    "0000": "mail_col",
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-15T06:38:55.151Z",
+                    "_id": "U2uVAAwQTLGc1dq5OvOqHQ",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-15T06:57:25.255Z",
+                    "aoRC": "test.qq.com"
+                },
+                {
+                    "0000": "url_col",
+                    "AYRo": "www.baidu.com",
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-15T06:39:02.534Z",
+                    "_id": "ROSVPBgxSTmbSekFEMGJfA",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-15T06:57:28.162Z"
+                },
+                {
+                    "0000": "checkBox_col",
+                    "15pu": true,
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-15T06:39:07.512Z",
+                    "_id": "KfaL1a74TbqsDE-8YlNhuQ",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-15T06:57:31.163Z"
+                },
+                {
+                    "0000": "rate_col",
+                    "Puvx": 4,
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-15T06:40:52.678Z",
+                    "_id": "PIkdtfrTStqX0jXkzxkLiw",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-15T06:57:36.983Z"
+                }
+            ]
+        },
+        {
+            "_id": "0000",
+            "name": "InsertTable",
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "\u540d\u79f0",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "NjJ6",
+                    "name": "text_col",
+                    "type": "text",
+                    "data": {
+                        "default_value": "",
+                        "enable_check_format": false,
+                        "enable_fill_default_value": false,
+                        "format_check_type": "chinese_id_card",
+                        "format_specification_value": null
+                    }
+                },
+                {
+                    "key": "rjJx",
+                    "name": "num_col",
+                    "type": "number",
+                    "data": {
+                        "decimal": "dot",
+                        "enable_fill_default_value": false,
+                        "enable_precision": false,
+                        "format": "number",
+                        "precision": 2,
+                        "thousands": "no"
+                    }
+                },
+                {
+                    "key": "AV39",
+                    "name": "date_col",
+                    "type": "date",
+                    "data": {
+                        "default_date_type": "specific_date",
+                        "default_value": "",
+                        "enable_fill_default_value": false,
+                        "format": "YYYY-MM-DD"
+                    }
+                },
+                {
+                    "key": "c411",
+                    "name": "duration_col",
+                    "type": "duration",
+                    "data": {
+                        "duration_format": "h:mm",
+                        "format": "duration"
+                    }
+                },
+                {
+                    "key": "T5Io",
+                    "name": "single_col",
+                    "type": "single-select",
+                    "data": {
+                        "options": [
+                            {
+                                "borderColor": "#D166C5",
+                                "color": "#DC82D2",
+                                "id": "301957",
+                                "name": "stag1",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#E5C142",
+                                "color": "#FBD44A",
+                                "id": "560322",
+                                "name": "stag2",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#844BD2",
+                                "color": "#9860E5",
+                                "id": "37464",
+                                "name": "stag3",
+                                "textColor": "#FFFFFF"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "key": "V4K4",
+                    "name": "multi_col",
+                    "type": "multiple-select",
+                    "data": {
+                        "options": [
+                            {
+                                "borderColor": "#E5C142",
+                                "color": "#FBD44A",
+                                "id": "212559",
+                                "name": "tag1",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#ADADAD",
+                                "color": "#C2C2C2",
+                                "id": "1487",
+                                "name": "tag2",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#8F75E2",
+                                "color": "#9F8CF1",
+                                "id": "258515",
+                                "name": "tag3",
+                                "textColor": "#FFFFFF"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "key": "HaYU",
+                    "name": "mail_col",
+                    "type": "email",
+                    "data": null
+                },
+                {
+                    "key": "rScC",
+                    "name": "url_col",
+                    "type": "url",
+                    "data": null
+                },
+                {
+                    "key": "0Mui",
+                    "name": "checkBox_col",
+                    "type": "checkbox",
+                    "data": {
+                        "default_value": false,
+                        "enable_fill_default_value": false
+                    }
+                },
+                {
+                    "key": "Z7Vt",
+                    "name": "rate_col",
+                    "type": "rate",
+                    "data": {
+                        "default_value": "",
+                        "enable_fill_default_value": false,
+                        "rate_max_number": 5,
+                        "rate_style_color": "#FF8000",
+                        "rate_style_type": "dtable-icon-rate"
+                    }
+                },
+                {
+                    "key": "_creator",
+                    "name": "_creator",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "_ctime",
+                    "name": "_ctime",
+                    "type": "ctime",
+                    "data": null
+                },
+                {
+                    "key": "_last_modifier",
+                    "name": "_last_modifier",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "_mtime",
+                    "name": "_mtime",
+                    "type": "mtime",
+                    "data": null
+                },
+                {
+                    "key": "_id",
+                    "name": "_id",
+                    "type": "text",
+                    "data": null
+                }
+            ],
+            "rows": []
+        },
+        {
+            "_id": "1y0S",
+            "name": "UpdateTable",
+            "columns": [
+                {
+                    "key": "0000",
+                    "name": "\u540d\u79f0",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "OkBP",
+                    "name": "text_col",
+                    "type": "text",
+                    "data": {
+                        "default_value": "",
+                        "enable_check_format": false,
+                        "enable_fill_default_value": false,
+                        "format_check_type": "chinese_id_card",
+                        "format_specification_value": null
+                    }
+                },
+                {
+                    "key": "UgIh",
+                    "name": "num_col",
+                    "type": "number",
+                    "data": {
+                        "decimal": "dot",
+                        "enable_fill_default_value": false,
+                        "enable_precision": false,
+                        "format": "number",
+                        "precision": 2,
+                        "thousands": "no"
+                    }
+                },
+                {
+                    "key": "D7V1",
+                    "name": "date_col",
+                    "type": "date",
+                    "data": {
+                        "default_date_type": "specific_date",
+                        "default_value": "",
+                        "enable_fill_default_value": false,
+                        "format": "YYYY-MM-DD"
+                    }
+                },
+                {
+                    "key": "3U4A",
+                    "name": "duration_col",
+                    "type": "duration",
+                    "data": {
+                        "duration_format": "h:mm",
+                        "format": "duration"
+                    }
+                },
+                {
+                    "key": "KHrm",
+                    "name": "single_col",
+                    "type": "single-select",
+                    "data": {
+                        "options": [
+                            {
+                                "borderColor": "#9CCF72",
+                                "color": "#ADDF84",
+                                "id": "516675",
+                                "name": "stag1",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#D59361",
+                                "color": "#EAA775",
+                                "id": "547272",
+                                "name": "stag2",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#7BC0D6",
+                                "color": "#89D2EA",
+                                "id": "388052",
+                                "name": "stag3",
+                                "textColor": "#FFFFFF"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "key": "W18h",
+                    "name": "multi_col",
+                    "type": "multiple-select",
+                    "data": {
+                        "options": [
+                            {
+                                "borderColor": "#DC556A",
+                                "color": "#F4667C",
+                                "id": "346575",
+                                "name": "tag1",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#8F75E2",
+                                "color": "#9F8CF1",
+                                "id": "774055",
+                                "name": "tag2",
+                                "textColor": "#FFFFFF"
+                            },
+                            {
+                                "borderColor": "#E5C142",
+                                "color": "#FBD44A",
+                                "id": "540079",
+                                "name": "tag3",
+                                "textColor": "#FFFFFF"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "key": "u7B1",
+                    "name": "mail_col",
+                    "type": "email",
+                    "data": null
+                },
+                {
+                    "key": "2g06",
+                    "name": "url_col",
+                    "type": "url",
+                    "data": null
+                },
+                {
+                    "key": "sZYz",
+                    "name": "checkBox_col",
+                    "type": "checkbox",
+                    "data": {
+                        "default_value": false,
+                        "enable_fill_default_value": false
+                    }
+                },
+                {
+                    "key": "i8CP",
+                    "name": "rate_col",
+                    "type": "rate",
+                    "data": {
+                        "default_value": "",
+                        "enable_fill_default_value": false,
+                        "rate_max_number": 5,
+                        "rate_style_color": "#FF8000",
+                        "rate_style_type": "dtable-icon-rate"
+                    }
+                },
+                {
+                    "key": "_creator",
+                    "name": "_creator",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "_ctime",
+                    "name": "_ctime",
+                    "type": "ctime",
+                    "data": null
+                },
+                {
+                    "key": "_last_modifier",
+                    "name": "_last_modifier",
+                    "type": "text",
+                    "data": null
+                },
+                {
+                    "key": "_mtime",
+                    "name": "_mtime",
+                    "type": "mtime",
+                    "data": null
+                },
+                {
+                    "key": "_id",
+                    "name": "_id",
+                    "type": "text",
+                    "data": null
+                }
+            ],
+            "rows": [
+                {
+                    "0000": "UpdateR1",
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-14T09:17:24.441Z",
+                    "_id": "OqfbvR5RSHaBh3I5J0cjig",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-14T09:17:44.399Z"
+                },
+                {
+                    "0000": "UpdateR2",
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-14T09:17:28.592Z",
+                    "_id": "cmqycHYTSQGpu60XqP2iTA",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-14T09:17:50.186Z"
+                },
+                {
+                    "0000": "UpdateR3",
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-14T09:27:48.393Z",
+                    "_id": "aQ6WWTlBSYW1rYp7b6omEw",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-14T09:28:15.091Z"
+                },
+                {
+                    "0000": "UpdateR4",
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-14T09:28:16.558Z",
+                    "_id": "MQT4bWOBRWWaIClu1STGZw",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-14T09:28:22.87Z"
+                },
+                {
+                    "0000": "UpdateR5",
+                    "_creator": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_ctime": "2022-11-15T05:56:51.057Z",
+                    "_id": "VYhwY0vlQDmJqERxa5OZ6Q",
+                    "_last_modifier": "25047b1824724d689e201dd820640d2b@auth.local",
+                    "_mtime": "2022-11-15T05:56:56.106Z"
+                }
+            ]
+        }
+    ]
+}

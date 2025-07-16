@@ -1,0 +1,9 @@
+{
+    "host": "127.0.0.1",
+    "enable_operation_log_db": true,
+    "operation_log_db_config": {
+        "host": "127.0.0.2",
+        "user": "user",
+        "database": "dtable_db"
+    }
+}

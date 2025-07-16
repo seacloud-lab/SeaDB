@@ -1,0 +1,438 @@
+{
+  "version": 54,
+  "format_version": 9,
+  "statistics": [],
+  "links": [
+    {
+      "_id": "vOeM",
+      "table1_id": "Table1",
+      "table1_table2_map": {
+        "CwzPee5fSx6ATi2DKx4h7g": [
+          "D2_5aHOKRkWTcDd3JK62YQ"
+        ],
+        "bVlKLAvaSwmdvjP2dHuCwA": [
+          "bUPkUoKVRZ2CyHSgAQ-t2w"
+        ],
+        "cfQNCWBbSUe5gzJgMCnPxw": [
+          "KI688AatQCazBvYbA0xOaw"
+        ]
+      },
+      "table2_id": "Table2",
+      "table2_table1_map": {
+        "D2_5aHOKRkWTcDd3JK62YQ": [
+          "CwzPee5fSx6ATi2DKx4h7g"
+        ],
+        "bUPkUoKVRZ2CyHSgAQ-t2w": [
+          "bVlKLAvaSwmdvjP2dHuCwA"
+        ],
+        "KI688AatQCazBvYbA0xOaw": [
+          "cfQNCWBbSUe5gzJgMCnPxw"
+        ]
+      }
+    }
+  ],
+  "plugin_settings": {
+    "sql-query": [
+      {
+        "_id": "0000",
+        "name": "\u9ed8\u8ba4\u89c6\u56fe",
+        "sql": "SELECT select_and_str FROM Table2"
+      }
+    ]
+  },
+  "plugins": [
+    "sql-query"
+  ],
+  "tables": [
+    {
+      "_id": "Table1",
+      "name": "Table1",
+      "rows": [
+        {
+          "_id": "CwzPee5fSx6ATi2DKx4h7g",
+          "_participants": [],
+          "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_ctime": "2024-01-04T05:29:33.463+00:00",
+          "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_mtime": "2024-01-04T05:30:14.081+00:00",
+          "0000": "1",
+          "e5B7": "764654"
+        },
+        {
+          "_id": "bVlKLAvaSwmdvjP2dHuCwA",
+          "_participants": [],
+          "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_ctime": "2024-01-04T05:29:33.555+00:00",
+          "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_mtime": "2024-01-04T05:30:18.115+00:00",
+          "0000": "2",
+          "e5B7": "304770"
+        },
+        {
+          "_id": "cfQNCWBbSUe5gzJgMCnPxw",
+          "_participants": [],
+          "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_ctime": "2024-01-04T05:29:33.557+00:00",
+          "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_mtime": "2024-01-04T05:30:19.988+00:00",
+          "0000": "3",
+          "e5B7": "612055"
+        }
+      ],
+      "columns": [
+        {
+          "key": "0000",
+          "name": "\u540d\u79f0",
+          "type": "text",
+          "width": 200,
+          "editable": true,
+          "resizable": true
+        },
+        {
+          "key": "Y247",
+          "type": "link",
+          "name": "Table2",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "display_column_key": "0000",
+            "table_id": "Table2",
+            "other_table_id": "Table1",
+            "is_internal_link": true,
+            "is_multiple": true,
+            "only_adding_new_record": false,
+            "is_row_from_view": false,
+            "other_view_id": "",
+            "link_id": "vOeM",
+            "array_type": "text",
+            "array_data": null,
+            "result_type": "array"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "description": null
+        },
+        {
+          "key": "e5B7",
+          "type": "single-select",
+          "name": "Select",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "enable_fill_default_value": false,
+            "default_value": null,
+            "options": [
+              {
+                "name": "A",
+                "color": "#59CB74",
+                "textColor": "#FFFFFF",
+                "id": "764654"
+              },
+              {
+                "name": "B",
+                "color": "#89D2EA",
+                "textColor": "#FFFFFF",
+                "id": "304770"
+              },
+              {
+                "name": "C",
+                "color": "#9860E5",
+                "textColor": "#FFFFFF",
+                "id": "612055"
+              }
+            ]
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "description": null
+        }
+      ],
+      "view_structure": {
+        "folders": [],
+        "view_ids": [
+          "0000"
+        ]
+      },
+      "views": [
+        {
+          "_id": "0000",
+          "name": "\u9ed8\u8ba4\u89c6\u56fe",
+          "type": "table",
+          "is_locked": false,
+          "rows": [],
+          "formula_rows": {},
+          "summaries": {},
+          "filter_conjunction": "And",
+          "filters": [],
+          "sorts": [],
+          "hidden_columns": [],
+          "groupbys": [],
+          "groups": [],
+          "colors": {},
+          "column_colors": {},
+          "link_rows": {}
+        }
+      ],
+      "id_row_map": {}
+    },
+    {
+      "_id": "Table2",
+      "name": "Table2",
+      "rows": [
+        {
+          "_id": "D2_5aHOKRkWTcDd3JK62YQ",
+          "_participants": [],
+          "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_ctime": "2024-01-04T05:29:49.254+00:00",
+          "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_mtime": "2024-01-04T05:30:36.282+00:00",
+          "0000": "1"
+        },
+        {
+          "_id": "bUPkUoKVRZ2CyHSgAQ-t2w",
+          "_participants": [],
+          "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_ctime": "2024-01-04T05:30:26.607+00:00",
+          "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_mtime": "2024-01-04T05:30:37.042+00:00",
+          "0000": "2"
+        },
+        {
+          "_id": "KI688AatQCazBvYbA0xOaw",
+          "_participants": [],
+          "_creator": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_ctime": "2024-01-04T05:30:27.663+00:00",
+          "_last_modifier": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+          "_mtime": "2024-01-04T05:30:37.828+00:00",
+          "0000": "3"
+        }
+      ],
+      "columns": [
+        {
+          "key": "0000",
+          "type": "text",
+          "name": "\u540d\u79f0",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": null,
+          "permission_type": "",
+          "permitted_users": [],
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "description": null
+        },
+        {
+          "key": "M88T",
+          "type": "link",
+          "name": "Link",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "display_column_key": "0000",
+            "table_id": "Table2",
+            "other_table_id": "Table1",
+            "is_internal_link": true,
+            "is_multiple": true,
+            "only_adding_new_record": false,
+            "is_row_from_view": false,
+            "other_view_id": "",
+            "link_id": "vOeM",
+            "array_type": "text",
+            "array_data": null,
+            "result_type": "array"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "description": null
+        },
+        {
+          "key": "OcvI",
+          "type": "formula",
+          "name": "show_select_id",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "{Link.Select}",
+            "operated_columns": [
+              "M88T"
+            ],
+            "result_type": "array",
+            "array_type": "single-select",
+            "array_data": {
+              "options": [
+                {
+                  "name": "A",
+                  "color": "#59CB74",
+                  "textColor": "#FFFFFF",
+                  "id": "764654"
+                },
+                {
+                  "name": "B",
+                  "color": "#89D2EA",
+                  "textColor": "#FFFFFF",
+                  "id": "304770"
+                },
+                {
+                  "name": "C",
+                  "color": "#9860E5",
+                  "textColor": "#FFFFFF",
+                  "id": "612055"
+                }
+              ]
+            }
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "description": null
+        },
+        {
+          "key": "itcF",
+          "type": "formula",
+          "name": "show_select_name",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "T({Link.Select})",
+            "operated_columns": [
+              "M88T"
+            ],
+            "result_type": "string",
+            "array_type": "single-select",
+            "array_data": {
+              "options": [
+                {
+                  "name": "A",
+                  "color": "#59CB74",
+                  "textColor": "#FFFFFF",
+                  "id": "764654"
+                },
+                {
+                  "name": "B",
+                  "color": "#89D2EA",
+                  "textColor": "#FFFFFF",
+                  "id": "304770"
+                },
+                {
+                  "name": "C",
+                  "color": "#9860E5",
+                  "textColor": "#FFFFFF",
+                  "id": "612055"
+                }
+              ]
+            }
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "description": null
+        },
+        {
+          "key": "216Q",
+          "type": "formula",
+          "name": "select_and_str",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "{Link.Select} & \"1\"",
+            "operated_columns": [
+              "M88T"
+            ],
+            "result_type": "string"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "description": null
+        },
+        {
+          "key": "sVtu",
+          "type": "formula",
+          "name": "ref_by_col_name",
+          "editable": true,
+          "width": 200,
+          "resizable": true,
+          "draggable": true,
+          "data": {
+            "formula": "{show_select_id}",
+            "operated_columns": [
+              "OcvI"
+            ],
+            "result_type": "string"
+          },
+          "permission_type": "",
+          "permitted_users": [],
+          "edit_metadata_permission_type": "",
+          "edit_metadata_permitted_users": [],
+          "description": null
+        }
+      ],
+      "view_structure": {
+        "folders": [],
+        "view_ids": [
+          "0000"
+        ]
+      },
+      "views": [
+        {
+          "_id": "0000",
+          "name": "\u9ed8\u8ba4\u89c6\u56fe",
+          "type": "table",
+          "private_for": null,
+          "is_locked": false,
+          "row_height": "default",
+          "filter_conjunction": "And",
+          "filters": [],
+          "sorts": [],
+          "groupbys": [],
+          "colorbys": {},
+          "hidden_columns": [],
+          "rows": [],
+          "formula_rows": {},
+          "link_rows": {},
+          "summaries": {},
+          "colors": {},
+          "column_colors": {},
+          "groups": []
+        }
+      ],
+      "id_row_map": {},
+      "summary_configs": {},
+      "is_header_locked": false,
+      "header_settings": {}
+    }
+  ],
+  "collaborators": [
+    {
+      "email": "c6580a35560244bb9678c70bcdb55df5@auth.local",
+      "name": "admin",
+      "avatar_url": "http://127.0.0.1:8000/media/avatars/default.png",
+      "contact_email": "kaniucc@qq.com",
+      "id_in_org": "",
+      "name_pinyin": "admin"
+    }
+  ]
+}
