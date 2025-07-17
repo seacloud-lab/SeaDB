@@ -77,7 +77,6 @@ func TestHumanConfigFile(t *testing.T) {
 
 	assert1.Equal(t, 10*1000, conf.General.SlowQueryThreshold)
 	assert1.Equal(t, 5*60, conf.General.TransactionTimeout)
-	assert1.Equal(t, 2*1024, conf.DTableCache.TotalCacheSize)
 	assert1.Equal(t, 10*3600, conf.Backup.BackupInterval)
 	assert1.Equal(t, 15*60, conf.Metrics.MetricsInterval)
 }
@@ -101,7 +100,6 @@ func TestOldConfigFile(t *testing.T) {
 
 	assert1.Equal(t, 1000, conf.General.SlowQueryThreshold)
 	assert1.Equal(t, 300, conf.General.TransactionTimeout)
-	assert1.Equal(t, 2048, conf.DTableCache.TotalCacheSize)
 	assert1.Equal(t, 86400, conf.Backup.BackupInterval)
 	assert1.Equal(t, 60, conf.Metrics.MetricsInterval)
 }
@@ -127,7 +125,6 @@ func TestInvalidConfig(t *testing.T) {
 	// use default
 	assert1.Equal(t, 1000, config.General.SlowQueryThreshold)
 	assert1.Equal(t, 300, config.General.TransactionTimeout)
-	assert1.Equal(t, 2000, config.DTableCache.TotalCacheSize)
 	assert1.Equal(t, 0, config.Backup.BackupInterval)
 	assert1.Equal(t, 5, config.Metrics.MetricsInterval)
 }
@@ -147,8 +144,6 @@ func TestDefaultOptions(t *testing.T) {
 	assert(t, config.General.RowUpdateLimit == 5000)
 	assert(t, config.General.GlobalRowUpdateLimit == 30000)
 	assert(t, config.General.QueryPerMinuteLimit == 50000)
-
-	assert(t, config.DTableCache.TotalCacheSize == 2000*1024*1024/8)
 
 	assert(t, config.Storage.StorageCleanupTime == "00:00")
 
@@ -184,7 +179,7 @@ func TestDTableServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assert(t, Others.DatabaseHost == "127.0.0.1")
+	assert(t, Database.Host == "127.0.0.1")
 
 	resetConfig()
 
@@ -193,7 +188,7 @@ func TestDTableServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assert(t, Others.DatabaseHost == "127.0.0.2")
+	assert(t, Database.Host == "127.0.0.2")
 }
 
 func TestEnvs(t *testing.T) {
@@ -217,19 +212,17 @@ func testLogDir(t *testing.T) {
 func testDTableServerConfig(t *testing.T) {
 	t.Cleanup(resetConfig)
 
-	t.Setenv("DTABLE_SERVER_CONFIG", "testdata/case4/dtable_server_config.json")
-
 	err := LoadOptions("testdata/case3/config.ini")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	assert(t, Others.DatabaseHost == "127.0.0.2")
+	assert(t, Database.Host == "127.0.0.2")
 }
 
 func resetConfig() {
 	config = Config{}
-	Others = OtherConfig{}
+	Database = &config.Database
 }
 
 func assert(t *testing.T, checks ...bool) {

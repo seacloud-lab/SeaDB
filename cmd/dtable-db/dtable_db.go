@@ -239,22 +239,22 @@ func setupDtableDB() error {
 		return fmt.Errorf("private_key must be specified in the config file")
 	}
 
-	if option.Others.DatabaseHost == "" {
+	if option.Database.Host == "" {
 		return fmt.Errorf("database host must be specified in the config file")
 	}
-	if option.Others.DatabaseUser == "" {
+	if option.Database.User == "" {
 		return fmt.Errorf("database user must be specified in the config file")
 	}
-	if option.Others.DatabaseName == "" {
+	if option.Database.Name == "" {
 		return fmt.Errorf("database name must be specified in the config file")
 	}
 	dsn := fmt.Sprintf(
 		"%s:%s@tcp(%s:%d)/%s",
-		option.Others.DatabaseUser,
-		option.Others.DatabasePassword,
-		option.Others.DatabaseHost,
-		option.Others.DatabasePort,
-		option.Others.DatabaseName,
+		option.Database.User,
+		option.Database.Password,
+		option.Database.Host,
+		option.Database.Port,
+		option.Database.Name,
 	)
 
 	opLogDB, err = sql.Open("mysql", dsn)

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/seafileltd/dtable-db/cluster/replica"
 	"github.com/seafileltd/dtable-db/storage/basemanager"
@@ -26,11 +25,9 @@ type CreateColumnResponse struct {
 }
 
 func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
-	info, start, requestStatus := "SQL:", time.Now(), RequestStatusFailed
 	uuid := mux.Vars(r)["dtable-uuid"]
 	jwtToken := utils.GetAuthorizationToken(r.Header)
-	user, err := tokenVerifier.Verify(jwtToken, uuid)
-	defer func() { logAccessInfo(start, r, user, uuid, info, requestStatus) }()
+	_, err := tokenVerifier.Verify(jwtToken, uuid)
 	if err != nil {
 		return &appError{
 			Message: "invalid token",
@@ -67,8 +64,6 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	res.ColumnKey = columnKey
 	rsp.Write(encodeJSON(res))
 
-	requestStatus = RequestStatusSuccess
-
 	return nil
 }
 
@@ -82,11 +77,9 @@ type DelColumnResponse struct {
 }
 
 func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
-	info, start, requestStatus := "SQL:", time.Now(), RequestStatusFailed
 	uuid := mux.Vars(r)["dtable-uuid"]
 	jwtToken := utils.GetAuthorizationToken(r.Header)
-	user, err := tokenVerifier.Verify(jwtToken, uuid)
-	defer func() { logAccessInfo(start, r, user, uuid, info, requestStatus) }()
+	_, err := tokenVerifier.Verify(jwtToken, uuid)
 	if err != nil {
 		return &appError{
 			Message: "invalid token",
@@ -123,7 +116,111 @@ func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	res.Success = true
 	rsp.Write(encodeJSON(res))
 
-	requestStatus = RequestStatusSuccess
+	return nil
+}
+
+type CreateColumnOptionRequest struct {
+	TableId    string `json:"table_id"`
+	ColumnKey  string `json:"column_key"`
+	OptionName string `json:"option_name"`
+}
+
+type CreateColumnOptionResponse struct {
+	OptionId string `json:"option_id"`
+}
+
+func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	uuid := mux.Vars(r)["dtable-uuid"]
+	jwtToken := utils.GetAuthorizationToken(r.Header)
+	_, err := tokenVerifier.Verify(jwtToken, uuid)
+	if err != nil {
+		return &appError{
+			Message: "invalid token",
+			Code:    http.StatusForbidden,
+		}
+	}
+
+	if !replica.AmLeader() {
+		return redirectRequest(rsp, r)
+	}
+
+	req := CreateColumnOptionRequest{}
+	res := CreateColumnOptionResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	err = json.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	optionId, err := basemanager.CreateColumnOption(uuid, req.TableId, req.ColumnKey, req.OptionName)
+	if err != nil {
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	res.OptionId = optionId
+	rsp.Write(encodeJSON(res))
+
+	return nil
+}
+
+type DelColumnOptionRequest struct {
+	TableId   string `json:"table_id"`
+	ColumnKey string `json:"column_key"`
+	OptionId  string `json:"option_id"`
+}
+
+type DelColumnOptionResponse struct {
+	Success bool `json:"success"`
+}
+
+func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	uuid := mux.Vars(r)["dtable-uuid"]
+	jwtToken := utils.GetAuthorizationToken(r.Header)
+	_, err := tokenVerifier.Verify(jwtToken, uuid)
+	if err != nil {
+		return &appError{
+			Message: "invalid token",
+			Code:    http.StatusForbidden,
+		}
+	}
+
+	if !replica.AmLeader() {
+		return redirectRequest(rsp, r)
+	}
+
+	req := DelColumnOptionRequest{}
+	res := DelColumnOptionResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	err = json.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	err = basemanager.DeleteColumnOption(uuid, req.TableId, req.ColumnKey, req.OptionId)
+	if err != nil {
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	res.Success = true
+	rsp.Write(encodeJSON(res))
 
 	return nil
 }
