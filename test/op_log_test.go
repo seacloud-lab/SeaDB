@@ -172,7 +172,6 @@ func testUpdateRowSingleOp(t *testing.T, tableId string, handler *mux.Router) {
 
 	assert.Equal(t, "row1_edit", updateLink["updated"].(map[string]interface{})["0000"])
 	assert.Equal(t, "row1", updateLink["old_row"].(map[string]interface{})["0000"])
-	assert.Equal(t, "test@auth.local", updateLink["updated"].(map[string]interface{})["_last_modifier"])
 }
 
 func testDeleteRowSingleOp(t *testing.T, tableId string, handler *mux.Router) {

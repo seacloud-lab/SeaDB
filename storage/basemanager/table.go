@@ -889,27 +889,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		defer tx.Discard()
 	}
 
-	for _, updatedRow := range rows {
-		resetLastModifier, resetMTime := false, false
-		for k := range updatedRow.Data {
-			if k == "_last_modifier" {
-				resetLastModifier = true
-			} else if k == "_mtime" {
-				resetMTime = true
-			}
-		}
-		t := time.Now()
-		// set built-in column for index deleting
-		if !resetLastModifier {
-			updatedRow.Data.Set("_last_modifier", uid)
-		}
-		if !resetMTime {
-			updatedRow.Data.Set("_mtime", t)
-		}
-	}
-
 	var oldRow sqltypes.Row
-	var rowId string
 	var keys []string
 	if len(rows) == 1 {
 		oldRow = make(sqltypes.Row, len(rows[0].Data))
@@ -917,12 +897,8 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		if err != nil {
 			return fmt.Errorf("failed to read row %d from table %s: %w", rows[0].PKey, table.Id, err)
 		}
-		rowId, _ = row.Get("_id").(string)
 		for k := range rows[0].Data {
 			// we only record updating columns
-			if k == "_mtime" {
-				continue
-			}
 			oldRow[k] = row[k]
 			keys = append(keys, k)
 		}
@@ -964,7 +940,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 	}
 
 	if len(rows) > 0 {
-		LogUpdateRows(table.Base.ID, table.Id, uid, keys, rows, rowId, oldRow)
+		LogUpdateRows(table.Base.ID, table.Id, uid, keys, rows, "", oldRow)
 	}
 	select {
 	case <-ctx.Done():
