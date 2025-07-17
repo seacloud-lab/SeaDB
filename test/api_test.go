@@ -20,30 +20,11 @@ import (
 )
 
 var (
-	dtableServerUrl string
-	apiTestUUID     string
-)
-
-var (
-	UpdateRowsMockPUT    *apitest.Mock
-	DeleteRowsMockDELETE *apitest.Mock
+	apiTestUUID string
 )
 
 func initMock() error {
-	dtableServerUrl = option.DTableCache.DTableServerUrl
 	apiTestUUID = testdata["api-test"]
-
-	UpdateRowsMockPUT = apitest.NewMock().
-		Put(dtableServerUrl + `/api/v2/internal/dtables/` + apiTestUUID + `/batch-update-rows/?from=dtable-db`).
-		RespondWith().
-		Status(http.StatusOK).
-		End()
-
-	DeleteRowsMockDELETE = apitest.NewMock().
-		Delete(dtableServerUrl + `/api/v2/internal/dtables/` + apiTestUUID + `/batch-delete-rows/?from=dtable-db`).
-		RespondWith().
-		Status(http.StatusOK).
-		End()
 
 	return nil
 }

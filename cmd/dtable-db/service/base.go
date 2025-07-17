@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	uuidPkg "github.com/google/uuid"
 	"github.com/seafileltd/dtable-db/cluster/datagroup/partition"
@@ -162,11 +161,9 @@ func getTablesMetadata(uuid, token string) (*metadataResponse, bool, error) {
 }
 
 func deleteBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
-	info, start, requestStatus := "SQL:", time.Now(), RequestStatusFailed
 	uuid := mux.Vars(req)["dtable-uuid"]
 	jwtToken := utils.GetAuthorizationToken(req.Header)
-	user, err := tokenVerifier.Verify(jwtToken, uuid)
-	defer func() { logAccessInfo(start, req, user, uuid, info, requestStatus) }()
+	_, err := tokenVerifier.Verify(jwtToken, uuid)
 	if err != nil {
 		return &appError{
 			Message: "invalid token",
@@ -206,8 +203,6 @@ func deleteBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 		}
 	}
 
-	requestStatus = RequestStatusSuccess
-
 	return nil
 }
 
@@ -242,11 +237,9 @@ func removeBaseLocal(rsp http.ResponseWriter, uuid string) *appError {
 }
 
 func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
-	info, start, requestStatus := "SQL:", time.Now(), RequestStatusFailed
 	uuid := mux.Vars(req)["dtable-uuid"]
 	jwtToken := utils.GetAuthorizationToken(req.Header)
-	user, err := tokenVerifier.Verify(jwtToken, uuid)
-	defer func() { logAccessInfo(start, req, user, "", info, requestStatus) }()
+	_, err := tokenVerifier.Verify(jwtToken, uuid)
 	if err != nil {
 		return &appError{
 			Message: "invalid token",
@@ -290,8 +283,6 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 		}
 	}
 	defer kvBase.Close(false)
-
-	requestStatus = RequestStatusSuccess
 
 	return nil
 }

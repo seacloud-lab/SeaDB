@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/seafileltd/dtable-db/cluster/replica"
 	"github.com/seafileltd/dtable-db/storage/basemanager"
@@ -23,11 +22,9 @@ type CreateTableResponse struct {
 }
 
 func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
-	info, start, requestStatus := "SQL:", time.Now(), RequestStatusFailed
 	uuid := mux.Vars(r)["dtable-uuid"]
 	jwtToken := utils.GetAuthorizationToken(r.Header)
-	user, err := tokenVerifier.Verify(jwtToken, uuid)
-	defer func() { logAccessInfo(start, r, user, uuid, info, requestStatus) }()
+	_, err := tokenVerifier.Verify(jwtToken, uuid)
 	if err != nil {
 		return &appError{
 			Message: "invalid token",
@@ -64,8 +61,6 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	res.TableId = tableId
 	rsp.Write(encodeJSON(res))
 
-	requestStatus = RequestStatusSuccess
-
 	return nil
 }
 
@@ -78,11 +73,9 @@ type DelTableResponse struct {
 }
 
 func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
-	info, start, requestStatus := "SQL:", time.Now(), RequestStatusFailed
 	uuid := mux.Vars(r)["dtable-uuid"]
 	jwtToken := utils.GetAuthorizationToken(r.Header)
-	user, err := tokenVerifier.Verify(jwtToken, uuid)
-	defer func() { logAccessInfo(start, r, user, uuid, info, requestStatus) }()
+	_, err := tokenVerifier.Verify(jwtToken, uuid)
 	if err != nil {
 		return &appError{
 			Message: "invalid token",
@@ -118,8 +111,6 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	res.Success = true
 	rsp.Write(encodeJSON(res))
-
-	requestStatus = RequestStatusSuccess
 
 	return nil
 }

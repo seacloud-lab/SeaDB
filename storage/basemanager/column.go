@@ -3,6 +3,9 @@ package basemanager
 import (
 	"errors"
 	"fmt"
+	"math"
+	"math/rand"
+	"slices"
 
 	"github.com/seafileltd/dtable-db/engine/sqltypes"
 	"github.com/seafileltd/dtable-db/utils"
@@ -93,6 +96,192 @@ func DeleteColumn(baseID, tableId, columnKey string) error {
 	}
 	delete(table.ColumnsByKey, columnKey)
 	delete(table.ColumnsByName, column.Name)
+
+	err = table.SaveMetadata()
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func CreateColumnOption(baseID, tableId, columnKey, optionName string) (string, error) {
+	base, err := GetBase(baseID, false)
+	if err != nil {
+		return "", err
+	}
+	defer base.Close(false)
+
+	table, err := base.GetTableByID(tableId, true, nil)
+	if err != nil {
+		return "", err
+	}
+
+	column, ok := table.ColumnsByKey[columnKey]
+	if !ok {
+		return "", fmt.Errorf("no such column %s", columnKey)
+	}
+
+	if column.Type != "single-select" && column.Type != "multiple-select" {
+		return "", fmt.Errorf("column is neither single-select nor multiple-select")
+	}
+
+	optionId, err := column.OptionNameToID(optionName)
+	if err == nil {
+		return optionId, nil
+	} else if !errors.Is(err, sqltypes.ErrOptionNotExists) {
+		return "", err
+	}
+
+	columnData, ok := column.Data.(map[string]any)
+	if !ok {
+		columnData = make(map[string]any)
+	}
+
+	var optionMaps []map[string]any
+	optionIdMap := map[string]any{}
+	options, _ := columnData["options"].([]any)
+	for _, option := range options {
+		if optMap, ok := option.(map[string]any); ok {
+			if id, _ := optMap["id"].(string); id != "" {
+				optionIdMap[id] = struct{}{}
+			}
+			optionMaps = append(optionMaps, optMap)
+		}
+	}
+
+	optionId = utils.Generator4LengthIdWithMap(optionIdMap)
+	color := getRandomOptionColor(optionMaps)
+	option := map[string]any{
+		"id":         optionId,
+		"name":       optionName,
+		"color":      color.Color,
+		"text_color": color.TextColor,
+	}
+	options = append(options, option)
+	columnData["options"] = options
+	column.Data = columnData
+
+	err = table.SaveMetadata()
+	if err != nil {
+		return "", err
+	}
+
+	return optionId, nil
+}
+
+type OptionColor struct {
+	Color       string
+	BorderColor string
+	TextColor   string
+}
+
+var (
+	SelectOptionColors = []OptionColor{
+		{Color: "#FFFCB5", BorderColor: "#E8E79D", TextColor: "#212529"},
+		{Color: "#FFEAB6", BorderColor: "#ECD084", TextColor: "#212529"},
+		{Color: "#FFD9C8", BorderColor: "#EFBAA3", TextColor: "#212529"},
+		{Color: "#FFDDE5", BorderColor: "#EDC4C1", TextColor: "#212529"},
+		{Color: "#FFD4FF", BorderColor: "#E6B6E6", TextColor: "#212529"},
+		{Color: "#DAD7FF", BorderColor: "#C3BEEF", TextColor: "#212529"},
+		{Color: "#DDFFE6", BorderColor: "#BBEBCD", TextColor: "#212529"},
+		{Color: "#DEF7C4", BorderColor: "#C5EB9E", TextColor: "#212529"},
+		{Color: "#D8FAFF", BorderColor: "#B4E4E9", TextColor: "#212529"},
+		{Color: "#D7E8FF", BorderColor: "#BAD1E9", TextColor: "#212529"},
+		{Color: "#B7CEF9", BorderColor: "#96B2E1", TextColor: "#212529"},
+		{Color: "#E9E9E9", BorderColor: "#DADADA", TextColor: "#212529"},
+		{Color: "#FBD44A", BorderColor: "#E5C142", TextColor: "#FFFFFF"},
+		{Color: "#EAA775", BorderColor: "#D59361", TextColor: "#FFFFFF"},
+		{Color: "#F4667C", BorderColor: "#DC556A", TextColor: "#FFFFFF"},
+		{Color: "#DC82D2", BorderColor: "#D166C5", TextColor: "#FFFFFF"},
+		{Color: "#9860E5", BorderColor: "#844BD2", TextColor: "#FFFFFF"},
+		{Color: "#9F8CF1", BorderColor: "#8F75E2", TextColor: "#FFFFFF"},
+		{Color: "#59CB74", BorderColor: "#4EB867", TextColor: "#FFFFFF"},
+		{Color: "#ADDF84", BorderColor: "#9CCF72", TextColor: "#FFFFFF"},
+		{Color: "#89D2EA", BorderColor: "#7BC0D6", TextColor: "#FFFFFF"},
+		{Color: "#4ECCCB", BorderColor: "#45BAB9", TextColor: "#FFFFFF"},
+		{Color: "#46A1FD", BorderColor: "#3C8FE4", TextColor: "#FFFFFF"},
+		{Color: "#C2C2C2", BorderColor: "#ADADAD", TextColor: "#FFFFFF"},
+	}
+)
+
+func getRandomOptionColor(options []map[string]any) OptionColor {
+	defaultOptions := SelectOptionColors[12:24]
+	colorIdx := int(math.Floor(rand.Float64() * float64(len(defaultOptions))))
+	if len(options) == 0 {
+		return defaultOptions[colorIdx]
+	}
+
+	// Avoid using the same color for adjacent labels
+	adjacentOptions := options
+	if len(adjacentOptions) > len(defaultOptions)-1 {
+		adjacentOptions = adjacentOptions[len(adjacentOptions)-len(defaultOptions)+1:]
+	}
+	adjacentOptionsColorIdxArr := []int{}
+	selectOptionColorObj := map[string]int{}
+	for i, de := range defaultOptions {
+		selectOptionColorObj[de.Color] = i
+	}
+	for _, adj := range adjacentOptions {
+		color, _ := adj["color"].(string)
+		optionColorIdx := selectOptionColorObj[color]
+		adjacentOptionsColorIdxArr = append(adjacentOptionsColorIdxArr, optionColorIdx)
+	}
+
+	// eslint-disable-next-line
+	for slices.Index(adjacentOptionsColorIdxArr, colorIdx) != -1 {
+		colorIdx = int(math.Floor(rand.Float64() * float64(len(defaultOptions))))
+	}
+	if colorIdx < len(defaultOptions) && colorIdx >= 0 {
+		return defaultOptions[colorIdx]
+	}
+	return defaultOptions[0]
+}
+
+func DeleteColumnOption(baseID, tableId, columnKey, optionId string) error {
+	base, err := GetBase(baseID, false)
+	if err != nil {
+		return err
+	}
+	defer base.Close(false)
+
+	table, err := base.GetTableByID(tableId, true, nil)
+	if err != nil {
+		return err
+	}
+
+	column, ok := table.ColumnsByKey[columnKey]
+	if !ok {
+		return fmt.Errorf("no such column %s", columnKey)
+	}
+
+	if column.Type != "single-select" && column.Type != "multiple-select" {
+		return fmt.Errorf("column is neither single-select nor multiple-select")
+	}
+
+	columnData, ok := column.Data.(map[string]any)
+	if !ok {
+		return nil
+	}
+	options, _ := columnData["options"].([]any)
+	i := 0
+	found := false
+	for _, option := range options {
+		if optMap, ok := option.(map[string]any); ok {
+			if id, _ := optMap["id"].(string); id == optionId {
+				found = true
+				break
+			}
+		}
+		i++
+	}
+
+	if !found {
+		return nil
+	}
+
+	options = append(options[:i], options[i+1:]...)
+	columnData["options"] = options
 
 	err = table.SaveMetadata()
 	if err != nil {

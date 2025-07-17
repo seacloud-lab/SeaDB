@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/go-units"
 	"github.com/seafileltd/dtable-db/utils"
 
 	"google.golang.org/grpc/credentials"
@@ -17,16 +16,16 @@ import (
 var (
 	config Config
 
-	General     = &config.General
-	Profile     = &config.Profile
-	Storage     = &config.Storage
-	DTableCache = &config.DTableCache
-	SQL         = &config.SQL
-	Backup      = &config.Backup
-	Cluster     = &config.Cluster
-	Raft        = &config.Raft
-	Metrics     = &config.Metrics
-	RPC         = &config.RPC
+	General  = &config.General
+	Database = &config.Database
+	Profile  = &config.Profile
+	Storage  = &config.Storage
+	SQL      = &config.SQL
+	Backup   = &config.Backup
+	Cluster  = &config.Cluster
+	Raft     = &config.Raft
+	Metrics  = &config.Metrics
+	RPC      = &config.RPC
 
 	Others OtherConfig
 )
@@ -48,6 +47,14 @@ type Config struct {
 		PrivateKey                  string `ini:"jwt_private_key"`
 	} `ini:"general"`
 
+	Database struct {
+		Host     string `ini:"host"`
+		User     string `ini:"user"`
+		Password string `ini:"password"`
+		Name     string `ini:"db_name"`
+		Port     int    `ini:"port"`
+	}
+
 	Profile struct {
 		EnableProfiling           bool   `ini:"enable_profiling"`
 		ProfPassword              string `ini:"password"`
@@ -59,11 +66,6 @@ type Config struct {
 		DataDir            string `ini:"data_dir"`
 		StorageCleanupTime string `ini:"cleanup_at"`
 	} `ini:"storage"`
-
-	DTableCache struct {
-		DTableServerUrl string `ini:"dtable_server_url"`
-		TotalCacheSize  int    `ini:"total_cache_size"` // unit: MB
-	} `ini:"dtable cache"`
 
 	SQL SQLConfig `ini:"sql"`
 
@@ -107,12 +109,7 @@ type Config struct {
 }
 
 type OtherConfig struct {
-	Env              string
-	DatabaseHost     string
-	DatabaseUser     string
-	DatabasePassword string
-	DatabaseName     string
-	DatabasePort     int
+	Env string
 
 	ClientCred credentials.TransportCredentials
 	ServerCred credentials.TransportCredentials
@@ -134,7 +131,6 @@ func InitDefaultOptions() {
 	config.General.DevMod = false
 	config.General.TransactionTimeout = 300
 	config.General.QueryPerMinuteLimit = 50000
-	config.DTableCache.TotalCacheSize = 2000
 	config.SQL = GetDefaultSQLOptions()
 	config.Backup.NumOfBackup = 0
 	config.Backup.KeepDays = 0
@@ -150,7 +146,7 @@ func InitDefaultOptions() {
 	config.RPC.EnableTLS = false
 	config.Storage.StorageCleanupTime = "00:00"
 	Others.Env = "production"
-	Others.DatabasePort = 3306
+	config.Database.Port = 3306
 }
 
 func GetDefaultSQLOptions() SQLConfig {
@@ -269,14 +265,6 @@ func processHumanConfig(file *ini.File, conf *Config) {
 		if key, err := section.GetKey("transaction_timeout"); err == nil {
 			if val, err := utils.ParseHumanDuration(key, time.Second); err == nil {
 				conf.General.TransactionTimeout = val
-			}
-		}
-	}
-
-	if section, err := file.GetSection("dtable cache"); err == nil {
-		if key, err := section.GetKey("total_cache_size"); err == nil {
-			if val, err := utils.ParseHumanSize(key, units.MiB); err == nil {
-				conf.DTableCache.TotalCacheSize = val
 			}
 		}
 	}
