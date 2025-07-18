@@ -526,6 +526,17 @@ func (table *Table) initializeColumns() error {
 		func(col *sqltypes.Column) string { return col.Name },
 	)
 
+	// add builtin primary key column
+	pkColumn := table.ColumnsByKey["_pk"]
+	if pkColumn == nil {
+		pkColumn = &sqltypes.Column{
+			Key:  "_pk",
+			Name: "_pk",
+			Type: "number",
+		}
+		table.AddColumns([]*sqltypes.Column{pkColumn})
+	}
+
 	for _, index := range table.Indexes {
 		index.columns = nil
 		for _, key := range index.ColumnKeys {

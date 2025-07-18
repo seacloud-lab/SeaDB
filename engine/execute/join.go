@@ -141,7 +141,7 @@ func (op *LoopJoinOp) scanInners(outerRow *sqltypes.JointRow) error {
 			op.cal.Calc(innerRow, nil, formula.CalculateMode)
 		}
 
-		innerRow.Set("_archived", true)
+		innerRow.Set("_pk", float64(innerRow.PrimaryKey()))
 		row := op.joinRow(outerRow, op.plan.InnerTableID, innerRow)
 
 		if !op.satisfy(op.plan.MultiTableFilter, row) {
