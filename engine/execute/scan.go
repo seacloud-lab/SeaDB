@@ -106,7 +106,7 @@ func (op *TableScanOp) start() {
 			cal.Calc(row, nil, formula.CalculateMode)
 		}
 
-		row.Set("_archived", true)
+		row.Set("_pk", float64(row.PrimaryKey()))
 
 		jointRow := sqltypes.NewJointRow()
 		jointRow.AddChild(op.plan.JoinIndex, row)
@@ -381,7 +381,7 @@ func (op *IndexScanOp) writeKVRow(key uint64) error {
 		op.cal.Calc(row, nil, formula.CalculateMode)
 	}
 
-	row.Set("_archived", true)
+	row.Set("_pk", float64(row.PrimaryKey()))
 
 	jointRow := sqltypes.NewJointRow()
 	jointRow.AddChild(op.plan.JoinIndex, row)
