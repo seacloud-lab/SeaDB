@@ -6,11 +6,11 @@ import (
 	"testing"
 
 	"github.com/dgraph-io/badger/v3"
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/service"
-	"github.com/seafileltd/dtable-db/engine/optimizer"
-	"github.com/seafileltd/dtable-db/engine/parser"
-	bm "github.com/seafileltd/dtable-db/storage/basemanager"
-	"github.com/seafileltd/dtable-db/storage/sqltxn"
+	"github.com/seafileltd/sea-db/cmd/sea-db/service"
+	"github.com/seafileltd/sea-db/engine/optimizer"
+	"github.com/seafileltd/sea-db/engine/parser"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/sqltxn"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -39,7 +39,7 @@ func TestUpdateWithTxn(t *testing.T) {
 		node, err := parser.Parse(req.Sql)
 		assert.Nil(t, err)
 		req.Node = node
-		_, _, _, err = service.RunQuery(context.Background(), bases, "", "", req, false, txwrp.GetTxn())
+		_, _, err = service.RunQuery(context.Background(), bases, "", "", req, false, txwrp.GetTxn())
 		assert.Nil(t, err)
 
 		// other txn cannot read the row cause the txn not committed
@@ -71,7 +71,7 @@ func TestUpdateWithTxn(t *testing.T) {
 		node, err := parser.Parse(req.Sql)
 		assert.Nil(t, err)
 		req.Node = node
-		_, _, _, err = service.RunQuery(context.Background(), bases, "", "", req, false, txwrp.GetTxn())
+		_, _, err = service.RunQuery(context.Background(), bases, "", "", req, false, txwrp.GetTxn())
 		assert.Nil(t, err)
 
 		// same txn can read the row
@@ -83,7 +83,7 @@ func TestUpdateWithTxn(t *testing.T) {
 		node, err = parser.Parse(readReq.Sql)
 		assert.Nil(t, err)
 		readReq.Node = node
-		_, data, _, err := service.RunQuery(context.Background(), bases, "", "", readReq, false, txwrp2.GetTxn())
+		_, data, err := service.RunQuery(context.Background(), bases, "", "", readReq, false, txwrp2.GetTxn())
 		assert.Nil(t, err)
 		var res []Row
 		_ = json.Unmarshal(data, &res)
@@ -111,7 +111,7 @@ func TestUpdateWithTxn(t *testing.T) {
 		node, err := parser.Parse(req.Sql)
 		assert.Nil(t, err)
 		req.Node = node
-		_, _, _, err = service.RunQuery(context.Background(), bases, "", "", req, false, txwrp.GetTxn())
+		_, _, err = service.RunQuery(context.Background(), bases, "", "", req, false, txwrp.GetTxn())
 		assert.Nil(t, err)
 
 		// other txn try to update
@@ -125,7 +125,7 @@ func TestUpdateWithTxn(t *testing.T) {
 		node, err = parser.Parse(req2.Sql)
 		assert.Nil(t, err)
 		req2.Node = node
-		_, _, _, err = service.RunQuery(context.Background(), bases, "", "", req2, false, txwrp2.GetTxn())
+		_, _, err = service.RunQuery(context.Background(), bases, "", "", req2, false, txwrp2.GetTxn())
 		assert.Nil(t, err)
 
 		// tx1 commit success

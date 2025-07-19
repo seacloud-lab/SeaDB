@@ -4,7 +4,7 @@ import (
     "fmt"
     "math"
 
-    "github.com/seafileltd/dtable-db/engine/sqltypes"
+    "github.com/seafileltd/sea-db/engine/sqltypes"
 )
 %}
 %union {

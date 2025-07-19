@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	plans "github.com/seafileltd/dtable-db/engine/optimizer/plan"
-	"github.com/seafileltd/dtable-db/engine/parser/ast"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
+	plans "github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/parser/ast"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
 // eliminateParenthesesExpr removes ast.ParenthesesExpr recursively.

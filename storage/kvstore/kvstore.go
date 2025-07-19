@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
-	"github.com/seafileltd/dtable-db/utils"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/dgraph-io/badger/v3"
 	"github.com/dgraph-io/ristretto/z"
@@ -381,12 +381,7 @@ func kvStoreCacheGC() (bool, error) {
 func RemoveKvStore(uuid string) error {
 	var kv *KvStore
 	var err error
-	if option.Raft.EnableReplica {
-		kv, err = GetKvStore(uuid, false, RaftBadgerOption)
-
-	} else {
-		kv, err = GetKvStore(uuid, false, DefaultBadgerOption)
-	}
+	kv, err = GetKvStore(uuid, false, DefaultBadgerOption)
 
 	if err != nil && !errors.Is(err, ErrKvStoreNotExist) {
 		return fmt.Errorf("failed to get kvstore %s: %w", uuid, err)

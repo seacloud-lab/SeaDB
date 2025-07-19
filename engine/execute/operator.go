@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/seafileltd/dtable-db/engine/parser/ast"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/engine/parser/ast"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 
 	"github.com/google/uuid"
 	log "github.com/sirupsen/logrus"

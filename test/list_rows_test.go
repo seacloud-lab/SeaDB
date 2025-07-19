@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/agiledragon/gomonkey/v2"
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/service"
-	bm "github.com/seafileltd/dtable-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/cmd/sea-db/service"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/steinfletcher/apitest"
 )
 
@@ -187,7 +187,7 @@ func TestListRowsCompare(t *testing.T) {
 
 	tokenStr, _ := createTokenStr(uuid, false)
 	url := fmt.Sprintf("%s:%d",
-		`http://127.0.0.1`, option.General.Port) + `/api/v2/dtables/` + uuid + `/rows/`
+		`http://127.0.0.1`, option.General.Port) + `/api/v1/` + uuid + `/rows/`
 
 	handler := service.NewHTTPRouter()
 	res := apitest.New("getLinkV2-test").

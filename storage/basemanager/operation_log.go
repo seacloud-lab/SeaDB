@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/worker/worker_pool"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	"github.com/seafileltd/dtable-db/utils"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/dgraph-io/ristretto/z"
 )

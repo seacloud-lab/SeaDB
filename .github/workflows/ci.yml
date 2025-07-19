@@ -17,7 +17,6 @@ jobs:
         run: |
           go mod download all
           go install honnef.co/go/tools/cmd/staticcheck@v0.6.1
-          go install github.com/pingcap/failpoint/failpoint-ctl@latest
 
       - uses: golangci/golangci-lint-action@v6
         with:
@@ -36,10 +35,4 @@ jobs:
 
       - name: Run Test
         run: |
-          TZ=UTC go test ./...
-
-      - name: PyTest
-        run: |
-          cd $GITHUB_WORKSPACE
-          bash ./ci/install-deps.sh
-          python ./ci/run.py
+          TZ=UTC go test ./... -v

@@ -15,12 +15,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	"github.com/seafileltd/dtable-db/storage/db"
-	"github.com/seafileltd/dtable-db/storage/kvstore"
-	"github.com/seafileltd/dtable-db/storage/rkv"
-	"github.com/seafileltd/dtable-db/utils"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/kvstore"
+	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/dgraph-io/badger/v3"
 	"github.com/dgraph-io/ristretto/z"
@@ -243,19 +242,7 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 		base.tableCacheByName = make(map[string]*Table)
 		base.tableCacheByID = make(map[string]*Table)
 
-		if option.Raft.EnableReplica {
-			if create {
-				// ensure kv store exists.
-				var store *kvstore.KvStore
-				store, err = kvstore.GetKvStore(uuid, true, kvstore.RaftBadgerOption)
-				if err == nil {
-					store.Close(false)
-				}
-			}
-			base.db, err = rkv.NewDB(uuid)
-		} else {
-			base.db, err = kvstore.GetKvStore(uuid, create, kvstore.DefaultBadgerOption)
-		}
+		base.db, err = kvstore.GetKvStore(uuid, create, kvstore.DefaultBadgerOption)
 
 		if err != nil {
 			baseCacheMutex.Lock()

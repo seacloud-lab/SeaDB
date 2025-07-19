@@ -11,11 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/seafileltd/dtable-db/cluster/replica"
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	"github.com/seafileltd/dtable-db/storage/db"
-	"github.com/seafileltd/dtable-db/utils"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/dgraph-io/badger/v3"
 	"github.com/dgraph-io/ristretto/z"
@@ -104,11 +103,6 @@ func (table *Table) genPrimaryKey() {
 			if req == nil {
 				continue
 			}
-			// genPrimaryKey should only happen in leader
-			if !replica.AmLeader() {
-				req.res <- &pkResponse{0, fmt.Errorf("gen primary key error: %w", replica.ErrNotAllowed)}
-				continue
-			}
 			if seq == nil {
 				key := append([]byte{rowSeqKeyFlag}, []byte(table.Id)...)
 				seq, err = db.GetSequence(table.Base.db, key, 1000)
@@ -157,6 +151,9 @@ func CreateTable(baseID, tableName string) (string, error) {
 	}
 	defer base.Close(false)
 
+	base.updateMDMutex.Lock()
+	defer base.updateMDMutex.Unlock()
+
 	tableIds, err := getExistTableIds(base)
 	if err != nil {
 		return "", err
@@ -200,6 +197,9 @@ func DeleteTable(baseID, tableId string) error {
 		return err
 	}
 	defer base.Close(false)
+
+	base.updateMDMutex.Lock()
+	defer base.updateMDMutex.Unlock()
 
 	table, err := base.GetTableByID(tableId, true, nil)
 	if err != nil {

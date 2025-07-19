@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"sync"
 
-	formulaAST "github.com/seafileltd/dtable-db/engine/formula/parser"
-	"github.com/seafileltd/dtable-db/engine/optimizer/plan"
-	"github.com/seafileltd/dtable-db/engine/parser/ast"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	bm "github.com/seafileltd/dtable-db/storage/basemanager"
-	"github.com/seafileltd/dtable-db/storage/db"
+	formulaAST "github.com/seafileltd/sea-db/engine/formula/parser"
+	"github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/parser/ast"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/db"
 )
 
 var (

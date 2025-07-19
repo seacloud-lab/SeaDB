@@ -3,7 +3,7 @@ package test
 import (
 	"fmt"
 
-	"github.com/seafileltd/dtable-db/engine/optimizer"
+	"github.com/seafileltd/sea-db/engine/optimizer"
 )
 
 func getMetaData(sql string) {

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	jsoniter "github.com/json-iterator/go"
-	"github.com/seafileltd/dtable-db/engine/optimizer/plan"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
 // SelectOp is the root operator of a SELECT query plan. It projects rows to

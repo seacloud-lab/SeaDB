@@ -3,7 +3,7 @@ package execute
 import (
 	"testing"
 
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
 func TestFifoBuffer1(t *testing.T) {

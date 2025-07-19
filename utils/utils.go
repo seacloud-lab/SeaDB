@@ -147,11 +147,11 @@ func DecimalRound(x float64, digit int32) float64 {
 // It parses the duration and supports plain numbers as well as human-friendly formats.
 // Returns the value corresponding to defaultUnit.
 // For human-friendly formats, valid time units are "ns", "us" (or "µs"), "ms", "s", "m", "h"
-func ParseHumanDuration(key *ini.Key, defaultUnit time.Duration) (int, error) {
-	if val, err := key.Int(); err == nil {
-		return val, nil
+func ParseHumanDuration(key string, defaultUnit time.Duration) (int, error) {
+	if val, err := strconv.ParseInt(key, 10, 64); err == nil {
+		return int(val), nil
 	}
-	d, err := time.ParseDuration(key.String())
+	d, err := time.ParseDuration(key)
 	if err != nil {
 		return 0, err
 	}
