@@ -25,8 +25,8 @@ var (
 
 type Config struct {
 	General struct {
-		Host     string
-		Port     uint32
+		Host     string `envconfig:"SEADB_HOST" default:"0.0.0.0"`
+		Port     uint32 `envconfig:"SEADB_PORT" default:"8888"`
 		LogDir   string `envconfig:"SEADB_LOG_DIR"`
 		LogLevel string `envconfig:"SEADB_LOG_LEVEL" default:"info"`
 
@@ -85,15 +85,6 @@ type SQLConfig struct {
 	ExecCostHardLimit   float64 `envconfig:"SEADB_EXEC_COST_HARD_LIMIT" default:"5000000"`
 }
 
-func InitDefaultOptions() {
-	config.General.Host = "0.0.0.0"
-	config.General.Port = 8888
-	config.Backup.NumOfBackup = 0
-	config.Backup.KeepDays = 0
-	config.Backup.KeepFrequencyDays = 0
-	Others.Env = "production"
-}
-
 func GetDefaultSQLOptions() SQLConfig {
 	var sql SQLConfig
 	sql.DefaultResultRows = 100
@@ -103,7 +94,7 @@ func GetDefaultSQLOptions() SQLConfig {
 }
 
 func LoadOptions() error {
-	InitDefaultOptions()
+	Others.Env = "production"
 
 	err := envconfig.Process("", &config)
 	if err != nil {

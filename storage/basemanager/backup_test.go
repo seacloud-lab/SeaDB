@@ -85,7 +85,6 @@ func TestCleanBackup(t *testing.T) {
 		},
 	}
 	ts := createMockStorageServer()
-	option.InitDefaultOptions()
 	assert.EqualValues(t, 0, option.Backup.KeepDays)
 	assert.EqualValues(t, 0, option.Backup.KeepFrequencyDays)
 	assert.EqualValues(t, 0, option.Backup.NumOfBackup)
