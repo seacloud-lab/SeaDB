@@ -120,11 +120,6 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			logAccessInfo(start, r, user, uuid, fn.name, requestStatus)
 		}()
-		if !fn.readOnly && !user.ReadWrite {
-			w.WriteHeader(http.StatusForbidden)
-			w.Write([]byte(`{"error_message":"You don't have permission to perform this operation on this base"}`))
-			return
-		}
 		if err != nil {
 			w.WriteHeader(http.StatusForbidden)
 			w.Write([]byte(`{"error_message":"invalid token"}`))
@@ -178,11 +173,9 @@ func NewHTTPRouter() *mux.Router {
 
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/query{stash:\/?}`).Handler(newAppHandler("EXEC SQL", queryBaseCB))
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/insert-rows{stash:\/?}`).Handler(newAppHandler("INSERT ROWS", insertRowsCB))
+	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/update-rows{stash:\/?}`).Handler(newAppHandler("UPDATE ROWS", updateRowsCB))
+	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/delete-rows{stash:\/?}`).Handler(newAppHandler("DELETE ROWS", deleteRowsCB))
 	r.Methods("POST").Path(`/api/v1/query-multi-bases{stash:\/?}`).Handler(newAppHandler("QUERY MULTI BASE", queryMultiBasesCB))
-	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/rows{stash:\/?}`).Handler(newReadOnlyAppHandler("LIST ROWS", listRowsCB))
-	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/rows/{pk}{stash:\/?}`).Handler(newReadOnlyAppHandler("GET ROW", getRowByPkCB))
-	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/db-operations{stash:\/?}`).Handler(newReadOnlyAppHandler("QUERY OP LOGS", QueryOpLogsCB))
-	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/restore-operation/{op-id}{stash:\/?}`).Handler(newAppHandler("RESTORE OP", RestoreOpCB))
 
 	// for transaction APIs
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/begin{stash:\/?}`).Handler(newAppHandler("BEGIN TXN", beginTxnCB))

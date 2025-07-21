@@ -1572,7 +1572,6 @@ func GetFilterStringList(kvBase *bm.Base, conditionTableID string, conditions []
 	var userDepartmentMap map[string][]int
 	if user != nil {
 		userId = user.UserName
-		userDepartmentMap = user.UserDepartmentMap
 	}
 	if userDepartmentMap == nil {
 		userDepartmentMap = make(map[string][]int)

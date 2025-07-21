@@ -36,7 +36,6 @@ func createTokenStr(UUID string, isAdmin bool) (string, error) {
 		DtableUUID: UUID,
 		UserName:   "test@auth.local",
 		IsDBAdmin:  isAdmin,
-		Permission: "rw",
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, &claims)
 	tokenStr, err := token.SignedString(key)
