@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/service"
-	"github.com/seafileltd/dtable-db/engine/optimizer"
-	"github.com/seafileltd/dtable-db/engine/parser"
-	bm "github.com/seafileltd/dtable-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/cmd/sea-db/service"
+	"github.com/seafileltd/sea-db/engine/optimizer"
+	"github.com/seafileltd/sea-db/engine/parser"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
 )
 
 var benchdata = map[string]string{
@@ -59,7 +59,7 @@ func benchmark_1(tb *testing.B) {
 	req.Node = node
 
 	for i := 0; i < tb.N; i++ {
-		_, _, _, err := service.RunQuery(context.Background(), bases, "", "", req, false, nil)
+		_, _, err := service.RunQuery(context.Background(), bases, "", "", req, false, nil)
 		if err != nil {
 			tb.Error(err)
 		}
@@ -89,7 +89,7 @@ func benchmark_2(tb *testing.B) {
 	req.Node = node
 
 	for i := 0; i < tb.N; i++ {
-		_, _, _, err := service.RunQuery(context.Background(), bases, "", "", req, false, nil)
+		_, _, err := service.RunQuery(context.Background(), bases, "", "", req, false, nil)
 		if err != nil {
 			tb.Error(err)
 		}
@@ -119,7 +119,7 @@ func benchmark_3(tb *testing.B) {
 	req.Node = node
 
 	for i := 0; i < tb.N; i++ {
-		_, _, _, err := service.RunQuery(context.Background(), bases, "", "", req, false, nil)
+		_, _, err := service.RunQuery(context.Background(), bases, "", "", req, false, nil)
 		if err != nil {
 			tb.Error(err)
 		}
@@ -149,7 +149,7 @@ func benchmark_4(tb *testing.B) {
 	req.Node = node
 
 	for i := 0; i < tb.N; i++ {
-		_, _, _, err := service.RunQuery(context.Background(), bases, "", "", req, false, nil)
+		_, _, err := service.RunQuery(context.Background(), bases, "", "", req, false, nil)
 		if err != nil {
 			tb.Error(err)
 		}

@@ -6,8 +6,8 @@ import (
 
 	"github.com/dgraph-io/badger/v3"
 	"github.com/dgraph-io/ristretto/z"
-	"github.com/seafileltd/dtable-db/storage/basemanager"
-	"github.com/seafileltd/dtable-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/db"
 	"github.com/stretchr/testify/assert"
 )
 

@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"math"
 
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	bm "github.com/seafileltd/dtable-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/shopspring/decimal"
 )
 

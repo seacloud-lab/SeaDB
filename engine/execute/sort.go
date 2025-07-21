@@ -6,8 +6,8 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/seafileltd/dtable-db/engine/optimizer/plan"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
 // SortOp implements order by operation

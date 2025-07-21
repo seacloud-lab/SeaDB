@@ -17,9 +17,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/seafileltd/dtable-db/cluster/datagroup/partition"
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
-	"github.com/seafileltd/dtable-db/utils"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/DataDog/zstd"
 	"github.com/dgraph-io/badger/v3"
@@ -280,9 +279,6 @@ func backgroundBackup() {
 					continue
 				}
 				for _, id := range ids {
-					if !partition.CheckBaseAssigned(id) {
-						continue
-					}
 					err = backupBase(id)
 					if err != nil {
 						err = fmt.Errorf("failed to backup base %s: %w", id, err)
@@ -299,15 +295,11 @@ func backgroundBackup() {
 						log.Errorf("async backup task failed: %s", err)
 					}
 				} else {
-					if partition.CheckBaseAssigned(task.BaseID) {
-						err := backupBase(task.BaseID)
-						if err != nil {
-							err = fmt.Errorf("failed to backup base %s: %w", task.BaseID, err)
-						}
-						task.Err <- err
-					} else {
-						task.Err <- nil
+					err := backupBase(task.BaseID)
+					if err != nil {
+						err = fmt.Errorf("failed to backup base %s: %w", task.BaseID, err)
 					}
+					task.Err <- err
 				}
 			}
 			isBackingUp = false
@@ -329,9 +321,6 @@ func backgroundBackup() {
 				default:
 				}
 
-				if !partition.CheckBaseAssigned(id) {
-					continue
-				}
 				err = backupBase(id)
 				if err != nil {
 					log.Errorf("failed to backup base %s: %v", id, err)
@@ -349,17 +338,6 @@ func backgroundBackup() {
 }
 
 func processAsyncBackup(task BackupTask) error {
-	if !partition.CheckBaseAssigned(task.BaseID) {
-		backupTaskStatusMutex.Lock()
-		backupTaskRecords[task.BaseID] = &backupTaskStatus{
-			status:     "failed",
-			finishTime: time.Now(),
-		}
-		delete(asyncBackupBases, task.BaseID)
-		backupTaskStatusMutex.Unlock()
-		return fmt.Errorf("user backup task failed: the base %s is not assigned", task.BaseID)
-	}
-
 	err := backupBase(task.BaseID)
 	if err != nil {
 		err = fmt.Errorf("failed to backup base %s: %w", task.BaseID, err)

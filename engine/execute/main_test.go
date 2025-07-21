@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
 const (

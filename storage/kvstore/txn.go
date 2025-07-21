@@ -2,7 +2,7 @@ package kvstore
 
 import (
 	"github.com/dgraph-io/badger/v3"
-	"github.com/seafileltd/dtable-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/db"
 )
 
 func (s *KvStore) NewTransaction(readOnly bool) (db.Txn, error) {

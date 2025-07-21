@@ -1,0 +1,170 @@
+package option
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/kelseyhightower/envconfig"
+	"github.com/seafileltd/sea-db/utils"
+)
+
+var (
+	config Config
+
+	General = &config.General
+	Profile = &config.Profile
+	Storage = &config.Storage
+	SQL     = &config.SQL
+	Backup  = &config.Backup
+	Metrics = &config.Metrics
+
+	Others OtherConfig
+)
+
+type Config struct {
+	General struct {
+		Host     string `envconfig:"SEADB_HOST" default:"0.0.0.0"`
+		Port     uint32 `envconfig:"SEADB_PORT" default:"8888"`
+		LogDir   string `envconfig:"SEADB_LOG_DIR"`
+		LogLevel string `envconfig:"SEADB_LOG_LEVEL" default:"info"`
+
+		SlowQueryThreshold          int    // unit: millisecond
+		SlowQueryThresholdDuration  string `envconfig:"SEADB_SLOW_QUERY_THRESHOLD" default:"1000ms"`
+		RowUpdateLimit              int    `envconfig:"SEADB_ROW_UPDATE_LIMIT" default:"5000"`
+		GlobalRowUpdateLimit        int    `envconfig:"SEADB_GLOBAL_ROW_UPDATE_LIMIT" default:"30000"`
+		DevMod                      bool   `envconfig:"SEADB_DEV_MOD"`
+		TransactionTimeout          int    // unit: second
+		TransactionTimeoutDuration  string `envconfig:"SEADB_TRANSACTION_TIMEOUT" default:"300s"`
+		QueryPerMinuteLimit         int64  `envconfig:"SEADB_QUERY_PER_MINUTE_LIMIT" default:"50000"`
+		PrivateKey                  string `envconfig:"JWT_PRIVATE_KEY"`
+		OpLogDeleteRestoreThreshold int
+	}
+
+	Profile struct {
+		EnableProfiling           bool   `envconfig:"SEADB_ENABLE_PROFILING"`
+		ProfPassword              string `envconfig:"SEADB_PROFILING_PASSWORD"`
+		EnableAutoHeapProfiling   bool   `envconfig:"SEADB_ENABLE_AUTO_HEAP_PROFILING"`
+		AutoHeapProfilingPressure int    `envconfig:"SEADB_AUTO_HEAP_PROFILING_PRESSURE" default:"50"`
+	}
+
+	Storage struct {
+		DataDir            string `envconfig:"SEADB_DATA_DIR"`
+		StorageCleanupTime string `envconfig:"SEADB_STORAGE_CLEANUP_TIME" default:"00:00"`
+	}
+
+	SQL SQLConfig
+
+	Backup struct {
+		DtableStorageServerUrl string `envconfig:"SEADB_STORAGE_SERVER_URL"`
+		BackupInterval         int    // unit: second
+		BackupIntervalDuration string `envconfig:"SEADB_BACKUP_INTERVAL"`
+		KeepDays               int    `envconfig:"SEADB_KEEP_DAYS"`
+		KeepFrequencyDays      int    `envconfig:"SEADB_KEEP_FREQUENCY_DAYS"`
+		NumOfBackup            int    `envconfig:"SEADB_KEEP_BACKUP_NUM"`
+		BackupAt               string `envconfig:"SEADB_BACKUP_AT"`
+	}
+
+	Metrics struct {
+		EnableMetricsBasicAuth  bool   `envconfig:"SEADB_METRICS_ENABLE_BASIC_AUTH"`
+		MetricsAuthUsername     string `envconfig:"SEADB_METRICS_USERNAME"`
+		MetricsAuthPassword     string `envconfig:"SEADB_METRICS_PASSWORD"`
+		MetricsInterval         int
+		MetricsIntervalDuration string `envconfig:"SEADB_METRICS_INTERVAL" default:"5s"`
+	}
+}
+
+type OtherConfig struct {
+	Env string
+}
+
+type SQLConfig struct {
+	DefaultResultRows   int     `envconfig:"SEADB_DEFAULT_RESULT_ROWS" default:"100"`
+	ResultRowsHardLimit int     `envconfig:"SEADB_RESULT_ROWS_HARD_LIMIT" default:"10000"`
+	ExecCostHardLimit   float64 `envconfig:"SEADB_EXEC_COST_HARD_LIMIT" default:"5000000"`
+}
+
+func GetDefaultSQLOptions() SQLConfig {
+	var sql SQLConfig
+	sql.DefaultResultRows = 100
+	sql.ResultRowsHardLimit = 10000
+	sql.ExecCostHardLimit = 5000000
+	return sql
+}
+
+func LoadOptions() error {
+	Others.Env = "production"
+
+	err := envconfig.Process("", &config)
+	if err != nil {
+		return fmt.Errorf("failed to parse configuration from env: %w", err)
+	}
+
+	processHumanConfig(&config)
+
+	// validate storage section
+	_, err = time.Parse("15:04", config.Storage.StorageCleanupTime)
+	if err != nil {
+		config.Storage.StorageCleanupTime = "00:00"
+	}
+
+	// validate sql section
+	if config.SQL.ExecCostHardLimit < 0 {
+		config.SQL.ExecCostHardLimit = 0
+	}
+
+	// validate backup section
+	config.Backup.DtableStorageServerUrl = strings.TrimSuffix(config.Backup.DtableStorageServerUrl, "/")
+	if config.Backup.KeepDays <= 0 && config.Backup.NumOfBackup <= 0 {
+		config.Backup.NumOfBackup = 3
+	}
+	if config.Backup.KeepFrequencyDays > config.Backup.KeepDays {
+		return fmt.Errorf("invalid backup config: keep_frequency_days should less than keep_days")
+	}
+	// backup_at and backup_interval are mutually exclusive
+	if config.Backup.BackupInterval != 0 && config.Backup.BackupAt != "" {
+		return errors.New("option error: backup_at and backup_interval are mutually exclusive")
+	}
+	// if neither backup_at and backup_interval are specified, we set default backup_at value.
+	if config.Backup.BackupInterval == 0 && config.Backup.BackupAt == "" {
+		config.Backup.BackupAt = "02:00"
+	}
+	_, err = time.Parse("15:04", config.Backup.BackupAt)
+	if err != nil {
+		config.Backup.BackupAt = "02:00"
+	}
+
+	// validate profile section
+	if config.Profile.EnableProfiling {
+		if config.Profile.ProfPassword == "" {
+			return fmt.Errorf("enable profiling but not provided password")
+		}
+	}
+
+	return nil
+}
+
+func processHumanConfig(conf *Config) {
+	if val, err := utils.ParseHumanDuration(conf.General.SlowQueryThresholdDuration, time.Millisecond); err == nil {
+		conf.General.SlowQueryThreshold = val
+	} else {
+		conf.General.SlowQueryThreshold = 1000
+	}
+
+	if val, err := utils.ParseHumanDuration(conf.General.TransactionTimeoutDuration, time.Second); err == nil {
+		conf.General.TransactionTimeout = val
+	} else {
+		conf.General.TransactionTimeout = 300
+	}
+
+	if val, err := utils.ParseHumanDuration(conf.Backup.BackupIntervalDuration, time.Second); err == nil {
+		conf.Backup.BackupInterval = val
+	}
+
+	if val, err := utils.ParseHumanDuration(conf.Metrics.MetricsIntervalDuration, time.Second); err == nil {
+		conf.Metrics.MetricsInterval = val
+	} else {
+		conf.Metrics.MetricsInterval = 5
+	}
+}

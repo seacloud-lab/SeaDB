@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"math"
 
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	"github.com/seafileltd/dtable-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/storage/basemanager"
 )
 
 type CNYExpr struct {

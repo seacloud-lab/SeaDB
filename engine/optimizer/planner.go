@@ -4,11 +4,11 @@ import (
 	"errors"
 	"fmt"
 
-	formulaAST "github.com/seafileltd/dtable-db/engine/formula/parser"
-	plans "github.com/seafileltd/dtable-db/engine/optimizer/plan"
-	"github.com/seafileltd/dtable-db/engine/parser/ast"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	bm "github.com/seafileltd/dtable-db/storage/basemanager"
+	formulaAST "github.com/seafileltd/sea-db/engine/formula/parser"
+	plans "github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/parser/ast"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
 )
 
 var (

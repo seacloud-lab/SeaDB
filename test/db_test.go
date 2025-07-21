@@ -10,17 +10,17 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/metabase"
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/service"
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/worker"
-	"github.com/seafileltd/dtable-db/engine/execute"
-	"github.com/seafileltd/dtable-db/engine/optimizer"
-	"github.com/seafileltd/dtable-db/engine/parser"
-	"github.com/seafileltd/dtable-db/engine/parser/ast"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	bm "github.com/seafileltd/dtable-db/storage/basemanager"
-	"github.com/seafileltd/dtable-db/storage/kvstore"
+	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/cmd/sea-db/service"
+	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
+	"github.com/seafileltd/sea-db/engine/execute"
+	"github.com/seafileltd/sea-db/engine/optimizer"
+	"github.com/seafileltd/sea-db/engine/parser"
+	"github.com/seafileltd/sea-db/engine/parser/ast"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/kvstore"
 )
 
 var testdata = map[string]string{
@@ -45,7 +45,7 @@ func TestMain(m *testing.M) {
 }
 
 func testMain(m *testing.M) int {
-	option.InitDefaultOptions()
+	option.LoadOptions()
 	option.Others.Env = "test"
 	option.Storage.DataDir = "testdata/data"
 	option.SQL.DefaultResultRows = 10000

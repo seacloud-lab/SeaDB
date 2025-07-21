@@ -1,7 +1,7 @@
 package basemanager
 
 import (
-	"github.com/seafileltd/dtable-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/db"
 )
 
 // NewReadTx returns a new ReadTx

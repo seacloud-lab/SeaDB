@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/seafileltd/dtable-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 )
 
 // ResultOp is the operator for outputing plain rows. (e.g. EXPLAIN statement)

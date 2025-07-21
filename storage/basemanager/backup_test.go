@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 
 	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/assert"
@@ -85,7 +85,6 @@ func TestCleanBackup(t *testing.T) {
 		},
 	}
 	ts := createMockStorageServer()
-	option.InitDefaultOptions()
 	assert.EqualValues(t, 0, option.Backup.KeepDays)
 	assert.EqualValues(t, 0, option.Backup.KeepFrequencyDays)
 	assert.EqualValues(t, 0, option.Backup.NumOfBackup)

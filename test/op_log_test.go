@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
-	bm "github.com/seafileltd/dtable-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/steinfletcher/apitest"
 	"github.com/stretchr/testify/assert"
 
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/service"
+	"github.com/seafileltd/sea-db/cmd/sea-db/service"
 )
 
 const op_log_uuid = "91a377f3-6bce-4e80-a894-b421b28010ce"
@@ -104,7 +104,7 @@ func TestBatchRowsOp(t *testing.T) {
 }
 
 func testAddRowSingleOp(t *testing.T, tableId string, handler *mux.Router) {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v2/dtables/` + op_log_uuid + `/sql/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + op_log_uuid + `/query/`
 	tokenStr, _ := createTokenStr(op_log_uuid, false)
 
 	reqBody := service.TestQueryBody{
@@ -139,7 +139,7 @@ func testAddRowSingleOp(t *testing.T, tableId string, handler *mux.Router) {
 }
 
 func testUpdateRowSingleOp(t *testing.T, tableId string, handler *mux.Router) {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v2/dtables/` + op_log_uuid + `/sql/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + op_log_uuid + `/query/`
 	tokenStr, _ := createTokenStr(op_log_uuid, false)
 
 	reqBody := service.TestQueryBody{
@@ -175,7 +175,7 @@ func testUpdateRowSingleOp(t *testing.T, tableId string, handler *mux.Router) {
 }
 
 func testDeleteRowSingleOp(t *testing.T, tableId string, handler *mux.Router) {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v2/dtables/` + op_log_uuid + `/sql/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + op_log_uuid + `/query/`
 	tokenStr, _ := createTokenStr(op_log_uuid, false)
 
 	reqBody := service.TestQueryBody{
@@ -210,7 +210,7 @@ func testDeleteRowSingleOp(t *testing.T, tableId string, handler *mux.Router) {
 }
 
 func testBatchAddRows(t *testing.T, tableId string, handler *mux.Router) {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v2/dtables/` + op_log_uuid + `/sql/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + op_log_uuid + `/query/`
 	tokenStr, _ := createTokenStr(op_log_uuid, false)
 
 	// two consecutive batch insertions, we should only get one batch op_log.
@@ -263,7 +263,7 @@ func testBatchAddRows(t *testing.T, tableId string, handler *mux.Router) {
 }
 
 func testBatchUpdateRows(t *testing.T, tableId string, handler *mux.Router) {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v2/dtables/` + op_log_uuid + `/sql/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + op_log_uuid + `/query/`
 	tokenStr, _ := createTokenStr(op_log_uuid, false)
 
 	// two consecutive batch insertions, we should only get one batch op_log.
@@ -316,7 +316,7 @@ func testBatchUpdateRows(t *testing.T, tableId string, handler *mux.Router) {
 }
 
 func testBatchDeleteRows(t *testing.T, tableId string, handler *mux.Router) {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v2/dtables/` + op_log_uuid + `/sql/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + op_log_uuid + `/query/`
 	tokenStr, _ := createTokenStr(op_log_uuid, false)
 
 	reqBody1 := service.TestQueryBody{
@@ -355,7 +355,7 @@ func testBatchDeleteRows(t *testing.T, tableId string, handler *mux.Router) {
 }
 
 func testDifferentBatchOps(t *testing.T, tableId string, handler *mux.Router) {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v2/dtables/` + op_log_uuid + `/sql/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + op_log_uuid + `/query/`
 	tokenStr, _ := createTokenStr(op_log_uuid, false)
 
 	// two different Op, we will get two op logs.
@@ -463,7 +463,7 @@ func TestRecordBatchDel(t *testing.T) {
 }
 
 func testAddRowWithoutMerge(t *testing.T, tableId string, handler *mux.Router) {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v2/dtables/` + op_log_uuid + `/sql/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + op_log_uuid + `/query/`
 	tokenStr, _ := createTokenStr(op_log_uuid, false)
 
 	reqBody1 := service.TestQueryBody{
@@ -498,7 +498,7 @@ func testAddRowWithoutMerge(t *testing.T, tableId string, handler *mux.Router) {
 }
 
 func testDelRowWithoutMerge(t *testing.T, tableId string, handler *mux.Router) {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v2/dtables/` + op_log_uuid + `/sql/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + op_log_uuid + `/query/`
 	tokenStr, _ := createTokenStr(op_log_uuid, false)
 
 	reqBody1 := service.TestQueryBody{

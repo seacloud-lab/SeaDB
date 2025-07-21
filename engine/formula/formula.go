@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/seafileltd/dtable-db/engine/formula/parser"
-	"github.com/seafileltd/dtable-db/engine/linkutils"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	bm "github.com/seafileltd/dtable-db/storage/basemanager"
-	"github.com/seafileltd/dtable-db/utils"
+	"github.com/seafileltd/sea-db/engine/formula/parser"
+	"github.com/seafileltd/sea-db/engine/linkutils"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/utils"
 	log "github.com/sirupsen/logrus"
 )
 

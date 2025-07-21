@@ -7,8 +7,8 @@ import (
 	"math/rand"
 	"slices"
 
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	"github.com/seafileltd/dtable-db/utils"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 var (
@@ -26,6 +26,9 @@ func CreateColumn(baseID, tableId, columnName, columnType string, columnData map
 		return "", err
 	}
 	defer base.Close(false)
+
+	base.updateMDMutex.Lock()
+	defer base.updateMDMutex.Unlock()
 
 	table, err := base.GetTableByID(tableId, true, nil)
 	if err != nil {
@@ -74,6 +77,9 @@ func DeleteColumn(baseID, tableId, columnKey string) error {
 	}
 	defer base.Close(false)
 
+	base.updateMDMutex.Lock()
+	defer base.updateMDMutex.Unlock()
+
 	table, err := base.GetTableByID(tableId, true, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
@@ -111,6 +117,9 @@ func CreateColumnOption(baseID, tableId, columnKey, optionName string) (string, 
 		return "", err
 	}
 	defer base.Close(false)
+
+	base.updateMDMutex.Lock()
+	defer base.updateMDMutex.Unlock()
 
 	table, err := base.GetTableByID(tableId, true, nil)
 	if err != nil {
@@ -244,6 +253,9 @@ func DeleteColumnOption(baseID, tableId, columnKey, optionId string) error {
 		return err
 	}
 	defer base.Close(false)
+
+	base.updateMDMutex.Lock()
+	defer base.updateMDMutex.Unlock()
 
 	table, err := base.GetTableByID(tableId, true, nil)
 	if err != nil {

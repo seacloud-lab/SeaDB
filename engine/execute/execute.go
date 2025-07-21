@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 
 	"github.com/dgraph-io/ristretto/z"
 )

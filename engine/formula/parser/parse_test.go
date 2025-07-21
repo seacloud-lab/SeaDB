@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/seafileltd/dtable-db/engine/lexer"
+	"github.com/seafileltd/sea-db/engine/lexer"
 )
 
 type TestCase struct {

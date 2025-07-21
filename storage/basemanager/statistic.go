@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	"github.com/seafileltd/dtable-db/storage/db"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/storage/db"
 
 	"github.com/dgraph-io/badger/v3"
 )

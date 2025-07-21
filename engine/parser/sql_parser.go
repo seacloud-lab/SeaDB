@@ -7,8 +7,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/seafileltd/dtable-db/engine/lexer"
-	"github.com/seafileltd/dtable-db/engine/parser/ast"
+	"github.com/seafileltd/sea-db/engine/lexer"
+	"github.com/seafileltd/sea-db/engine/parser/ast"
 )
 
 // SQLLexer is a wrapper for lexer

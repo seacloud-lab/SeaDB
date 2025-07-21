@@ -3,8 +3,8 @@ package parser
 import (
     "fmt"
 
-    "github.com/seafileltd/dtable-db/engine/parser/ast"
-    "github.com/seafileltd/dtable-db/engine/sqltypes"
+    "github.com/seafileltd/sea-db/engine/parser/ast"
+    "github.com/seafileltd/sea-db/engine/sqltypes"
 )
 %}
 %union {

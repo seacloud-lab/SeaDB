@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/seafileltd/dtable-db/engine/optimizer/plan"
-	"github.com/seafileltd/dtable-db/engine/parser/ast"
+	"github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/parser/ast"
 )
 
 // JoinTree contains TableSet structures, which represent all basic tables of

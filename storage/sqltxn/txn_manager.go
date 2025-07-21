@@ -5,9 +5,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
-	"github.com/seafileltd/dtable-db/storage/basemanager"
-	"github.com/seafileltd/dtable-db/storage/db"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/db"
 
 	"github.com/dgraph-io/ristretto/z"
 	"github.com/google/uuid"

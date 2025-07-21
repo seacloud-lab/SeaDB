@@ -3,7 +3,7 @@ package parser
 import (
 	"time"
 
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
 func SqlDateAdd(date sqltypes.Time, years, months, days int) sqltypes.Time {

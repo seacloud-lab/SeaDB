@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/seafileltd/dtable-db/engine/formula"
-	"github.com/seafileltd/dtable-db/engine/optimizer/plan"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	bm "github.com/seafileltd/dtable-db/storage/basemanager"
-	"github.com/seafileltd/dtable-db/storage/db"
-	"github.com/seafileltd/dtable-db/utils"
+	"github.com/seafileltd/sea-db/engine/formula"
+	"github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 // LoopJoinOp implements the loop join algorithm. For each input row, it scans

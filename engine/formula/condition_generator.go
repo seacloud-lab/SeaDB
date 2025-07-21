@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/seafileltd/dtable-db/engine/formula/parser"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	bm "github.com/seafileltd/dtable-db/storage/basemanager"
-	"github.com/seafileltd/dtable-db/utils"
+	"github.com/seafileltd/sea-db/engine/formula/parser"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 type GenerateMode int
@@ -21,7 +21,7 @@ const (
 	// GenTargetSQL generates SQL that conforms to the DuckDB syntax.
 	GenTargetSQL = iota
 	GenTargetFormula
-	// GenDbSQL generates SQL that conforms to the dtable-db syntax.
+	// GenDbSQL generates SQL that conforms to the sea-db syntax.
 	GenDbSQL
 )
 

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/seafileltd/dtable-db/engine/lexer"
+	"github.com/seafileltd/sea-db/engine/lexer"
 )
 
 func TestParse(t *testing.T) {

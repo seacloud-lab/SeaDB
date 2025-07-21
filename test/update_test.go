@@ -7,11 +7,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/seafileltd/dtable-db/engine/execute"
-	"github.com/seafileltd/dtable-db/engine/optimizer"
-	"github.com/seafileltd/dtable-db/engine/parser"
-	"github.com/seafileltd/dtable-db/engine/parser/ast"
-	bm "github.com/seafileltd/dtable-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/engine/execute"
+	"github.com/seafileltd/sea-db/engine/optimizer"
+	"github.com/seafileltd/sea-db/engine/parser"
+	"github.com/seafileltd/sea-db/engine/parser/ast"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
 )
 
 func TestUpdateDB(t *testing.T) {

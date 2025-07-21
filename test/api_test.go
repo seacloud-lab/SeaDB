@@ -10,12 +10,12 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/mux"
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/option"
-	"github.com/seafileltd/dtable-db/cmd/dtable-db/service"
-	"github.com/seafileltd/dtable-db/engine/optimizer"
-	"github.com/seafileltd/dtable-db/engine/sqltypes"
-	"github.com/seafileltd/dtable-db/storage/basemanager"
-	"github.com/seafileltd/dtable-db/utils"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/cmd/sea-db/service"
+	"github.com/seafileltd/sea-db/engine/optimizer"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/utils"
 	"github.com/steinfletcher/apitest"
 )
 
@@ -61,11 +61,6 @@ func TestAPI(t *testing.T) {
 
 	handler := service.NewHTTPRouter()
 
-	// V2 API
-	if err := sqlV2Test(t, handler); err != nil {
-		t.Errorf("sql v2 test error: %v", err)
-	}
-
 	// case
 	if err := insertRowsTest(t, handler); err != nil {
 		t.Errorf("insetAndDeleteRows test error: %v", err)
@@ -76,7 +71,7 @@ func TestAPI(t *testing.T) {
 }
 
 func insertRowsTest(t *testing.T, handler *mux.Router) error {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/insert-rows/` + apiTestUUID
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/insert-rows/`
 
 	testInsertCases := []service.TestInsertRowsBody{
 		{
@@ -181,129 +176,7 @@ func queryTest(t *testing.T, handler *mux.Router) error {
 	if err != nil {
 		return err
 	}
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/query/` + apiTestUUID
-
-	testQueryWriteCase := []service.TestQueryBody{
-		{
-			Sql: "INSERT INTO Table1(名称) VALUES ('其他1')",
-		},
-		{
-			Sql: "UPDATE `Table1` SET `名称`='其他1' WHERE `名称`='12'",
-		},
-		{
-			Sql: "DELETE FROM `Table1` WHERE `名称`='12'",
-		},
-		{
-			Sql: "INSERT INTO Table1(名称) VALUES ('12')",
-		},
-	}
-	testQueryReadCase := []service.TestQueryBody{
-
-		{
-			Sql: "SELECT `名称` FROM Table1 WHERE `名称`='12'",
-		},
-	}
-
-	tokenStr, err := createTokenStr(apiTestUUID, false)
-	if err != nil {
-		return err
-	}
-
-	for i, c := range testQueryWriteCase {
-		requestBody, err := json.Marshal(c)
-		if err != nil {
-			return fmt.Errorf("test query update case[%d] error: %w", i, err)
-		}
-		wantBody := `{"error_message":"","success":true,"metadata":null,"results":null,"is_join_stmt":false}`
-		apitest.New("query-write-test").
-			Handler(handler).
-			Post(url).
-			Body(string(requestBody)).
-			Header("Authorization", tokenStr).
-			Expect(t).
-			Body(wantBody).
-			Status(http.StatusOK).
-			End()
-
-	}
-
-	for i, c := range testQueryReadCase {
-		requestBody, err := json.Marshal(c)
-		if err != nil {
-			return fmt.Errorf("test query select case[%d] error: %w", i, err)
-		}
-		/*
-					wantBody := `{
-			    "error_message": "",
-			    "success": true,
-			    "metadata": [
-			        {
-			            "id": "0000",
-			            "key": "0000",
-			            "name": "名称",
-			            "type": "text",
-			            "data": null,
-			            "table_name": "Table1",
-			            "base_id": "16c93e0f-9f4a-49c0-b5eb-73cc6de8de4e"
-			        }
-			    ],
-			    "results": [
-			        {
-			            "0000": "12"
-			        }
-			    ],
-				"is_join_stmt": false
-			}`
-		*/
-		wantBody := fmt.Sprintf(`{
-    "error_message": "",
-    "success": true,
-    "metadata": [
-        {
-            "id": "0000",
-            "key": "0000",
-            "name": "名称",
-            "type": "text",
-            "data": null,
-            "table_id": "%s",
-            "table_name": "Table1",
-            "base_id": "16c93e0f-9f4a-49c0-b5eb-73cc6de8de4e"
-        }
-    ],
-    "results": [
-        {
-            "0000": "12"
-        }
-    ],
-	"is_join_stmt": false
-}`, table.Id)
-
-		apitest.New("query-read-test").
-			Handler(handler).
-			Post(url).
-			Body(string(requestBody)).
-			Header("Authorization", tokenStr).
-			Expect(t).
-			Body(wantBody).
-			Status(http.StatusOK).
-			End()
-
-	}
-
-	return nil
-}
-
-func sqlV2Test(t *testing.T, handler *mux.Router) error {
-	base, err := basemanager.GetBase(apiTestUUID, false)
-	if err != nil {
-		return err
-	}
-	defer base.Close(false)
-	table, err := base.GetTableByName("Table1", false, nil)
-	if err != nil {
-		return err
-	}
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v2/dtables/` + apiTestUUID + `/sql/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/query/`
 
 	testQueryWriteCase := []service.TestQueryBody{
 		{
@@ -376,6 +249,7 @@ func sqlV2Test(t *testing.T, handler *mux.Router) error {
     ],
 	"is_join_stmt": false
 }`, table.Id)
+
 		apitest.New("query-read-test").
 			Handler(handler).
 			Post(url).
