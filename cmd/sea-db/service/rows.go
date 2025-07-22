@@ -205,7 +205,7 @@ type UpdateRowsRequest struct {
 }
 
 type UpdatedRow struct {
-	PrimaryKey uint64       `json:"primary_key"`
+	PrimaryKey uint64       `json:"pk"`
 	Row        sqltypes.Row `json:"row"`
 }
 
@@ -348,7 +348,7 @@ func checkUpdateRows(table *basemanager.Table, rows []sqltypes.Row) ([]sqltypes.
 type DeleteRowsRequest struct {
 	TableId   string   `json:"table_id"`
 	TableName string   `json:"table_name"`
-	RowPKs    []uint64 `json:"primary_keys"`
+	RowPKs    []uint64 `json:"pks"`
 }
 
 type DeleteRowsResponse struct {

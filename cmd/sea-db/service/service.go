@@ -172,9 +172,9 @@ func NewHTTPRouter() *mux.Router {
 	r := mux.NewRouter()
 
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/query{stash:\/?}`).Handler(newAppHandler("EXEC SQL", queryBaseCB))
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/insert-rows{stash:\/?}`).Handler(newAppHandler("INSERT ROWS", insertRowsCB))
-	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/update-rows{stash:\/?}`).Handler(newAppHandler("UPDATE ROWS", updateRowsCB))
-	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/delete-rows{stash:\/?}`).Handler(newAppHandler("DELETE ROWS", deleteRowsCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/rows{stash:\/?}`).Handler(newAppHandler("INSERT ROWS", insertRowsCB))
+	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/rows{stash:\/?}`).Handler(newAppHandler("UPDATE ROWS", updateRowsCB))
+	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/rows{stash:\/?}`).Handler(newAppHandler("DELETE ROWS", deleteRowsCB))
 	r.Methods("POST").Path(`/api/v1/query-multi-bases{stash:\/?}`).Handler(newAppHandler("QUERY MULTI BASE", queryMultiBasesCB))
 
 	// for transaction APIs

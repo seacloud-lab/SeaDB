@@ -73,7 +73,7 @@ func TestAPI(t *testing.T) {
 }
 
 func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/update-rows/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/rows/`
 
 	testCases := []service.TestUpdateRowsBody{
 		{
@@ -167,7 +167,7 @@ func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
 }
 
 func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/insert-rows/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/rows/`
 
 	testInsertCases := []service.TestInsertRowsBody{
 		{
@@ -276,7 +276,7 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 		}
 	}
 
-	url = fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/delete-rows/`
+	url = fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/rows/`
 	for i, c := range testDeleteCases {
 		requestBody, err := json.Marshal(c)
 		if err != nil {
