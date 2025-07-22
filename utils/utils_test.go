@@ -66,7 +66,6 @@ func TestCreateToken(t *testing.T) {
 	jwtToken := jwt.NewWithClaims(jwt.GetSigningMethod("HS256"), &Claims{
 		Exp:        exp.Unix(),
 		UserName:   "admin@seafile.com",
-		Permission: "rw",
 		DtableUUID: uuid.String(),
 	})
 

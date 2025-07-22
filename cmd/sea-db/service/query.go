@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"sort"
-	"strconv"
 	"sync"
 	"time"
 
@@ -72,9 +71,6 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 	if user.IsDBAdmin {
-		onlySelect = true
-	}
-	if !user.ReadWrite {
 		onlySelect = true
 	}
 
@@ -949,94 +945,5 @@ func metricsCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	rsp.Write(encodeJSON(metricsResp))
 
-	return nil
-}
-
-func QueryOpLogsCB(rsp http.ResponseWriter, r *http.Request) *appError {
-	uuid := mux.Vars(r)["dtable-uuid"]
-	pageStr := r.URL.Query().Get("page")
-	page := int64(1)
-	if pageStr != "" {
-		page, _ = strconv.ParseInt(pageStr, 10, 64)
-	}
-	perPageStr := r.URL.Query().Get("per_page")
-	perPage := int64(100)
-	if perPageStr != "" {
-		perPage, _ = strconv.ParseInt(perPageStr, 10, 64)
-	}
-	res, err := basemanager.QueryOpLogs(r.Context(), uuid, int(page), int(perPage))
-	if err != nil {
-		return &appError{
-			Error:   err,
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
-	}
-	_, _ = rsp.Write(encodeJSON(res))
-	return nil
-}
-
-func RestoreOpCB(rsp http.ResponseWriter, r *http.Request) *appError {
-	info, start, requestStatus := "SQL:", time.Now(), RequestStatusFailed
-	uuid := mux.Vars(r)["dtable-uuid"]
-	opIdStr := mux.Vars(r)["op-id"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	user, err := tokenVerifier.Verify(jwtToken, uuid)
-	defer func() { logAccessInfo(start, r, user, uuid, info, requestStatus) }()
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
-
-	opId, err := strconv.ParseInt(opIdStr, 10, 64)
-	if err != nil {
-		return &appError{
-			Message: "invalid op-id",
-			Code:    http.StatusBadRequest,
-		}
-	}
-	var kvBase *basemanager.Base
-
-	kvBase, err = basemanager.GetBase(uuid, false)
-	if err != nil {
-		if errors.Is(err, basemanager.ErrBaseNotExist) {
-			return &appError{
-				Message: "kv base not found",
-				Code:    http.StatusNotFound,
-			}
-		}
-		return &appError{
-			Error:   err,
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
-	} else {
-		defer kvBase.Close(false)
-	}
-	err = basemanager.RestoreOp(r.Context(), opId, kvBase)
-	if err != nil {
-		if errors.Is(err, basemanager.ErrOpNotFound) {
-			return &appError{
-				Message: err.Error(),
-				Code:    http.StatusNotFound,
-			}
-		}
-		if errors.Is(err, basemanager.ErrTableNotExist) {
-			return &appError{
-				Message: err.Error(),
-				Code:    http.StatusBadRequest,
-			}
-		}
-		return &appError{
-			Error:   err,
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
-	}
-	_, _ = rsp.Write(encodeJSON(map[string]bool{"success": true}))
-
-	requestStatus = RequestStatusSuccess
 	return nil
 }

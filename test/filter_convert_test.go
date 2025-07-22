@@ -25,10 +25,6 @@ import (
 
 var _testuser = &utils.UserInfo{
 	UserName: "c6580a35560244bb9678c70bcdb55df5@auth.local",
-	UserDepartmentMap: map[string][]int{
-		"current_user_department_ids":         {1},
-		"current_user_department_and_sub_ids": {1, 2},
-	},
 }
 
 func TestFilterConvert(t *testing.T) {
@@ -814,66 +810,6 @@ func testFilter(t *testing.T, base *bm.Base) {
 			want:        []string{"A"},
 			skipDuck:    true,
 			skipFormula: true,
-		},
-		{
-			name:     "department-is",
-			skipDuck: true,
-			filter:   `[{"column_key": "Ial0", "filter_predicate": "is","filter_term": 1}]`,
-			want:     []string{"A"},
-		},
-		{
-			name:     "department is not",
-			skipDuck: true,
-			filter:   `[{"column_key":"Ial0","filter_predicate":"is_not","filter_term":1}]`,
-			want:     []string{"B", "C", "D"},
-		},
-		{
-			name:     "department is current user department",
-			skipDuck: true,
-			filter:   `[{"column_key":"Ial0","filter_predicate":"is","filter_term":"current_user_department"}]`,
-			want:     []string{"A"},
-		},
-		{
-			name:     "department is not current user department",
-			skipDuck: true,
-			filter:   `[{"column_key":"Ial0","filter_predicate":"is_not","filter_term":"current_user_department"}]`,
-			want:     []string{"B", "C", "D"},
-		},
-		{
-			name:     "department is current user department and sub",
-			skipDuck: true,
-			filter:   `[{"column_key":"Ial0","filter_predicate":"is","filter_term":"current_user_department_and_sub"}]`,
-			want:     []string{"A", "C"},
-		},
-		{
-			name:     "department is not current user department and sub",
-			skipDuck: true,
-			filter:   `[{"column_key":"Ial0","filter_predicate":"is_not","filter_term":"current_user_department_and_sub"}]`,
-			want:     []string{"B", "D"},
-		},
-		{
-			name:     "department has any of input and current user department",
-			skipDuck: true,
-			filter:   `[{"column_key":"Ial0","filter_predicate":"is_any_of","filter_term":["current_user_department",2]}]`,
-			want:     []string{"A", "C"},
-		},
-		{
-			name:     "department has none of input and current user department",
-			skipDuck: true,
-			filter:   `[{"column_key":"Ial0","filter_predicate":"is_none_of","filter_term":[1,2,"current_user_department"]}]`,
-			want:     []string{"B", "D"},
-		},
-		{
-			name:     "department is empty",
-			skipDuck: true,
-			filter:   `[{"column_key":"Ial0","filter_predicate":"is_empty","filter_term":""}]`,
-			want:     []string{"B", "D"},
-		},
-		{
-			name:     "department is not empty",
-			skipDuck: true,
-			filter:   `[{"column_key":"Ial0","filter_predicate":"is_not_empty","filter_term":""}]`,
-			want:     []string{"A", "C"},
 		},
 	}
 

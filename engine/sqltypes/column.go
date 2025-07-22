@@ -158,17 +158,8 @@ func (column *Column) OptionNameToID(name string) (string, error) {
 	return "", err
 }
 
-func (column *Column) CanUpdate(allowCompositeColumn bool) bool {
-	if column.Key == "_id" {
-		return false
-	}
-	switch column.Type {
-	case "formula", "link-formula", "auto-number", "button":
-		return false
-	case "image", "file", "geolocation":
-		return allowCompositeColumn
-	}
-	return true
+func (column *Column) CanUpdate() bool {
+	return column.Key != "_pk"
 }
 
 func (column *Column) CanInsert(allowCompositeColumn bool) bool {

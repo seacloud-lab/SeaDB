@@ -36,7 +36,6 @@ func createTokenStr(UUID string, isAdmin bool) (string, error) {
 		DtableUUID: UUID,
 		UserName:   "test@auth.local",
 		IsDBAdmin:  isAdmin,
-		Permission: "rw",
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, &claims)
 	tokenStr, err := token.SignedString(key)
@@ -61,17 +60,114 @@ func TestAPI(t *testing.T) {
 
 	handler := service.NewHTTPRouter()
 
-	// case
-	if err := insertRowsTest(t, handler); err != nil {
+	if err := insertAndDeleteRowsTest(t, handler); err != nil {
 		t.Errorf("insetAndDeleteRows test error: %v", err)
 	}
+	if err := updateRowsPOSTTest(t, handler); err != nil {
+		t.Errorf("updateRows test error: %v", err)
+	}
+
 	if err := queryTest(t, handler); err != nil {
 		t.Errorf("query test error: %v", err)
 	}
 }
 
-func insertRowsTest(t *testing.T, handler *mux.Router) error {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/insert-rows/`
+func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/rows/`
+
+	testCases := []service.TestUpdateRowsBody{
+		{
+			TableName: "Table2",
+			Updates: []service.UpdatedRow{
+				{
+					PrimaryKey: 0,
+					Row: sqltypes.Row{
+						"名称": "T2R1_updated",
+					},
+				},
+				{
+					PrimaryKey: 1,
+					Row: sqltypes.Row{
+						"名称": "T2R3_updated",
+					},
+				},
+			},
+		},
+		{
+			TableName: "Table1",
+			Updates: []service.UpdatedRow{
+				{
+					PrimaryKey: 2,
+					Row: sqltypes.Row{
+						"名称":         "T1R1_updated",
+						"multi_col":  []string{"tag3", "tag4"},
+						"single_col": "stag4",
+					},
+				},
+				{
+					PrimaryKey: 3,
+					Row: sqltypes.Row{
+						"名称":         "T1R3_updated",
+						"multi_col":  []string{"tag1", "tag2"},
+						"single_col": "stag1",
+						"image_col": []string{
+							"https://gimg2.baidu.com/image_search/src=http%3A%2F%2Fpic1.zhimg.com%2F80%2Fv2-bf76643f649fac0b8af29bf014ddab22_720w.jpg%3Fsource%3D1940ef5c&refer=http%3A%2F%2Fpic1.zhimg.com&app=2002&size=f9999,10000&q=a80&n=0&g=0n&fmt=auto?sec=1670140300&t=02e27b70afb51d3ee13bb205534bb432",
+						},
+						"file_col": []map[string]interface{}{
+							{"name": "\u8303\u6d77\u8363 - \u5bb6\u4e61.mp3",
+								"size": 8527162,
+								"type": "file",
+								"url":  "http://127.0.0.1/workspace/1/asset/16c93e0f-9f4a-49c0-b5eb-73cc6de8de4e/files/2022-11/%E8%8C%83%E6%B5%B7%E8%8D%A3%20-%20%E5%AE%B6%E4%B9%A1.mp3",
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			TableName: "Table1",
+			Updates: []service.UpdatedRow{
+				{
+					PrimaryKey: 2,
+					Row: sqltypes.Row{
+						"_last_modifier": "test@local.user",
+					},
+				},
+				{
+					PrimaryKey: 3,
+					Row: sqltypes.Row{
+						"_last_modifier": "default@local.user",
+						"_mtime":         "2020-08-09T09:21:45.998+00:00",
+					},
+				},
+			},
+		},
+	}
+
+	tokenStr, err := createTokenStr(apiTestUUID, false)
+	if err != nil {
+		return err
+	}
+	for i, c := range testCases {
+		requestBody, err := json.Marshal(c)
+		if err != nil {
+			return fmt.Errorf("test case[%d] error: %w", i, err)
+		}
+		apitest.New("insertRowsCB-POST-test").
+			Handler(handler).
+			Put(url).
+			Body(string(requestBody)).
+			Header("Authorization", tokenStr).
+			Expect(t).
+			Body(`{"success":true}`).
+			Status(http.StatusOK).
+			End()
+	}
+	return nil
+}
+
+func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/rows/`
 
 	testInsertCases := []service.TestInsertRowsBody{
 		{
@@ -132,6 +228,23 @@ func insertRowsTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
+	testDeleteCases := []service.TestDeleteRowsBody{
+		{
+			TableName: "Table1",
+			RowPKs: []uint64{
+				0,
+				1,
+			},
+		},
+		{
+			TableName: "Table3",
+			RowPKs: []uint64{
+				0,
+				1,
+			},
+		},
+	}
+
 	tokenStr, err := createTokenStr(apiTestUUID, false)
 	if err != nil {
 		return err
@@ -163,6 +276,23 @@ func insertRowsTest(t *testing.T, handler *mux.Router) error {
 		}
 	}
 
+	url = fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/rows/`
+	for i, c := range testDeleteCases {
+		requestBody, err := json.Marshal(c)
+		if err != nil {
+			return fmt.Errorf("test delete case[%d] error: %w", i, err)
+		}
+		wantBody := fmt.Sprintf(`{"deleted_rows":%d}`, len(c.RowPKs))
+		apitest.New("deleteRowsCB-POST-test").
+			Handler(handler).
+			Delete(url).
+			Body(string(requestBody)).
+			Header("Authorization", tokenStr).
+			Expect(t).
+			Body(wantBody).
+			Status(http.StatusOK).
+			End()
+	}
 	return nil
 }
 

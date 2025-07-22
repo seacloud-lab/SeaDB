@@ -319,7 +319,7 @@ func (set *SetClause) Check(tableCols map[string]*sqltypes.Column) error {
 			return err
 		}
 
-		if !column.CanUpdate(false) {
+		if !column.CanUpdate() {
 			err := fmt.Errorf("column %s can't be updated", column.Name)
 			return err
 		}

@@ -7,262 +7,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
-	"github.com/seafileltd/sea-db/engine/optimizer"
-	"github.com/seafileltd/sea-db/engine/parser"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/gorilla/mux"
-	log "github.com/sirupsen/logrus"
 )
-
-func listRowsCB(rsp http.ResponseWriter, r *http.Request) *appError {
-	uuid := mux.Vars(r)["dtable-uuid"]
-	vars := r.URL.Query()
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	if jwtToken == "" {
-		jwtToken = utils.GetAuthorizationTokenFromQuery(r.URL.Query())
-	}
-	var err error
-	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
-
-	tableName := vars.Get("table_name")
-	tableId := vars.Get("table_id")
-
-	var startVal = 0
-	var limitVal = 1000
-	startStr := vars.Get("start")
-	if startStr != "" {
-		startVal, err = strconv.Atoi(startStr)
-		if err != nil {
-			return &appError{
-				Code:    http.StatusBadRequest,
-				Message: "invalid start value",
-			}
-		}
-	}
-	limitStr := vars.Get("limit")
-	if limitStr != "" {
-		limitVal, err = strconv.Atoi(limitStr)
-		if err != nil {
-			return &appError{
-				Code:    http.StatusBadRequest,
-				Message: "invalid limit value",
-			}
-		}
-	}
-	queryReq := QueryRequest{convertDateColumn: false, ServerOnly: false, ConvertKeys: false, convertLink: false}
-	queryReq.convertLink = strings.ToLower(vars.Get("convert_link_id")) == "false"
-	queryReq.ConvertKeys = strings.ToLower(vars.Get("convert_keys")) == "true"
-	queryReq.convertDateColumn = strings.ToLower(vars.Get("convert_date")) == "true"
-
-	err = reqInfoFromContext(user.UserName, uuid, "LIST ROWS", r)
-	if err != nil {
-		return &appError{
-			Error:   err,
-			Message: "request info from context",
-			Code:    http.StatusInternalServerError,
-		}
-	}
-
-	kvBase, err := basemanager.GetBase(uuid, false)
-	if err != nil {
-		if errors.Is(err, basemanager.ErrBaseNotExist) {
-			return &appError{
-				Error:   err,
-				Message: "base not found",
-				Code:    http.StatusNotFound,
-			}
-		}
-		return &appError{
-			Error:   err,
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
-	}
-
-	bases := &optimizer.Bases{
-		KV: map[string]*basemanager.Base{
-			uuid: kvBase,
-		},
-	}
-	defer closeAllBases(bases)
-
-	kvTable, appErr := getTableByIdOrName(kvBase, tableId, tableName)
-	if appErr != nil {
-		return appErr
-	}
-
-	queryReq.Sql = genListRowsSql(kvTable.Name, startVal, limitVal)
-
-	node, err := parser.Parse(queryReq.Sql)
-	if err != nil {
-		return &appError{
-			Message: err.Error(),
-			Code:    http.StatusBadRequest,
-		}
-	}
-	queryReq.Node = node
-
-	_, data, err := RunQuery(r.Context(), bases, jwtToken, user.UserName, &queryReq, true, nil)
-	if err != nil {
-		if errors.Is(err, optimizer.ErrExecCostExceeded) {
-			return &appError{
-				Message: err.Error(),
-				Code:    http.StatusBadRequest,
-			}
-		}
-		var perr *optimizer.PlanError
-		if errors.As(err, &perr) {
-			log.Infof("failed to run query %q in base %s by user %s: %v\n%s", queryReq.Sql, uuid, user.UserName, err, perr.Explain)
-		}
-		return &appError{
-			Error:   err,
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
-	}
-
-	writeRowsResult(rsp, data)
-
-	return nil
-}
-
-func genListRowsSql(tableName string, start, limit int) string {
-	cases := make([]string, 0, 2)
-	cases = append(cases, fmt.Sprintf("SELECT * FROM `%s`", tableName))
-
-	if limit <= 0 || limit >= 1000 {
-		limit = 1000
-	}
-	if start < 0 {
-		start = 0
-	}
-	limitCase := fmt.Sprintf("LIMIT %d, %d", start, limit)
-	cases = append(cases, limitCase)
-
-	return strings.Join(cases, " ")
-}
-
-func writeRowsResult(writer http.ResponseWriter, data []byte) {
-	writer.Write([]byte("{\"rows\":"))
-	if len(data) > 0 {
-		writer.Write(data)
-	} else {
-		writer.Write([]byte("null"))
-	}
-	writer.Write([]byte("}"))
-}
-
-func getRowByPkCB(rsp http.ResponseWriter, r *http.Request) *appError {
-	uuid := mux.Vars(r)["dtable-uuid"]
-	vars := r.URL.Query()
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	if jwtToken == "" {
-		jwtToken = utils.GetAuthorizationTokenFromQuery(r.URL.Query())
-	}
-	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
-
-	pkStr := mux.Vars(r)["pk"]
-
-	pk, err := strconv.ParseInt(pkStr, 10, 64)
-	if err != nil {
-		return &appError{
-			Code:    http.StatusBadRequest,
-			Message: "invalid primary key",
-		}
-	}
-
-	tableName := vars.Get("table_name")
-	tableId := vars.Get("table_id")
-	queryReq := QueryRequest{convertDateColumn: false, ServerOnly: false, ConvertKeys: false, convertLink: false}
-	queryReq.convertLink = strings.ToLower(vars.Get("convert_link_id")) == "false"
-	queryReq.ConvertKeys = strings.ToLower(vars.Get("convert_keys")) == "true"
-	queryReq.convertDateColumn = strings.ToLower(vars.Get("convert_date")) == "true"
-
-	baseIDMap := map[string]struct{}{
-		uuid: {},
-	}
-	bases, err := openAllBases(baseIDMap)
-	defer closeAllBases(bases)
-	if err != nil {
-		if errors.Is(err, basemanager.ErrBaseNotExist) {
-			return &appError{
-				Error:   err,
-				Message: "base not found",
-				Code:    http.StatusNotFound,
-			}
-		}
-		return &appError{
-			Error:   err,
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
-	}
-	kvBase := bases.KV[uuid]
-	var appErr *appError
-	queryReq.Sql, appErr = genGetRowSql(kvBase, pk, tableId, tableName)
-	if appErr != nil {
-		return appErr
-	}
-
-	node, err := parser.Parse(queryReq.Sql)
-	if err != nil {
-		return &appError{
-			Error:   err,
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
-	}
-	queryReq.Node = node
-
-	_, data, err := RunQuery(r.Context(), bases, jwtToken, user.UserName, &queryReq, true, nil)
-	if err != nil {
-		var perr *optimizer.PlanError
-		if errors.As(err, &perr) {
-			log.Infof("failed to run query %q in base %s by user %s: %v\n%s", queryReq.Sql, uuid, user.UserName, err, perr.Explain)
-		}
-		return &appError{
-			Error:   err,
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
-	}
-	var rows []interface{}
-	err = json.Unmarshal(data, &rows)
-	if err != nil {
-		return &appError{
-			Code:    http.StatusInternalServerError,
-			Message: "internal server error",
-			Error:   err,
-		}
-	}
-	if len(rows) == 0 {
-		return &appError{
-			Error:   err,
-			Message: "row _id not exits",
-			Code:    http.StatusNotFound,
-		}
-	}
-	row, _ := json.Marshal(rows[0])
-	_, _ = rsp.Write(row)
-	return nil
-}
-
-func genGetRowSql(base *basemanager.Base, pk int64, tableId, tableName string) (string, *appError) {
-	table, appErr := getTableByIdOrName(base, tableId, tableName)
-	if appErr != nil {
-		return "", appErr
-	}
-	SQL := fmt.Sprintf("SELECT * FROM `%s` WHERE `_pk` = '%d' LIMIT 1;", table.Name, pk)
-	return SQL, nil
-}
 
 type InsertRowsRequest struct {
 	TableId   string         `json:"table_id"`
@@ -442,4 +196,237 @@ func convertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (i
 		return nil, fmt.Errorf("column %s has invalid value", col.Key)
 	}
 	return v, nil
+}
+
+type UpdateRowsRequest struct {
+	TableId   string       `json:"table_id"`
+	TableName string       `json:"table_name"`
+	Updates   []UpdatedRow `json:"updates"`
+}
+
+type UpdatedRow struct {
+	PrimaryKey uint64       `json:"pk"`
+	Row        sqltypes.Row `json:"row"`
+}
+
+type UpdateRowsResponse struct {
+	Success bool `json:"success"`
+}
+
+func updateRowsCB(w http.ResponseWriter, r *http.Request) *appError {
+	uuid := mux.Vars(r)["dtable-uuid"]
+	jwtToken := utils.GetAuthorizationToken(r.Header)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+
+	req := UpdateRowsRequest{}
+	rsp := UpdateRowsResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	err = json.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+	if len(req.Updates) > 1000 {
+		return &appError{
+			Message: "Exceed the operation limit on rows",
+			Code:    http.StatusRequestEntityTooLarge,
+		}
+	}
+	appErr := updateRows(r.Context(), jwtToken, user.UserName, uuid, req.TableId, req.TableName, req.Updates)
+	if appErr != nil {
+		return appErr
+	}
+
+	rsp.Success = true
+	w.Write(encodeJSON(rsp))
+
+	return nil
+}
+
+func updateRows(ctx context.Context, token, uid, uuid, tableId, tableName string, updatedRows []UpdatedRow) *appError {
+	kvBase, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found in big data storage",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer kvBase.Close(false)
+
+	bmTable, appErr := getTableByIdOrName(kvBase, tableId, tableName)
+	if appErr != nil {
+		return appErr
+	}
+
+	bmUpdatedRows, err := checkBMUpdatedRows(bmTable, updatedRows)
+	if err != nil {
+		return &appError{
+			Message: err.Error(),
+			Code:    http.StatusBadRequest,
+		}
+	}
+
+	err = bmTable.Update(ctx, bmUpdatedRows, uid, nil)
+	if err != nil {
+		return &appError{
+			Error:   fmt.Errorf("failed to update rows in base %s from basemanager: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	return nil
+}
+
+func checkBMUpdatedRows(bmTable *basemanager.Table, updatedRows []UpdatedRow) ([]basemanager.UpdatedRow, error) {
+	var (
+		bmRowPKs []uint64
+		bmRows   []sqltypes.Row
+	)
+	for _, row := range updatedRows {
+		bmRowPKs = append(bmRowPKs, row.PrimaryKey)
+		bmRows = append(bmRows, row.Row)
+	}
+
+	var err error
+	bmRows, err = checkUpdateRows(bmTable, bmRows)
+	if err != nil {
+		return nil, err
+	}
+
+	bmUpdatedRows := make([]basemanager.UpdatedRow, len(bmRowPKs))
+	for i := range bmRowPKs {
+		bmUpdatedRows[i].PKey = bmRowPKs[i]
+		bmUpdatedRows[i].Data = bmRows[i]
+	}
+
+	return bmUpdatedRows, nil
+}
+
+func checkUpdateRows(table *basemanager.Table, rows []sqltypes.Row) ([]sqltypes.Row, error) {
+	var newRows []sqltypes.Row
+	for i, row := range rows {
+		newRow := make(sqltypes.Row)
+
+		for key, val := range row {
+			// check columns
+			col, ok := table.ColumnsByName[key]
+			if !ok {
+				continue
+			}
+
+			if !col.CanUpdate() {
+				err := fmt.Errorf("row[%d]: not allowed to update column %s", i, key)
+				return nil, err
+			}
+
+			val, err := convertValue(col, val, true)
+			if err != nil {
+				err := fmt.Errorf("row[%d]: %s", i, err)
+				return nil, err
+			}
+			newRow[col.Key] = val
+		}
+
+		newRows = append(newRows, newRow)
+	}
+	return newRows, nil
+}
+
+type DeleteRowsRequest struct {
+	TableId   string   `json:"table_id"`
+	TableName string   `json:"table_name"`
+	RowPKs    []uint64 `json:"pks"`
+}
+
+type DeleteRowsResponse struct {
+	DeletedRows int `json:"deleted_rows"`
+}
+
+func deleteRowsCB(w http.ResponseWriter, r *http.Request) *appError {
+	uuid := mux.Vars(r)["dtable-uuid"]
+	jwtToken := utils.GetAuthorizationToken(r.Header)
+
+	req := DeleteRowsRequest{}
+	rsp := DeleteRowsResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	err = json.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+	if len(req.RowPKs) > 10000 {
+		return &appError{
+			Message: "Exceed the operation limit on rows",
+			Code:    http.StatusRequestEntityTooLarge,
+		}
+	}
+	count, appErr := deleteRows(r.Context(), jwtToken, uuid, req.TableId, req.TableName, req.RowPKs)
+	if appErr != nil {
+		return appErr
+	}
+
+	rsp.DeletedRows = count
+	w.Write(encodeJSON(rsp))
+	return nil
+}
+
+func deleteRows(ctx context.Context, token, uuid, tableId, tableName string, rowPKs []uint64) (int, *appError) {
+	bmBase, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return 0, &appError{
+				Error:   err,
+				Message: "base not found in big data storage",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return 0, &appError{
+			Error:   fmt.Errorf("failed to get base %s from basemamager: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer bmBase.Close(false)
+
+	bmTable, appErr := getTableByIdOrName(bmBase, tableId, tableName)
+	if appErr != nil {
+		return 0, appErr
+	}
+
+	err = bmTable.Delete(ctx, rowPKs, true, nil, true)
+	if err != nil {
+		return 0, &appError{
+			Error:   fmt.Errorf("failed to delete rows in base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	err = metabase.UpdateBaseStats(uuid, bmTable.Name)
+	if err != nil {
+		return len(rowPKs), &appError{
+			Error:   fmt.Errorf("failed to update base stats for table %s in base %s: %w", bmTable.Name, uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	return len(rowPKs), nil
 }
