@@ -30,7 +30,7 @@ import (
 
 const (
 	CurrentDBFormatVersion int = 1
-	MaxCleanupTime             = time.Hour * 24 * 30
+	MaxCleanupTime             = time.Hour * 24
 
 	tableKeyFlag       byte = '\x00'
 	rowKeyFlag         byte = '\x01'
