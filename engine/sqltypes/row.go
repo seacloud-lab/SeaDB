@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	typeRow      = 0x00
+	typeDocRow   = 0x00
 	typeKVRow    = 0x01
 	typeJointRow = 0x02
 )
@@ -258,6 +258,23 @@ func (row *KVRow) Size() int {
 	return size
 }
 
+func (row *KVRow) FillDescriptors(descriptors map[string]protoreflect.MessageDescriptor) {
+	if _, ok := descriptors[row.TableId]; !ok {
+		descriptors[row.TableId] = row.Descriptor
+	}
+}
+
+// DocRow is used to encapsulate Row and then encode it as BSON.
+type DocRow struct {
+	Data document `bson:"data"`
+}
+
+func NewDocRow(data Row) *DocRow {
+	return &DocRow{
+		Data: document(data),
+	}
+}
+
 // Row is the simplest implementation of SQLRow.
 type Row map[string]interface{}
 
@@ -380,6 +397,18 @@ func (row *JointRow) Clone() *JointRow {
 	return newRow
 }
 
+func (row *JointRow) FillDescriptors(descriptors map[string]protoreflect.MessageDescriptor) {
+	for _, child := range row.children {
+		kvRow, ok := child.(*KVRow)
+		if !ok {
+			continue
+		}
+		if _, ok := descriptors[kvRow.TableId]; !ok {
+			descriptors[kvRow.TableId] = kvRow.Descriptor
+		}
+	}
+}
+
 // Marshaling/Unmarshaling a SQLRow have following considerations:
 //  1. JointRow and SQLSlice will be handled manually, because they contain
 //     interface fields.
@@ -387,9 +416,10 @@ func (row *JointRow) Clone() *JointRow {
 //  3. The mapping from tableId to MessageDescriptor need to be stored in memory.
 //     During unmarshaling, each KVRow is populated with the MessageDescriptor based on the tableId.
 func MarshalSQLRow(buf []byte, row SQLRow) ([]byte, error) {
-	if _, ok := row.(Row); ok {
-		buf = protowire.AppendVarint(buf, typeRow)
-		return bson.MarshalAppendWithRegistry(DefaultBSONRegistry, buf, row)
+	if literalRow, ok := row.(Row); ok {
+		buf = protowire.AppendVarint(buf, typeDocRow)
+		docRow := NewDocRow(literalRow)
+		return bson.MarshalAppendWithRegistry(DefaultBSONRegistry, buf, docRow)
 	}
 
 	jointRow, ok := row.(*JointRow)
@@ -423,10 +453,11 @@ func MarshalSQLRow(buf []byte, row SQLRow) ([]byte, error) {
 func UnmarshalSQLRow(descriptors map[string]protoreflect.MessageDescriptor, data []byte) (SQLRow, error) {
 	if len(data) == 0 {
 		return nil, fmt.Errorf("empty data")
-	} else if data[0] == typeRow {
-		row := make(Row)
+	} else if data[0] == typeDocRow {
+		row := new(DocRow)
 		err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, data[1:], row)
-		return row, err
+
+		return Row(row.Data), err
 	} else if data[0] == typeKVRow {
 		row := new(KVRow)
 		err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, data[1:], row)

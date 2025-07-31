@@ -461,9 +461,9 @@ func (bc *bufferController) PopHeap() (sqltypes.SQLRow, error) {
 
 func writeSQLRow(descriptors map[string]protoreflect.MessageDescriptor, w io.Writer, row sqltypes.SQLRow) error {
 	if kvRow, ok := row.(*sqltypes.KVRow); ok {
-		if _, ok := descriptors[kvRow.TableId]; !ok {
-			descriptors[kvRow.TableId] = kvRow.Descriptor
-		}
+		kvRow.FillDescriptors(descriptors)
+	} else if jointRow, ok := row.(*sqltypes.JointRow); ok {
+		jointRow.FillDescriptors(descriptors)
 	}
 	data, err := sqltypes.MarshalSQLRow(nil, row)
 	if err != nil {
