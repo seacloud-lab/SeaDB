@@ -293,17 +293,6 @@ func (schema *RowSchema) addSchema(column *sqltypes.Column) error {
 	return nil
 }
 
-/*
-func findOneofDescByName (oneofDecl []*OneofDescriptorProto, name string) *OneofDescriptorProto{
-    for _,desc:=range oneofDecl{
-        if desc.GetName()==name {
-            return desc
-        }
-    }
-    return nil
-}
-*/
-
 func getFieldLabelAndType(kind sqltypes.Kind) (descriptorpb.FieldDescriptorProto_Label, *descriptorpb.FieldDescriptorProto_Type) {
 	switch kind {
 	case sqltypes.KindString:
@@ -342,6 +331,25 @@ func (schema *RowSchema) deleteSchema(column *sqltypes.Column) error {
 		return nil
 	}
 
+	oneofIndex := 0
+	var oneofDecl []*descriptorpb.OneofDescriptorProto
+	for _, field := range cloned.MessageType[0].Field {
+		if field.Proto3Optional == nil {
+			continue
+		}
+		fieldName := field.GetName()
+		oneofDesc := findOneofDescByName(cloned.MessageType[0].OneofDecl, "optional"+fieldName)
+		if oneofDesc == nil {
+			oneofDesc = &descriptorpb.OneofDescriptorProto{
+				Name: proto.String("optional" + fieldName),
+			}
+		}
+		oneofDecl = append(oneofDecl, oneofDesc)
+		field.OneofIndex = proto.Int32(int32(oneofIndex))
+		oneofIndex++
+	}
+	cloned.MessageType[0].OneofDecl = oneofDecl
+
 	desc, err := protodesc.NewFile(cloned, protoregistry.GlobalFiles)
 	if err != nil {
 		return err
@@ -369,5 +377,14 @@ func (schema *RowSchema) deleteSchema(column *sqltypes.Column) error {
 
 	schema.FileDescriptor = desc
 
+	return nil
+}
+
+func findOneofDescByName(oneofDecl []*descriptorpb.OneofDescriptorProto, name string) *descriptorpb.OneofDescriptorProto {
+	for _, desc := range oneofDecl {
+		if desc.GetName() == name {
+			return desc
+		}
+	}
 	return nil
 }
