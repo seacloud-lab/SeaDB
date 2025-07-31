@@ -19,7 +19,6 @@ import (
 	"github.com/dgraph-io/badger/v3"
 	"github.com/dgraph-io/ristretto/z"
 	log "github.com/sirupsen/logrus"
-	"go.mongodb.org/mongo-driver/bson"
 )
 
 var (
@@ -72,6 +71,8 @@ type Table struct {
 	pkCloser *z.Closer
 
 	Base *Base `json:"-"`
+
+	rowSchema *RowSchema
 }
 
 type pkRequest struct {
@@ -162,6 +163,16 @@ func CreateTable(baseID, tableName string) (string, error) {
 	tableId := utils.Generator4LengthIdWithMap(tableIds)
 
 	table, err := base.NewTable(tableId, tableName, 0)
+	if err != nil {
+		return "", err
+	}
+
+	table.rowSchema, err = initializeRowSchema(table)
+	if err != nil {
+		return "", err
+	}
+
+	err = table.rowSchema.save()
 	if err != nil {
 		return "", err
 	}
@@ -337,7 +348,7 @@ func (base *Base) readTableByName(name string, tx db.ReadTxn) (*Table, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 	}
-	err = initializeTable(base, &table)
+	err = initializeTable(base, &table, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +419,7 @@ func (base *Base) readTableByID(id string, tx db.ReadTxn) (*Table, error) {
 			return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 		}
 		if table.Id == id {
-			err := initializeTable(base, &table)
+			err := initializeTable(base, &table, tx)
 			if err != nil {
 				return nil, err
 			}
@@ -460,7 +471,7 @@ func initializeIndexKinds(table *Table) error {
 	return nil
 }
 
-func initializeTable(base *Base, table *Table) error {
+func initializeTable(base *Base, table *Table, tx db.ReadTxn) error {
 	if table.Indexes == nil {
 		table.Indexes = make(map[string]*Index)
 	}
@@ -478,6 +489,11 @@ func initializeTable(base *Base, table *Table) error {
 	err = initializeIndexKinds(table)
 	if err != nil {
 		return fmt.Errorf("failed to initialize index column kinds for table %s in base %s: %w", table.Id, base.ID, err)
+	}
+
+	table.rowSchema, err = loadRowSchema(table, tx)
+	if err != nil {
+		return err
 	}
 
 	return nil
@@ -624,7 +640,8 @@ func (table *Table) ReadRow(key uint64, forJoin bool, tx db.ReadTxn) (*sqltypes.
 	if err != nil {
 		return nil, fmt.Errorf("failed to copy item: %w", err)
 	}
-	row := sqltypes.NewKVRow(key, value, forJoin)
+	descriptor := table.rowSchema.Messages().ByName("Row")
+	row := sqltypes.NewKVRow(table.Id, descriptor, key, value, forJoin)
 	return row, nil
 }
 
@@ -641,10 +658,9 @@ func (table *Table) readRow(key uint64, tx db.ReadTxn) (sqltypes.Row, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to copy value: %w", err)
 	}
-	var row sqltypes.Row
-	err = bson.UnmarshalWithRegistry(sqltypes.DefaultBSONRegistry, value, &row)
+	row, err := table.rowSchema.unmarshal(table.Columns, value)
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal bson: %w", err)
+		return nil, fmt.Errorf("failed to unmarshal protobuf: %w", err)
 	}
 	// convert values from BSON types to Go types
 	for key, val := range row {
@@ -686,7 +702,8 @@ func (iter *TableIter) Item() (*TableItem, error) {
 		return nil, fmt.Errorf("failed to copy value: %w", err)
 	}
 	key := binary.BigEndian.Uint64(iter.iter.Item().Key()[5:])
-	item := &TableItem{Key: key, Value: sqltypes.NewKVRow(key, value, iter.forJoin)}
+	descriptor := iter.table.rowSchema.Messages().ByName("Row")
+	item := &TableItem{Key: key, Value: sqltypes.NewKVRow(iter.table.Id, descriptor, key, value, iter.forJoin)}
 	return item, nil
 }
 
@@ -700,10 +717,9 @@ func (iter *TableIter) item() (*Item, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to copy value: %w", err)
 	}
-	var row sqltypes.Row
-	err = bson.UnmarshalWithRegistry(sqltypes.DefaultBSONRegistry, value, &row)
+	row, err := iter.table.rowSchema.unmarshal(iter.table.Columns, value)
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal bson: %w", err)
+		return nil, fmt.Errorf("failed to unmarshal protobuf: %w", err)
 	}
 	// convert values from BSON types to Go types
 	for key, val := range row {
@@ -748,7 +764,7 @@ func (base *Base) GetTables(tx db.ReadTxn) ([]*Table, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 		}
-		err = initializeTable(base, &table)
+		err = initializeTable(base, &table, tx)
 		if err != nil {
 			return nil, err
 		}
@@ -850,9 +866,9 @@ func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, t
 
 	key := makeRowKey(table.Id, newItem.key)
 
-	val, err := bson.Marshal(newItem.row)
+	val, err := table.rowSchema.marshal(table.Columns, newItem.row)
 	if err != nil {
-		return fmt.Errorf("failed to marshal bson: %w", err)
+		return fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
 
 	err = tx.Set(key, val)
@@ -986,9 +1002,9 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 	}
 
 	rowKey := makeRowKey(table.Id, primaryKey)
-	rowVal, err := bson.Marshal(row)
+	rowVal, err := table.rowSchema.marshal(table.Columns, row)
 	if err != nil {
-		return fmt.Errorf("failed to marshal bson: %w", err)
+		return fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
 	if err := tx.Set(rowKey, rowVal); err != nil {
 		return fmt.Errorf("failed to set pairs: %w", err)

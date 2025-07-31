@@ -202,14 +202,6 @@ func getDisplayValue(v interface{}) (sqltypes.Kind, interface{}) {
 		return sqltypes.KindError, nil
 	}
 
-	if sqlSlice.ElmtKind == sqltypes.KindLinkedRow {
-		if len(sqlSlice.Elements) > 0 {
-			row, _ := sqlSlice.Elements[0].(*sqltypes.LinkedRow)
-			return sqlSlice.DisplayValKind, row.DisplayValue
-		}
-		return sqlSlice.DisplayValKind, nil
-	}
-
 	if len(sqlSlice.Elements) > 0 {
 		return sqlSlice.ElmtKind, sqlSlice.Elements[0]
 	}
@@ -2050,13 +2042,6 @@ func sortSlice(sqlSlice *sqltypes.SQLSlice) error {
 			t1, _ := sqltypes.GetSqltypesTime(sqlSlice.Elements[i])
 			t2, _ := sqltypes.GetSqltypesTime(sqlSlice.Elements[j])
 			return t1.Unix() < t2.Unix()
-		})
-		return nil
-	case sqltypes.KindLinkedRow:
-		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			r1, _ := sqlSlice.Elements[i].(*sqltypes.LinkedRow)
-			r2, _ := sqlSlice.Elements[j].(*sqltypes.LinkedRow)
-			return sqltypes.Compare(r1.DisplayValue, r2.DisplayValue) < 0
 		})
 		return nil
 	}

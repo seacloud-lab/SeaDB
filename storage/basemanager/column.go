@@ -53,6 +53,11 @@ func CreateColumn(baseID, tableId, columnName, columnType string, columnData map
 		return "", err
 	}
 
+	err = table.rowSchema.addSchema(column)
+	if err != nil {
+		return "", err
+	}
+
 	err = table.SaveMetadata()
 	if err != nil {
 		return "", err
@@ -102,6 +107,11 @@ func DeleteColumn(baseID, tableId, columnKey string) error {
 	}
 	delete(table.ColumnsByKey, columnKey)
 	delete(table.ColumnsByName, column.Name)
+
+	err = table.rowSchema.deleteSchema(column)
+	if err != nil {
+		return err
+	}
 
 	err = table.SaveMetadata()
 	if err != nil {

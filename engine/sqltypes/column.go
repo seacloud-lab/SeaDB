@@ -20,7 +20,6 @@ const (
 	KindString
 	KindSlice
 	KindTime
-	KindLinkedRow
 	KindOther
 	KindError
 )
@@ -507,8 +506,6 @@ func (k *Kind) UnmarshalJSON(b []byte) error {
 		*k = KindSlice
 	case "time":
 		*k = KindTime
-	case "linkedRow":
-		*k = KindLinkedRow
 	case "other":
 		*k = KindOther
 	case "error":
@@ -535,8 +532,6 @@ func (k *Kind) MarshalJSON() ([]byte, error) {
 		return []byte(`"slice"`), nil
 	case KindTime:
 		return []byte(`"time"`), nil
-	case KindLinkedRow:
-		return []byte(`"linkedRow"`), nil
 	case KindOther:
 		return []byte(`"other"`), nil
 	case KindError:

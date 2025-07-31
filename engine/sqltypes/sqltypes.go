@@ -64,9 +64,6 @@ func (s *SQLSlice) MarshalJSON() ([]byte, error) {
 // DisplayValue returns the first element when the slice length is 1 or the element kind is String or Boolean, otherwise it returns nil.
 func (s *SQLSlice) DisplayValue() (Kind, interface{}) {
 	kind := s.ElmtKind
-	if s.ElmtKind == KindLinkedRow {
-		kind = s.DisplayValKind
-	}
 
 	if len(s.Elements) == 0 {
 		return kind, nil
@@ -109,134 +106,48 @@ func (s *SQLSlice) FirstDisplayValue() (Kind, interface{}) {
 func (s *SQLSlice) Has(v interface{}) (bool, error) {
 	switch v2 := v.(type) {
 	case float64:
-		if s.ElmtKind != KindLinkedRow {
-			for _, e := range s.Elements {
-				v1, _ := e.(float64)
-				if v1 == v2 {
-					return true, nil
-				}
+		for _, e := range s.Elements {
+			v1, _ := e.(float64)
+			if v1 == v2 {
+				return true, nil
 			}
-			return false, nil
 		}
-
-		return s.isInLinkedRows(v), nil
+		return false, nil
 	case bool:
-		if s.ElmtKind != KindLinkedRow {
-			for _, e := range s.Elements {
-				v1, _ := e.(bool)
-				if v1 == v2 {
-					return true, nil
-				}
+		for _, e := range s.Elements {
+			v1, _ := e.(bool)
+			if v1 == v2 {
+				return true, nil
 			}
-			return false, nil
 		}
-
-		return s.isInLinkedRows(v), nil
+		return false, nil
 	case string:
-		if s.ElmtKind != KindLinkedRow {
-			for _, e := range s.Elements {
-				v1, _ := e.(string)
-				if v1 == v2 {
-					return true, nil
-				}
+		for _, e := range s.Elements {
+			v1, _ := e.(string)
+			if v1 == v2 {
+				return true, nil
 			}
-			return false, nil
 		}
-
-		return s.isInLinkedRows(v), nil
+		return false, nil
 	case time.Time:
-		if s.ElmtKind != KindLinkedRow {
-			for _, e := range s.Elements {
-				v1, _ := GetRealTime(e)
-				if v1.Unix() == v2.Unix() {
-					return true, nil
-				}
+		for _, e := range s.Elements {
+			v1, _ := GetRealTime(e)
+			if v1.Unix() == v2.Unix() {
+				return true, nil
 			}
-			return false, nil
 		}
+		return false, nil
 	case Time:
-		if s.ElmtKind != KindLinkedRow {
-			for _, e := range s.Elements {
-				v1, _ := GetRealTime(e)
-				if v1.Unix() == v2.Unix() {
-					return true, nil
-				}
+		for _, e := range s.Elements {
+			v1, _ := GetRealTime(e)
+			if v1.Unix() == v2.Unix() {
+				return true, nil
 			}
-			return false, nil
 		}
-		return s.isInLinkedRows(v), nil
+		return false, nil
 	}
 
 	return false, fmt.Errorf("unsupported type of value")
-}
-
-func (s *SQLSlice) isInLinkedRows(v interface{}) bool {
-	if s.DisplayValKind == KindFloat || s.DisplayValKind == KindDuration {
-		v1, _ := v.(float64)
-		for _, e := range s.Elements {
-			row, _ := e.(*LinkedRow)
-			v2, ok := row.DisplayValue.(float64)
-			if !ok {
-				continue
-			}
-			if v1 == v2 {
-				return true
-			}
-		}
-	} else if s.DisplayValKind == KindString {
-		v1, _ := v.(string)
-		for _, e := range s.Elements {
-			row, _ := e.(*LinkedRow)
-			v2, ok := row.DisplayValue.(string)
-			if !ok {
-				continue
-			}
-			if v1 == v2 {
-				return true
-			}
-		}
-	} else if s.DisplayValKind == KindBool {
-		v1, _ := v.(bool)
-		for _, e := range s.Elements {
-			row, _ := e.(*LinkedRow)
-			v2, ok := row.DisplayValue.(bool)
-			if !ok {
-				continue
-			}
-			if v1 == v2 {
-				return true
-			}
-		}
-	} else if s.DisplayValKind == KindTime {
-		v1, _ := GetRealTime(v)
-		for _, e := range s.Elements {
-			row, _ := e.(*LinkedRow)
-			v2, ok := GetRealTime(row.DisplayValue)
-			if !ok {
-				continue
-			}
-			if v1.Unix() == v2.Unix() {
-				return true
-			}
-		}
-	} else if s.DisplayValKind == KindSlice {
-		for _, e := range s.Elements {
-			row, _ := e.(*LinkedRow)
-			slice, ok := row.DisplayValue.(*SQLSlice)
-			if !ok {
-				continue
-			}
-			has, err := slice.Has(v)
-			if err != nil {
-				continue
-			}
-			if has {
-				return true
-			}
-		}
-	}
-
-	return false
 }
 
 func (s *SQLSlice) Like(pattern *regexp.Regexp, matchCase bool) bool {

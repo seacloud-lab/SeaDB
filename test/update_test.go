@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/execute"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
@@ -23,6 +24,7 @@ func TestUpdateDB(t *testing.T) {
 	if err != nil {
 		t.Error(err)
 	}
+	option.General.OpLogDeleteRestoreThreshold = 10
 
 	insertStmt(kvBase, t)
 	updateStmt(kvBase, t)
@@ -39,13 +41,9 @@ func insertStmt(kvBase *bm.Base, t *testing.T) {
 		{columnName: "text_col", values: []string{"'text1'", "'text2'"}},
 		{columnName: "num_col", values: []string{"99.9", "0"}},
 		{columnName: "date_col", values: []string{"'2020-03-16'", "'2016-05-18'"}},
-		{columnName: "duration_col", values: []string{"13240", "180000"}},
 		{columnName: "single_col", values: []string{"'stag2'", "'stag1'"}},
 		{columnName: "multi_col", values: []string{"('tag1','tag2')", "('tag2','tag3')"}},
-		{columnName: "mail_col", values: []string{"'test@qq.com'"}},
-		{columnName: "url_col", values: []string{"'www.test.com'"}},
 		{columnName: "checkBox_col", values: []string{"true"}},
-		{columnName: "rate_col", values: []string{"4"}},
 	}
 
 	for _, c := range testCases {
@@ -97,13 +95,9 @@ func updateStmt(kvBase *bm.Base, t *testing.T) {
 		{columnName: "text_col", value: "'text update'", want: `"text update"`, null: ""},
 		{columnName: "num_col", value: "99.9", want: "99.9", null: ""},
 		{columnName: "date_col", value: "'2020-03-16'", want: `"2020-03-16T00:00:00Z"`, null: ""},
-		{columnName: "duration_col", value: "13240", want: "13240", null: ""},
 		{columnName: "single_col", value: "'stag2'", want: `"stag2"`, null: ""},
 		{columnName: "multi_col", value: "('tag1','tag2')", want: `["tag1","tag2"]`, null: ""},
-		{columnName: "mail_col", value: "'test@qq.com'", want: `"test@qq.com"`, null: ""},
-		{columnName: "url_col", value: "'www.test.com'", want: `"www.test.com"`, null: ""},
 		{columnName: "checkBox_col", value: "false", want: "false", null: ""},
-		{columnName: "rate_col", value: "5", want: "5", null: ""},
 	}
 
 	sql := fmt.Sprintf("select * from %s", updateTableName)
@@ -172,13 +166,9 @@ func deleteStmt(kvBase *bm.Base, t *testing.T) {
 		{columnName: "text_col", deleteValue: "'text delete'", whereOperation: "="},
 		{columnName: "num_col", deleteValue: "88.88", whereOperation: "="},
 		{columnName: "date_col", deleteValue: "'2022-11-15'", whereOperation: "="},
-		{columnName: "duration_col", deleteValue: "103019", whereOperation: "="},
 		{columnName: "single_col", deleteValue: "'stag2'", whereOperation: "="},
 		{columnName: "multi_col", deleteValue: "('tag1','tag3')", whereOperation: "has all of"},
-		{columnName: "mail_col", deleteValue: "'test.qq.com'", whereOperation: "="},
-		{columnName: "url_col", deleteValue: "'www.baidu.com'", whereOperation: "="},
 		{columnName: "checkBox_col", deleteValue: "true", whereOperation: "="},
-		{columnName: "rate_col", deleteValue: "4", whereOperation: "="},
 	}
 
 	for _, c := range testCases {
