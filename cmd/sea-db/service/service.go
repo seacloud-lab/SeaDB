@@ -106,11 +106,7 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"BACKUP BASE",
 			"QUERY BACKUP BASE TASK",
 			"FIX TABLE INDEX",
-			"QUERY FIX TABLE INDEX",
-			"FLATTEN BASE",
-			"QUERY FLATTEN TASK",
-			"VLOG GC",
-			"VLOG GC TASK":
+			"QUERY FIX TABLE INDEX":
 			// These APIs won't verify dtable-uuid with JWT token, but do
 			// authorisation by themselves.
 			user, err = tokenVerifier.Verify(jwtToken, "")
@@ -176,12 +172,6 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/rows{stash:\/?}`).Handler(newAppHandler("UPDATE ROWS", updateRowsCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/rows{stash:\/?}`).Handler(newAppHandler("DELETE ROWS", deleteRowsCB))
 	r.Methods("POST").Path(`/api/v1/query-multi-bases{stash:\/?}`).Handler(newAppHandler("QUERY MULTI BASE", queryMultiBasesCB))
-
-	// for transaction APIs
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/begin{stash:\/?}`).Handler(newAppHandler("BEGIN TXN", beginTxnCB))
-	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/exec{stash:\/?}`).Handler(newAppHandler("EXEC SQL", execTxnCB))
-	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/commit{stash:\/?}`).Handler(newAppHandler("COMMIT TXN", commitTxnCB))
-	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/rollback{stash:\/?}`).Handler(newAppHandler("ROLLBACK TXN", rollBackTxnCB))
 
 	r.Methods("GET").Path(`/api/v1/backups{stash:\/?}`).Handler(newAppHandler("LIST BACKED UP BASES", listBackedUpBasesCB))
 	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/backup{stash:\/?}`).Handler(newReadOnlyAppHandler("LIST BASE BACKUPS", listBaseBackupsCB))

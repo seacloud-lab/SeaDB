@@ -235,8 +235,6 @@ func initStatsAllBases() error {
 }
 
 func initStats(kvMetaBase, base *bm.Base) error {
-	storage := base.Size()
-
 	tables, err := base.GetTables(nil)
 	if err != nil {
 		return err
@@ -250,7 +248,7 @@ func initStats(kvMetaBase, base *bm.Base) error {
 		}
 	}
 
-	sql := fmt.Sprintf("insert into archived_bases_stats (uuid, storage) values (\"%s\", %d)", base.ID, storage)
+	sql := fmt.Sprintf("insert into archived_bases_stats (uuid, storage) values (\"%s\", %d)", base.ID, 0)
 	err = executeInsert(kvMetaBase, sql)
 	if err != nil {
 		return err
@@ -368,8 +366,7 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 	// When bases_stats does not exist, we need to insert a statistic for the base.
 	// Ohterwise the storage of the base will be updated when the column statistics are updated.
 	if len(rows) == 0 {
-		storage := base.Size()
-		sql = fmt.Sprintf("insert into archived_bases_stats (uuid, storage) values (\"%s\", %d)", uuid, storage)
+		sql = fmt.Sprintf("insert into archived_bases_stats (uuid, storage) values (\"%s\", %d)", uuid, 0)
 		err := executeInsert(kvMetaBase, sql)
 		if err != nil {
 			return err
@@ -395,8 +392,7 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 			return err
 		}
 
-		storage := base.Size()
-		sql = fmt.Sprintf("update archived_bases_stats set storage=%d where uuid=\"%s\"", int(storage), uuid)
+		sql = fmt.Sprintf("update archived_bases_stats set storage=%d where uuid=\"%s\"", 0, uuid)
 		err = executeUpdate(kvMetaBase, sql)
 		if err != nil {
 			err := fmt.Errorf("updateStats: failed to update storage of archived_bases_stats: %v", err)

@@ -466,10 +466,6 @@ func restoreBackup(r io.ReadCloser, dir string) error {
 	if err != nil {
 		return fmt.Errorf("failed to load db: %w", err)
 	}
-	err = db.Flatten(1)
-	if err != nil {
-		return fmt.Errorf("failed to flatten db: %w", err)
-	}
 	err = db.Sync()
 	if err != nil {
 		return fmt.Errorf("failed to sync db: %w", err)

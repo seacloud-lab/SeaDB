@@ -24,7 +24,6 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kvstore"
-	"github.com/seafileltd/sea-db/storage/sqltxn"
 	"github.com/seafileltd/sea-db/utils"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -90,8 +89,6 @@ func runRoot(cmd *cobra.Command, args []string) {
 		log.Fatalf("Failed to initialize metabase: %v", err)
 	}
 
-	sqltxn.Init()
-
 	StartCleanupData()
 
 	autoDumpHeapProfiles()
@@ -130,7 +127,6 @@ func runRoot(cmd *cobra.Command, args []string) {
 		<-serverClosed
 	}
 
-	sqltxn.Shutdown()
 	execute.Shutdown()
 	worker.Shutdown()
 

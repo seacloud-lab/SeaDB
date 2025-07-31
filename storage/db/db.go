@@ -13,10 +13,7 @@ type DB interface {
 	NewTransaction(readOnly bool) (Txn, error)
 	Close(waitClose bool)
 	MaxVersion() uint64
-	Flatten() error
-	RunVLogGC() error
 	Backup(w io.Writer, since uint64) (uint64, error)
-	NewStream() *badger.Stream
 }
 
 type Txn interface {
@@ -31,8 +28,6 @@ type Txn interface {
 	Discard()
 
 	NewIterator(opt badger.IteratorOptions) Iterator
-
-	ReadTs() uint64
 }
 
 type Iterator interface {
@@ -238,10 +233,6 @@ func (tx *WriteTx) Discard() {
 	tx.txn.Discard()
 	tx.uncommitted = nil
 	tx.SavePoint = 0
-}
-
-func (tx *WriteTx) ReadTs() uint64 {
-	return tx.txn.ReadTs()
 }
 
 type Sequence struct {

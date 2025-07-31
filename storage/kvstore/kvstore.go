@@ -82,22 +82,6 @@ func Shutdown() {
 
 }
 
-func (s *KvStore) Stream(readTs uint64) *badger.Stream {
-
-	s.lastVisited = time.Now()
-
-	return s.db.NewStreamAt(readTs)
-}
-
-func (s *KvStore) StreamWriter() *badger.StreamWriter {
-	s.lastVisited = time.Now()
-	return s.db.NewStreamWriter()
-}
-
-func (s *KvStore) NewStream() *badger.Stream {
-	return s.db.NewStream()
-}
-
 func (s *KvStore) NewManagedWriteBatch() *badger.WriteBatch {
 	s.lastVisited = time.Now()
 
@@ -110,10 +94,6 @@ func (s *KvStore) NewWriteTxnAt(ts uint64) *badger.Txn {
 
 func (s *KvStore) NewReadTxnAt(ts uint64) *badger.Txn {
 	return s.db.NewTransactionAt(ts, false)
-}
-
-func (s *KvStore) SetDiscardTs(ts uint64) {
-	s.db.SetDiscardTs(ts)
 }
 
 func (s *KvStore) Backup(w io.Writer, since uint64) (uint64, error) {
@@ -283,22 +263,6 @@ func (s *KvStore) Close(waitForClose bool) {
 
 func (s *KvStore) MaxVersion() uint64 {
 	return s.db.MaxVersion()
-}
-
-func (s *KvStore) Flatten() error {
-	return s.db.Flatten(1)
-}
-
-func (s *KvStore) RunVLogGC() error {
-	for {
-		err := s.db.RunValueLogGC(0.01)
-		if errors.Is(err, badger.ErrNoRewrite) {
-			break
-		} else if err != nil {
-			return fmt.Errorf("failed to run value log gc: %w", err)
-		}
-	}
-	return nil
 }
 
 func backgroundCacheGC() {

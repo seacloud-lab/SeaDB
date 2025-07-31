@@ -7,12 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
@@ -280,47 +278,6 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 
 func (base *Base) MaxVersion() uint64 {
 	return base.db.MaxVersion()
-}
-
-func (base *Base) Flatten() error {
-	return base.db.Flatten()
-}
-
-func (base *Base) RunVLogGC() error {
-	return base.db.RunVLogGC()
-}
-
-// Size returns the on-disk storage usage of the base.
-func (base *Base) Size() (totalSize int64) {
-	baseDir := path.Join(option.Storage.DataDir, base.ID)
-	entries, err := os.ReadDir(baseDir)
-	if err != nil {
-		log.Errorf("failed to read dir %s: %v", baseDir, err)
-		return
-	}
-
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		ext := path.Ext(e.Name())
-		switch ext {
-		case ".sst":
-			var stat syscall.Stat_t
-			file := path.Join(baseDir, e.Name())
-			syscall.Stat(file, &stat)
-			// Number of 512B blocks allocated
-			totalSize += stat.Blocks * 512
-		case ".vlog":
-			var stat syscall.Stat_t
-			file := path.Join(baseDir, e.Name())
-			syscall.Stat(file, &stat)
-			// Number of 512B blocks allocated
-			totalSize += stat.Blocks * 512
-		}
-	}
-
-	return
 }
 
 // Close closes a Base, it is safe to close a Base multiple times.

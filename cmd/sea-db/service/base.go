@@ -91,8 +91,7 @@ func statsOneBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 type metadataResponse struct {
-	Tables  []*bm.Table `json:"tables"`
-	Storage int64       `json:"storage,string"`
+	Tables []*bm.Table `json:"tables"`
 }
 
 func getMetadataCB(rsp http.ResponseWriter, req *http.Request) *appError {
@@ -128,7 +127,6 @@ func getTablesMetadata(uuid, token string) (*metadataResponse, error) {
 		return nil, err
 	}
 	defer base.Close(false)
-	res.Storage = base.Size()
 
 	tx, err := base.NewReadTx()
 	if err != nil {
