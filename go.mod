@@ -1,8 +1,10 @@
 module github.com/seafileltd/sea-db
 
-go 1.24.1
+go 1.24.0
 
-toolchain go1.24.3
+// The version of fdb client library should match the version of fdb server.
+// We are using 7.3.63, which is added by `go get github.com/apple/foundationdb/bindings/go@7.3.63`.
+require github.com/apple/foundationdb/bindings/go v0.0.0-20250221231555-5140696da2df
 
 require (
 	github.com/DataDog/zstd v1.5.6

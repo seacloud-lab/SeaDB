@@ -95,7 +95,7 @@ func (table *Table) genPrimaryKey() {
 		table.pkCloser.Done()
 	}()
 
-	var seq *db.Sequence
+	var seq db.Sequence
 	var err error
 
 	for {
@@ -109,7 +109,7 @@ func (table *Table) genPrimaryKey() {
 			}
 			if seq == nil {
 				key := append([]byte{rowSeqKeyFlag}, []byte(table.Id)...)
-				seq, err = db.GetSequence(table.Base.db, key, 1000)
+				seq, err = table.Base.db.AcquireSequence(key)
 				if err != nil {
 					rsp := &pkResponse{0, err}
 					req.res <- rsp

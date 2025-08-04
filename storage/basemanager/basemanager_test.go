@@ -10,7 +10,7 @@ import (
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/kvstore"
+	"github.com/seafileltd/sea-db/storage/fkv"
 
 	"github.com/google/uuid"
 )
@@ -98,11 +98,14 @@ func prepareDatabase(t *testing.T, filename string) {
 	if err != nil {
 		t.Fatalf("failed to prepare database: %v", err)
 	}
+	err = fkv.Init()
+	if err != nil {
+		t.Fatalf("failed to init: %v", err)
+	}
 	err = Init(true, nil)
 	if err != nil {
 		t.Fatalf("failed to init: %v", err)
 	}
-	kvstore.Init(option.Storage.DataDir)
 
 	UUID := uuid.New().String()
 	base, err = GetBase(UUID, true)

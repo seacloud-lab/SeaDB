@@ -13,7 +13,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/formula/parser"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/kvstore"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -174,11 +174,14 @@ func TestMain(m *testing.M) {
 }
 
 func initBase(uuid, path string) (*bm.Base, error) {
-	err := bm.Init(true, nil)
+	err := fkv.Init()
 	if err != nil {
 		return nil, err
 	}
-	kvstore.Init(option.Storage.DataDir)
+	err = bm.Init(true, nil)
+	if err != nil {
+		return nil, err
+	}
 
 	f, err := os.Open(path)
 	if err != nil {

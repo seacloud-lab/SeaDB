@@ -23,7 +23,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/execute"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/kvstore"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -77,7 +77,10 @@ func runRoot(cmd *cobra.Command, args []string) {
 		log.Fatalf("Failed to initialize execute: %v", err)
 	}
 
-	kvstore.Init(option.Storage.DataDir)
+	err = fkv.Init()
+	if err != nil {
+		log.Fatalf("Failed to initialize fkv: %v", err)
+	}
 
 	err = basemanager.Init(false, nil)
 	if err != nil {
@@ -132,9 +135,9 @@ func runRoot(cmd *cobra.Command, args []string) {
 
 	ShutDownCleanupData()
 	metabase.Shutdown()
-	// basemanager.Shutdown and kvstore.Shutdown must be the last to be called.
+	// basemanager.Shutdown and fkv.Shutdown must be the last to be called.
 	basemanager.Shutdown()
-	kvstore.Shutdown()
+	fkv.Shutdown()
 	if err != nil {
 		log.Infof("dtable db server exiting: %v", err)
 	} else {

@@ -379,8 +379,12 @@ func backupBase(uuid string) error {
 	if len(backups) > 0 {
 		latestVersion = backups[0].Version
 	}
+	version, err := base.db.MaxVersion()
+	if err != nil {
+		return fmt.Errorf("failed to get max version: %w", err)
+	}
 	// If the latest backup version is up to date, we skip backing up this base.
-	if latestVersion >= base.db.MaxVersion() {
+	if latestVersion >= version {
 		return nil
 	}
 

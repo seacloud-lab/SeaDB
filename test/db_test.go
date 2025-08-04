@@ -20,7 +20,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/kvstore"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 var testdata = map[string]string{
@@ -68,8 +68,11 @@ func testMain(m *testing.M) int {
 }
 
 func initBMBase(files map[string]string) error {
-	kvstore.Init(option.Storage.DataDir)
-	err := bm.Init(true, nil)
+	err := fkv.Init()
+	if err != nil {
+		return fmt.Errorf("failed to initialize fkv: %w", err)
+	}
+	err = bm.Init(true, nil)
 	if err != nil {
 		return fmt.Errorf("failed to initialize basemanager: %w", err)
 	}

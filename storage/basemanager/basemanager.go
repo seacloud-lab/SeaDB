@@ -16,7 +16,7 @@ import (
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/db"
-	"github.com/seafileltd/sea-db/storage/kvstore"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/dgraph-io/badger/v3"
@@ -171,19 +171,12 @@ type Base struct {
 // ErrBaseNotExist will be returned.
 // Base must be closed to flush all pending updates.
 func GetBase(dtable_uuid string, create bool) (*Base, error) {
-	exists := kvstore.CheckExists(dtable_uuid)
-	if !create && !exists {
+	base, _, err := getBase(dtable_uuid, create)
+	if errors.Is(err, fkv.ErrBaseNotFound) {
 		return nil, ErrBaseNotExist
-	}
-
-	var err error
-	var base *Base
-
-	base, _, err = getBase(dtable_uuid, create)
-	if err != nil {
+	} else if err != nil {
 		return nil, err
 	}
-
 	return base, nil
 }
 
@@ -239,15 +232,14 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 		base.tableCacheByName = make(map[string]*Table)
 		base.tableCacheByID = make(map[string]*Table)
 
-		base.db, err = kvstore.GetKvStore(uuid, create, kvstore.DefaultBadgerOption)
-
+		base.db, err = fkv.Open(uuid, create)
 		if err != nil {
 			baseCacheMutex.Lock()
 			close(ready) // wakes all goroutines waiting on the channel
 			delete(baseReady, uuid)
 			baseCacheMutex.Unlock()
 
-			if errors.Is(err, kvstore.ErrKvStoreNotExist) {
+			if errors.Is(err, fkv.ErrBaseNotFound) {
 				return nil, false, ErrBaseNotExist
 			}
 			return nil, false, fmt.Errorf("failed to open base %v: %w", uuid, err)
@@ -274,10 +266,6 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 		baseCacheMutex.Unlock()
 		return base, false, nil
 	}
-}
-
-func (base *Base) MaxVersion() uint64 {
-	return base.db.MaxVersion()
 }
 
 // Close closes a Base, it is safe to close a Base multiple times.
@@ -317,7 +305,7 @@ func (base *Base) Close(waitForClose bool) {
 				table.pkCloser.SignalAndWait()
 			}
 
-			base.db.Close(true)
+			base.db.Close()
 			log.Debugf("[%v] closed bm base %v", utils.GoID(), base.ID)
 
 			baseCacheMutex.Lock()
@@ -502,7 +490,7 @@ func baseCacheGC() (bool, error) {
 	baseCacheMutex.Unlock()
 
 	log.Debugf("bm base gc is closing base %v", expired.ID)
-	expired.db.Close(true)
+	expired.db.Close()
 	log.Debugf("bm base gc closed base %v", expired.ID)
 
 	for _, table := range expired.tableCacheByName {

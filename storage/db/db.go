@@ -1,19 +1,24 @@
 package db
 
 import (
-	"encoding/binary"
 	"fmt"
 	"io"
-	"sync"
 
 	"github.com/dgraph-io/badger/v3"
 )
 
 type DB interface {
 	NewTransaction(readOnly bool) (Txn, error)
-	Close(waitClose bool)
-	MaxVersion() uint64
+	Close()
+	MaxVersion() (uint64, error)
 	Backup(w io.Writer, since uint64) (uint64, error)
+
+	AcquireSequence([]byte) (Sequence, error)
+}
+
+type Sequence interface {
+	Release()
+	Next() (uint64, error)
 }
 
 type Txn interface {
@@ -42,8 +47,6 @@ type Iterator interface {
 	Next()
 
 	Seek(key []byte)
-
-	Rewind()
 }
 
 type Item interface {
@@ -233,133 +236,4 @@ func (tx *WriteTx) Discard() {
 	tx.txn.Discard()
 	tx.uncommitted = nil
 	tx.SavePoint = 0
-}
-
-type Sequence struct {
-	lock      sync.Mutex
-	db        DB
-	key       []byte
-	next      uint64
-	leased    uint64
-	bandwidth uint64
-}
-
-// Next would return the next integer in the sequence, updating the lease by running a transaction
-// if needed.
-func (seq *Sequence) Next() (uint64, error) {
-	seq.lock.Lock()
-	defer seq.lock.Unlock()
-	if seq.next >= seq.leased {
-		if err := seq.updateLease(); err != nil {
-			return 0, err
-		}
-	}
-	val := seq.next
-	seq.next++
-	return val, nil
-}
-
-// Release the leased sequence to avoid wasted integers. This should be done right
-// before closing the associated DB. However it is valid to use the sequence after
-// it was released, causing a new lease with full bandwidth.
-func (seq *Sequence) Release() error {
-	seq.lock.Lock()
-	defer seq.lock.Unlock()
-
-	update := func(txn Txn) error {
-		item, err := txn.Get(seq.key)
-		if err != nil {
-			return err
-		}
-
-		v, err := item.ValueCopy(nil)
-		if err != nil {
-			return err
-		}
-		num := binary.BigEndian.Uint64(v)
-
-		if num == seq.leased {
-			var buf [8]byte
-			binary.BigEndian.PutUint64(buf[:], seq.next)
-			return txn.Set(seq.key, buf[:])
-		}
-		return nil
-	}
-
-	txn, err := seq.db.NewTransaction(false)
-	if err != nil {
-		return err
-	}
-	defer txn.Discard()
-
-	err = update(txn)
-	if err != nil {
-		return err
-	}
-
-	err = txn.Commit()
-	if err != nil {
-		return err
-	}
-	seq.leased = seq.next
-	return nil
-}
-
-func (seq *Sequence) updateLease() error {
-	update := func(txn Txn) error {
-		item, err := txn.Get(seq.key)
-		switch {
-		case err == badger.ErrKeyNotFound:
-			seq.next = 0
-		case err != nil:
-			return err
-		default:
-			var num uint64
-			v, err := item.ValueCopy(nil)
-			if err != nil {
-				return err
-			}
-
-			num = binary.BigEndian.Uint64(v)
-			seq.next = num
-		}
-
-		lease := seq.next + seq.bandwidth
-		var buf [8]byte
-		binary.BigEndian.PutUint64(buf[:], lease)
-		if err = txn.Set(seq.key, buf[:]); err != nil {
-			return err
-		}
-		seq.leased = lease
-		return nil
-	}
-	txn, err := seq.db.NewTransaction(false)
-	if err != nil {
-		return err
-	}
-
-	defer txn.Discard()
-	err = update(txn)
-	if err != nil {
-		return err
-	}
-	return txn.Commit()
-}
-
-func GetSequence(db DB, key []byte, bandwidth uint64) (*Sequence, error) {
-	switch {
-	case len(key) == 0:
-		return nil, badger.ErrEmptyKey
-	case bandwidth == 0:
-		return nil, badger.ErrZeroBandwidth
-	}
-	seq := &Sequence{
-		db:        db,
-		key:       key,
-		next:      0,
-		leased:    0,
-		bandwidth: bandwidth,
-	}
-	err := seq.updateLease()
-	return seq, err
 }
