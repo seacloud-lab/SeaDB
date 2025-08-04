@@ -9,13 +9,8 @@ func (base *Base) NewReadTx() (db.Txn, error) {
 	return base.db.NewTransaction(true)
 }
 
-// NewWriteTx returns a new WriteTx
-func (base *Base) NewWriteTx() (*db.WriteTx, error) {
-	tx, err := base.db.NewTransaction(false)
-	if err != nil {
-		return nil, err
-	}
-	return db.NewWriteTx(base.db, tx), nil
+func (base *Base) NewBatchWriter() db.BatchWriter {
+	return base.db.NewBatchWriter()
 }
 
 // iterator this is warp of db.Iterator, for simplify the use of iterators for table, link, index.

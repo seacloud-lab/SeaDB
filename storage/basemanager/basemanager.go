@@ -639,11 +639,7 @@ func (base *Base) deleteByPrefix(prefix []byte) error {
 		return fmt.Errorf("failed to create read tx: %w", err)
 	}
 	defer rtx.Discard()
-	wtx, err := base.NewWriteTx()
-	if err != nil {
-		return fmt.Errorf("failed to create write tx: %w", err)
-	}
-	defer wtx.Discard()
+	bw := base.NewBatchWriter()
 
 	opts := badger.DefaultIteratorOptions
 	opts.Prefix = prefix
@@ -651,13 +647,10 @@ func (base *Base) deleteByPrefix(prefix []byte) error {
 	defer it.Close()
 
 	for it.Seek(nil); it.Valid(); it.Next() {
-		err := wtx.Delete(it.Item().Key())
-		if err != nil {
-			return fmt.Errorf("failed to delete: %w", err)
-		}
+		bw.Delete(it.Item().Key())
 	}
 
-	err = wtx.Commit()
+	err = bw.Flush()
 	if err != nil {
 		return fmt.Errorf("failed to commit: %w", err)
 	}
@@ -673,22 +666,14 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 	if err != nil {
 		return fmt.Errorf("failed to get tables: %w", err)
 	}
-	wtx, err := base.NewWriteTx()
-	if err != nil {
-		return fmt.Errorf("failed to create write tx: %w", err)
-	}
-	defer wtx.Discard()
+	bw := base.NewBatchWriter()
 
 	for _, table := range tables {
 		if contains(objs.tableIDs, table.Id) {
 			prefix := append([]byte{tableKeyFlag}, table.Id...)
-			if err := wtx.Delete(prefix); err != nil {
-				return fmt.Errorf("failed to delete: %w", err)
-			}
+			bw.Delete(prefix)
 			prefix = append([]byte{rowSeqKeyFlag}, table.Id...)
-			if err := wtx.Delete(prefix); err != nil {
-				return fmt.Errorf("failed to delete: %w", err)
-			}
+			bw.Delete(prefix)
 			continue
 		}
 
@@ -706,7 +691,7 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 		}
 	}
 
-	err = wtx.Commit()
+	err = bw.Flush()
 	if err != nil {
 		return fmt.Errorf("failed to commit: %w", err)
 	}

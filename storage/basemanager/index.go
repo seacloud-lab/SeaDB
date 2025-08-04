@@ -146,11 +146,7 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 		return nil, fmt.Errorf("failed to generate index id: %w", err)
 	}
 
-	wtx, err := table.Base.NewWriteTx()
-	if err != nil {
-		return nil, err
-	}
-	defer wtx.Discard()
+	bw := table.Base.NewBatchWriter()
 
 	index := Index{Id: id, columns: columns}
 	index.ColumnKeys = make([]string, len(columns))
@@ -179,7 +175,7 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get table item: %w", err)
 		}
-		err = index.insert(item, wtx)
+		err = index.insert(item, bw)
 		if err != nil {
 			return nil, fmt.Errorf("failed to update index: %w", err)
 		}
@@ -190,7 +186,7 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 		}
 	}
 
-	if err := wtx.Commit(); err != nil {
+	if err := bw.Flush(); err != nil {
 		return nil, fmt.Errorf("failed to commit WriteTx : %w", err)
 	}
 
@@ -238,32 +234,32 @@ func (index *Index) isKindMatched() bool {
 
 // insert will take values from item according to index columns and write to tx.
 // Each slice column will expand recursively.
-func (index *Index) insert(item *Item, tx db.WriteTxn) error {
+func (index *Index) insert(item *Item, bw db.BatchWriter) error {
 	if index.isKindMatched() {
-		return index.updateExpanded(item, nil, tx, addIndex)
+		return index.updateExpanded(item, nil, bw, addIndex)
 	}
 	return nil
 }
 
-func (index *Index) delete(item *Item, tx db.WriteTxn) error {
+func (index *Index) delete(item *Item, bw db.BatchWriter) error {
 	if index.isKindMatched() {
-		return index.updateExpanded(item, nil, tx, delIndex)
+		return index.updateExpanded(item, nil, bw, delIndex)
 	}
 	return nil
 }
 
-func (index *Index) updateExpanded(item *Item, values []interface{}, tx db.WriteTxn, im IndexModification) error {
+func (index *Index) updateExpanded(item *Item, values []interface{}, bw db.BatchWriter, im IndexModification) error {
 	if len(values) < len(index.columns) {
 		col := index.columns[len(values)]
 		if col.Kind != sqltypes.KindSlice || item.row[col.Key] == nil {
-			return index.updateExpanded(item, append(values, item.row[col.Key]), tx, im)
+			return index.updateExpanded(item, append(values, item.row[col.Key]), bw, im)
 		}
 		list, _ := item.row[col.Key].([]interface{})
 		if len(list) == 0 {
-			return index.updateExpanded(item, append(values, nil), tx, im)
+			return index.updateExpanded(item, append(values, nil), bw, im)
 		}
 		for _, val := range list {
-			if err := index.updateExpanded(item, append(values, val), tx, im); err != nil {
+			if err := index.updateExpanded(item, append(values, val), bw, im); err != nil {
 				return err
 			}
 		}
@@ -281,12 +277,9 @@ func (index *Index) updateExpanded(item *Item, values []interface{}, tx db.Write
 	binary.BigEndian.PutUint64(buf, item.key)
 	indexKey.Write(buf)
 	if im == addIndex {
-		err = tx.Set(indexKey.Bytes(), nil)
+		bw.Set(indexKey.Bytes(), nil)
 	} else if im == delIndex {
-		err = tx.Delete(indexKey.Bytes())
-	}
-	if err != nil {
-		return fmt.Errorf("failed to set or delete: %w", err)
+		bw.Delete(indexKey.Bytes())
 	}
 	return nil
 }

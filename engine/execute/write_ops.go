@@ -35,23 +35,13 @@ func (op *InsertOp) Start() {
 	op.wg.Add(1)
 	defer op.close()
 
-	var tx db.WriteTxn
-	if op.tx != nil {
-		wtx, ok := op.tx.(db.WriteTxn)
-		if !ok {
-			op.err = fmt.Errorf("invalid txn type %T for kv write", op.tx)
-			return
-		}
-		tx = wtx
-	}
-
 	table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 	if err != nil {
 		op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		return
 	}
 
-	err = table.Insert(op.ctx, op.plan.Rows, op.plan.UID, tx)
+	err = table.Insert(op.ctx, op.plan.Rows, op.plan.UID, nil)
 	if err != nil {
 		op.err = err
 		return
@@ -110,23 +100,13 @@ func (op *UpdateOp) Start() {
 	}
 
 	if len(bmRows) > 0 {
-		var tx db.WriteTxn
-		if op.tx != nil {
-			wtx, ok := op.tx.(db.WriteTxn)
-			if !ok {
-				op.err = fmt.Errorf("invalid txn type %T for kv write", op.tx)
-				return
-			}
-			tx = wtx
-		}
-
 		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 			return
 		}
 
-		err = table.Update(op.ctx, bmRows, op.plan.UID, tx)
+		err = table.Update(op.ctx, bmRows, op.plan.UID, op.tx, nil)
 		if err != nil {
 			op.err = err
 			return
@@ -183,23 +163,13 @@ func (op *DeleteOp) Start() {
 	}
 
 	if len(keys) > 0 {
-		var tx db.WriteTxn
-		if op.tx != nil {
-			wtx, ok := op.tx.(db.WriteTxn)
-			if !ok {
-				op.err = fmt.Errorf("invalid txn type %T for kv write", op.tx)
-				return
-			}
-			tx = wtx
-		}
-
 		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 			return
 		}
 
-		err = table.Delete(op.ctx, keys, true, tx, true)
+		err = table.Delete(op.ctx, keys, true, nil, true)
 		if err != nil {
 			op.err = err
 			return

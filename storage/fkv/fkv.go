@@ -107,7 +107,7 @@ func (fkv *FKV) set(key, val []byte) error {
 	return nil
 }
 
-func (fkv *FKV) del(key []byte) error {
+func (fkv *FKV) delete(key []byte) error {
 	tx, err := database.CreateTransaction()
 	if err != nil {
 		return fmt.Errorf("failed to create fdb tx: %w", err)

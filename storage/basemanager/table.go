@@ -252,7 +252,7 @@ func (base *Base) NewTable(tableID, tableName string, dtableFormatVersion int) (
 }
 
 func (table *Table) SaveMetadata(saveRowSchema bool) error {
-	tx, err := table.Base.NewWriteTx()
+	tx, err := table.Base.db.NewTransaction(false)
 	if err != nil {
 		return err
 	}
@@ -482,7 +482,7 @@ func initializeIndexKinds(table *Table) error {
 		}
 	}
 	if needSaveColumnKinds {
-		tx, err := table.Base.NewWriteTx()
+		tx, err := table.Base.db.NewTransaction(false)
 		if err != nil {
 			return err
 		}
@@ -618,7 +618,7 @@ func (table *Table) updateRowCount(rowCount int) error {
 	table.rowCountMutex.Lock()
 	defer table.rowCountMutex.Unlock()
 	atomic.AddInt64(&table.RowCount, int64(rowCount))
-	tx, err := table.Base.NewWriteTx()
+	tx, err := table.Base.db.NewTransaction(false)
 	if err != nil {
 		return err
 	}
@@ -818,20 +818,15 @@ func (base *Base) GetTables(tx db.ReadTxn) ([]*Table, error) {
 
 // Insert inserts a row in table with an operation log.
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid string, tx db.WriteTxn) error {
+func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid string, bw db.BatchWriter) error {
 	if len(inputRows) == 0 {
 		return nil
 	}
 
 	shouldCommit := false
-	if tx == nil {
+	if bw == nil {
 		shouldCommit = true
-		var err error
-		tx, err = table.Base.NewWriteTx()
-		if err != nil {
-			return err
-		}
-		defer tx.Discard()
+		bw = table.Base.NewBatchWriter()
 	}
 	rows := make([]sqltypes.Row, 0, len(inputRows))
 	for _, row := range inputRows {
@@ -861,20 +856,17 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 		if err != nil {
 			return fmt.Errorf("failed to get next sequence: %w", err)
 		}
-		err = table.insertRow(primaryKey, row, uid, tx)
+		err = table.insertRow(primaryKey, row, uid, bw)
 		if err != nil {
 			return fmt.Errorf("failed to insert row: %w", err)
 		}
-		if tx.SavePoint == 0 {
+		if bw.Buffered() == 0 {
 			count += pending
 			pending = 0
 		}
 		pending++
-		err = tx.MarkSavepoint()
-		if err != nil {
-			return fmt.Errorf("failed to mark tx save point: %w", err)
-		}
-		if tx.SavePoint == 0 {
+		bw.SetSyncPoint()
+		if bw.Buffered() == 0 {
 			count += pending
 			pending = 0
 		}
@@ -886,7 +878,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 	}
 
 	if shouldCommit {
-		err := tx.Commit()
+		err := bw.Flush()
 		if err != nil {
 			return fmt.Errorf("failed to commit rows: %w", err)
 		}
@@ -904,7 +896,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 	}
 }
 
-func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, tx db.WriteTxn) error {
+func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, bw db.BatchWriter) error {
 	newItem := &Item{key: primaryKey, row: row}
 
 	key := makeRowKey(table.Id, newItem.key)
@@ -914,13 +906,10 @@ func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, t
 		return fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
 
-	err = tx.Set(key, val)
-	if err != nil {
-		return fmt.Errorf("failed to set pairs: %w", err)
-	}
+	bw.Set(key, val)
 
 	for _, index := range table.Indexes {
-		if err := index.insert(newItem, tx); err != nil {
+		if err := index.insert(newItem, bw); err != nil {
 			return fmt.Errorf("failed to insert index item: %w", err)
 		}
 	}
@@ -947,16 +936,19 @@ type UpdatedRow struct {
 
 // Update with an operation log
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, tx db.WriteTxn) error {
+func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, tx db.ReadTxn, bw db.BatchWriter) error {
 	shouldCommit := false
 	if tx == nil {
-		shouldCommit = true
 		var err error
-		tx, err = table.Base.NewWriteTx()
+		tx, err = table.Base.NewReadTx()
 		if err != nil {
 			return err
 		}
 		defer tx.Discard()
+	}
+	if bw == nil {
+		shouldCommit = true
+		bw = table.Base.NewBatchWriter()
 	}
 
 	var oldRow sqltypes.Row
@@ -986,15 +978,12 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		if err != nil {
 			return fmt.Errorf("failed to wait on row update limiter: %w", err)
 		}
-		err = table.updateRow(row.PKey, row.Data, uid, tx)
+		err = table.updateRow(row.PKey, row.Data, uid, tx, bw)
 		if err != nil {
 			return fmt.Errorf("failed to update row: %w", err)
 		}
 
-		err = tx.MarkSavepoint()
-		if err != nil {
-			return fmt.Errorf("failed to mark tx save point: %w", err)
-		}
+		bw.SetSyncPoint()
 
 		select {
 		case <-ctx.Done():
@@ -1003,7 +992,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		}
 	}
 	if shouldCommit {
-		err := tx.Commit()
+		err := bw.Flush()
 		if err != nil {
 			return fmt.Errorf("failed to commit rows: %w", err)
 		}
@@ -1020,7 +1009,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 	}
 }
 
-func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid string, tx db.WriteTxn) error {
+func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid string, tx db.ReadTxn, bw db.BatchWriter) error {
 	row, err := table.readRow(primaryKey, tx)
 	if err != nil {
 		return fmt.Errorf("failed to read row %d from table %s: %w", primaryKey, table.Id, err)
@@ -1029,7 +1018,7 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 
 	for key := range updatedRow {
 		for _, index := range table.GetIndexContains(key) {
-			err = index.delete(&item, tx)
+			err = index.delete(&item, bw)
 			if err != nil {
 				return fmt.Errorf("failed to delete index item: %w", err)
 			}
@@ -1049,13 +1038,11 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 	if err != nil {
 		return fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
-	if err := tx.Set(rowKey, rowVal); err != nil {
-		return fmt.Errorf("failed to set pairs: %w", err)
-	}
+	bw.Set(rowKey, rowVal)
 
 	for key := range updatedRow {
 		for _, index := range table.GetIndexContains(key) {
-			err = index.insert(&item, tx)
+			err = index.insert(&item, bw)
 			if err != nil {
 				return fmt.Errorf("failed to insert index item: %w", err)
 			}
@@ -1068,29 +1055,29 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 // Delete
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
 // if record is true, it will create an operation log.
-func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, wtx db.WriteTxn, recordLogs bool) error {
-	if wtx == nil {
-		var err error
-		wtx, err = table.Base.NewWriteTx()
-		if err != nil {
-			return err
-		}
-		defer wtx.Discard()
+func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, bw db.BatchWriter, recordLogs bool) error {
+	if bw == nil {
+		bw = table.Base.NewBatchWriter()
 		rtx, err := table.Base.NewReadTx()
 		if err != nil {
 			return err
 		}
 		defer rtx.Discard()
-		err = table.delete(ctx, primaryKeys, deleteLinks, rtx, wtx, recordLogs)
+		err = table.delete(ctx, primaryKeys, deleteLinks, rtx, bw, recordLogs)
 		if err != nil {
 			return err
 		}
-		err = wtx.Commit()
+		err = bw.Flush()
 		if err != nil {
 			return fmt.Errorf("failed to commit rows: %w", err)
 		}
 	} else {
-		err := table.delete(ctx, primaryKeys, deleteLinks, wtx, wtx, recordLogs)
+		rtx, err := table.Base.NewReadTx()
+		if err != nil {
+			return err
+		}
+		defer rtx.Discard()
+		err = table.delete(ctx, primaryKeys, deleteLinks, rtx, bw, recordLogs)
 		if err != nil {
 			return err
 		}
@@ -1098,7 +1085,7 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	return nil
 }
 
-func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, rtx db.Txn, wtx db.WriteTxn, record bool) error {
+func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, rtx db.Txn, bw db.BatchWriter, record bool) error {
 	var count int
 	defer func() {
 		tableCount := atomic.LoadInt64(&table.RowCount)
@@ -1136,20 +1123,17 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 		if err != nil {
 			return fmt.Errorf("failed to wait on row update limiter: %w", err)
 		}
-		err = table.deleteRow(key, deleteLinks, rtx, wtx)
+		err = table.deleteRow(key, deleteLinks, rtx, bw)
 		if err != nil {
 			return fmt.Errorf("failed to delete row: %w", err)
 		}
-		if wtx.SavePoint == 0 {
+		if bw.Buffered() == 0 {
 			count += pending
 			pending = 0
 		}
 		pending++
-		err = wtx.MarkSavepoint()
-		if err != nil {
-			return fmt.Errorf("failed to mark tx save point: %w", err)
-		}
-		if wtx.SavePoint == 0 {
+		bw.SetSyncPoint()
+		if bw.Buffered() == 0 {
 			count += pending
 			pending = 0
 		}
@@ -1172,7 +1156,7 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	}
 }
 
-func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, rtx db.ReadTxn, wtx db.WriteTxn) error {
+func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, rtx db.ReadTxn, bw db.BatchWriter) error {
 	row, err := table.readRow(primaryKey, rtx)
 	if err != nil {
 		return err
@@ -1182,12 +1166,10 @@ func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, rtx db.ReadTx
 
 	key := makeRowKey(table.Id, newItem.key)
 
-	if err := wtx.Delete(key); err != nil {
-		return fmt.Errorf("failed to delete: %v", err)
-	}
+	bw.Delete(key)
 
 	for _, index := range table.Indexes {
-		if err := index.delete(newItem, wtx); err != nil {
+		if err := index.delete(newItem, bw); err != nil {
 			return fmt.Errorf("failed to delete index: %w", err)
 		}
 	}

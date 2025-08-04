@@ -30,21 +30,15 @@ func (table *Table) UpdateStatistics() error {
 	defer rtx.Discard()
 	it := rtx.NewIterator(badger.IteratorOptions{})
 	defer it.Close()
-	wtx, err := table.Base.NewWriteTx()
-	if err != nil {
-		return err
-	}
-	defer wtx.Discard()
+	bw := table.Base.NewBatchWriter()
 	prefix := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
 	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 		key := it.Item().KeyCopy(nil)
 		if _, ok := colKeys[string(key[len(prefix):])]; !ok {
-			if err := wtx.Delete(key); err != nil {
-				return fmt.Errorf("failed to delete: %w", err)
-			}
+			bw.Delete(key)
 		}
 	}
-	if err := wtx.Commit(); err != nil {
+	if err := bw.Flush(); err != nil {
 		return fmt.Errorf("failed to commit: %w", err)
 	}
 
@@ -75,7 +69,7 @@ func (table *Table) buildHistogram(index *Index, bucketNum int) error {
 		return fmt.Errorf("failed to build histogram from index: %w", err)
 	}
 
-	tx, err := table.Base.NewWriteTx()
+	tx, err := table.Base.db.NewTransaction(false)
 	if err != nil {
 		return err
 	}

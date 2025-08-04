@@ -13,6 +13,7 @@ import (
 
 const (
 	prefetchSize int = 100
+	batchSize    int = 500
 )
 
 type Item struct {
@@ -60,7 +61,7 @@ func (fkv *FKV) Set(key, val []byte) error {
 
 func (fkv *FKV) Delete(key []byte) error {
 	key = fkv.makeDataKey(key)
-	err := fkv.del(key)
+	err := fkv.delete(key)
 	if err != nil {
 		return err
 	}
@@ -192,6 +193,85 @@ func (item IteratorItem) ValueCopy(buf []byte) ([]byte, error) {
 		return item.it.vals[0], nil
 	}
 	return append(buf, item.it.vals[0]...), nil
+}
+
+type BatchWriter struct {
+	fkv  *FKV
+	keys [][]byte
+	vals [][]byte
+	sync int
+
+	err error
+}
+
+func (fkv *FKV) NewBatchWriter() db.BatchWriter {
+	bw := &BatchWriter{
+		fkv: fkv,
+	}
+	return bw
+}
+
+func (bw *BatchWriter) Set(key, val []byte) {
+	bw.keys = append(bw.keys, key)
+	bw.vals = append(bw.vals, val)
+	bw.flush(false)
+}
+
+func (bw *BatchWriter) Delete(key []byte) {
+	bw.keys = append(bw.keys, key)
+	bw.vals = append(bw.vals, nil)
+	bw.flush(false)
+}
+
+func (bw *BatchWriter) SetSyncPoint() {
+	bw.sync = len(bw.keys)
+}
+
+func (bw *BatchWriter) Buffered() int {
+	return len(bw.keys)
+}
+
+func (bw *BatchWriter) Flush() error {
+	bw.flush(true)
+	return bw.err
+}
+
+func (bw *BatchWriter) flush(force bool) {
+	if !force && len(bw.keys) < batchSize {
+		return
+	}
+
+	n := len(bw.keys)
+	if !force && bw.sync != 0 {
+		n = bw.sync
+	}
+
+	tx, err := database.CreateTransaction()
+	if err != nil {
+		bw.err = fmt.Errorf("failed to create fdb tx: %w", err)
+		return
+	}
+
+	for i, key := range bw.keys[:n] {
+		key = bw.fkv.makeDataKey(key)
+		if bw.vals[i] != nil {
+			tx.Set(fdb.Key(key), bw.vals[i])
+		} else {
+			tx.Clear(fdb.Key(key))
+		}
+	}
+
+	bw.fkv.stepVersion(tx)
+	err = tx.Commit().Get()
+	if err != nil {
+		bw.err = fmt.Errorf("failed to commit: %w", err)
+		return
+	}
+	bw.fkv.resetRtx()
+
+	bw.keys = bw.keys[n:]
+	bw.vals = bw.vals[n:]
+	bw.sync = 0
 }
 
 type Sequence struct {

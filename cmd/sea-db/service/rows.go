@@ -276,7 +276,7 @@ func updateRows(ctx context.Context, token, uid, uuid, tableId, tableName string
 		}
 	}
 
-	err = bmTable.Update(ctx, bmUpdatedRows, uid, nil)
+	err = bmTable.Update(ctx, bmUpdatedRows, uid, nil, nil)
 	if err != nil {
 		return &appError{
 			Error:   fmt.Errorf("failed to update rows in base %s from basemanager: %w", uuid, err),
