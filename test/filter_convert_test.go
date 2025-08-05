@@ -20,6 +20,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -34,6 +35,7 @@ func TestFilterConvert(t *testing.T) {
 		t.FailNow()
 	}
 	const uuid = "56847e13-0d14-4b5a-a449-32cfcddfc876"
+	defer fkv.DropBase(uuid)
 	err = bm.SetBase(uuid, data)
 	if err != nil {
 		t.Errorf("failed to set base: %s", err)

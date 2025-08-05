@@ -80,13 +80,13 @@ func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
 			TableName: "Table2",
 			Updates: []service.UpdatedRow{
 				{
-					PrimaryKey: 0,
+					PrimaryKey: 1,
 					Row: sqltypes.Row{
 						"名称": "T2R1_updated",
 					},
 				},
 				{
-					PrimaryKey: 1,
+					PrimaryKey: 2,
 					Row: sqltypes.Row{
 						"名称": "T2R3_updated",
 					},
@@ -97,7 +97,7 @@ func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
 			TableName: "Table1",
 			Updates: []service.UpdatedRow{
 				{
-					PrimaryKey: 2,
+					PrimaryKey: 3,
 					Row: sqltypes.Row{
 						"名称":         "T1R1_updated",
 						"multi_col":  []string{"tag3", "tag4"},
@@ -105,7 +105,7 @@ func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
 					},
 				},
 				{
-					PrimaryKey: 3,
+					PrimaryKey: 4,
 					Row: sqltypes.Row{
 						"名称":         "T1R3_updated",
 						"multi_col":  []string{"tag1", "tag2"},
@@ -128,13 +128,13 @@ func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
 			TableName: "Table1",
 			Updates: []service.UpdatedRow{
 				{
-					PrimaryKey: 2,
+					PrimaryKey: 3,
 					Row: sqltypes.Row{
 						"_last_modifier": "test@local.user",
 					},
 				},
 				{
-					PrimaryKey: 3,
+					PrimaryKey: 4,
 					Row: sqltypes.Row{
 						"_last_modifier": "default@local.user",
 						"_mtime":         "2020-08-09T09:21:45.998+00:00",
@@ -232,15 +232,15 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 		{
 			TableName: "Table1",
 			RowPKs: []uint64{
-				0,
 				1,
+				2,
 			},
 		},
 		{
 			TableName: "Table3",
 			RowPKs: []uint64{
-				0,
 				1,
+				2,
 			},
 		},
 	}

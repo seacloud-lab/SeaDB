@@ -5,10 +5,10 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"github.com/dgraph-io/badger/v3"
 	"github.com/seafileltd/sea-db/storage/db"
 
 	"github.com/apple/foundationdb/bindings/go/src/fdb"
+	"github.com/dgraph-io/badger/v3"
 )
 
 const (
@@ -129,11 +129,11 @@ func (it *Iterator) Item() db.Item {
 }
 
 func (it *Iterator) prefetch() {
-	tx, err := database.CreateTransaction()
+	rtx, err := it.fkv.beginRTX()
 	if err != nil {
 		return
 	}
-	rtx := tx.Snapshot()
+	defer rtx.close()
 
 	var begin, end []byte
 	if !it.reverse {
@@ -153,6 +153,8 @@ func (it *Iterator) prefetch() {
 		return
 	}
 
+	it.keys = nil
+	it.vals = nil
 	for _, item := range items {
 		key := it.fkv.trimDataKey(item.Key)
 		if it.prefix != nil && !bytes.HasPrefix(key, it.prefix) {
@@ -240,34 +242,36 @@ func (bw *BatchWriter) flush(force bool) {
 	if !force && len(bw.keys) < batchSize {
 		return
 	}
+	if bw.err != nil {
+		return
+	}
 
 	n := len(bw.keys)
 	if !force && bw.sync != 0 {
 		n = bw.sync
 	}
 
-	tx, err := database.CreateTransaction()
+	wtx, err := bw.fkv.beginWTX()
 	if err != nil {
-		bw.err = fmt.Errorf("failed to create fdb tx: %w", err)
+		bw.err = err
 		return
 	}
+	defer wtx.close()
 
 	for i, key := range bw.keys[:n] {
 		key = bw.fkv.makeDataKey(key)
 		if bw.vals[i] != nil {
-			tx.Set(fdb.Key(key), bw.vals[i])
+			wtx.Set(fdb.Key(key), bw.vals[i])
 		} else {
-			tx.Clear(fdb.Key(key))
+			wtx.Clear(fdb.Key(key))
 		}
 	}
 
-	bw.fkv.stepVersion(tx)
-	err = tx.Commit().Get()
+	err = wtx.Commit()
 	if err != nil {
-		bw.err = fmt.Errorf("failed to commit: %w", err)
+		bw.err = err
 		return
 	}
-	bw.fkv.resetRtx()
 
 	bw.keys = bw.keys[n:]
 	bw.vals = bw.vals[n:]
@@ -305,15 +309,16 @@ func (fkv *FKV) AcquireSequence(key []byte) (db.Sequence, error) {
 func (seq *Sequence) acquire() (bool, error) {
 	const bandwidth uint64 = 100
 
-	tx, err := database.CreateTransaction()
+	wtx, err := seq.fkv.beginWTX()
 	if err != nil {
-		return false, fmt.Errorf("failed to create fdb tx: %w", err)
+		return false, err
 	}
+	defer wtx.close()
 
 	key := seq.fkv.makeDataKey(seq.key)
-	val, err := tx.Get(fdb.Key(key)).Get()
+	val, err := wtx.Get(fdb.Key(key)).Get()
 	if err != nil {
-		return false, fmt.Errorf("failed to get fdb key %q: %w", key, err)
+		return false, fmt.Errorf("failed to get fdb key %#v: %w", string(key), err)
 	}
 
 	if val != nil {
@@ -322,29 +327,30 @@ func (seq *Sequence) acquire() (bool, error) {
 	seq.stop = seq.curr + bandwidth + 1
 
 	val = binary.LittleEndian.AppendUint64(nil, seq.stop-1)
-	tx.Set(fdb.Key(key), val)
+	wtx.Set(fdb.Key(key), val)
 
-	seq.fkv.stepVersion(tx)
-	err = tx.Commit().Get()
+	err = wtx.Commit()
 	if isConflictError(err) {
 		return false, nil
 	} else if err != nil {
-		return false, fmt.Errorf("failed to commit fdb tx: %w", err)
+		return false, err
 	}
-	seq.fkv.resetRtx()
 
 	return true, nil
 }
 
 func (seq *Sequence) Release() {
-	tx, err := database.CreateTransaction()
+	wtx, err := seq.fkv.beginWTX()
 	if err != nil {
 		return
 	}
+	defer wtx.close()
 
 	key := seq.fkv.makeDataKey(seq.key)
-	val, err := tx.Get(fdb.Key(key)).Get()
+	val, err := wtx.Get(fdb.Key(key)).Get()
 	if err != nil {
+		return
+	} else if val == nil {
 		return
 	}
 
@@ -357,14 +363,12 @@ func (seq *Sequence) Release() {
 	}
 
 	val = binary.LittleEndian.AppendUint64(nil, seq.curr)
-	tx.Set(fdb.Key(key), val)
+	wtx.Set(fdb.Key(key), val)
 
-	seq.fkv.stepVersion(tx)
-	err = tx.Commit().Get()
+	err = wtx.Commit()
 	if err != nil {
 		return
 	}
-	seq.fkv.resetRtx()
 
 	seq.stop = seq.curr + 1
 }

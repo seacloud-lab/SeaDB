@@ -51,6 +51,7 @@ type Config struct {
 
 	Storage struct {
 		DataDir            string `envconfig:"SEADB_DATA_DIR"`
+		ClusterFile        string `envconfig:"SEADB_CLUSTER_FILE"`
 		StorageCleanupTime string `envconfig:"SEADB_STORAGE_CLEANUP_TIME" default:"00:00"`
 	}
 

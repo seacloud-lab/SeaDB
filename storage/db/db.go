@@ -10,10 +10,11 @@ type DB interface {
 	NewTransaction(readOnly bool) (Txn, error)
 	Close()
 	MaxVersion() (uint64, error)
-	Backup(w io.Writer, since uint64) (uint64, error)
 
 	NewBatchWriter() BatchWriter
 	AcquireSequence([]byte) (Sequence, error)
+
+	Backup(w io.Writer) (uint64, error)
 }
 
 type BatchWriter interface {

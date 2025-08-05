@@ -1,28 +1,31 @@
 package fkv
 
 import (
-	"io"
+	"errors"
+
+	"github.com/seafileltd/sea-db/storage/db"
 
 	"github.com/apple/foundationdb/bindings/go/src/fdb"
-	"github.com/seafileltd/sea-db/storage/db"
 )
 
+// NewTransaction is kept for compatibility with the db.Transaction interface.
 func (fkv *FKV) NewTransaction(bool) (db.Txn, error) {
 	return fkv, nil
 }
 
-func (fkv *FKV) Backup(io.Writer, uint64) (uint64, error) {
-	return 0, nil
-}
-
+// Commit is kept for compatibility with the db.Transaction interface.
 func (fkv *FKV) Commit() error {
 	return nil
 }
 
+// Discard is kept for compatibility with the db.Transaction interface.
 func (fkv *FKV) Discard() {
 }
 
 func isConflictError(err error) bool {
-	e, ok := err.(fdb.Error)
-	return ok && e.Code == 1020
+	var e fdb.Error
+	if errors.As(err, &e) {
+		return e.Code == 1020
+	}
+	return false
 }

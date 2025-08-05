@@ -33,6 +33,7 @@ func (fkv *FKV) createBase() error {
 		if err != nil {
 			return err
 		} else if val != nil {
+			// pkey already exists, try again
 			continue
 		}
 
@@ -40,6 +41,7 @@ func (fkv *FKV) createBase() error {
 		if err != nil {
 			return err
 		} else if !ok {
+			// conflict, try again
 			continue
 		}
 
@@ -50,23 +52,24 @@ func (fkv *FKV) createBase() error {
 }
 
 func (fkv *FKV) initBaseInfo(pkey uint32) (bool, error) {
-	tx, err := database.CreateTransaction()
+	wtx, err := fkv.beginWTX()
 	if err != nil {
-		return false, fmt.Errorf("failed to create fdb tx: %w", err)
+		return false, err
 	}
+	defer wtx.close()
 
 	key := makeBaseInfoKey(fkv.baseID)
-	val, err := tx.Get(fdb.Key(key)).Get()
+	val, err := wtx.Get(fdb.Key(key)).Get()
 	if err != nil {
-		return false, fmt.Errorf("failed to get fdb key %q: %w", key, err)
+		return false, fmt.Errorf("failed to get fdb key %#v: %w", string(key), err)
 	}
 	if val != nil {
 		return true, nil // base info already exists
 	}
 	key = makeBasePkeyKey(pkey)
-	val, err = tx.Get(fdb.Key(key)).Get()
+	val, err = wtx.Get(fdb.Key(key)).Get()
 	if err != nil {
-		return false, fmt.Errorf("failed to get fdb key %q: %w", key, err)
+		return false, fmt.Errorf("failed to get fdb key %#v: %w", string(key), err)
 	}
 	if val != nil {
 		return false, nil // base pkey already exists
@@ -77,20 +80,24 @@ func (fkv *FKV) initBaseInfo(pkey uint32) (bool, error) {
 	}
 	val, err = json.Marshal(info)
 	if err != nil {
-		return false, fmt.Errorf("failed to marshal json: %w", err)
+		return false, fmt.Errorf("failed to marshal base info: %w", err)
 	}
 
-	tx.Set(fdb.Key(makeBaseInfoKey(fkv.baseID)), val)
-	tx.Set(fdb.Key(makeBasePkeyKey(pkey)), []byte(fkv.baseID))
-	tx.Set(fdb.Key(makeBaseVersionKey(pkey)), make([]byte, 8))
+	wtx.Set(fdb.Key(makeBaseInfoKey(fkv.baseID)), val)
+	wtx.Set(fdb.Key(makeBasePkeyKey(pkey)), []byte(fkv.baseID))
+	wtx.Set(fdb.Key(makeBaseVersionKey(pkey)), make([]byte, 8))
 
-	err = tx.Commit().Get()
+	err = wtx.Transaction.Commit().Get()
+
+	fkv.tx.mutex.Lock()
+	defer fkv.tx.mutex.Unlock()
+	fkv.updateLastWrite()
+
 	if isConflictError(err) {
 		return false, nil
 	} else if err != nil {
-		return false, fmt.Errorf("failed to commit fdb tx: %w", err)
+		return false, err
 	}
-	fkv.resetRtx()
 
 	return true, nil
 }
@@ -109,10 +116,44 @@ func (fkv *FKV) loadBaseInfo() error {
 	return nil
 }
 
+func DropBase(baseID string) error {
+	fkv, err := Open(baseID, false)
+	if errors.Is(err, ErrBaseNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	defer fkv.Close()
+
+	wtx, err := fkv.beginWTX()
+	if err != nil {
+		return err
+	}
+	defer wtx.close()
+
+	wtx.Clear(fdb.Key(makeBaseInfoKey(baseID)))
+	wtx.Clear(fdb.Key(makeBasePkeyKey(fkv.info.PKey)))
+	wtx.Clear(fdb.Key(makeBaseVersionKey(fkv.info.PKey)))
+
+	r, err := fdb.PrefixRange(fkv.makeDataKey(nil))
+	if err != nil {
+		return err
+	}
+	wtx.ClearRange(r)
+
+	err = wtx.Transaction.Commit().Get()
+	if err != nil {
+		return fmt.Errorf("failed to commit fdb tx: %w", err)
+	}
+	return nil
+}
+
 func (fkv *FKV) MaxVersion() (uint64, error) {
 	val, err := fkv.get(makeBaseVersionKey(fkv.info.PKey))
 	if err != nil {
 		return 0, err
+	} else if val == nil {
+		return 0, nil
 	}
 	version := binary.LittleEndian.Uint64(val)
 	return version, nil
