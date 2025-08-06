@@ -155,7 +155,7 @@ func CreateTable(baseID, tableName string) (string, error) {
 	}
 	defer base.Close(false)
 
-	table, err := base.GetTableByName(tableName, false, nil)
+	_, err = base.GetTableByName(tableName, false, nil)
 	if err == nil {
 		return "", ErrTableExist
 	} else if err != ErrTableNotExist {
@@ -172,7 +172,7 @@ func CreateTable(baseID, tableName string) (string, error) {
 
 	tableId := utils.Generator4LengthIdWithMap(tableIds)
 
-	table, err = base.NewTable(tableId, tableName, 0)
+	table, err := base.NewTable(tableId, tableName, 0)
 	if err != nil {
 		return "", err
 	}

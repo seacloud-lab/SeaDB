@@ -101,47 +101,6 @@ func (table *Table) loadRowSchema(tx db.Txn) error {
 	return nil
 }
 
-func (schema *RowSchema) save() error {
-	table := schema.table
-	fileDescProto := protodesc.ToFileDescriptorProto(schema)
-	data, err := proto.Marshal(fileDescProto)
-	if err != nil {
-		return err
-	}
-
-	tx, err := table.Base.NewWriteTx()
-	if err != nil {
-		return err
-	}
-	defer tx.Discard()
-
-	buf := make([]byte, 8)
-	binary.BigEndian.PutUint64(buf, schema.NextFieldNumber)
-	key := new(bytes.Buffer)
-	key.WriteByte(rowSchemaFlag)
-	key.WriteString(table.Id)
-	key.WriteString("schema_next_field_number")
-	err = tx.Set(key.Bytes(), buf)
-	if err != nil {
-		return fmt.Errorf("failed to set next field number: %w", err)
-	}
-
-	key = new(bytes.Buffer)
-	key.WriteByte(rowSchemaFlag)
-	key.WriteString(table.Id)
-	key.WriteString("schema_descriptor")
-	err = tx.Set(key.Bytes(), data)
-	if err != nil {
-		return fmt.Errorf("failed to set file descriptor proto: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit: %w", err)
-	}
-
-	return nil
-}
-
 func (table *Table) marshalRow(row sqltypes.Row) ([]byte, error) {
 	schema := table.rowSchema
 	columns := table.Columns
