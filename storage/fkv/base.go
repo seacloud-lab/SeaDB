@@ -158,3 +158,22 @@ func (fkv *FKV) MaxVersion() (uint64, error) {
 	version := binary.LittleEndian.Uint64(val)
 	return version, nil
 }
+
+func (fkv *FKV) Size() (int64, error) {
+	rtx, err := fkv.beginRTX()
+	if err != nil {
+		return 0, err
+	}
+	defer rtx.close()
+
+	r, err := fdb.PrefixRange(fkv.makeDataKey(nil))
+	if err != nil {
+		return 0, err
+	}
+	size, err := rtx.GetEstimatedRangeSizeBytes(r).Get()
+	if err != nil {
+		return 0, fmt.Errorf("failed to get estimated range size: %w", err)
+	}
+
+	return size, nil
+}

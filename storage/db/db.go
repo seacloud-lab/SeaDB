@@ -14,6 +14,7 @@ type DB interface {
 	NewBatchWriter() BatchWriter
 	AcquireSequence([]byte) (Sequence, error)
 
+	Size() (int64, error)
 	Backup(w io.Writer) (uint64, error)
 }
 

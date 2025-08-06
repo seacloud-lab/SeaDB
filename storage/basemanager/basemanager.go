@@ -325,6 +325,10 @@ func (base *Base) Close(waitForClose bool) {
 	}
 }
 
+func (base *Base) Size() (int64, error) {
+	return base.db.Size()
+}
+
 // ConvertValue convert row values to fitting the format of basemanager.
 func ConvertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (interface{}, error) {
 	if sqltypes.IsNullValue(val, col.Kind, col.Type) {
