@@ -13,9 +13,8 @@ import (
 )
 
 const (
-	typeDocRow   = 0x00
-	typeKVRow    = 0x01
-	typeJointRow = 0x02
+	typeKVRow    = 0x00
+	typeJointRow = 0x01
 )
 
 var (
@@ -85,7 +84,6 @@ func (v *syncmap) UnmarshalBSON(data []byte) error {
 // When KVRow is used for join, KVRow may be shared by more than one operator,
 // we should use sync.Map to handle concurrent writes to the cache.
 type KVRow struct {
-	TableId    string                         `bson:"tableid"`
 	Raw        []byte                         `bson:"data"`
 	PKey       uint64                         `bson:"pkey"`
 	Cache      document                       `bson:"cache"`
@@ -95,7 +93,7 @@ type KVRow struct {
 	message    *dynamicpb.Message
 }
 
-func NewKVRow(tableId string, descriptor protoreflect.MessageDescriptor, pkey uint64, raw []byte, forJoin bool) *KVRow {
+func NewKVRow(descriptor protoreflect.MessageDescriptor, pkey uint64, raw []byte, forJoin bool) *KVRow {
 	// We use empty bson row instead of nil for performance reasons:
 	// (bson.Raw).LookupErr() function would generate a stack trace if nil is
 	// passed, which is quite expensive.
@@ -105,7 +103,6 @@ func NewKVRow(tableId string, descriptor protoreflect.MessageDescriptor, pkey ui
 
 	if forJoin {
 		return &KVRow{
-			TableId:    tableId,
 			Raw:        raw,
 			PKey:       pkey,
 			ForJoin:    true,
@@ -115,7 +112,6 @@ func NewKVRow(tableId string, descriptor protoreflect.MessageDescriptor, pkey ui
 	}
 
 	return &KVRow{
-		TableId:    tableId,
 		Raw:        raw,
 		PKey:       pkey,
 		Cache:      make(document),
@@ -137,6 +133,9 @@ func (row *KVRow) Get(key string) interface{} {
 		}
 	}
 
+	if row.Descriptor == nil {
+		return nil
+	}
 	if row.message == nil {
 		message := dynamicpb.NewMessage(row.Descriptor)
 		err := proto.Unmarshal(row.Raw, message)
@@ -155,7 +154,7 @@ func (row *KVRow) Get(key string) interface{} {
 	var v any
 	if row.message.Has(fieldDesc) {
 		reflectValue := row.message.Get(fieldDesc)
-		v = ReflectValueToRowValue(fieldDesc, reflectValue)
+		v = PbValueToRowValue(fieldDesc, reflectValue)
 	}
 
 	if row.ForJoin {
@@ -166,7 +165,7 @@ func (row *KVRow) Get(key string) interface{} {
 	return v
 }
 
-func ReflectValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflect.Value) any {
+func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflect.Value) any {
 	switch fieldDesc.Kind() {
 	case protoreflect.StringKind:
 		if fieldDesc.IsList() {
@@ -258,21 +257,51 @@ func (row *KVRow) Size() int {
 	return size
 }
 
-func (row *KVRow) FillDescriptors(descriptors map[string]protoreflect.MessageDescriptor) {
-	if _, ok := descriptors[row.TableId]; !ok {
-		descriptors[row.TableId] = row.Descriptor
+func (row *KVRow) FillDescriptors(descriptors map[int]protoreflect.MessageDescriptor) {
+	if _, ok := descriptors[-1]; !ok {
+		descriptors[-1] = row.Descriptor
 	}
 }
 
 // DocRow is used to encapsulate Row and then encode it as BSON.
 type DocRow struct {
-	Data document `bson:"data"`
+	Cache document `bson:"cache"`
 }
 
 func NewDocRow(data Row) *DocRow {
 	return &DocRow{
-		Data: document(data),
+		Cache: document(data),
 	}
+}
+
+func (row DocRow) Get(key string) any {
+	return row.Cache[key]
+}
+
+func (row DocRow) Set(key string, val any) {
+	row.Cache[key] = val
+}
+
+func (row DocRow) Exist(key string) bool {
+	_, ok := row.Cache[key]
+	return ok
+}
+
+func (row DocRow) Size() int {
+	var size int
+	for key, val := range row.Cache {
+		size += SizeOf(key)
+		size += SizeOf(val)
+	}
+	return size
+}
+
+func (row DocRow) PrimaryKey() int64 {
+	return -1
+}
+
+func (row DocRow) Delete(key string) {
+	delete(row.Cache, key)
 }
 
 // Row is the simplest implementation of SQLRow.
@@ -397,14 +426,14 @@ func (row *JointRow) Clone() *JointRow {
 	return newRow
 }
 
-func (row *JointRow) FillDescriptors(descriptors map[string]protoreflect.MessageDescriptor) {
-	for _, child := range row.children {
+func (row *JointRow) FillDescriptors(descriptors map[int]protoreflect.MessageDescriptor) {
+	for i, child := range row.children {
 		kvRow, ok := child.(*KVRow)
 		if !ok {
 			continue
 		}
-		if _, ok := descriptors[kvRow.TableId]; !ok {
-			descriptors[kvRow.TableId] = kvRow.Descriptor
+		if _, ok := descriptors[i]; !ok {
+			descriptors[i] = kvRow.Descriptor
 		}
 	}
 }
@@ -412,12 +441,14 @@ func (row *JointRow) FillDescriptors(descriptors map[string]protoreflect.Message
 // Marshaling/Unmarshaling a SQLRow have following considerations:
 //  1. JointRow and SQLSlice will be handled manually, because they contain
 //     interface fields.
-//  2. Row, KVRow will be serialized to BSON format.
+//  2. Row, KVRow will be serialized to BSON in a format that can be
+//     deserialized into a KVRow, which saves the effort of recording the row
+//     types.
 //  3. The mapping from tableId to MessageDescriptor need to be stored in memory.
 //     During unmarshaling, each KVRow is populated with the MessageDescriptor based on the tableId.
 func MarshalSQLRow(buf []byte, row SQLRow) ([]byte, error) {
 	if literalRow, ok := row.(Row); ok {
-		buf = protowire.AppendVarint(buf, typeDocRow)
+		buf = protowire.AppendVarint(buf, typeKVRow)
 		docRow := NewDocRow(literalRow)
 		return bson.MarshalAppendWithRegistry(DefaultBSONRegistry, buf, docRow)
 	}
@@ -432,6 +463,9 @@ func MarshalSQLRow(buf []byte, row SQLRow) ([]byte, error) {
 
 	buf = protowire.AppendVarint(buf, uint64(len(jointRow.children)))
 	for index, child := range jointRow.children {
+		if literalRow, ok := child.(Row); ok {
+			child = NewDocRow(literalRow)
+		}
 		chunk, err := bson.MarshalWithRegistry(DefaultBSONRegistry, child)
 		if err != nil {
 			return nil, err
@@ -450,18 +484,13 @@ func MarshalSQLRow(buf []byte, row SQLRow) ([]byte, error) {
 	return buf, nil
 }
 
-func UnmarshalSQLRow(descriptors map[string]protoreflect.MessageDescriptor, data []byte) (SQLRow, error) {
+func UnmarshalSQLRow(descriptors map[int]protoreflect.MessageDescriptor, data []byte) (SQLRow, error) {
 	if len(data) == 0 {
 		return nil, fmt.Errorf("empty data")
-	} else if data[0] == typeDocRow {
-		row := new(DocRow)
-		err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, data[1:], row)
-
-		return Row(row.Data), err
 	} else if data[0] == typeKVRow {
 		row := new(KVRow)
 		err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, data[1:], row)
-		row.Descriptor = descriptors[row.TableId]
+		row.Descriptor = descriptors[-1]
 		return row, err
 	}
 	data = data[1:]
@@ -493,7 +522,7 @@ func UnmarshalSQLRow(descriptors map[string]protoreflect.MessageDescriptor, data
 		if err != nil {
 			return nil, err
 		}
-		child.Descriptor = descriptors[child.TableId]
+		child.Descriptor = descriptors[int(index)]
 		row.children[int(index)] = child
 	}
 

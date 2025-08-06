@@ -722,7 +722,7 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 
 	for _, table := range tables {
 		if contains(objs.tableIDs, table.Id) {
-			prefix := append([]byte{tableKeyFlag}, table.Name...)
+			prefix := append([]byte{tableKeyFlag}, table.Id...)
 			if err := wtx.Delete(prefix); err != nil {
 				return fmt.Errorf("failed to delete: %w", err)
 			}
@@ -741,7 +741,7 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 		}
 		table.DeletedIndexes = indexes
 
-		err = table.SaveMetadata()
+		err = table.SaveMetadata(false)
 		if err != nil {
 			return fmt.Errorf("failed to save metadata for table %s: %w", table.Name, err)
 		}
@@ -939,13 +939,7 @@ func SetBase(uuid string, jsonData []byte) error {
 		if err != nil {
 			return fmt.Errorf("failed to add columns: %w", err)
 		}
-		for _, column := range dt.Columns {
-			err = table.rowSchema.addSchema(column)
-			if err != nil {
-				continue
-			}
-		}
-		err = table.SaveMetadata()
+		err = table.SaveMetadata(true)
 		if err != nil {
 			return err
 		}

@@ -29,6 +29,10 @@ func StatsInit() error {
 			if err != nil {
 				return err
 			}
+			err = table.NewRowSchema()
+			if err != nil {
+				return err
+			}
 			err = initArchivedBasesStats(table)
 			if err != nil {
 				return err
@@ -49,6 +53,10 @@ func StatsInit() error {
 		if errors.Is(err, bm.ErrTableNotExist) {
 			needInitStats = true
 			table, err := kvMetaBase.NewTable("0001", "archived_tables_stats", 0)
+			if err != nil {
+				return err
+			}
+			err = table.NewRowSchema()
 			if err != nil {
 				return err
 			}
@@ -97,7 +105,7 @@ func initArchivedBasesStats(table *bm.Table) error {
 	}
 
 	// CreateIndex assumes that the table was already saved to disk before.
-	err = table.SaveMetadata()
+	err = table.SaveMetadata(true)
 	if err != nil {
 		return err
 	}
@@ -112,7 +120,7 @@ func initArchivedBasesStats(table *bm.Table) error {
 		return err
 	}
 
-	err = table.SaveMetadata()
+	err = table.SaveMetadata(false)
 	if err != nil {
 		return err
 	}
@@ -149,7 +157,7 @@ func initArchivedTablesStats(table *bm.Table) error {
 		return err
 	}
 
-	err = table.SaveMetadata()
+	err = table.SaveMetadata(true)
 	if err != nil {
 		return err
 	}
@@ -159,7 +167,7 @@ func initArchivedTablesStats(table *bm.Table) error {
 		return err
 	}
 
-	err = table.SaveMetadata()
+	err = table.SaveMetadata(false)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package basemanager
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -19,6 +20,8 @@ import (
 	"github.com/dgraph-io/badger/v3"
 	"github.com/dgraph-io/ristretto/z"
 	log "github.com/sirupsen/logrus"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
 )
 
 var (
@@ -152,6 +155,13 @@ func CreateTable(baseID, tableName string) (string, error) {
 	}
 	defer base.Close(false)
 
+	table, err := base.GetTableByName(tableName, false, nil)
+	if err == nil {
+		return "", ErrTableExist
+	} else if err != ErrTableNotExist {
+		return "", err
+	}
+
 	base.updateMDMutex.Lock()
 	defer base.updateMDMutex.Unlock()
 
@@ -162,22 +172,17 @@ func CreateTable(baseID, tableName string) (string, error) {
 
 	tableId := utils.Generator4LengthIdWithMap(tableIds)
 
-	table, err := base.NewTable(tableId, tableName, 0)
+	table, err = base.NewTable(tableId, tableName, 0)
 	if err != nil {
 		return "", err
 	}
 
-	table.rowSchema, err = initializeRowSchema(table)
+	err = table.NewRowSchema()
 	if err != nil {
 		return "", err
 	}
 
-	err = table.rowSchema.save()
-	if err != nil {
-		return "", err
-	}
-
-	err = table.SaveMetadata()
+	err = table.SaveMetadata(true)
 	if err != nil {
 		return "", err
 	}
@@ -223,7 +228,7 @@ func DeleteTable(baseID, tableId string) error {
 	table.IsDeleted = true
 	table.DeletedTime = time.Now()
 
-	err = table.SaveMetadata()
+	err = table.SaveMetadata(false)
 	if err != nil {
 		return err
 	}
@@ -246,14 +251,14 @@ func (base *Base) NewTable(tableID, tableName string, dtableFormatVersion int) (
 	return &table, err
 }
 
-func (table *Table) SaveMetadata() error {
+func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	tx, err := table.Base.NewWriteTx()
 	if err != nil {
 		return err
 	}
 	defer tx.Discard()
 
-	key := append([]byte{tableKeyFlag}, []byte(table.Name)...)
+	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
 
 	value, err := json.Marshal(table)
 	if err != nil {
@@ -262,6 +267,34 @@ func (table *Table) SaveMetadata() error {
 	if err := tx.Set(key, value); err != nil {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
+
+	if saveRowSchema {
+		buf := make([]byte, 8)
+		binary.BigEndian.PutUint64(buf, table.rowSchema.NextFieldNumber)
+		key := new(bytes.Buffer)
+		key.WriteByte(rowSchemaFlag)
+		key.WriteString(table.Id)
+		key.WriteString("schema_next_field_number")
+		err = tx.Set(key.Bytes(), buf)
+		if err != nil {
+			return fmt.Errorf("failed to set next field number: %w", err)
+		}
+
+		fileDescProto := protodesc.ToFileDescriptorProto(table.rowSchema)
+		data, err := proto.Marshal(fileDescProto)
+		if err != nil {
+			return fmt.Errorf("failed to marshal file descriptor proto: %w", err)
+		}
+		key = new(bytes.Buffer)
+		key.WriteByte(rowSchemaFlag)
+		key.WriteString(table.Id)
+		key.WriteString("schema_descriptor")
+		err = tx.Set(key.Bytes(), data)
+		if err != nil {
+			return fmt.Errorf("failed to set file descriptor proto: %w", err)
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
@@ -331,28 +364,28 @@ func (base *Base) readTableByName(name string, tx db.ReadTxn) (*Table, error) {
 		}
 		defer tx.Discard()
 	}
-	item, err := tx.Get(
-		append([]byte{tableKeyFlag}, []byte(name)...),
-	)
-	if errors.Is(err, badger.ErrKeyNotFound) {
-		return nil, ErrTableNotExist
-	} else if err != nil {
-		return nil, fmt.Errorf("failed to get db item: %w", err)
+	prefix := []byte{tableKeyFlag}
+	it := tx.NewIterator(badger.DefaultIteratorOptions)
+	defer it.Close()
+	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
+		value, err := it.Item().ValueCopy(nil)
+		if err != nil {
+			return nil, fmt.Errorf("failed to copy value: %w", err)
+		}
+		var table Table
+		err = json.Unmarshal(value, &table)
+		if err != nil {
+			return nil, fmt.Errorf("failed to unmarshal json: %w", err)
+		}
+		if table.Name == name {
+			err := initializeTable(base, &table, tx)
+			if err != nil {
+				return nil, err
+			}
+			return &table, nil
+		}
 	}
-	value, err := item.ValueCopy(nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to copy value: %w", err)
-	}
-	var table Table
-	err = json.Unmarshal(value, &table)
-	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal json: %w", err)
-	}
-	err = initializeTable(base, &table, tx)
-	if err != nil {
-		return nil, err
-	}
-	return &table, nil
+	return nil, ErrTableNotExist
 }
 
 // GetTableByID looks up a table by its id.
@@ -405,28 +438,28 @@ func (base *Base) readTableByID(id string, tx db.ReadTxn) (*Table, error) {
 		}
 		defer tx.Discard()
 	}
-	prefix := []byte{tableKeyFlag}
-	it := tx.NewIterator(badger.DefaultIteratorOptions)
-	defer it.Close()
-	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
-		value, err := it.Item().ValueCopy(nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to copy value: %w", err)
-		}
-		var table Table
-		err = json.Unmarshal(value, &table)
-		if err != nil {
-			return nil, fmt.Errorf("failed to unmarshal json: %w", err)
-		}
-		if table.Id == id {
-			err := initializeTable(base, &table, tx)
-			if err != nil {
-				return nil, err
-			}
-			return &table, nil
-		}
+	item, err := tx.Get(
+		append([]byte{tableKeyFlag}, []byte(id)...),
+	)
+	if errors.Is(err, badger.ErrKeyNotFound) {
+		return nil, ErrTableNotExist
+	} else if err != nil {
+		return nil, fmt.Errorf("failed to get db item: %w", err)
 	}
-	return nil, ErrTableNotExist
+	value, err := item.ValueCopy(nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to copy value: %w", err)
+	}
+	var table Table
+	err = json.Unmarshal(value, &table)
+	if err != nil {
+		return nil, fmt.Errorf("failed to unmarshal json: %w", err)
+	}
+	err = initializeTable(base, &table, tx)
+	if err != nil {
+		return nil, err
+	}
+	return &table, nil
 }
 
 func initializeIndexKinds(table *Table) error {
@@ -459,7 +492,7 @@ func initializeIndexKinds(table *Table) error {
 			return fmt.Errorf("failed to marshal json: %w", err)
 		}
 
-		key := append([]byte{tableKeyFlag}, []byte(table.Name)...)
+		key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
 		if err := tx.Set(key, value); err != nil {
 			return fmt.Errorf("failed to set pairs: %w", err)
 		}
@@ -491,7 +524,7 @@ func initializeTable(base *Base, table *Table, tx db.ReadTxn) error {
 		return fmt.Errorf("failed to initialize index column kinds for table %s in base %s: %w", table.Id, base.ID, err)
 	}
 
-	table.rowSchema, err = loadRowSchema(table, tx)
+	err = table.loadRowSchema(tx)
 	if err != nil {
 		return err
 	}
@@ -505,10 +538,20 @@ func (table *Table) AddColumns(added []*sqltypes.Column) error {
 	for _, column := range added {
 		column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
 		column.FillColumnKind()
-		table.Columns = append(table.Columns, column)
 
 		if _, ok := table.ColumnsByKey[column.Key]; ok {
 			return fmt.Errorf("columns %s already exist in table %s", column.Name, table.Name)
+		}
+
+		table.Columns = append(table.Columns, column)
+
+		if column.Key == "_pk" {
+			continue
+		}
+		// AddColumns is only used for adding columns internally. If the column kind is not supported, the schema addition will be skipped.
+		err := table.rowSchema.addColumn(column)
+		if err != nil {
+			continue
 		}
 	}
 	table.ColumnsByKey = sliceToMap(table.Columns,
@@ -579,7 +622,7 @@ func (table *Table) updateRowCount(rowCount int) error {
 	if err != nil {
 		return err
 	}
-	key := append([]byte{tableKeyFlag}, []byte(table.Name)...)
+	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
 	val, err := json.Marshal(table)
 	if err != nil {
 		return err
@@ -641,7 +684,7 @@ func (table *Table) ReadRow(key uint64, forJoin bool, tx db.ReadTxn) (*sqltypes.
 		return nil, fmt.Errorf("failed to copy item: %w", err)
 	}
 	descriptor := table.rowSchema.Messages().ByName("Row")
-	row := sqltypes.NewKVRow(table.Id, descriptor, key, value, forJoin)
+	row := sqltypes.NewKVRow(descriptor, key, value, forJoin)
 	return row, nil
 }
 
@@ -658,7 +701,7 @@ func (table *Table) readRow(key uint64, tx db.ReadTxn) (sqltypes.Row, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to copy value: %w", err)
 	}
-	row, err := table.rowSchema.unmarshal(table.Columns, value)
+	row, err := table.unmarshalRow(value)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal protobuf: %w", err)
 	}
@@ -703,7 +746,7 @@ func (iter *TableIter) Item() (*TableItem, error) {
 	}
 	key := binary.BigEndian.Uint64(iter.iter.Item().Key()[5:])
 	descriptor := iter.table.rowSchema.Messages().ByName("Row")
-	item := &TableItem{Key: key, Value: sqltypes.NewKVRow(iter.table.Id, descriptor, key, value, iter.forJoin)}
+	item := &TableItem{Key: key, Value: sqltypes.NewKVRow(descriptor, key, value, iter.forJoin)}
 	return item, nil
 }
 
@@ -717,7 +760,7 @@ func (iter *TableIter) item() (*Item, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to copy value: %w", err)
 	}
-	row, err := iter.table.rowSchema.unmarshal(iter.table.Columns, value)
+	row, err := iter.table.unmarshalRow(value)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal protobuf: %w", err)
 	}
@@ -866,7 +909,7 @@ func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, t
 
 	key := makeRowKey(table.Id, newItem.key)
 
-	val, err := table.rowSchema.marshal(table.Columns, newItem.row)
+	val, err := table.marshalRow(newItem.row)
 	if err != nil {
 		return fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
@@ -1002,7 +1045,7 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 	}
 
 	rowKey := makeRowKey(table.Id, primaryKey)
-	rowVal, err := table.rowSchema.marshal(table.Columns, row)
+	rowVal, err := table.marshalRow(row)
 	if err != nil {
 		return fmt.Errorf("failed to marshal protobuf: %w", err)
 	}

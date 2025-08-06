@@ -180,12 +180,12 @@ type fifoBuffer struct {
 		atEnd  bool
 	}
 
-	descriptors map[string]protoreflect.MessageDescriptor
+	descriptors map[int]protoreflect.MessageDescriptor
 }
 
 func newFifoBuffer(maxSize int) *fifoBuffer {
 	return &fifoBuffer{maxSize: maxSize,
-		descriptors: make(map[string]protoreflect.MessageDescriptor),
+		descriptors: make(map[int]protoreflect.MessageDescriptor),
 	}
 }
 
@@ -314,7 +314,7 @@ type bufferController struct {
 	buf         []sqltypes.SQLRow
 	heap        []*externalRows
 	bufSize     int
-	descriptors map[string]protoreflect.MessageDescriptor
+	descriptors map[int]protoreflect.MessageDescriptor
 }
 
 type rowComparator interface {
@@ -330,7 +330,7 @@ type externalRows struct {
 
 func newBufferController(rc rowComparator) *bufferController {
 	return &bufferController{rc: rc,
-		descriptors: make(map[string]protoreflect.MessageDescriptor),
+		descriptors: make(map[int]protoreflect.MessageDescriptor),
 	}
 }
 
@@ -459,7 +459,7 @@ func (bc *bufferController) PopHeap() (sqltypes.SQLRow, error) {
 	return row, nil
 }
 
-func writeSQLRow(descriptors map[string]protoreflect.MessageDescriptor, w io.Writer, row sqltypes.SQLRow) error {
+func writeSQLRow(descriptors map[int]protoreflect.MessageDescriptor, w io.Writer, row sqltypes.SQLRow) error {
 	if kvRow, ok := row.(*sqltypes.KVRow); ok {
 		kvRow.FillDescriptors(descriptors)
 	} else if jointRow, ok := row.(*sqltypes.JointRow); ok {
@@ -480,7 +480,7 @@ func writeSQLRow(descriptors map[string]protoreflect.MessageDescriptor, w io.Wri
 	return nil
 }
 
-func readSQLRow(descriptors map[string]protoreflect.MessageDescriptor, r io.Reader) (sqltypes.SQLRow, error) {
+func readSQLRow(descriptors map[int]protoreflect.MessageDescriptor, r io.Reader) (sqltypes.SQLRow, error) {
 	var length uint64
 	err := binary.Read(r, binary.LittleEndian, &length)
 	if err != nil {

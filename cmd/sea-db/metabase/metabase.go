@@ -59,7 +59,7 @@ func updateColumns(table *bm.Table, columns []*sqltypes.Column) error {
 		if err != nil {
 			return err
 		}
-		err = table.SaveMetadata()
+		err = table.SaveMetadata(true)
 		if err != nil {
 			return err
 		}

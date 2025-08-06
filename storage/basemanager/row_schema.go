@@ -1,6 +1,7 @@
 package basemanager
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"time"
@@ -23,7 +24,8 @@ type RowSchema struct {
 	table *Table
 }
 
-func initializeRowSchema(table *Table) (*RowSchema, error) {
+// NewRowSchema will create an empty RowSchema.
+func (table *Table) NewRowSchema() error {
 	descProto := &descriptorpb.DescriptorProto{
 		Name: proto.String("Row"),
 	}
@@ -40,52 +42,63 @@ func initializeRowSchema(table *Table) (*RowSchema, error) {
 
 	desc, err := protodesc.NewFile(fileDescProto, protoregistry.GlobalFiles)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	return &RowSchema{
+	table.rowSchema = &RowSchema{
 		NextFieldNumber: 1,
 		FileDescriptor:  desc,
 		table:           table,
-	}, nil
+	}
+	return nil
 }
 
-func loadRowSchema(table *Table, tx db.Txn) (*RowSchema, error) {
+func (table *Table) loadRowSchema(tx db.Txn) error {
 	rowSchema := new(RowSchema)
-	item, err := tx.Get(append(append([]byte{rowSchemaFlag}, []byte(table.Id)...), []byte("schema_next_field_number")...))
+	key := new(bytes.Buffer)
+	key.WriteByte(rowSchemaFlag)
+	key.WriteString(table.Id)
+	key.WriteString("schema_next_field_number")
+	item, err := tx.Get(key.Bytes())
 	if err != nil {
-		return nil, fmt.Errorf("failed to get next field number: %w", err)
+		return fmt.Errorf("failed to get next field number: %w", err)
 	}
 	value, err := item.ValueCopy(nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to copy item: %w", err)
+		return fmt.Errorf("failed to copy item: %w", err)
 	}
 	rowSchema.NextFieldNumber = binary.BigEndian.Uint64(value)
 
-	item, err = tx.Get(append(append([]byte{rowSchemaFlag}, []byte(table.Id)...), []byte("schema_descriptor")...))
+	// Do not use bytes.Buffer.Reset, as it will cause the content of the previous key to change.
+	key = new(bytes.Buffer)
+	key.WriteByte(rowSchemaFlag)
+	key.WriteString(table.Id)
+	key.WriteString("schema_descriptor")
+	item, err = tx.Get(key.Bytes())
 	if err != nil {
-		return nil, fmt.Errorf("failed to get file descriptor proto: %w", err)
+		return fmt.Errorf("failed to get file descriptor proto: %w", err)
 	}
 	value, err = item.ValueCopy(nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to copy item: %w", err)
+		return fmt.Errorf("failed to copy item: %w", err)
 	}
 
 	var fileDescProto descriptorpb.FileDescriptorProto
 	err = proto.Unmarshal(value, &fileDescProto)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode file descriptor proto: %w", err)
+		return fmt.Errorf("failed to decode file descriptor proto: %w", err)
 	}
 
 	desc, err := protodesc.NewFile(&fileDescProto, protoregistry.GlobalFiles)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create file descriptor: %w", err)
+		return fmt.Errorf("failed to create file descriptor: %w", err)
 	}
 	rowSchema.FileDescriptor = desc
 
 	rowSchema.table = table
 
-	return rowSchema, nil
+	table.rowSchema = rowSchema
+	return nil
 }
 
 func (schema *RowSchema) save() error {
@@ -104,12 +117,20 @@ func (schema *RowSchema) save() error {
 
 	buf := make([]byte, 8)
 	binary.BigEndian.PutUint64(buf, schema.NextFieldNumber)
-	err = tx.Set(append(append([]byte{rowSchemaFlag}, []byte(table.Id)...), []byte("schema_next_field_number")...), buf)
+	key := new(bytes.Buffer)
+	key.WriteByte(rowSchemaFlag)
+	key.WriteString(table.Id)
+	key.WriteString("schema_next_field_number")
+	err = tx.Set(key.Bytes(), buf)
 	if err != nil {
 		return fmt.Errorf("failed to set next field number: %w", err)
 	}
 
-	err = tx.Set(append(append([]byte{rowSchemaFlag}, []byte(table.Id)...), []byte("schema_descriptor")...), data)
+	key = new(bytes.Buffer)
+	key.WriteByte(rowSchemaFlag)
+	key.WriteString(table.Id)
+	key.WriteString("schema_descriptor")
+	err = tx.Set(key.Bytes(), data)
 	if err != nil {
 		return fmt.Errorf("failed to set file descriptor proto: %w", err)
 	}
@@ -121,7 +142,9 @@ func (schema *RowSchema) save() error {
 	return nil
 }
 
-func (schema *RowSchema) marshal(columns []*sqltypes.Column, row sqltypes.Row) ([]byte, error) {
+func (table *Table) marshalRow(row sqltypes.Row) ([]byte, error) {
+	schema := table.rowSchema
+	columns := table.Columns
 	rowDesc := schema.Messages().ByName("Row")
 	rowMessage := dynamicpb.NewMessage(rowDesc)
 
@@ -136,7 +159,7 @@ func (schema *RowSchema) marshal(columns []*sqltypes.Column, row sqltypes.Row) (
 			continue
 		}
 
-		pbValue, err := rowValueToReflectValue(column.Kind, rowMessage, field, value)
+		pbValue, err := rowValueToPbValue(column.Kind, rowMessage, field, value)
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +174,9 @@ func (schema *RowSchema) marshal(columns []*sqltypes.Column, row sqltypes.Row) (
 	return data, nil
 }
 
-func (schema *RowSchema) unmarshal(columns []*sqltypes.Column, data []byte) (sqltypes.Row, error) {
+func (table *Table) unmarshalRow(data []byte) (sqltypes.Row, error) {
+	schema := table.rowSchema
+	columns := table.Columns
 	rowDesc := schema.Messages().ByName("Row")
 	rowMessage := dynamicpb.NewMessage(rowDesc)
 
@@ -170,14 +195,14 @@ func (schema *RowSchema) unmarshal(columns []*sqltypes.Column, data []byte) (sql
 			continue
 		}
 		reflectValue := rowMessage.Get(fieldDesc)
-		value := sqltypes.ReflectValueToRowValue(fieldDesc, reflectValue)
+		value := sqltypes.PbValueToRowValue(fieldDesc, reflectValue)
 		row[column.Key] = value
 	}
 
 	return row, nil
 }
 
-func rowValueToReflectValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, field protoreflect.FieldDescriptor, value any) (protoreflect.Value, error) {
+func rowValueToPbValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, field protoreflect.FieldDescriptor, value any) (protoreflect.Value, error) {
 	var pbValue protoreflect.Value
 
 	switch kind {
@@ -205,7 +230,7 @@ func rowValueToReflectValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, f
 		}
 
 		for _, e := range slice.Elements {
-			pbe, err := rowValueToReflectValue(slice.ElmtKind, rowMessage, field, e)
+			pbe, err := rowValueToPbValue(slice.ElmtKind, rowMessage, field, e)
 			if err != nil {
 				return pbValue, err
 			}
@@ -218,7 +243,7 @@ func rowValueToReflectValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, f
 	return pbValue, fmt.Errorf("unsupproted column kind: %v", kind)
 }
 
-func (schema *RowSchema) addSchema(column *sqltypes.Column) error {
+func (schema *RowSchema) addColumn(column *sqltypes.Column) error {
 	table := schema.table
 	fieldLabel, fieldType := getFieldLabelAndType(column.Kind)
 	if fieldType == nil {
@@ -273,12 +298,20 @@ func (schema *RowSchema) addSchema(column *sqltypes.Column) error {
 	nextFieldNumber := schema.NextFieldNumber + 1
 	buf := make([]byte, 8)
 	binary.BigEndian.PutUint64(buf, nextFieldNumber)
-	err = tx.Set(append(append([]byte{rowSchemaFlag}, []byte(table.Id)...), []byte("schema_next_field_number")...), buf)
+	key := new(bytes.Buffer)
+	key.WriteByte(rowSchemaFlag)
+	key.WriteString(table.Id)
+	key.WriteString("schema_next_field_number")
+	err = tx.Set(key.Bytes(), buf)
 	if err != nil {
 		return fmt.Errorf("failed to set next field number: %w", err)
 	}
 
-	err = tx.Set(append(append([]byte{rowSchemaFlag}, []byte(table.Id)...), []byte("schema_descriptor")...), data)
+	key = new(bytes.Buffer)
+	key.WriteByte(rowSchemaFlag)
+	key.WriteString(table.Id)
+	key.WriteString("schema_descriptor")
+	err = tx.Set(key.Bytes(), data)
 	if err != nil {
 		return fmt.Errorf("failed to set file descriptor proto: %w", err)
 	}
@@ -310,7 +343,7 @@ func getFieldLabelAndType(kind sqltypes.Kind) (descriptorpb.FieldDescriptorProto
 	return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, nil
 }
 
-func (schema *RowSchema) deleteSchema(column *sqltypes.Column) error {
+func (schema *RowSchema) delColumn(column *sqltypes.Column) error {
 	table := schema.table
 	fileDescProto := protodesc.ToFileDescriptorProto(schema)
 	cloned := proto.Clone(fileDescProto).(*descriptorpb.FileDescriptorProto)
@@ -366,7 +399,11 @@ func (schema *RowSchema) deleteSchema(column *sqltypes.Column) error {
 	}
 	defer tx.Discard()
 
-	err = tx.Set(append(append([]byte{rowSchemaFlag}, []byte(table.Id)...), []byte("schema_descriptor")...), data)
+	key := new(bytes.Buffer)
+	key.WriteByte(rowSchemaFlag)
+	key.WriteString(table.Id)
+	key.WriteString("schema_descriptor")
+	err = tx.Set(key.Bytes(), data)
 	if err != nil {
 		return fmt.Errorf("failed to set file descriptor proto: %w", err)
 	}

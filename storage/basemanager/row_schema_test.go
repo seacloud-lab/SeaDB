@@ -73,12 +73,12 @@ func testRowSchema() (string, error) {
 		return baseID, fmt.Errorf("failed to build test row data: %v", err)
 	}
 
-	data, err := table.rowSchema.marshal(table.Columns, row)
+	data, err := table.marshalRow(row)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to marshal row: %v", err)
 	}
 
-	newRow, err := table.rowSchema.unmarshal(table.Columns, data)
+	newRow, err := table.unmarshalRow(data)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to unmarshal row: %v", err)
 	}
@@ -108,12 +108,12 @@ func testRowSchema() (string, error) {
 		return baseID, fmt.Errorf("failed to build test row data: %v", err)
 	}
 
-	data, err = table.rowSchema.marshal(table.Columns, row)
+	data, err = table.marshalRow(row)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to marshal row: %v", err)
 	}
 
-	newRow, err = table.rowSchema.unmarshal(table.Columns, data)
+	newRow, err = table.unmarshalRow(data)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to unmarshal row: %v", err)
 	}

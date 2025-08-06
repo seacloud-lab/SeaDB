@@ -20,7 +20,7 @@ func TestMarshalKVRow(t *testing.T) {
 	}
 
 	rowDesc := createDescriptor()
-	val, err := UnmarshalSQLRow(map[string]protoreflect.MessageDescriptor{"0000": rowDesc}, chunk)
+	val, err := UnmarshalSQLRow(map[int]protoreflect.MessageDescriptor{-1: rowDesc}, chunk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,16 +49,16 @@ func TestMarshalRow(t *testing.T) {
 	}
 
 	rowDesc := createDescriptor()
-	val, err := UnmarshalSQLRow(map[string]protoreflect.MessageDescriptor{"0000": rowDesc}, chunk)
+	val, err := UnmarshalSQLRow(map[int]protoreflect.MessageDescriptor{-1: rowDesc}, chunk)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, ok := val.(Row)
+	out, ok := val.(*KVRow)
 	if !ok {
 		t.Fatalf("expected Row, got %T", val)
 	}
 
-	if out.PrimaryKey() != -1 {
+	if out.PrimaryKey() != 0 {
 		t.Fatalf("expected -1, got %d", out.PrimaryKey())
 	}
 	if out.Get("foo") != "foo" {
@@ -75,7 +75,7 @@ func TestMarshalJointRow(t *testing.T) {
 	}
 
 	rowDesc := createDescriptor()
-	val, err := UnmarshalSQLRow(map[string]protoreflect.MessageDescriptor{"0000": rowDesc}, chunk)
+	val, err := UnmarshalSQLRow(map[int]protoreflect.MessageDescriptor{0: rowDesc, 1: rowDesc}, chunk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +96,12 @@ func TestMarshalJointRow(t *testing.T) {
 	if out.Gets(1, "bar") != "bar" {
 		t.Fatalf("expected bar, got %v", out.Gets(1, "bar"))
 	}
+	if out.Gets(2, "foo") != "foo" {
+		t.Fatalf("expected bar, got %v", out.Gets(2, "foo"))
+	}
+	if out.Gets(2, "bar") != "bar" {
+		t.Fatalf("expected bar, got %v", out.Gets(2, "bar"))
+	}
 	if out.Get("baz") != "baz" {
 		t.Fatalf("expected baz, got %v", out.Get("baz"))
 	}
@@ -111,7 +117,7 @@ func createKVRow(forJoin bool) *KVRow {
 		panic(err)
 	}
 
-	row := NewKVRow("0000", rowDesc, 1, raw, forJoin)
+	row := NewKVRow(rowDesc, 1, raw, forJoin)
 	row.Set("bar", "bar")
 	return row
 }
@@ -146,10 +152,18 @@ func createDescriptor() protoreflect.MessageDescriptor {
 	return rowDesc
 }
 
+func createRow() SQLRow {
+	row := make(Row)
+	row.Set("foo", "foo")
+	row.Set("bar", "bar")
+	return row
+}
+
 func createJointRow() *JointRow {
 	row := NewJointRow()
 	row.AddChild(0, createKVRow(false))
 	row.AddChild(1, createKVRow(true))
+	row.AddChild(2, createRow())
 	row.Set("baz", "baz")
 	return row
 }
