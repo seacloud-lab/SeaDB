@@ -8,16 +8,13 @@ import (
 	"reflect"
 	"testing"
 
+	uuid2 "github.com/google/uuid"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/formula/parser"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kvstore"
 	"github.com/seafileltd/sea-db/utils"
-)
-
-const (
-	uuid = "cc9466ee-6286-4244-a01d-ea76851577b4"
 )
 
 type TestCase struct {
@@ -173,11 +170,10 @@ func TestMain(m *testing.M) {
 	option.Backup.BackupInterval = 24 * 3600
 	option.Others.Env = "test"
 	code := m.Run()
-	os.RemoveAll("testdata/" + uuid)
 	os.Exit(code)
 }
 
-func initBase(path string) (*bm.Base, error) {
+func initBase(uuid, path string) (*bm.Base, error) {
 	err := bm.Init(true, nil)
 	if err != nil {
 		return nil, err
@@ -206,6 +202,13 @@ func initBase(path string) (*bm.Base, error) {
 }
 
 func TestBaseFormula(t *testing.T) {
+	uuid := testBaseFormula(t)
+	if uuid != "" {
+		os.RemoveAll("testdata/" + uuid)
+	}
+}
+
+func testBaseFormula(t *testing.T) string {
 	list := []TestCase{
 		{"10+'12 %'", "Table1", false, []interface{}{10.12}},
 		{"10+' 12 % '", "Table1", false, []interface{}{10.12}},
@@ -285,7 +288,8 @@ func TestBaseFormula(t *testing.T) {
 		{"10 + {text-num3}", "Table1", false, []interface{}{11.0, 10.12, 10.0, 11.0, 10.0, parser.ErrValue, 10.205}},
 	}
 
-	base, err := initBase("./testdata/dtable3.json")
+	uuid, _ := uuid2.NewUUID()
+	base, err := initBase(uuid.String(), "./testdata/dtable3.json")
 	if err != nil {
 		t.Errorf("failed to init base: %v", err)
 		t.FailNow()
@@ -295,9 +299,18 @@ func TestBaseFormula(t *testing.T) {
 	for _, v := range list {
 		runAndCheckCase(t, &v, base)
 	}
+
+	return uuid.String()
 }
 
 func TestMathFormula(t *testing.T) {
+	uuid := testMathFormula(t)
+	if uuid != "" {
+		os.RemoveAll("testdata/" + uuid)
+	}
+}
+
+func testMathFormula(t *testing.T) string {
 	list := []TestCase{
 		{"abs(-6)", "Table1", false, []interface{}{6.0}},
 		{"abs(6)", "Table1", false, []interface{}{6.0}},
@@ -381,7 +394,8 @@ func TestMathFormula(t *testing.T) {
 		{"sign({Number6})", "Table3", true, []interface{}{1.0, -1.0, -1.0, 1.0, 0.0, 1.0, -1.0, -1.0, 1.0, 0.0, 0.0}},
 	}
 
-	base, err := initBase("./testdata/dtable1.json")
+	uuid, _ := uuid2.NewUUID()
+	base, err := initBase(uuid.String(), "./testdata/dtable1.json")
 	if err != nil {
 		t.Errorf("failed to init base: %v", err)
 		t.FailNow()
@@ -391,9 +405,18 @@ func TestMathFormula(t *testing.T) {
 	for _, v := range list {
 		runAndCheckCase(t, &v, base)
 	}
+
+	return uuid.String()
 }
 
 func TestTextFormula(t *testing.T) {
+	uuid := testTextFormula(t)
+	if uuid != "" {
+		os.RemoveAll("testdata/" + uuid)
+	}
+}
+
+func testTextFormula(t *testing.T) string {
 	list := []TestCase{
 		{"concatenate('Sea', 'Table')", "Table1", false, []interface{}{"SeaTable"}},
 		{"CONCATENATE({Name}, {guose}, {tianxiang})", "Table1", true, []interface{}{"小强0小美0很好0", "小强1小美1很好1", "小强2小美2很好2", "小强2小美2很好2", "小强2小美2很好2", "小强2小美2很好2", ""}},
@@ -447,7 +470,8 @@ func TestTextFormula(t *testing.T) {
 		{"Value('E123')", "Table1", false, []interface{}{float64(123)}},
 	}
 
-	base, err := initBase("./testdata/dtable2.json")
+	uuid, _ := uuid2.NewUUID()
+	base, err := initBase(uuid.String(), "./testdata/dtable2.json")
 	if err != nil {
 		t.Errorf("failed to init base: %v", err)
 		t.FailNow()
@@ -457,9 +481,18 @@ func TestTextFormula(t *testing.T) {
 	for _, v := range list {
 		runAndCheckCase(t, &v, base)
 	}
+
+	return uuid.String()
 }
 
 func TestDateFormula(t *testing.T) {
+	uuid := testDateFormula(t)
+	if uuid != "" {
+		os.RemoveAll("testdata/" + uuid)
+	}
+}
+
+func testDateFormula(t *testing.T) string {
 	list := []DateTestCase{
 		{"day('2019-11-18')", "Table1", false, []interface{}{18.0}, false},
 		{"day('09322021')", "Table1", false, []interface{}{parser.ErrValue}, true},
@@ -573,7 +606,8 @@ func TestDateFormula(t *testing.T) {
 		{"DateAdd('2024-09-10 00:00:00',1.4,'s')", "Table1", false, []interface{}{"2024-09-10 00:00:01"}, false},
 		{"DateAdd('2024-09-10 00:00:00',1.5,'s')", "Table1", false, []interface{}{"2024-09-10 00:00:02"}, false},
 	}
-	base, err := initBase("./testdata/dtable3.json")
+	uuid, _ := uuid2.NewUUID()
+	base, err := initBase(uuid.String(), "./testdata/dtable3.json")
 	if err != nil {
 		t.Errorf("failed to init base: %v", err)
 		t.FailNow()
@@ -583,9 +617,18 @@ func TestDateFormula(t *testing.T) {
 	for _, v := range list {
 		runAndCheckDateCase(t, &v, base)
 	}
+
+	return uuid.String()
 }
 
 func TestStatisticFormula(t *testing.T) {
+	uuid := testStatisticFormula(t)
+	if uuid != "" {
+		os.RemoveAll("testdata/" + uuid)
+	}
+}
+
+func testStatisticFormula(t *testing.T) string {
 	list := []TestCase{
 		{"average(1, 2, 3, 4, 5)", "Table1", false, []interface{}{3.0}},
 		{"average({Number1},{Number2},{Number1})", "Table1", true, []interface{}{10.66666667, 4.0, 6.666666666666667, 0.0, 26.66666667, 47.8, 0.0}},
@@ -607,7 +650,8 @@ func TestStatisticFormula(t *testing.T) {
 		{"small({Number1}, 3, {Number2}, 4, 2)", "Table1", true, []interface{}{4.0, 3.0, 3.0, 0.0, 3.0, 4.0, 0.0}},
 	}
 
-	base, err := initBase("./testdata/dtable4.json")
+	uuid, _ := uuid2.NewUUID()
+	base, err := initBase(uuid.String(), "./testdata/dtable4.json")
 	if err != nil {
 		t.Errorf("failed to init base: %v", err)
 		t.FailNow()
@@ -617,9 +661,18 @@ func TestStatisticFormula(t *testing.T) {
 	for _, v := range list {
 		runAndCheckCase(t, &v, base)
 	}
+
+	return uuid.String()
 }
 
 func TestLogicalFormula(t *testing.T) {
+	uuid := testLogicalFormula(t)
+	if uuid != "" {
+		os.RemoveAll("testdata/" + uuid)
+	}
+}
+
+func testLogicalFormula(t *testing.T) string {
 	list := []TestCase{
 		{"AND(TRUE(), FALSE(), 8, 'TRUE', 0, 7)", "Table1", false, []interface{}{false}},
 		{"AND(TRUE(), TRUE(), 8, 'TRUE', 0, 7)", "Table1", false, []interface{}{false}},
@@ -665,7 +718,8 @@ func TestLogicalFormula(t *testing.T) {
 		{`iserror("hello world")`, "Table2", false, []interface{}{false}},
 	}
 
-	base, err := initBase("./testdata/dtable5.json")
+	uuid, _ := uuid2.NewUUID()
+	base, err := initBase(uuid.String(), "./testdata/dtable5.json")
 	if err != nil {
 		t.Errorf("failed to init base: %v", err)
 		t.FailNow()
@@ -675,6 +729,8 @@ func TestLogicalFormula(t *testing.T) {
 	for _, v := range list {
 		runAndCheckCase(t, &v, base)
 	}
+
+	return uuid.String()
 }
 
 func TestParseInsideContent(t *testing.T) {
@@ -731,6 +787,13 @@ func TestParseInsideContent(t *testing.T) {
 }
 
 func TestFinancialFormula(t *testing.T) {
+	uuid := testFinancialFormula(t)
+	if uuid != "" {
+		os.RemoveAll("testdata/" + uuid)
+	}
+}
+
+func testFinancialFormula(t *testing.T) string {
 	list := []TestCase{
 		{"CNY(-100)", "Table1", false, []interface{}{"壹佰元整"}},
 		{"CNY(105)", "Table1", false, []interface{}{"壹佰零伍元整"}},
@@ -750,7 +813,8 @@ func TestFinancialFormula(t *testing.T) {
 		{"CNY(999900000000000)", "Table1", false, []interface{}{"玖佰玖拾玖兆玖仟亿元整"}},
 	}
 
-	base, err := initBase("./testdata/dtable5.json")
+	uuid, _ := uuid2.NewUUID()
+	base, err := initBase(uuid.String(), "./testdata/dtable5.json")
 	if err != nil {
 		t.Errorf("failed to init base: %v", err)
 		t.FailNow()
@@ -760,4 +824,6 @@ func TestFinancialFormula(t *testing.T) {
 	for _, v := range list {
 		runAndCheckCase(t, &v, base)
 	}
+
+	return uuid.String()
 }
