@@ -121,17 +121,21 @@ func prepareDatabase(t *testing.T, filename string) {
 		if err != nil {
 			t.Fatalf("failed to create table %s: %v", dt.Name, err)
 		}
+		table, err := base.GetTableByID(tableId, false, nil)
+		if err != nil {
+			t.Fatalf("failed to get table %s: %v", tableId, err)
+		}
 		for _, column := range dt.Columns {
 			if !verifyColumnType(column.Type) {
 				continue
 			}
 			columnData, _ := column.Data.(map[string]any)
-			_, err := CreateColumn(UUID, tableId, column.Name, column.Type, columnData)
+			_, err := table.CreateColumn(column.Name, column.Type, columnData)
 			if err != nil {
 				t.Fatalf("failed to create column %s: %v", column.Name, err)
 			}
 		}
-		table, err := base.GetTableByID(tableId, false, nil)
+		table, err = base.GetTableByID(tableId, false, nil)
 		if err != nil {
 			t.Fatalf("failed to get table %s: %v", tableId, err)
 		}

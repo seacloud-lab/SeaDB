@@ -14,32 +14,27 @@ var (
 )
 
 // CreateColumn creates a new column named columnname in table.
-func CreateColumn(baseID, tableId, columnName, columnType string, columnData map[string]any) (string, error) {
+func (table *Table) CreateColumn(columnName, columnType string, columnData map[string]any) (string, error) {
 	// check if column type is supproted.
 	ok := verifyColumnType(columnType)
 	if !ok {
 		return "", ErrColumnTypeNotSupported
 	}
-	base, err := GetBase(baseID, false)
-	if err != nil {
-		return "", err
-	}
-	defer base.Close(false)
 
-	base.updateMDMutex.Lock()
-	defer base.updateMDMutex.Unlock()
+	table.Base.updateMDMutex.Lock()
+	defer table.Base.updateMDMutex.Unlock()
 
-	table, err := base.GetTableByID(tableId, true, nil)
+	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
 
-	if _, ok := table.ColumnsByName[columnName]; ok {
+	if _, ok := t.ColumnsByName[columnName]; ok {
 		return "", ErrColumnExist
 	}
 
 	columnIds := map[string]struct{}{}
-	for _, col := range table.Columns {
+	for _, col := range t.Columns {
 		columnIds[col.Key] = struct{}{}
 	}
 
@@ -53,24 +48,24 @@ func CreateColumn(baseID, tableId, columnName, columnType string, columnData map
 
 	column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
 	column.FillColumnKind()
-	table.Columns = append(table.Columns, column)
+	t.Columns = append(t.Columns, column)
 
-	if _, ok := table.ColumnsByKey[column.Key]; ok {
-		return "", fmt.Errorf("columns %s already exist in table %s", column.Name, table.Name)
+	if _, ok := t.ColumnsByKey[column.Key]; ok {
+		return "", fmt.Errorf("columns %s already exist in table %s", column.Name, t.Name)
 	}
-	table.ColumnsByKey = sliceToMap(table.Columns,
+	t.ColumnsByKey = sliceToMap(t.Columns,
 		func(col *sqltypes.Column) string { return col.Key },
 	)
-	table.ColumnsByName = sliceToMap(table.Columns,
+	t.ColumnsByName = sliceToMap(t.Columns,
 		func(col *sqltypes.Column) string { return col.Name },
 	)
 
-	err = table.rowSchema.addColumn(column)
+	err = t.rowSchema.addColumn(column)
 	if err != nil {
 		return "", err
 	}
 
-	err = table.SaveMetadata(true)
+	err = t.SaveMetadata(true)
 	if err != nil {
 		return "", err
 	}
@@ -87,17 +82,11 @@ func verifyColumnType(columnType string) bool {
 }
 
 // DeleteColumn deletes an existing column in table.
-func DeleteColumn(baseID, tableId, columnKey string) error {
-	base, err := GetBase(baseID, false)
-	if err != nil {
-		return err
-	}
-	defer base.Close(false)
+func (table *Table) DeleteColumn(columnKey string) error {
+	table.Base.updateMDMutex.Lock()
+	defer table.Base.updateMDMutex.Unlock()
 
-	base.updateMDMutex.Lock()
-	defer base.updateMDMutex.Unlock()
-
-	table, err := base.GetTableByID(tableId, true, nil)
+	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return nil
@@ -105,27 +94,27 @@ func DeleteColumn(baseID, tableId, columnKey string) error {
 		return err
 	}
 
-	column, ok := table.ColumnsByKey[columnKey]
+	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
 		return nil
 	}
 
-	columns := table.Columns
+	columns := t.Columns
 	for i, col := range columns {
 		if col.Key == columnKey {
-			table.Columns = append(table.Columns[0:i], table.Columns[i+1:]...)
+			t.Columns = append(t.Columns[0:i], t.Columns[i+1:]...)
 			break
 		}
 	}
-	delete(table.ColumnsByKey, columnKey)
-	delete(table.ColumnsByName, column.Name)
+	delete(t.ColumnsByKey, columnKey)
+	delete(t.ColumnsByName, column.Name)
 
-	err = table.rowSchema.delColumn(column)
+	err = t.rowSchema.delColumn(column)
 	if err != nil {
 		return err
 	}
 
-	err = table.SaveMetadata(true)
+	err = t.SaveMetadata(true)
 	if err != nil {
 		return err
 	}
@@ -133,22 +122,16 @@ func DeleteColumn(baseID, tableId, columnKey string) error {
 	return nil
 }
 
-func CreateColumnOption(baseID, tableId, columnKey, optionName string, optionData map[string]any) (string, error) {
-	base, err := GetBase(baseID, false)
-	if err != nil {
-		return "", err
-	}
-	defer base.Close(false)
+func (table *Table) CreateColumnOption(columnKey, optionName string, optionData map[string]any) (string, error) {
+	table.Base.updateMDMutex.Lock()
+	defer table.Base.updateMDMutex.Unlock()
 
-	base.updateMDMutex.Lock()
-	defer base.updateMDMutex.Unlock()
-
-	table, err := base.GetTableByID(tableId, true, nil)
+	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return "", err
 	}
 
-	column, ok := table.ColumnsByKey[columnKey]
+	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
 		return "", fmt.Errorf("no such column %s", columnKey)
 	}
@@ -194,7 +177,7 @@ func CreateColumnOption(baseID, tableId, columnKey, optionName string, optionDat
 	columnData["options"] = options
 	column.Data = columnData
 
-	err = table.SaveMetadata(false)
+	err = t.SaveMetadata(false)
 	if err != nil {
 		return "", err
 	}
@@ -202,22 +185,16 @@ func CreateColumnOption(baseID, tableId, columnKey, optionName string, optionDat
 	return optionId, nil
 }
 
-func DeleteColumnOption(baseID, tableId, columnKey, optionId string) error {
-	base, err := GetBase(baseID, false)
-	if err != nil {
-		return err
-	}
-	defer base.Close(false)
+func (table *Table) DeleteColumnOption(columnKey, optionId string) error {
+	table.Base.updateMDMutex.Lock()
+	defer table.Base.updateMDMutex.Unlock()
 
-	base.updateMDMutex.Lock()
-	defer base.updateMDMutex.Unlock()
-
-	table, err := base.GetTableByID(tableId, true, nil)
+	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return err
 	}
 
-	column, ok := table.ColumnsByKey[columnKey]
+	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
 		return fmt.Errorf("no such column %s", columnKey)
 	}
@@ -250,7 +227,7 @@ func DeleteColumnOption(baseID, tableId, columnKey, optionId string) error {
 	options = append(options[:i], options[i+1:]...)
 	columnData["options"] = options
 
-	err = table.SaveMetadata(false)
+	err = t.SaveMetadata(false)
 	if err != nil {
 		return err
 	}

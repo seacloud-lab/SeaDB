@@ -42,29 +42,34 @@ func testRowSchema() (string, error) {
 		return baseID, fmt.Errorf("failed to create table: %w", err)
 	}
 
-	for _, column := range columns {
-		_, err := CreateColumn(baseID, tableId, column.Name, column.Type, nil)
-		if err != nil {
-			return baseID, fmt.Errorf("failed to create column: %w", err)
-		}
-	}
-
 	table, err := base.GetTableByID(tableId, false, nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to get table: %w", err)
 	}
 
+	for _, column := range columns {
+		_, err := table.CreateColumn(column.Name, column.Type, nil)
+		if err != nil {
+			return baseID, fmt.Errorf("failed to create column: %w", err)
+		}
+	}
+
+	table, err = base.GetTableByID(tableId, false, nil)
+	if err != nil {
+		return baseID, fmt.Errorf("failed to get table: %w", err)
+	}
+
 	column := table.ColumnsByName["single"]
-	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag1", nil)
+	_, err = table.CreateColumnOption(column.Key, "tag1", nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to create single select option: %w", err)
 	}
 	column = table.ColumnsByName["multiple"]
-	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag2", nil)
+	_, err = table.CreateColumnOption(column.Key, "tag2", nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to create multiple select option: %w", err)
 	}
-	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag3", nil)
+	_, err = table.CreateColumnOption(column.Key, "tag3", nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to create multimle select option: %w", err)
 	}
@@ -99,7 +104,7 @@ func testRowSchema() (string, error) {
 			continue
 		}
 		col := table.ColumnsByName[column.Name]
-		err := DeleteColumn(baseID, tableId, col.Key)
+		err := table.DeleteColumn(col.Key)
 		if err != nil {
 			return baseID, fmt.Errorf("failed to delete column: %w", err)
 		}
@@ -218,18 +223,23 @@ func testUpdateColumn() (string, error) {
 		return baseID, fmt.Errorf("failed to create table: %w", err)
 	}
 
+	table, err := base.GetTableByID(tableId, false, nil)
+	if err != nil {
+		return baseID, fmt.Errorf("failed to get table: %w", err)
+	}
+
 	// add text, number, checkbox column.
 	for _, column := range columns {
 		if column.Name == "date" || column.Name == "single" || column.Name == "multiple" {
 			continue
 		}
-		_, err := CreateColumn(baseID, tableId, column.Name, column.Type, nil)
+		_, err := table.CreateColumn(column.Name, column.Type, nil)
 		if err != nil {
 			return baseID, fmt.Errorf("failed to create column: %w", err)
 		}
 	}
 
-	table, err := base.GetTableByID(tableId, false, nil)
+	table, err = base.GetTableByID(tableId, false, nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to get table: %w", err)
 	}
@@ -249,7 +259,7 @@ func testUpdateColumn() (string, error) {
 		if column.Name == "text" || column.Name == "number" || column.Name == "checkbox" {
 			continue
 		}
-		_, err := CreateColumn(baseID, tableId, column.Name, column.Type, nil)
+		_, err := table.CreateColumn(column.Name, column.Type, nil)
 		if err != nil {
 			return baseID, fmt.Errorf("failed to create column: %w", err)
 		}
@@ -261,16 +271,16 @@ func testUpdateColumn() (string, error) {
 	}
 
 	column := table.ColumnsByName["single"]
-	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag1", nil)
+	_, err = table.CreateColumnOption(column.Key, "tag1", nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to create single select option: %v", err)
 	}
 	column = table.ColumnsByName["multiple"]
-	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag2", nil)
+	_, err = table.CreateColumnOption(column.Key, "tag2", nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to create multiple select option: %v", err)
 	}
-	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag3", nil)
+	_, err = table.CreateColumnOption(column.Key, "tag3", nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to create multimle select option: %v", err)
 	}
@@ -308,7 +318,7 @@ func testUpdateColumn() (string, error) {
 			continue
 		}
 		col := table.ColumnsByName[column.Name]
-		err := DeleteColumn(baseID, tableId, col.Key)
+		err := table.DeleteColumn(col.Key)
 		if err != nil {
 			return baseID, fmt.Errorf("failed to delete column: %v", err)
 		}
