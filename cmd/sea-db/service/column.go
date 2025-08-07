@@ -111,9 +111,10 @@ func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 type CreateColumnOptionRequest struct {
-	TableId    string `json:"table_id"`
-	ColumnKey  string `json:"column_key"`
-	OptionName string `json:"option_name"`
+	TableId    string         `json:"table_id"`
+	ColumnKey  string         `json:"column_key"`
+	OptionName string         `json:"option_name"`
+	OptionData map[string]any `json:"option_data"`
 }
 
 type CreateColumnOptionResponse struct {
@@ -144,7 +145,7 @@ func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	optionId, err := basemanager.CreateColumnOption(uuid, req.TableId, req.ColumnKey, req.OptionName)
+	optionId, err := basemanager.CreateColumnOption(uuid, req.TableId, req.ColumnKey, req.OptionName, req.OptionData)
 	if err != nil {
 		return &appError{
 			Error:   err,

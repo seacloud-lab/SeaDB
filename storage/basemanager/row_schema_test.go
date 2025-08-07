@@ -55,16 +55,16 @@ func testRowSchema() (string, error) {
 	}
 
 	column := table.ColumnsByName["single"]
-	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag1")
+	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag1", nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to create single select option: %w", err)
 	}
 	column = table.ColumnsByName["multiple"]
-	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag2")
+	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag2", nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to create multiple select option: %w", err)
 	}
-	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag3")
+	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag3", nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to create multimle select option: %w", err)
 	}
@@ -261,16 +261,16 @@ func testUpdateColumn() (string, error) {
 	}
 
 	column := table.ColumnsByName["single"]
-	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag1")
+	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag1", nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to create single select option: %v", err)
 	}
 	column = table.ColumnsByName["multiple"]
-	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag2")
+	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag2", nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to create multiple select option: %v", err)
 	}
-	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag3")
+	_, err = CreateColumnOption(baseID, tableId, column.Key, "tag3", nil)
 	if err != nil {
 		return baseID, fmt.Errorf("failed to create multimle select option: %v", err)
 	}

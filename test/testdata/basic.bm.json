@@ -375,18 +375,6 @@
                     "permitted_users": []
                 },
                 {
-                    "key": "nJ6R",
-                    "type": "long-text",
-                    "name": "long-text",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": null,
-                    "permission_type": "",
-                    "permitted_users": []
-                },
-                {
                     "key": "CIuy",
                     "type": "image",
                     "name": "image",
