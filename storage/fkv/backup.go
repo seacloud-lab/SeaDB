@@ -126,7 +126,7 @@ func (fkv *FKV) restoreData(r *bufio.Reader) (bool, error) {
 	}
 	defer wtx.close()
 
-	more, err := fkv.restoreBatch(r, wtx, 500)
+	more, err := fkv.restoreBatch(r, wtx, batchSize)
 	if err != nil {
 		return false, err
 	}
@@ -139,8 +139,8 @@ func (fkv *FKV) restoreData(r *bufio.Reader) (bool, error) {
 	return more, nil
 }
 
-func (fkv *FKV) restoreBatch(r *bufio.Reader, wtx *WTX, num int) (bool, error) {
-	for range num {
+func (fkv *FKV) restoreBatch(r *bufio.Reader, wtx *WTX, size int) (bool, error) {
+	for range size {
 		key, err := consumeBytes(r)
 		if err != nil {
 			return false, err
@@ -164,13 +164,13 @@ func consumeBytes(r *bufio.Reader) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	size, n := protowire.ConsumeVarint(buf)
+	len, n := protowire.ConsumeVarint(buf)
 	if n < 0 {
 		return nil, fmt.Errorf("invalid data")
-	} else if size == math.MaxUint64 {
+	} else if len == math.MaxUint64 {
 		return nil, nil
 	}
-	buf, err = r.Peek(n + int(size))
+	buf, err = r.Peek(n + int(len))
 	if err != nil {
 		return nil, err
 	}

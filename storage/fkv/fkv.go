@@ -30,6 +30,13 @@ func Init() error {
 	if err != nil {
 		return fmt.Errorf("failed to open fdb: %w", err)
 	}
+
+	if option.Storage.KeyPrefix != "" {
+		baseInfoPrefix = trimCapacity([]byte(option.Storage.KeyPrefix + string(baseInfoPrefix)))
+		basePkeyPrefix = trimCapacity([]byte(option.Storage.KeyPrefix + string(basePkeyPrefix)))
+		baseVersionPrefix = trimCapacity([]byte(option.Storage.KeyPrefix + string(baseVersionPrefix)))
+	}
+
 	return nil
 }
 
@@ -72,9 +79,12 @@ func Open(baseID string, create bool) (*FKV, error) {
 		return nil, err
 	}
 
-	fkv.dataPrefix = make([]byte, 5)
-	fkv.dataPrefix[0] = '\x02'
-	binary.LittleEndian.PutUint32(fkv.dataPrefix[1:], fkv.info.PKey)
+	if option.Storage.KeyPrefix != "" {
+		fkv.dataPrefix = []byte(option.Storage.KeyPrefix)
+	}
+	fkv.dataPrefix = append(fkv.dataPrefix, '\x02')
+	fkv.dataPrefix = binary.LittleEndian.AppendUint32(fkv.dataPrefix, fkv.info.PKey)
+	fkv.dataPrefix = trimCapacity(fkv.dataPrefix)
 
 	return fkv, nil
 }
