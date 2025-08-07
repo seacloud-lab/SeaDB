@@ -32,14 +32,12 @@ const (
 	CurrentDBFormatVersion int = 1
 	MaxCleanupTime             = time.Hour * 24
 
-	tableKeyFlag       byte = '\x00'
-	rowKeyFlag         byte = '\x01'
-	indexKeyFlag       byte = '\x01'
-	rowSeqKeyFlag      byte = '\x02'
-	colStatsKeyFlag    byte = '\x03'
-	linkKeyFlag        byte = '\x04'
-	linkStatsKeyFlag   byte = '\x05'
-	rowExistsIndexFlag byte = '\x06'
+	tableKeyFlag    byte = '\x00'
+	rowKeyFlag      byte = '\x01'
+	indexKeyFlag    byte = '\x01'
+	rowSeqKeyFlag   byte = '\x02'
+	colStatsKeyFlag byte = '\x03'
+	rowSchemaFlag   byte = '\x04'
 )
 
 var (
@@ -399,27 +397,7 @@ func ConvertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (i
 		}
 		val = t
 	case sqltypes.KindSlice:
-		// Values of KindSlice columns from the importing task will be
-		// []interface{} type. We will convert the type from []interface{} to
-		// []string for string slice values.
-		x, ok := val.([]interface{})
-		if !ok || len(x) == 0 {
-			break
-		}
-		_, ok = x[0].(string)
-		if !ok {
-			break
-		}
-		y := make([]string, len(x))
-		for i := range x {
-			y[i], _ = x[i].(string)
-		}
-		if col.Type == "multiple-select" {
-			sort.Strings(y)
-		}
-		for i := range y {
-			x[i] = y[i]
-		}
+		val = toSQLSliceOfAny(col.Type, val)
 	}
 
 	var err error
@@ -446,27 +424,51 @@ func ConvertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (i
 		if !convertOptions {
 			break
 		}
-		if v, ok := val.([]interface{}); ok {
-			s := make([]string, len(v))
-			for i := range v {
-				s[i], _ = v[i].(string)
-			}
-			val = s
-		}
-		v, ok := val.([]string)
+		v, ok := val.(*sqltypes.SQLSlice)
 		if !ok {
 			return val, fmt.Errorf("invalid value")
 		}
-		for i := range v {
-			v[i], err = col.OptionNameToID(v[i])
+
+		for i := range v.Elements {
+			optionName, _ := v.Elements[i].(string)
+			v.Elements[i], err = col.OptionNameToID(optionName)
 			if err != nil {
 				return val, fmt.Errorf("invalid value")
 			}
 		}
-		val = v
 	}
 
 	return val, nil
+}
+
+// Values of KindSlice columns from the importing task will be
+// []interface{} type. We will convert the type from []interface{} to
+// []string for string slice values.
+func toSQLSliceOfAny(columnType string, v any) *sqltypes.SQLSlice {
+	switch x := v.(type) {
+	case []any:
+		if columnType == "multiple-select" {
+			sort.Slice(x, func(i, j int) bool {
+				v1, _ := x[i].(string)
+				v2, _ := x[j].(string)
+				return v1 < v2
+			})
+		}
+		slice := sqltypes.NewSQLSlice(sqltypes.KindString)
+		slice.Elements = x
+		return slice
+	case []string:
+		if columnType == "multiple-select" {
+			sort.Strings(x)
+		}
+		slice := sqltypes.NewSQLSlice(sqltypes.KindString)
+		for _, e := range x {
+			slice.Elements = append(slice.Elements, e)
+		}
+		return slice
+	default:
+		return nil
+	}
 }
 
 func backgroundBaseCacheGC() {
@@ -593,7 +595,7 @@ func CleanupBase(base *Base) error {
 	objs, err := base.gatherTrashObjects()
 	if err != nil {
 		return fmt.Errorf("failed to gather trash objects: %w", err)
-	} else if len(objs.tableIDs)+len(objs.indexIDs)+len(objs.linkIDs) == 0 {
+	} else if len(objs.tableIDs)+len(objs.indexIDs) == 0 {
 		log.Debugf("skip cleanup base %s", base.ID)
 		return nil
 	}
@@ -607,19 +609,13 @@ func CleanupBase(base *Base) error {
 		if err := base.deleteByPrefix(prefix); err != nil {
 			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
 		}
+		prefix = append([]byte{rowSchemaFlag}, tableID...)
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
 	}
 	for _, indexID := range objs.indexIDs {
 		prefix := append([]byte{indexKeyFlag}, indexID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-	}
-	for _, linkID := range objs.linkIDs {
-		prefix := append([]byte{linkKeyFlag}, linkID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{linkStatsKeyFlag}, linkID...)
 		if err := base.deleteByPrefix(prefix); err != nil {
 			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
 		}
@@ -638,7 +634,6 @@ func CleanupBase(base *Base) error {
 type TrashObjects struct {
 	tableIDs []string
 	indexIDs []string
-	linkIDs  []string
 }
 
 // gatherTrashObjects gathers the objects that need to be deleted.
@@ -727,7 +722,7 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 
 	for _, table := range tables {
 		if contains(objs.tableIDs, table.Id) {
-			prefix := append([]byte{tableKeyFlag}, table.Name...)
+			prefix := append([]byte{tableKeyFlag}, table.Id...)
 			if err := wtx.Delete(prefix); err != nil {
 				return fmt.Errorf("failed to delete: %w", err)
 			}
@@ -746,7 +741,7 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 		}
 		table.DeletedIndexes = indexes
 
-		err = table.SaveMetadata()
+		err = table.SaveMetadata(false)
 		if err != nil {
 			return fmt.Errorf("failed to save metadata for table %s: %w", table.Name, err)
 		}
@@ -944,7 +939,7 @@ func SetBase(uuid string, jsonData []byte) error {
 		if err != nil {
 			return fmt.Errorf("failed to add columns: %w", err)
 		}
-		err = table.SaveMetadata()
+		err = table.SaveMetadata(true)
 		if err != nil {
 			return err
 		}

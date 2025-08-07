@@ -128,12 +128,7 @@ func cartesianProduct(data sqltypes.SQLRow, allKeys []string, sliceKeys []string
 }
 
 func copyRow(src sqltypes.SQLRow, keys []string) sqltypes.SQLRow {
-	var out sqltypes.SQLRow
-	if _, ok := src.(sqltypes.DuckDBRow); ok {
-		out = sqltypes.NewDuckDBRow()
-	} else {
-		out = make(sqltypes.Row, len(keys))
-	}
+	out := make(sqltypes.Row, len(keys))
 
 	for _, k := range keys {
 		out.Set(k, src.Get(k))

@@ -184,23 +184,11 @@ func (op *SortOp) less(r1, r2 sqltypes.SQLRow) bool {
 	for _, key := range op.plan.SortKeys {
 		if jointRow, ok := r1.(*sqltypes.JointRow); ok && key.TableID != "" {
 			v1 = jointRow.Gets(key.JoinIndex, key.ColumnKey)
-		} else if duckDBRow, ok := r1.(sqltypes.DuckDBRow); ok {
-			k := key.ColumnKey
-			if key.TableID != "" {
-				k = key.TableID + "_" + key.ColumnKey
-			}
-			v1 = duckDBRow.Get(k)
 		} else {
 			v1 = r1.Get(key.ColumnKey)
 		}
 		if jointRow, ok := r2.(*sqltypes.JointRow); ok && key.TableID != "" {
 			v2 = jointRow.Gets(key.JoinIndex, key.ColumnKey)
-		} else if duckDBRow, ok := r2.(sqltypes.DuckDBRow); ok {
-			k := key.ColumnKey
-			if key.TableID != "" {
-				k = key.TableID + "_" + key.ColumnKey
-			}
-			v2 = duckDBRow.Get(k)
 		} else {
 			v2 = r2.Get(key.ColumnKey)
 		}
@@ -274,23 +262,11 @@ func (op *SortOp) lessByPartialKeys(r1, r2 sqltypes.SQLRow) bool {
 	for _, key := range op.plan.SortKeys[:op.plan.SortPrefix] {
 		if jointRow, ok := r1.(*sqltypes.JointRow); ok && key.TableID != "" {
 			v1 = jointRow.Gets(key.JoinIndex, key.ColumnKey)
-		} else if duckDBRow, ok := r1.(sqltypes.DuckDBRow); ok {
-			k := key.ColumnKey
-			if key.TableID != "" {
-				k = key.TableID + "_" + key.ColumnKey
-			}
-			v1 = duckDBRow.Get(k)
 		} else {
 			v1 = r1.Get(key.ColumnKey)
 		}
 		if jointRow, ok := r2.(*sqltypes.JointRow); ok && key.TableID != "" {
 			v2 = jointRow.Gets(key.JoinIndex, key.ColumnKey)
-		} else if duckDBRow, ok := r2.(sqltypes.DuckDBRow); ok {
-			k := key.ColumnKey
-			if key.TableID != "" {
-				k = key.TableID + "_" + key.ColumnKey
-			}
-			v2 = duckDBRow.Get(k)
 		} else {
 			v2 = r2.Get(key.ColumnKey)
 		}

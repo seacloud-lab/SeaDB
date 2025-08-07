@@ -3144,13 +3144,6 @@ func sortSlice(sqlSlice *sqltypes.SQLSlice) error {
 			return t1.Unix() < t2.Unix()
 		})
 		return nil
-	case sqltypes.KindLinkedRow:
-		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			r1, _ := sqlSlice.Elements[i].(*sqltypes.LinkedRow)
-			r2, _ := sqlSlice.Elements[j].(*sqltypes.LinkedRow)
-			return sqltypes.Compare(r1.DisplayValue, r2.DisplayValue) < 0
-		})
-		return nil
 	}
 
 	return fmt.Errorf("failed to sort sql slice")

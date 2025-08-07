@@ -121,16 +121,6 @@ func testFilter(t *testing.T, base *bm.Base) {
 			want:   []string{"A", "B"},
 		},
 		{
-			name:   "location is empty",
-			filter: `[{"column_key":"hrvC","filter_predicate":"is_empty","filter_term":""}]`,
-			want:   []string{"B", "D"},
-		},
-		{
-			name:   "location is not empty",
-			filter: `[{"column_key":"hrvC","filter_predicate":"is_not_empty","filter_term":""}]`,
-			want:   []string{"A", "C"},
-		},
-		{
 			name:   "number equal",
 			filter: `[{"column_key":"Ytci","filter_predicate":"equal","filter_term":14}]`,
 			want:   []string{"B"},

@@ -382,17 +382,6 @@ func Example_fields_23() {
 	// Unordered output:
 }
 
-func Example_fields_30() {
-	run("SELECT province(`address`) FROM tb_name;")
-	// Unordered output:
-	// null
-	// null
-	// "河北省"
-	// null
-	// null
-	// null
-}
-
 func Example_fields_32() {
 	run("SELECT duration FROM tb_name;")
 	// Unordered output:
@@ -737,28 +726,6 @@ func Example_where_41() {
 func Example_where_42() {
 	run("SELECT id FROM tb_name WHERE sum%0 = 1;")
 	// Unordered output:
-}
-
-func Example_where_43() {
-	run("SELECT id FROM tb_name WHERE file IS NULL;")
-	// Unordered output:
-	// "444"
-	// "555"
-	// "222"
-	// "333"
-	// null
-}
-
-func Example_where_44() {
-	run("SELECT id FROM tb_name WHERE file IS NOT NULL;")
-	// Unordered output:
-	// "111"
-}
-
-func Example_where_45() {
-	run("SELECT id FROM tb_name WHERE file IS NOT NULL AND sum = 1;")
-	// Unordered output:
-	// "111"
 }
 
 func Example_where_46() {

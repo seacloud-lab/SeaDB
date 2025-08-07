@@ -177,9 +177,7 @@ func convertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (i
 			valid = true
 		}
 	case sqltypes.KindSlice:
-		if _, ok := v.([]interface{}); ok {
-			valid = true
-		} else if _, ok = v.([]string); ok {
+		if _, ok := v.(*sqltypes.SQLSlice); ok {
 			valid = true
 		}
 	case sqltypes.KindBool:

@@ -48,12 +48,26 @@ func CreateColumn(baseID, tableId, columnName, columnType string, columnData map
 	column.Type = columnType
 	column.Data = columnData
 
-	err = table.AddColumns([]*sqltypes.Column{column})
+	column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
+	column.FillColumnKind()
+	table.Columns = append(table.Columns, column)
+
+	if _, ok := table.ColumnsByKey[column.Key]; ok {
+		return "", fmt.Errorf("columns %s already exist in table %s", column.Name, table.Name)
+	}
+	table.ColumnsByKey = sliceToMap(table.Columns,
+		func(col *sqltypes.Column) string { return col.Key },
+	)
+	table.ColumnsByName = sliceToMap(table.Columns,
+		func(col *sqltypes.Column) string { return col.Name },
+	)
+
+	err = table.rowSchema.addColumn(column)
 	if err != nil {
 		return "", err
 	}
 
-	err = table.SaveMetadata()
+	err = table.SaveMetadata(true)
 	if err != nil {
 		return "", err
 	}
@@ -103,7 +117,12 @@ func DeleteColumn(baseID, tableId, columnKey string) error {
 	delete(table.ColumnsByKey, columnKey)
 	delete(table.ColumnsByName, column.Name)
 
-	err = table.SaveMetadata()
+	err = table.rowSchema.delColumn(column)
+	if err != nil {
+		return err
+	}
+
+	err = table.SaveMetadata(true)
 	if err != nil {
 		return err
 	}
@@ -171,7 +190,7 @@ func CreateColumnOption(baseID, tableId, columnKey, optionName string) (string, 
 	columnData["options"] = options
 	column.Data = columnData
 
-	err = table.SaveMetadata()
+	err = table.SaveMetadata(false)
 	if err != nil {
 		return "", err
 	}
@@ -295,7 +314,7 @@ func DeleteColumnOption(baseID, tableId, columnKey, optionId string) error {
 	options = append(options[:i], options[i+1:]...)
 	columnData["options"] = options
 
-	err = table.SaveMetadata()
+	err = table.SaveMetadata(false)
 	if err != nil {
 		return err
 	}

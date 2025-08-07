@@ -93,12 +93,6 @@ func (op *SelectOp) cast(row sqltypes.SQLRow, p *plan.Projection) []byte {
 	var value interface{}
 	if jointRow, ok := row.(*sqltypes.JointRow); ok && p.TableID != "" {
 		value = jointRow.Gets(p.JoinIndex, p.ColumnKey)
-	} else if duckDBRow, ok := row.(sqltypes.DuckDBRow); ok {
-		key := p.ColumnKey
-		if p.TableID != "" {
-			key = p.TableID + "_" + p.ColumnKey
-		}
-		value = duckDBRow.Get(key)
 	} else {
 		value = row.Get(p.ColumnKey)
 	}

@@ -3,7 +3,12 @@ package sqltypes
 import (
 	"testing"
 
-	"go.mongodb.org/mongo-driver/bson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/dynamicpb"
 )
 
 func TestMarshalKVRow(t *testing.T) {
@@ -14,7 +19,8 @@ func TestMarshalKVRow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	val, err := UnmarshalSQLRow(chunk)
+	rowDesc := createDescriptor()
+	val, err := UnmarshalSQLRow(map[int]protoreflect.MessageDescriptor{-1: rowDesc}, chunk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,34 +40,6 @@ func TestMarshalKVRow(t *testing.T) {
 	}
 }
 
-func TestMarshalDCRow(t *testing.T) {
-	row := createDCRow()
-
-	chunk, err := MarshalSQLRow(nil, row)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	val, err := UnmarshalSQLRow(chunk)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, ok := val.(*KVRow)
-	if !ok {
-		t.Fatalf("expected KVRow, got %T", val)
-	}
-
-	if out.PrimaryKey() != 0 {
-		t.Fatalf("expected 0, got %d", out.PrimaryKey())
-	}
-	if out.Get("foo") != "foo" {
-		t.Fatalf("expected foo, got %v", out.Get("foo"))
-	}
-	if out.Get("bar") != "bar" {
-		t.Fatalf("expected bar, got %v", out.Get("bar"))
-	}
-}
-
 func TestMarshalRow(t *testing.T) {
 	row := Row{"foo": "foo"}
 
@@ -70,17 +48,18 @@ func TestMarshalRow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	val, err := UnmarshalSQLRow(chunk)
+	rowDesc := createDescriptor()
+	val, err := UnmarshalSQLRow(map[int]protoreflect.MessageDescriptor{-1: rowDesc}, chunk)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out, ok := val.(*KVRow)
 	if !ok {
-		t.Fatalf("expected KVRow, got %T", val)
+		t.Fatalf("expected Row, got %T", val)
 	}
 
 	if out.PrimaryKey() != 0 {
-		t.Fatalf("expected 0, got %d", out.PrimaryKey())
+		t.Fatalf("expected -1, got %d", out.PrimaryKey())
 	}
 	if out.Get("foo") != "foo" {
 		t.Fatalf("expected foo, got %v", out.Get("foo"))
@@ -95,7 +74,8 @@ func TestMarshalJointRow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	val, err := UnmarshalSQLRow(chunk)
+	rowDesc := createDescriptor()
+	val, err := UnmarshalSQLRow(map[int]protoreflect.MessageDescriptor{0: rowDesc, 1: rowDesc}, chunk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +97,7 @@ func TestMarshalJointRow(t *testing.T) {
 		t.Fatalf("expected bar, got %v", out.Gets(1, "bar"))
 	}
 	if out.Gets(2, "foo") != "foo" {
-		t.Fatalf("expected foo, got %v", out.Gets(2, "foo"))
+		t.Fatalf("expected bar, got %v", out.Gets(2, "foo"))
 	}
 	if out.Gets(2, "bar") != "bar" {
 		t.Fatalf("expected bar, got %v", out.Gets(2, "bar"))
@@ -128,17 +108,53 @@ func TestMarshalJointRow(t *testing.T) {
 }
 
 func createKVRow(forJoin bool) *KVRow {
-	raw, err := bson.MarshalWithRegistry(bson.DefaultRegistry, document{"foo": "foo"})
+	rowDesc := createDescriptor()
+	rowMessage := dynamicpb.NewMessage(rowDesc)
+	rowMessage.Set(rowDesc.Fields().ByName("_foo"), protoreflect.ValueOfString("foo"))
+
+	raw, err := proto.Marshal(rowMessage)
 	if err != nil {
 		panic(err)
 	}
-	row := NewKVRow(1, raw, forJoin)
+
+	row := NewKVRow(rowDesc, 1, raw, forJoin)
 	row.Set("bar", "bar")
 	return row
 }
 
-func createDCRow() *DCRow {
-	row := NewDCRow(Row{"foo": "foo"})
+func createDescriptor() protoreflect.MessageDescriptor {
+	descProto := &descriptorpb.DescriptorProto{
+		Name: proto.String("Row"),
+		Field: []*descriptorpb.FieldDescriptorProto{
+			{
+				Name:   proto.String("_foo"),
+				Number: proto.Int32(1),
+				Label:  descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+				Type:   descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+			},
+		},
+	}
+	fileDescProto := &descriptorpb.FileDescriptorProto{
+		Name:    proto.String("schema.proto"),
+		Package: proto.String("schema"),
+		MessageType: []*descriptorpb.DescriptorProto{
+			descProto,
+		},
+		Syntax: proto.String("proto3"),
+	}
+	fileDesc, err := protodesc.NewFile(fileDescProto, protoregistry.GlobalFiles)
+	if err != nil {
+		panic(err)
+	}
+
+	rowDesc := fileDesc.Messages().ByName("Row")
+
+	return rowDesc
+}
+
+func createRow() SQLRow {
+	row := make(Row)
+	row.Set("foo", "foo")
 	row.Set("bar", "bar")
 	return row
 }
@@ -146,8 +162,8 @@ func createDCRow() *DCRow {
 func createJointRow() *JointRow {
 	row := NewJointRow()
 	row.AddChild(0, createKVRow(false))
-	row.AddChild(1, createDCRow())
-	row.AddChild(2, createKVRow(true))
+	row.AddChild(1, createKVRow(true))
+	row.AddChild(2, createRow())
 	row.Set("baz", "baz")
 	return row
 }

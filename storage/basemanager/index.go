@@ -102,7 +102,7 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 
 	t.Indexes[index.Id] = index
 
-	err = t.SaveMetadata()
+	err = t.SaveMetadata(false)
 	if err != nil {
 		return fmt.Errorf("failed to save metadata: %w", err)
 	}
@@ -122,7 +122,7 @@ func (table *Table) DeleteIndex(indexID string) error {
 	delete(t.Indexes, indexID)
 	t.DeletedIndexes = append(table.DeletedIndexes, indexID)
 
-	err = t.SaveMetadata()
+	err = t.SaveMetadata(false)
 	if err != nil {
 		return fmt.Errorf("failed to save metadata: %w", err)
 	}
