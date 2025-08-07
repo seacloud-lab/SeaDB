@@ -153,6 +153,10 @@ func (table *Table) unmarshalRow(data []byte) (sqltypes.Row, error) {
 			row[column.Key] = nil
 			continue
 		}
+		if !rowMessage.Has(fieldDesc) {
+			row[column.Key] = nil
+			continue
+		}
 		reflectValue := rowMessage.Get(fieldDesc)
 		value := sqltypes.PbValueToRowValue(fieldDesc, reflectValue)
 		row[column.Key] = value
@@ -203,7 +207,6 @@ func rowValueToPbValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, field 
 }
 
 func (schema *RowSchema) addColumn(column *sqltypes.Column) error {
-	table := schema.table
 	fieldLabel, fieldType := getFieldLabelAndType(column.Kind)
 	if fieldType == nil {
 		return fmt.Errorf("unsupproted column kind: %v", column.Kind)
@@ -243,42 +246,6 @@ func (schema *RowSchema) addColumn(column *sqltypes.Column) error {
 		return err
 	}
 
-	data, err := proto.Marshal(cloned)
-	if err != nil {
-		return err
-	}
-
-	tx, err := table.Base.NewWriteTx()
-	if err != nil {
-		return err
-	}
-	defer tx.Discard()
-
-	nextFieldNumber := schema.NextFieldNumber + 1
-	buf := make([]byte, 8)
-	binary.BigEndian.PutUint64(buf, nextFieldNumber)
-	key := new(bytes.Buffer)
-	key.WriteByte(rowSchemaFlag)
-	key.WriteString(table.Id)
-	key.WriteString("schema_next_field_number")
-	err = tx.Set(key.Bytes(), buf)
-	if err != nil {
-		return fmt.Errorf("failed to set next field number: %w", err)
-	}
-
-	key = new(bytes.Buffer)
-	key.WriteByte(rowSchemaFlag)
-	key.WriteString(table.Id)
-	key.WriteString("schema_descriptor")
-	err = tx.Set(key.Bytes(), data)
-	if err != nil {
-		return fmt.Errorf("failed to set file descriptor proto: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit: %w", err)
-	}
-
 	schema.NextFieldNumber++
 	schema.FileDescriptor = desc
 
@@ -303,7 +270,6 @@ func getFieldLabelAndType(kind sqltypes.Kind) (descriptorpb.FieldDescriptorProto
 }
 
 func (schema *RowSchema) delColumn(column *sqltypes.Column) error {
-	table := schema.table
 	fileDescProto := protodesc.ToFileDescriptorProto(schema)
 	cloned := proto.Clone(fileDescProto).(*descriptorpb.FileDescriptorProto)
 
@@ -345,30 +311,6 @@ func (schema *RowSchema) delColumn(column *sqltypes.Column) error {
 	desc, err := protodesc.NewFile(cloned, protoregistry.GlobalFiles)
 	if err != nil {
 		return err
-	}
-
-	data, err := proto.Marshal(cloned)
-	if err != nil {
-		return err
-	}
-
-	tx, err := table.Base.NewWriteTx()
-	if err != nil {
-		return err
-	}
-	defer tx.Discard()
-
-	key := new(bytes.Buffer)
-	key.WriteByte(rowSchemaFlag)
-	key.WriteString(table.Id)
-	key.WriteString("schema_descriptor")
-	err = tx.Set(key.Bytes(), data)
-	if err != nil {
-		return fmt.Errorf("failed to set file descriptor proto: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit: %w", err)
 	}
 
 	schema.FileDescriptor = desc
