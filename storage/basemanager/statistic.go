@@ -28,7 +28,10 @@ func (table *Table) UpdateStatistics() error {
 		return err
 	}
 	defer rtx.Discard()
-	it := rtx.NewIterator(badger.IteratorOptions{})
+	it, err := rtx.NewIterator(badger.IteratorOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to create iterator: %w", err)
+	}
 	defer it.Close()
 	bw := table.Base.NewBatchWriter()
 	prefix := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
@@ -69,7 +72,7 @@ func (table *Table) buildHistogram(index *Index, bucketNum int) error {
 		return fmt.Errorf("failed to build histogram from index: %w", err)
 	}
 
-	tx, err := table.Base.db.NewTransaction(false)
+	tx, err := table.Base.kv.NewTransaction(false)
 	if err != nil {
 		return err
 	}

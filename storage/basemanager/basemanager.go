@@ -15,11 +15,9 @@ import (
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/db"
 	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
-	"github.com/dgraph-io/badger/v3"
 	"github.com/dgraph-io/ristretto/z"
 	genuuid "github.com/google/uuid"
 	log "github.com/sirupsen/logrus"
@@ -134,8 +132,8 @@ type TableValue struct {
 
 // Base is a database object for a given dtable.
 type Base struct {
-	// db is a reference to the low-level kv db storage. It's either a local kv store or a replicated kv store.
-	db               db.DB
+	kv *fkv.FKV
+
 	ID               string
 	rowUpdateLimiter *rate.Limiter
 	// tableCahe caches table metadata in memory.
@@ -232,7 +230,7 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 		base.tableCacheByName = make(map[string]*Table)
 		base.tableCacheByID = make(map[string]*Table)
 
-		base.db, err = fkv.Open(uuid, create)
+		base.kv, err = fkv.Open(uuid, create)
 		if err != nil {
 			baseCacheMutex.Lock()
 			close(ready) // wakes all goroutines waiting on the channel
@@ -305,7 +303,7 @@ func (base *Base) Close(waitForClose bool) {
 				table.pkCloser.SignalAndWait()
 			}
 
-			base.db.Close()
+			base.kv.Close()
 			log.Debugf("[%v] closed bm base %v", utils.GoID(), base.ID)
 
 			baseCacheMutex.Lock()
@@ -326,7 +324,7 @@ func (base *Base) Close(waitForClose bool) {
 }
 
 func (base *Base) Size() (int64, error) {
-	return base.db.Size()
+	return base.kv.Size()
 }
 
 // ConvertValue convert row values to fitting the format of basemanager.
@@ -494,7 +492,7 @@ func baseCacheGC() (bool, error) {
 	baseCacheMutex.Unlock()
 
 	log.Debugf("bm base gc is closing base %v", expired.ID)
-	expired.db.Close()
+	expired.kv.Close()
 	log.Debugf("bm base gc closed base %v", expired.ID)
 
 	for _, table := range expired.tableCacheByName {
@@ -638,27 +636,22 @@ func (base *Base) gatherTrashObjects() (*TrashObjects, error) {
 }
 
 func (base *Base) deleteByPrefix(prefix []byte) error {
-	rtx, err := base.NewReadTx()
+	if len(prefix) == 0 {
+		return fmt.Errorf("prefix should not be empty")
+	}
+
+	wtx, err := base.kv.NewWTX()
 	if err != nil {
-		return fmt.Errorf("failed to create read tx: %w", err)
+		return err
 	}
-	defer rtx.Discard()
-	bw := base.NewBatchWriter()
+	defer wtx.Close()
 
-	opts := badger.DefaultIteratorOptions
-	opts.Prefix = prefix
-	it := rtx.NewIterator(opts)
-	defer it.Close()
+	wtx.ClearPrefix(prefix)
 
-	for it.Seek(nil); it.Valid(); it.Next() {
-		bw.Delete(it.Item().Key())
-	}
-
-	err = bw.Flush()
+	err = wtx.Commit()
 	if err != nil {
-		return fmt.Errorf("failed to commit: %w", err)
+		return err
 	}
-
 	return nil
 }
 
@@ -675,9 +668,13 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 	for _, table := range tables {
 		if contains(objs.tableIDs, table.Id) {
 			prefix := append([]byte{tableKeyFlag}, table.Id...)
-			bw.Delete(prefix)
+			if err := bw.Delete(prefix); err != nil {
+				return fmt.Errorf("failed to delete: %w", err)
+			}
 			prefix = append([]byte{rowSeqKeyFlag}, table.Id...)
-			bw.Delete(prefix)
+			if err := bw.Delete(prefix); err != nil {
+				return fmt.Errorf("failed to delete: %w", err)
+			}
 			continue
 		}
 
@@ -793,14 +790,17 @@ func delDuplicateRows(ctx context.Context, tb *Table, justCheck bool) (int64, in
 	}
 	defer rtx.Discard()
 
-	iter := tb.NewIterator(false, rtx)
-	defer iter.Close()
+	it, err := tb.NewIterator(false, rtx)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer it.Close()
 
 	var mp = make(map[string]*tempRowItem)
 	var delKeys = make([]uint64, 0)
 
 	totalRowCount := int64(0)
-	for iter.Seek(0); iter.Valid(); iter.Next() {
+	for it.Seek(0); it.Valid(); it.Next() {
 		select {
 		case <-ctx.Done():
 			return 0, 0, ctx.Err()
@@ -808,7 +808,7 @@ func delDuplicateRows(ctx context.Context, tb *Table, justCheck bool) (int64, in
 		}
 		totalRowCount++
 
-		item, err := iter.Item()
+		item, err := it.Item()
 		if err != nil {
 			return 0, 0, fmt.Errorf("iter table item err: %w", err)
 		}

@@ -19,7 +19,14 @@ type BaseInfo struct {
 }
 
 func (fkv *FKV) createBase() error {
-	val, err := fkv.get(makeBaseInfoKey(fkv.baseID))
+	rtx, err := fkv.NewRTX()
+	if err != nil {
+		return err
+	}
+	defer rtx.Close()
+
+	key := makeBaseInfoKey(fkv.baseID)
+	val, err := rtx.get(fdb.Key(key))
 	if err != nil {
 		return err
 	} else if val != nil {
@@ -29,7 +36,8 @@ func (fkv *FKV) createBase() error {
 	for range 100 {
 		pkey := rand.Uint32()
 
-		val, err := fkv.get(makeBasePkeyKey(pkey))
+		key := makeBasePkeyKey(pkey)
+		val, err := rtx.get(fdb.Key(key))
 		if err != nil {
 			return err
 		} else if val != nil {
@@ -52,24 +60,24 @@ func (fkv *FKV) createBase() error {
 }
 
 func (fkv *FKV) initBaseInfo(pkey uint32) (bool, error) {
-	wtx, err := fkv.beginWTX()
+	wtx, err := fkv.NewWTX()
 	if err != nil {
 		return false, err
 	}
-	defer wtx.close()
+	defer wtx.Close()
 
 	key := makeBaseInfoKey(fkv.baseID)
-	val, err := wtx.Get(fdb.Key(key)).Get()
+	val, err := wtx.get(fdb.Key(key))
 	if err != nil {
-		return false, fmt.Errorf("failed to get fdb key %#v: %w", string(key), err)
+		return false, err
 	}
 	if val != nil {
 		return true, nil // base info already exists
 	}
 	key = makeBasePkeyKey(pkey)
-	val, err = wtx.Get(fdb.Key(key)).Get()
+	val, err = wtx.get(fdb.Key(key))
 	if err != nil {
-		return false, fmt.Errorf("failed to get fdb key %#v: %w", string(key), err)
+		return false, err
 	}
 	if val != nil {
 		return false, nil // base pkey already exists
@@ -83,16 +91,11 @@ func (fkv *FKV) initBaseInfo(pkey uint32) (bool, error) {
 		return false, fmt.Errorf("failed to marshal base info: %w", err)
 	}
 
-	wtx.Set(fdb.Key(makeBaseInfoKey(fkv.baseID)), val)
-	wtx.Set(fdb.Key(makeBasePkeyKey(pkey)), []byte(fkv.baseID))
-	wtx.Set(fdb.Key(makeBaseVersionKey(pkey)), make([]byte, 8))
+	wtx.set(fdb.Key(makeBaseInfoKey(fkv.baseID)), val)
+	wtx.set(fdb.Key(makeBasePkeyKey(pkey)), []byte(fkv.baseID))
+	wtx.set(fdb.Key(makeBaseVersionKey(pkey)), make([]byte, 8))
 
-	err = wtx.Transaction.Commit().Get()
-
-	fkv.tx.mutex.Lock()
-	defer fkv.tx.mutex.Unlock()
-	fkv.updateLastWrite()
-
+	err = wtx.rawTx.Commit().Get()
 	if isConflictError(err) {
 		return false, nil
 	} else if err != nil {
@@ -103,12 +106,20 @@ func (fkv *FKV) initBaseInfo(pkey uint32) (bool, error) {
 }
 
 func (fkv *FKV) loadBaseInfo() error {
-	val, err := fkv.get(makeBaseInfoKey(fkv.baseID))
+	rtx, err := fkv.NewRTX()
+	if err != nil {
+		return err
+	}
+	defer rtx.Close()
+
+	key := makeBaseInfoKey(fkv.baseID)
+	val, err := rtx.get(fdb.Key(key))
 	if err != nil {
 		return err
 	} else if val == nil {
 		return ErrBaseNotFound
 	}
+
 	err = json.Unmarshal(val, &fkv.info)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal base info: %w", err)
@@ -125,23 +136,18 @@ func DropBase(baseID string) error {
 	}
 	defer fkv.Close()
 
-	wtx, err := fkv.beginWTX()
+	wtx, err := fkv.NewWTX()
 	if err != nil {
 		return err
 	}
-	defer wtx.close()
+	defer wtx.Close()
 
-	wtx.Clear(fdb.Key(makeBaseInfoKey(baseID)))
-	wtx.Clear(fdb.Key(makeBasePkeyKey(fkv.info.PKey)))
-	wtx.Clear(fdb.Key(makeBaseVersionKey(fkv.info.PKey)))
+	wtx.clear(fdb.Key(makeBaseInfoKey(baseID)))
+	wtx.clear(fdb.Key(makeBasePkeyKey(fkv.info.PKey)))
+	wtx.clear(fdb.Key(makeBaseVersionKey(fkv.info.PKey)))
+	wtx.clearPrefix(fdb.Key(fkv.makeDataKey(nil)))
 
-	r, err := fdb.PrefixRange(fkv.makeDataKey(nil))
-	if err != nil {
-		return err
-	}
-	wtx.ClearRange(r)
-
-	err = wtx.Transaction.Commit().Get()
+	err = wtx.rawTx.Commit().Get()
 	if err != nil {
 		return fmt.Errorf("failed to commit fdb tx: %w", err)
 	}
@@ -149,31 +155,35 @@ func DropBase(baseID string) error {
 }
 
 func (fkv *FKV) MaxVersion() (uint64, error) {
-	val, err := fkv.get(makeBaseVersionKey(fkv.info.PKey))
+	rtx, err := fkv.NewRTX()
+	if err != nil {
+		return 0, err
+	}
+	defer rtx.Close()
+
+	key := makeBaseVersionKey(fkv.info.PKey)
+	val, err := rtx.get(fdb.Key(key))
 	if err != nil {
 		return 0, err
 	} else if val == nil {
 		return 0, nil
 	}
+
 	version := binary.LittleEndian.Uint64(val)
 	return version, nil
 }
 
 func (fkv *FKV) Size() (int64, error) {
-	rtx, err := fkv.beginRTX()
+	rtx, err := fkv.NewRTX()
 	if err != nil {
 		return 0, err
 	}
-	defer rtx.close()
+	defer rtx.Close()
 
-	r, err := fdb.PrefixRange(fkv.makeDataKey(nil))
-	if err != nil {
-		return 0, err
-	}
-	size, err := rtx.GetEstimatedRangeSizeBytes(r).Get()
+	prefix := fkv.makeDataKey(nil)
+	size, err := rtx.getEstimatedRangeSizeBytes(fdb.Key(prefix))
 	if err != nil {
 		return 0, fmt.Errorf("failed to get estimated range size: %w", err)
 	}
-
 	return size, nil
 }

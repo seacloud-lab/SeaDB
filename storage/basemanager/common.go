@@ -6,11 +6,11 @@ import (
 
 // NewReadTx returns a new ReadTx
 func (base *Base) NewReadTx() (db.Txn, error) {
-	return base.db.NewTransaction(true)
+	return base.kv.NewTransaction(true)
 }
 
 func (base *Base) NewBatchWriter() db.BatchWriter {
-	return base.db.NewBatchWriter()
+	return base.kv.NewBatchWriter()
 }
 
 // iterator this is warp of db.Iterator, for simplify the use of iterators for table, link, index.

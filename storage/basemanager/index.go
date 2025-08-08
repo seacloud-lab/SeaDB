@@ -159,7 +159,10 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 		return &index, nil
 	}
 
-	it := table.NewIterator(false, rtx)
+	it, err := table.NewIterator(false, rtx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create table iterator: %w", err)
+	}
 	defer it.Close()
 
 	for it.Seek(0); it.Valid(); it.Next() {
@@ -194,7 +197,10 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 }
 
 func generateIndexId(tx db.ReadTxn) (string, error) {
-	it := tx.NewIterator(badger.IteratorOptions{})
+	it, err := tx.NewIterator(badger.IteratorOptions{})
+	if err != nil {
+		return "", fmt.Errorf("failed to create iterator: %w", err)
+	}
 	defer it.Close()
 	for i := 0; i < 20; i++ {
 		num, err := rand.Int(rand.Reader, big.NewInt(14776336)) // 62 ** 4
@@ -399,7 +405,10 @@ func (index *Index) NewIterator(prefixColumns []interface{}, reverse bool, tx db
 		return nil, fmt.Errorf("failed to encode index values: %w", err)
 	}
 	var iter IndexIter
-	iter.iter = tx.NewIterator(badger.IteratorOptions{Reverse: reverse})
+	iter.iter, err = tx.NewIterator(badger.IteratorOptions{Reverse: reverse})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create iterator: %w", err)
+	}
 	iter.reverse = reverse
 	iter.prefix = buf.Bytes()
 	iter.pclen = len(prefixColumns)

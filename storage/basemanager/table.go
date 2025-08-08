@@ -109,7 +109,7 @@ func (table *Table) genPrimaryKey() {
 			}
 			if seq == nil {
 				key := append([]byte{rowSeqKeyFlag}, []byte(table.Id)...)
-				seq, err = table.Base.db.AcquireSequence(key)
+				seq, err = table.Base.kv.NewSequence(key)
 				if err != nil {
 					rsp := &pkResponse{0, err}
 					req.res <- rsp
@@ -252,7 +252,7 @@ func (base *Base) NewTable(tableID, tableName string, dtableFormatVersion int) (
 }
 
 func (table *Table) SaveMetadata(saveRowSchema bool) error {
-	tx, err := table.Base.db.NewTransaction(false)
+	tx, err := table.Base.kv.NewTransaction(false)
 	if err != nil {
 		return err
 	}
@@ -365,7 +365,10 @@ func (base *Base) readTableByName(name string, tx db.ReadTxn) (*Table, error) {
 		defer tx.Discard()
 	}
 	prefix := []byte{tableKeyFlag}
-	it := tx.NewIterator(badger.DefaultIteratorOptions)
+	it, err := tx.NewIterator(badger.DefaultIteratorOptions)
+	if err != nil {
+		return nil, err
+	}
 	defer it.Close()
 	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 		value, err := it.Item().ValueCopy(nil)
@@ -482,7 +485,7 @@ func initializeIndexKinds(table *Table) error {
 		}
 	}
 	if needSaveColumnKinds {
-		tx, err := table.Base.db.NewTransaction(false)
+		tx, err := table.Base.kv.NewTransaction(false)
 		if err != nil {
 			return err
 		}
@@ -618,7 +621,7 @@ func (table *Table) updateRowCount(rowCount int) error {
 	table.rowCountMutex.Lock()
 	defer table.rowCountMutex.Unlock()
 	atomic.AddInt64(&table.RowCount, int64(rowCount))
-	tx, err := table.Base.db.NewTransaction(false)
+	tx, err := table.Base.kv.NewTransaction(false)
 	if err != nil {
 		return err
 	}
@@ -643,7 +646,10 @@ func (table *Table) ScanAndUpdateRowCount() error {
 		return err
 	}
 	defer rtx.Discard()
-	it := table.NewIterator(false, rtx)
+	it, err := table.NewIterator(false, rtx)
+	if err != nil {
+		return err
+	}
 	defer it.Close()
 
 	count := 0
@@ -726,13 +732,17 @@ type TableItem struct {
 }
 
 // NewIterator creates a new table iterator, it is essential to call Close() before end of tx.
-func (table *Table) NewIterator(forJoin bool, tx db.ReadTxn) *TableIter {
+func (table *Table) NewIterator(forJoin bool, tx db.ReadTxn) (*TableIter, error) {
 	var iter TableIter
-	iter.iter = tx.NewIterator(badger.DefaultIteratorOptions)
+	it, err := tx.NewIterator(badger.DefaultIteratorOptions)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create iterator: %w", err)
+	}
+	iter.iter = it
 	iter.prefix = append([]byte{rowKeyFlag}, []byte(table.Id)...)
 	iter.table = table
 	iter.forJoin = forJoin
-	return &iter
+	return &iter, nil
 }
 
 // Item returns current key-value pair, or returns nil if iterator is invalid.
@@ -795,7 +805,10 @@ func (base *Base) GetTables(tx db.ReadTxn) ([]*Table, error) {
 		defer tx.Discard()
 	}
 	prefix := []byte{tableKeyFlag}
-	it := tx.NewIterator(badger.DefaultIteratorOptions)
+	it, err := tx.NewIterator(badger.DefaultIteratorOptions)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create iterator: %w", err)
+	}
 	defer it.Close()
 	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 		value, err := it.Item().ValueCopy(nil)
@@ -1286,7 +1299,10 @@ func (table *Table) ReadRows(pks []uint64, tx db.ReadTxn) ([]sqltypes.Row, error
 		defer tx.Discard()
 	}
 
-	it := table.NewIterator(false, tx)
+	it, err := table.NewIterator(false, tx)
+	if err != nil {
+		return nil, err
+	}
 	defer it.Close()
 
 	var rows []sqltypes.Row

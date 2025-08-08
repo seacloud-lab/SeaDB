@@ -23,7 +23,7 @@ import (
 
 // Backup generates backups of DB.
 func (base *Base) Backup(w io.Writer) (uint64, error) {
-	version, err := base.db.Backup(w)
+	version, err := base.kv.Backup(w)
 	if err != nil {
 		err := fmt.Errorf("failed to backup base %s: %v", base.ID, err)
 		return 0, err
@@ -336,7 +336,7 @@ func backupBase(uuid string) error {
 	if len(backups) > 0 {
 		latestVersion = backups[0].Version
 	}
-	version, err := base.db.MaxVersion()
+	version, err := base.kv.MaxVersion()
 	if err != nil {
 		return fmt.Errorf("failed to get max version: %w", err)
 	}

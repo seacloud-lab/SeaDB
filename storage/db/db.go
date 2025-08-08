@@ -1,26 +1,12 @@
 package db
 
 import (
-	"io"
-
 	"github.com/dgraph-io/badger/v3"
 )
 
-type DB interface {
-	NewTransaction(readOnly bool) (Txn, error)
-	Close()
-	MaxVersion() (uint64, error)
-
-	NewBatchWriter() BatchWriter
-	AcquireSequence([]byte) (Sequence, error)
-
-	Size() (int64, error)
-	Backup(w io.Writer) (uint64, error)
-}
-
 type BatchWriter interface {
-	Set(key, val []byte)
-	Delete(key []byte)
+	Set(key, val []byte) error
+	Delete(key []byte) error
 	SetSyncPoint()
 	Buffered() int
 	Flush() error
@@ -42,7 +28,7 @@ type Txn interface {
 
 	Discard()
 
-	NewIterator(opt badger.IteratorOptions) Iterator
+	NewIterator(opt badger.IteratorOptions) (Iterator, error)
 }
 
 type Iterator interface {

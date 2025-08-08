@@ -137,7 +137,10 @@ func calAndCompareRows(formula parser.ExprNode, base *bm.Base, table *bm.Table, 
 	}
 	defer tx.Discard()
 
-	it := table.NewIterator(false, tx)
+	it, err := table.NewIterator(false, tx)
+	if err != nil {
+		return err
+	}
 	defer it.Close()
 
 	var row sqltypes.SQLRow

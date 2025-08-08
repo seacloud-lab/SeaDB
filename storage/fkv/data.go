@@ -12,8 +12,7 @@ import (
 )
 
 const (
-	prefetchSize int = 100
-	batchSize    int = 500
+	batchSize int = 500
 )
 
 type Item struct {
@@ -40,19 +39,32 @@ func (item Item) ValueCopy(buf []byte) ([]byte, error) {
 }
 
 func (fkv *FKV) Get(key []byte) (db.Item, error) {
-	val, err := fkv.get(fkv.makeDataKey(key))
+	rtx, err := fkv.NewRTX()
+	if err != nil {
+		return nil, err
+	}
+	defer rtx.Close()
+
+	val, err := rtx.Get(key)
 	if err != nil {
 		return nil, err
 	} else if val == nil {
 		return nil, badger.ErrKeyNotFound
 	}
-	val = fkv.trimDataKey(val)
+
 	return Item{key: key, val: val}, nil
 }
 
 func (fkv *FKV) Set(key, val []byte) error {
-	key = fkv.makeDataKey(key)
-	err := fkv.set(key, val)
+	wtx, err := fkv.NewWTX()
+	if err != nil {
+		return err
+	}
+	defer wtx.Close()
+
+	wtx.Set(key, val)
+
+	err = wtx.Commit()
 	if err != nil {
 		return err
 	}
@@ -60,16 +72,44 @@ func (fkv *FKV) Set(key, val []byte) error {
 }
 
 func (fkv *FKV) Delete(key []byte) error {
-	key = fkv.makeDataKey(key)
-	err := fkv.delete(key)
+	wtx, err := fkv.NewWTX()
+	if err != nil {
+		return err
+	}
+	defer wtx.Close()
+
+	wtx.Clear(key)
+
+	err = wtx.Commit()
 	if err != nil {
 		return err
 	}
 	return nil
 }
 
+func (rtx *RTX) Get(key []byte) ([]byte, error) {
+	return rtx.get(fdb.Key(rtx.fkv.makeDataKey(key)))
+}
+
+func (wtx *WTX) Get(key []byte) ([]byte, error) {
+	return wtx.get(fdb.Key(wtx.fkv.makeDataKey(key)))
+}
+
+func (wtx *WTX) Set(key, val []byte) {
+	wtx.set(fdb.Key(wtx.fkv.makeDataKey(key)), val)
+}
+
+func (wtx *WTX) Clear(key []byte) {
+	wtx.clear(fdb.Key(wtx.fkv.makeDataKey(key)))
+}
+
+func (wtx *WTX) ClearPrefix(prefix []byte) {
+	wtx.clearPrefix(fdb.Key(wtx.fkv.makeDataKey(prefix)))
+}
+
 type Iterator struct {
 	fkv     *FKV
+	rtx     *RTX
 	key     []byte
 	prefix  []byte
 	reverse bool
@@ -79,14 +119,21 @@ type Iterator struct {
 	more bool
 }
 
-func (fkv *FKV) NewIterator(opt badger.IteratorOptions) db.Iterator {
+func (fkv *FKV) NewIterator(opt badger.IteratorOptions) (db.Iterator, error) {
+	rtx, err := fkv.NewRTX()
+	if err != nil {
+		return nil, err
+	}
+	defer rtx.Close()
+
 	it := &Iterator{
 		fkv:     fkv,
+		rtx:     rtx,
 		key:     opt.Prefix,
 		prefix:  opt.Prefix,
 		reverse: opt.Reverse,
 	}
-	return it
+	return it, nil
 }
 
 func (it *Iterator) Close() {
@@ -129,13 +176,11 @@ func (it *Iterator) Item() db.Item {
 }
 
 func (it *Iterator) prefetch() {
-	rtx, err := it.fkv.beginRTX()
-	if err != nil {
-		return
-	}
-	defer rtx.close()
-
-	var begin, end []byte
+	var (
+		begin []byte
+		end   []byte
+		err   error
+	)
 	if !it.reverse {
 		begin = it.fkv.makeDataKey(it.key)
 		end, err = fdb.Strinc(it.fkv.makeDataKey(nil))
@@ -146,9 +191,7 @@ func (it *Iterator) prefetch() {
 		begin = it.fkv.makeDataKey(nil)
 		end = it.fkv.makeDataKey(it.key)
 	}
-	r := fdb.KeyRange{Begin: fdb.Key(begin), End: fdb.Key(end)}
-	o := fdb.RangeOptions{Reverse: it.reverse, Limit: prefetchSize}
-	items, err := rtx.GetRange(r, o).GetSliceWithError()
+	items, err := it.rtx.getRange(fdb.Key(begin), fdb.Key(end), it.reverse)
 	if err != nil {
 		return
 	}
@@ -164,7 +207,7 @@ func (it *Iterator) prefetch() {
 		it.vals = append(it.vals, item.Value)
 	}
 
-	if len(it.keys) == prefetchSize {
+	if len(it.keys) == RangeLimit {
 		it.more = true
 		it.key = it.keys[len(it.keys)-1]
 		if !it.reverse {
@@ -198,7 +241,8 @@ func (item IteratorItem) ValueCopy(buf []byte) ([]byte, error) {
 }
 
 type BatchWriter struct {
-	fkv  *FKV
+	fkv *FKV
+
 	keys [][]byte
 	vals [][]byte
 	sync int
@@ -213,16 +257,16 @@ func (fkv *FKV) NewBatchWriter() db.BatchWriter {
 	return bw
 }
 
-func (bw *BatchWriter) Set(key, val []byte) {
+func (bw *BatchWriter) Set(key, val []byte) error {
 	bw.keys = append(bw.keys, key)
 	bw.vals = append(bw.vals, val)
-	bw.flush(false)
+	return bw.flush(false)
 }
 
-func (bw *BatchWriter) Delete(key []byte) {
+func (bw *BatchWriter) Delete(key []byte) error {
 	bw.keys = append(bw.keys, key)
 	bw.vals = append(bw.vals, nil)
-	bw.flush(false)
+	return bw.flush(false)
 }
 
 func (bw *BatchWriter) SetSyncPoint() {
@@ -234,16 +278,15 @@ func (bw *BatchWriter) Buffered() int {
 }
 
 func (bw *BatchWriter) Flush() error {
-	bw.flush(true)
-	return bw.err
+	return bw.flush(true)
 }
 
-func (bw *BatchWriter) flush(force bool) {
+func (bw *BatchWriter) flush(force bool) error {
 	if !force && len(bw.keys) < batchSize {
-		return
+		return bw.err
 	}
 	if bw.err != nil {
-		return
+		return bw.err
 	}
 
 	n := len(bw.keys)
@@ -251,31 +294,33 @@ func (bw *BatchWriter) flush(force bool) {
 		n = bw.sync
 	}
 
-	wtx, err := bw.fkv.beginWTX()
+	wtx, err := bw.fkv.NewWTX()
 	if err != nil {
 		bw.err = err
-		return
+		return err
 	}
-	defer wtx.close()
+	defer wtx.Close()
 
 	for i, key := range bw.keys[:n] {
 		key = bw.fkv.makeDataKey(key)
 		if bw.vals[i] != nil {
-			wtx.Set(fdb.Key(key), bw.vals[i])
+			wtx.set(fdb.Key(key), bw.vals[i])
 		} else {
-			wtx.Clear(fdb.Key(key))
+			wtx.clear(fdb.Key(key))
 		}
 	}
 
 	err = wtx.Commit()
 	if err != nil {
 		bw.err = err
-		return
+		return err
 	}
 
 	bw.keys = bw.keys[n:]
 	bw.vals = bw.vals[n:]
 	bw.sync = 0
+
+	return nil
 }
 
 type Sequence struct {
@@ -286,7 +331,7 @@ type Sequence struct {
 	stop uint64
 }
 
-func (fkv *FKV) AcquireSequence(key []byte) (db.Sequence, error) {
+func (fkv *FKV) NewSequence(key []byte) (db.Sequence, error) {
 	seq := &Sequence{
 		fkv: fkv,
 		key: key,
@@ -309,14 +354,14 @@ func (fkv *FKV) AcquireSequence(key []byte) (db.Sequence, error) {
 func (seq *Sequence) acquire() (bool, error) {
 	const bandwidth uint64 = 100
 
-	wtx, err := seq.fkv.beginWTX()
+	wtx, err := seq.fkv.NewWTX()
 	if err != nil {
 		return false, err
 	}
-	defer wtx.close()
+	defer wtx.Close()
 
 	key := seq.fkv.makeDataKey(seq.key)
-	val, err := wtx.Get(fdb.Key(key)).Get()
+	val, err := wtx.get(fdb.Key(key))
 	if err != nil {
 		return false, fmt.Errorf("failed to get fdb key %#v: %w", string(key), err)
 	}
@@ -327,7 +372,7 @@ func (seq *Sequence) acquire() (bool, error) {
 	seq.stop = seq.curr + bandwidth + 1
 
 	val = binary.LittleEndian.AppendUint64(nil, seq.stop-1)
-	wtx.Set(fdb.Key(key), val)
+	wtx.set(fdb.Key(key), val)
 
 	err = wtx.Commit()
 	if isConflictError(err) {
@@ -340,14 +385,14 @@ func (seq *Sequence) acquire() (bool, error) {
 }
 
 func (seq *Sequence) Release() {
-	wtx, err := seq.fkv.beginWTX()
+	wtx, err := seq.fkv.NewWTX()
 	if err != nil {
 		return
 	}
-	defer wtx.close()
+	defer wtx.Close()
 
 	key := seq.fkv.makeDataKey(seq.key)
-	val, err := wtx.Get(fdb.Key(key)).Get()
+	val, err := wtx.get(fdb.Key(key))
 	if err != nil {
 		return
 	} else if val == nil {
@@ -363,7 +408,7 @@ func (seq *Sequence) Release() {
 	}
 
 	val = binary.LittleEndian.AppendUint64(nil, seq.curr)
-	wtx.Set(fdb.Key(key), val)
+	wtx.set(fdb.Key(key), val)
 
 	err = wtx.Commit()
 	if err != nil {

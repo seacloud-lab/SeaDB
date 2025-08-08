@@ -3,8 +3,6 @@ package fkv
 import (
 	"encoding/binary"
 	"fmt"
-	"slices"
-	"sync"
 	"time"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
@@ -13,7 +11,10 @@ import (
 )
 
 const (
-	txTTL time.Duration = 4 * time.Second
+	RangeLimit = 100
+
+	txTTL     time.Duration = 4 * time.Second
+	txTimeout int64         = 3000 // milliseconds
 )
 
 var (
@@ -29,6 +30,10 @@ func Init() error {
 	database, err = fdb.OpenDatabase(option.Storage.ClusterFile)
 	if err != nil {
 		return fmt.Errorf("failed to open fdb: %w", err)
+	}
+	err = database.Options().SetTransactionTimeout(txTimeout)
+	if err != nil {
+		return fmt.Errorf("failed to set fdb timeout: %w", err)
 	}
 
 	if option.Storage.KeyPrefix != "" {
@@ -50,16 +55,6 @@ type FKV struct {
 
 	// dataPrefix cached prefix for data keys.
 	dataPrefix []byte
-
-	tx struct {
-		mutex sync.Mutex
-		pool  []*RTX
-
-		// lastWrite holds the timestamp of the most recent write operation.
-		// To guarantee that the next read transaction sees this write,
-		// we track lastWrite and purge any read transactions that have expired.
-		lastWrite time.Time
-	}
 }
 
 func Open(baseID string, create bool) (*FKV, error) {
@@ -94,149 +89,124 @@ func (fkv *FKV) Close() {
 }
 
 type RTX struct {
-	fdb.Snapshot
 	fkv    *FKV
+	rawTx  fdb.Transaction
+	rawSs  fdb.Snapshot
 	expire time.Time
 }
 
-func (fkv *FKV) beginRTX() (*RTX, error) {
-	fkv.tx.mutex.Lock()
-	defer fkv.tx.mutex.Unlock()
-
-	fkv.purgeExpiredRTX()
-
-	if len(fkv.tx.pool) > 0 {
-		rtx := fkv.tx.pool[0]
-		fkv.tx.pool = fkv.tx.pool[1:]
-		return rtx, nil
-	}
-
+func (fkv *FKV) NewRTX() (*RTX, error) {
 	tx, err := database.CreateTransaction()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create fdb tx: %w", err)
 	}
-
 	rtx := &RTX{
-		Snapshot: tx.Snapshot(),
-		fkv:      fkv,
-		expire:   time.Now().Add(txTTL),
+		fkv:    fkv,
+		rawTx:  tx,
+		rawSs:  tx.Snapshot(),
+		expire: time.Now().Add(txTTL),
 	}
-
 	return rtx, nil
 }
 
-func (rtx *RTX) close() {
-	rtx.fkv.tx.mutex.Lock()
-	defer rtx.fkv.tx.mutex.Unlock()
+func (rtx *RTX) Close() {
+	// do nothing
+}
 
-	i, _ := slices.BinarySearchFunc(rtx.fkv.tx.pool, rtx,
-		func(e, t *RTX) int { return e.expire.Compare(t.expire) },
-	)
-	rtx.fkv.tx.pool = slices.Insert(rtx.fkv.tx.pool, i, rtx)
+func (rtx *RTX) get(key fdb.KeyConvertible) ([]byte, error) {
+	rtx.renew()
 
-	rtx.fkv.purgeExpiredRTX()
+	val, err := rtx.rawSs.Get(key).Get()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get fdb key %v: %w", key.FDBKey().String(), err)
+	}
+	return val, nil
+}
+
+func (rtx *RTX) getRange(begin, end fdb.KeyConvertible, reverse bool) ([]fdb.KeyValue, error) {
+	rtx.renew()
+
+	r := fdb.KeyRange{Begin: begin, End: end}
+	o := fdb.RangeOptions{Reverse: reverse, Limit: RangeLimit}
+	items, err := rtx.rawSs.GetRange(r, o).GetSliceWithError()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get fdb range: %w", err)
+	}
+	return items, nil
+}
+
+func (rtx *RTX) getEstimatedRangeSizeBytes(prefix fdb.KeyConvertible) (int64, error) {
+	rtx.renew()
+
+	r, err := fdb.PrefixRange(prefix.FDBKey())
+	if err != nil {
+		return 0, fmt.Errorf("failed to create prefix range: %w", err)
+	}
+	size, err := rtx.rawSs.GetEstimatedRangeSizeBytes(r).Get()
+	if err != nil {
+		return 0, fmt.Errorf("failed to get fdb size: %w", err)
+	}
+	return size, nil
+}
+
+func (rtx *RTX) renew() {
+	if time.Until(rtx.expire) < 0 {
+		rtx.rawTx.Reset()
+		rtx.expire = time.Now().Add(txTTL)
+	}
 }
 
 type WTX struct {
-	fdb.Transaction
-	fkv *FKV
+	fkv   *FKV
+	rawTx fdb.Transaction
 }
 
-func (fkv *FKV) beginWTX() (*WTX, error) {
+func (fkv *FKV) NewWTX() (*WTX, error) {
 	tx, err := database.CreateTransaction()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create fdb tx: %w", err)
 	}
 	wtx := &WTX{
-		Transaction: tx,
-		fkv:         fkv,
+		fkv:   fkv,
+		rawTx: tx,
 	}
 	return wtx, nil
 }
 
-func (wtx *WTX) close() {
+func (wtx *WTX) Close() {
 	// do nothing
 }
 
-func (wtx *WTX) Commit() error {
-	wtx.Add(fdb.Key(makeBaseVersionKey(wtx.fkv.info.PKey)), txVersion)
-
-	err := wtx.Transaction.Commit().Get()
-
-	wtx.fkv.tx.mutex.Lock()
-	defer wtx.fkv.tx.mutex.Unlock()
-	wtx.fkv.updateLastWrite()
-
+func (wtx *WTX) get(key fdb.KeyConvertible) ([]byte, error) {
+	val, err := wtx.rawTx.Get(key).Get()
 	if err != nil {
-		return fmt.Errorf("failed to commit fdb tx: %w", err)
-	}
-	return nil
-}
-
-func (fkv *FKV) updateLastWrite() {
-	fkv.tx.lastWrite = time.Now()
-}
-
-func (fkv *FKV) purgeExpiredRTX() {
-	t := time.Now()
-
-	s := fkv.tx.lastWrite.Add(txTTL)
-	if s.After(t) {
-		t = s
-	}
-
-	for i, rtx := range fkv.tx.pool {
-		if rtx.expire.After(t) {
-			fkv.tx.pool = fkv.tx.pool[i:]
-			return
-		}
-	}
-
-	fkv.tx.pool = nil
-}
-
-func (fkv *FKV) get(key []byte) ([]byte, error) {
-	rtx, err := fkv.beginRTX()
-	if err != nil {
-		return nil, err
-	}
-	defer rtx.close()
-
-	val, err := rtx.Get(fdb.Key(key)).Get()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get fdb key %#v: %w", string(key), err)
+		return nil, fmt.Errorf("failed to get fdb key %v: %w", key.FDBKey().String(), err)
 	}
 	return val, nil
 }
 
-func (fkv *FKV) set(key, val []byte) error {
-	wtx, err := fkv.beginWTX()
-	if err != nil {
-		return err
-	}
-	defer wtx.close()
-
-	wtx.Set(fdb.Key(key), val)
-
-	err = wtx.Commit()
-	if err != nil {
-		return fmt.Errorf("failed to set fdb key %#v: %w", string(key), err)
-	}
-	return nil
+func (wtx *WTX) set(key fdb.KeyConvertible, val []byte) {
+	wtx.rawTx.Set(key, val)
 }
 
-func (fkv *FKV) delete(key []byte) error {
-	wtx, err := fkv.beginWTX()
+func (wtx *WTX) clear(key fdb.KeyConvertible) {
+	wtx.rawTx.Clear(key)
+}
+
+func (wtx *WTX) clearPrefix(prefix fdb.KeyConvertible) {
+	r, err := fdb.PrefixRange(prefix.FDBKey())
 	if err != nil {
-		return err
+		return
 	}
-	defer wtx.close()
+	wtx.rawTx.ClearRange(r)
+}
 
-	wtx.Clear(fdb.Key(key))
-
-	err = wtx.Commit()
+func (wtx *WTX) Commit() error {
+	key := makeBaseVersionKey(wtx.fkv.info.PKey)
+	wtx.rawTx.Add(fdb.Key(key), txVersion)
+	err := wtx.rawTx.Commit().Get()
 	if err != nil {
-		return fmt.Errorf("failed to del fdb key %#v: %w", string(key), err)
+		return fmt.Errorf("failed to commit fdb tx: %w", err)
 	}
 	return nil
 }

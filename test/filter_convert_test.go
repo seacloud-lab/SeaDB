@@ -925,7 +925,10 @@ func checkWithFormula(base *bm.Base, tableId string, want []string, filter strin
 	}
 	defer tx.Discard()
 
-	it := table.NewIterator(false, tx)
+	it, err := table.NewIterator(false, tx)
+	if err != nil {
+		return err
+	}
 	defer it.Close()
 
 	var result = make([]string, 0)

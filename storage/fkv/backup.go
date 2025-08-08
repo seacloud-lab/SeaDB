@@ -7,7 +7,6 @@ import (
 	"io"
 	"math"
 
-	"github.com/apple/foundationdb/bindings/go/src/fdb"
 	"github.com/dgraph-io/badger/v3"
 	"google.golang.org/protobuf/encoding/protowire"
 )
@@ -57,7 +56,10 @@ func (fkv *FKV) Backup(w io.Writer) (uint64, error) {
 }
 
 func (fkv *FKV) backupData(w io.Writer) error {
-	it := fkv.NewIterator(badger.IteratorOptions{})
+	it, err := fkv.NewIterator(badger.IteratorOptions{})
+	if err != nil {
+		return err
+	}
 	defer it.Close()
 
 	var buf []byte
@@ -68,7 +70,10 @@ func (fkv *FKV) backupData(w io.Writer) error {
 		buf = buf[:0]
 		buf = protowire.AppendBytes(buf, key)
 		buf = protowire.AppendBytes(buf, val)
-		w.Write(buf)
+		_, err := w.Write(buf)
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -107,56 +112,42 @@ func Restore(baseID string, r io.Reader) error {
 		return fmt.Errorf("base %v is not empty", baseID)
 	}
 
-	for {
-		more, err := kv.restoreData(buf)
-		if err != nil {
-			return err
-		} else if !more {
-			break
-		}
+	err = kv.restoreData(buf)
+	if err != nil {
+		return err
 	}
 
 	return nil
 }
 
-func (fkv *FKV) restoreData(r *bufio.Reader) (bool, error) {
-	wtx, err := fkv.beginWTX()
-	if err != nil {
-		return false, err
-	}
-	defer wtx.close()
+func (fkv *FKV) restoreData(r *bufio.Reader) error {
+	bw := fkv.NewBatchWriter()
 
-	more, err := fkv.restoreBatch(r, wtx, batchSize)
-	if err != nil {
-		return false, err
-	}
-
-	err = wtx.Commit()
-	if err != nil {
-		return false, err
-	}
-
-	return more, nil
-}
-
-func (fkv *FKV) restoreBatch(r *bufio.Reader, wtx *WTX, size int) (bool, error) {
-	for range size {
+	for {
 		key, err := consumeBytes(r)
 		if err != nil {
-			return false, err
+			return err
 		} else if key == nil {
-			return false, nil
+			break
 		}
 		val, err := consumeBytes(r)
 		if err != nil {
-			return false, err
+			return err
 		} else if val == nil {
-			return false, io.ErrUnexpectedEOF
+			return io.ErrUnexpectedEOF
 		}
-		key = fkv.makeDataKey(key)
-		wtx.Set(fdb.Key(key), val)
+		err = bw.Set(key, val)
+		if err != nil {
+			return err
+		}
 	}
-	return true, nil
+
+	err := bw.Flush()
+	if err != nil {
+		return err
+	}
+
+	return nil
 }
 
 func consumeBytes(r *bufio.Reader) ([]byte, error) {

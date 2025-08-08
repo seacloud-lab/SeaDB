@@ -79,7 +79,11 @@ func (op *TableScanOp) start() {
 		return
 	}
 
-	it := kvTable.NewIterator(true, op.tx)
+	it, err := kvTable.NewIterator(true, op.tx)
+	if err != nil {
+		op.err = fmt.Errorf("table scan operator: %w", err)
+		return
+	}
 	defer it.Close()
 
 	for it.Seek(0); it.Valid(); it.Next() {
