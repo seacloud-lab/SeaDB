@@ -9,8 +9,7 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/db"
-
-	"github.com/dgraph-io/badger/v3"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 func (table *Table) UpdateStatistics() error {
@@ -23,12 +22,7 @@ func (table *Table) UpdateStatistics() error {
 	}
 
 	// delete statistics without corresponding indexes
-	rtx, err := table.Base.NewReadTx()
-	if err != nil {
-		return err
-	}
-	defer rtx.Discard()
-	it, err := rtx.NewIterator(badger.IteratorOptions{})
+	it, err := table.Base.kv.NewIterator(nil, false)
 	if err != nil {
 		return fmt.Errorf("failed to create iterator: %w", err)
 	}
@@ -38,7 +32,9 @@ func (table *Table) UpdateStatistics() error {
 	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 		key := it.Item().KeyCopy(nil)
 		if _, ok := colKeys[string(key[len(prefix):])]; !ok {
-			bw.Delete(key)
+			if err := bw.Delete(key); err != nil {
+				return fmt.Errorf("failed to delete: %w", err)
+			}
 		}
 	}
 	if err := bw.Flush(); err != nil {
@@ -72,22 +68,15 @@ func (table *Table) buildHistogram(index *Index, bucketNum int) error {
 		return fmt.Errorf("failed to build histogram from index: %w", err)
 	}
 
-	tx, err := table.Base.kv.NewTransaction(false)
-	if err != nil {
-		return err
-	}
-	defer tx.Discard()
 	key := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
 	key = append(key, []byte(col.Key)...)
 	val, err := json.Marshal(ht)
 	if err != nil {
 		return fmt.Errorf("failed to marshal json: %w", err)
 	}
-	if err := tx.Set(key, val); err != nil {
+	err = table.Base.kv.Set(key, val)
+	if err != nil {
 		return fmt.Errorf("failed to set pairs: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit: %w", err)
 	}
 
 	return nil
@@ -255,7 +244,7 @@ func (table *Table) GetStats(columnKey string, tx db.ReadTxn) (*sqltypes.Histogr
 	key := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
 	key = append(key, []byte(columnKey)...)
 	item, err := tx.Get(key)
-	if errors.Is(err, badger.ErrKeyNotFound) {
+	if errors.Is(err, fkv.ErrKeyNotFound) {
 		return nil, nil
 	} else if err != nil {
 		return nil, fmt.Errorf("failed to get stats: %w", err)

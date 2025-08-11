@@ -15,9 +15,9 @@ import (
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
-	"github.com/dgraph-io/badger/v3"
 	"github.com/dgraph-io/ristretto/z"
 	log "github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
@@ -252,11 +252,7 @@ func (base *Base) NewTable(tableID, tableName string, dtableFormatVersion int) (
 }
 
 func (table *Table) SaveMetadata(saveRowSchema bool) error {
-	tx, err := table.Base.kv.NewTransaction(false)
-	if err != nil {
-		return err
-	}
-	defer tx.Discard()
+	bw := table.Base.kv.NewBatchWriter()
 
 	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
 
@@ -264,7 +260,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
-	if err := tx.Set(key, value); err != nil {
+	if err := bw.Set(key, value); err != nil {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
 
@@ -275,7 +271,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 		key.WriteByte(rowSchemaFlag)
 		key.WriteString(table.Id)
 		key.WriteString("schema_next_field_number")
-		err = tx.Set(key.Bytes(), buf)
+		err = bw.Set(key.Bytes(), buf)
 		if err != nil {
 			return fmt.Errorf("failed to set next field number: %w", err)
 		}
@@ -289,13 +285,13 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 		key.WriteByte(rowSchemaFlag)
 		key.WriteString(table.Id)
 		key.WriteString("schema_descriptor")
-		err = tx.Set(key.Bytes(), data)
+		err = bw.Set(key.Bytes(), data)
 		if err != nil {
 			return fmt.Errorf("failed to set file descriptor proto: %w", err)
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
+	if err := bw.Flush(); err != nil {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
 
@@ -365,7 +361,7 @@ func (base *Base) readTableByName(name string, tx db.ReadTxn) (*Table, error) {
 		defer tx.Discard()
 	}
 	prefix := []byte{tableKeyFlag}
-	it, err := tx.NewIterator(badger.DefaultIteratorOptions)
+	it, err := base.kv.NewIterator(nil, false)
 	if err != nil {
 		return nil, err
 	}
@@ -444,7 +440,7 @@ func (base *Base) readTableByID(id string, tx db.ReadTxn) (*Table, error) {
 	item, err := tx.Get(
 		append([]byte{tableKeyFlag}, []byte(id)...),
 	)
-	if errors.Is(err, badger.ErrKeyNotFound) {
+	if errors.Is(err, fkv.ErrKeyNotFound) {
 		return nil, ErrTableNotExist
 	} else if err != nil {
 		return nil, fmt.Errorf("failed to get db item: %w", err)
@@ -485,22 +481,14 @@ func initializeIndexKinds(table *Table) error {
 		}
 	}
 	if needSaveColumnKinds {
-		tx, err := table.Base.kv.NewTransaction(false)
-		if err != nil {
-			return err
-		}
-		defer tx.Discard()
 		value, err := json.Marshal(table)
 		if err != nil {
 			return fmt.Errorf("failed to marshal json: %w", err)
 		}
 
 		key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
-		if err := tx.Set(key, value); err != nil {
+		if err := table.Base.kv.Set(key, value); err != nil {
 			return fmt.Errorf("failed to set pairs: %w", err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("failed to commit: %w", err)
 		}
 	}
 
@@ -600,6 +588,7 @@ func (table *Table) initializeColumns() error {
 	}
 
 	for _, index := range table.Indexes {
+		index.base = table.Base
 		index.columns = nil
 		for _, key := range index.ColumnKeys {
 			if col, ok := table.ColumnsByKey[key]; ok {
@@ -621,21 +610,16 @@ func (table *Table) updateRowCount(rowCount int) error {
 	table.rowCountMutex.Lock()
 	defer table.rowCountMutex.Unlock()
 	atomic.AddInt64(&table.RowCount, int64(rowCount))
-	tx, err := table.Base.kv.NewTransaction(false)
-	if err != nil {
-		return err
-	}
 	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
 	val, err := json.Marshal(table)
 	if err != nil {
 		return err
 	}
-
-	if err := tx.Set(key, val); err != nil {
+	err = table.Base.kv.Set(key, val)
+	if err != nil {
 		return err
 	}
-
-	return tx.Commit()
+	return nil
 }
 
 // ScanAndUpdateRowCount
@@ -734,7 +718,7 @@ type TableItem struct {
 // NewIterator creates a new table iterator, it is essential to call Close() before end of tx.
 func (table *Table) NewIterator(forJoin bool, tx db.ReadTxn) (*TableIter, error) {
 	var iter TableIter
-	it, err := tx.NewIterator(badger.DefaultIteratorOptions)
+	it, err := table.Base.kv.NewIterator(nil, false)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create iterator: %w", err)
 	}
@@ -805,7 +789,7 @@ func (base *Base) GetTables(tx db.ReadTxn) ([]*Table, error) {
 		defer tx.Discard()
 	}
 	prefix := []byte{tableKeyFlag}
-	it, err := tx.NewIterator(badger.DefaultIteratorOptions)
+	it, err := base.kv.NewIterator(nil, false)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create iterator: %w", err)
 	}
@@ -919,7 +903,10 @@ func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, b
 		return fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
 
-	bw.Set(key, val)
+	err = bw.Set(key, val)
+	if err != nil {
+		return fmt.Errorf("failed to set pairs: %w", err)
+	}
 
 	for _, index := range table.Indexes {
 		if err := index.insert(newItem, bw); err != nil {
@@ -1051,7 +1038,9 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 	if err != nil {
 		return fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
-	bw.Set(rowKey, rowVal)
+	if err := bw.Set(rowKey, rowVal); err != nil {
+		return fmt.Errorf("failed to set pairs: %w", err)
+	}
 
 	for key := range updatedRow {
 		for _, index := range table.GetIndexContains(key) {
@@ -1179,7 +1168,9 @@ func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, rtx db.ReadTx
 
 	key := makeRowKey(table.Id, newItem.key)
 
-	bw.Delete(key)
+	if err := bw.Delete(key); err != nil {
+		return fmt.Errorf("failed to delete: %v", err)
+	}
 
 	for _, index := range table.Indexes {
 		if err := index.delete(newItem, bw); err != nil {

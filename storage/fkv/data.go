@@ -3,16 +3,20 @@ package fkv
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 
 	"github.com/seafileltd/sea-db/storage/db"
 
 	"github.com/apple/foundationdb/bindings/go/src/fdb"
-	"github.com/dgraph-io/badger/v3"
 )
 
 const (
 	batchSize int = 500
+)
+
+var (
+	ErrKeyNotFound error = errors.New("key not found")
 )
 
 type Item struct {
@@ -48,8 +52,6 @@ func (fkv *FKV) Get(key []byte) (db.Item, error) {
 	val, err := rtx.Get(key)
 	if err != nil {
 		return nil, err
-	} else if val == nil {
-		return nil, badger.ErrKeyNotFound
 	}
 
 	return Item{key: key, val: val}, nil
@@ -88,11 +90,23 @@ func (fkv *FKV) Delete(key []byte) error {
 }
 
 func (rtx *RTX) Get(key []byte) ([]byte, error) {
-	return rtx.get(fdb.Key(rtx.fkv.makeDataKey(key)))
+	val, err := rtx.get(fdb.Key(rtx.fkv.makeDataKey(key)))
+	if err != nil {
+		return nil, err
+	} else if val == nil {
+		return nil, ErrKeyNotFound
+	}
+	return val, nil
 }
 
 func (wtx *WTX) Get(key []byte) ([]byte, error) {
-	return wtx.get(fdb.Key(wtx.fkv.makeDataKey(key)))
+	val, err := wtx.get(fdb.Key(wtx.fkv.makeDataKey(key)))
+	if err != nil {
+		return nil, err
+	} else if val == nil {
+		return nil, ErrKeyNotFound
+	}
+	return val, nil
 }
 
 func (wtx *WTX) Set(key, val []byte) {
@@ -119,7 +133,7 @@ type Iterator struct {
 	more bool
 }
 
-func (fkv *FKV) NewIterator(opt badger.IteratorOptions) (db.Iterator, error) {
+func (fkv *FKV) NewIterator(prefix []byte, reverse bool) (db.Iterator, error) {
 	rtx, err := fkv.NewRTX()
 	if err != nil {
 		return nil, err
@@ -129,9 +143,9 @@ func (fkv *FKV) NewIterator(opt badger.IteratorOptions) (db.Iterator, error) {
 	it := &Iterator{
 		fkv:     fkv,
 		rtx:     rtx,
-		key:     opt.Prefix,
-		prefix:  opt.Prefix,
-		reverse: opt.Reverse,
+		key:     prefix,
+		prefix:  prefix,
+		reverse: reverse,
 	}
 	return it, nil
 }

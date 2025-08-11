@@ -13,8 +13,7 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/db"
-
-	"github.com/dgraph-io/badger/v3"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 // Index contains metadata for a index
@@ -23,12 +22,14 @@ type Index struct {
 	// ColumnKeys are indexed columns in indexed order
 	ColumnKeys []string `json:"columns"`
 	// ColumnKinds is Kind slice of ColumnKeys
-	ColumnKinds []sqltypes.Kind    `json:"kinds"`
-	columns     []*sqltypes.Column `json:"-"`
+	ColumnKinds []sqltypes.Kind `json:"kinds"`
 
 	// IsDeleted is deprecated, use table.DeletedIndexes instead.
 	// It is kept for backward compatibility of old table metadata.
 	IsDeleted bool `json:"is_deleted"` // only accessed within basemanager
+
+	base    *Base              `json:"-"`
+	columns []*sqltypes.Column `json:"-"`
 }
 
 // GetIndexMatch returns the index which matches the columnKeys, it
@@ -141,7 +142,7 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 	}
 	defer rtx.Discard()
 
-	id, err := generateIndexId(rtx)
+	id, err := generateIndexId(table.Base.kv)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate index id: %w", err)
 	}
@@ -196,8 +197,8 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 	return &index, nil
 }
 
-func generateIndexId(tx db.ReadTxn) (string, error) {
-	it, err := tx.NewIterator(badger.IteratorOptions{})
+func generateIndexId(kv *fkv.FKV) (string, error) {
+	it, err := kv.NewIterator(nil, false)
 	if err != nil {
 		return "", fmt.Errorf("failed to create iterator: %w", err)
 	}
@@ -283,9 +284,12 @@ func (index *Index) updateExpanded(item *Item, values []interface{}, bw db.Batch
 	binary.BigEndian.PutUint64(buf, item.key)
 	indexKey.Write(buf)
 	if im == addIndex {
-		bw.Set(indexKey.Bytes(), nil)
+		err = bw.Set(indexKey.Bytes(), nil)
 	} else if im == delIndex {
-		bw.Delete(indexKey.Bytes())
+		err = bw.Delete(indexKey.Bytes())
+	}
+	if err != nil {
+		return fmt.Errorf("failed to set or delete: %w", err)
 	}
 	return nil
 }
@@ -405,7 +409,7 @@ func (index *Index) NewIterator(prefixColumns []interface{}, reverse bool, tx db
 		return nil, fmt.Errorf("failed to encode index values: %w", err)
 	}
 	var iter IndexIter
-	iter.iter, err = tx.NewIterator(badger.IteratorOptions{Reverse: reverse})
+	iter.iter, err = index.base.kv.NewIterator(nil, reverse)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create iterator: %w", err)
 	}
@@ -452,7 +456,7 @@ func (iter *IndexIter) Seek(columns []interface{}) error {
 	if iter.reverse {
 		// If this is a reverse iterating, we need to first seek to a key that
 		// slightly greater than the provided key, and then traverse backward.
-		// This is because badgerdb's Seek() method will locate the largest key
+		// This is because the Seek() method will locate the largest key
 		// smaller than the given key, when the key doesn't exist in reverse
 		// mode. However, we want to start traversing from the largest key with
 		// the given key as prefix.

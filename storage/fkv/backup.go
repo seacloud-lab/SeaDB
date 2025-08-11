@@ -7,7 +7,6 @@ import (
 	"io"
 	"math"
 
-	"github.com/dgraph-io/badger/v3"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -56,7 +55,7 @@ func (fkv *FKV) Backup(w io.Writer) (uint64, error) {
 }
 
 func (fkv *FKV) backupData(w io.Writer) error {
-	it, err := fkv.NewIterator(badger.IteratorOptions{})
+	it, err := fkv.NewIterator(nil, false)
 	if err != nil {
 		return err
 	}

@@ -1,9 +1,5 @@
 package db
 
-import (
-	"github.com/dgraph-io/badger/v3"
-)
-
 type BatchWriter interface {
 	Set(key, val []byte) error
 	Delete(key []byte) error
@@ -19,16 +15,8 @@ type Sequence interface {
 
 type Txn interface {
 	Get(key []byte) (Item, error)
-
-	Set(key, value []byte) error
-
-	Delete(key []byte) error
-
 	Commit() error
-
 	Discard()
-
-	NewIterator(opt badger.IteratorOptions) (Iterator, error)
 }
 
 type Iterator interface {

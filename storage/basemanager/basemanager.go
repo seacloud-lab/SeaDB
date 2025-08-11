@@ -197,7 +197,7 @@ func GetCachedBase(baseID string) (*Base, bool) {
 }
 
 // getBase should be invoked by GetBase(). It prevents concurrent calls of
-// badger.Open(). An opened base will be returned, as well as a boolean value
+// fkv.Open(). An opened base will be returned, as well as a boolean value
 // which indicates whether the base is retrieved from baseCache.
 func getBase(uuid string, create bool) (*Base, bool, error) {
 	for {

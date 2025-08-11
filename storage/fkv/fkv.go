@@ -84,10 +84,13 @@ func Open(baseID string, create bool) (*FKV, error) {
 	return fkv, nil
 }
 
+// Close is left for testing and telemetry purposes.
 func (fkv *FKV) Close() {
 	// do nothing
 }
 
+// RTX provides a read-only transaction.
+// It automatically recreates the underlying transaction if it expires.
 type RTX struct {
 	fkv    *FKV
 	rawTx  fdb.Transaction
@@ -109,6 +112,7 @@ func (fkv *FKV) NewRTX() (*RTX, error) {
 	return rtx, nil
 }
 
+// Close is left for testing and telemetry purposes.
 func (rtx *RTX) Close() {
 	// do nothing
 }
@@ -156,6 +160,9 @@ func (rtx *RTX) renew() {
 	}
 }
 
+// WTX offers the read-write transaction at a lower abstraction level. Users
+// must manage transaction timeouts and size limits.
+// For most scenarios, RTX, Iterator, or Batch are recommended instead.
 type WTX struct {
 	fkv   *FKV
 	rawTx fdb.Transaction
@@ -173,6 +180,7 @@ func (fkv *FKV) NewWTX() (*WTX, error) {
 	return wtx, nil
 }
 
+// Close is left for testing and telemetry purposes.
 func (wtx *WTX) Close() {
 	// do nothing
 }
