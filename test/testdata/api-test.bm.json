@@ -105,15 +105,6 @@
                     }
                 },
                 {
-                    "key": "u3A4",
-                    "name": "longText_col",
-                    "type": "long-text",
-                    "data": {
-                        "default_value": {},
-                        "enable_fill_default_value": false
-                    }
-                },
-                {
                     "key": "r14S",
                     "name": "collaborator_col",
                     "type": "collaborator",

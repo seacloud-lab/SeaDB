@@ -31,6 +31,7 @@ import (
 const (
 	CurrentDBFormatVersion int = 1
 	MaxCleanupTime             = time.Hour * 24
+	MaxTextValueLimit          = 100000
 
 	tableKeyFlag    byte = '\x00'
 	rowKeyFlag      byte = '\x01'
@@ -398,15 +399,28 @@ func ConvertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (i
 		val = t
 	case sqltypes.KindSlice:
 		val = toSQLSliceOfAny(col.Type, val)
+	case sqltypes.KindString:
+		s, ok := val.(string)
+		if !ok {
+			return val, fmt.Errorf("invalid value")
+		}
+		if len(s) > MaxTextValueLimit {
+			val = s[:MaxTextValueLimit]
+		}
+	case sqltypes.KindFloat:
+		_, ok := val.(float64)
+		if !ok {
+			return val, fmt.Errorf("invalid value")
+		}
+	case sqltypes.KindBool:
+		_, ok := val.(bool)
+		if !ok {
+			return val, fmt.Errorf("invalid value")
+		}
 	}
 
 	var err error
 	switch col.Type {
-	case "long-text":
-		v, ok := val.(map[string]interface{})
-		if ok {
-			val, _ = v["text"].(string)
-		}
 	case "single-select":
 		if !convertOptions {
 			break

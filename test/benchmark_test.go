@@ -11,8 +11,7 @@ import (
 )
 
 var benchdata = map[string]string{
-	"benchmark":    "cdc2c2ee-2de2-4e12-baf6-dac6f6e4ed99",
-	"duckdb_bench": "e6b68648-60a5-4d41-971c-653b1e103305",
+	"benchmark": "cdc2c2ee-2de2-4e12-baf6-dac6f6e4ed99",
 }
 
 // BenchmarkSQL is a benchmark test for the SQL query. It runs a few queries

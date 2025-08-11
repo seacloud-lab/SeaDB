@@ -30,7 +30,6 @@ var testdata = map[string]string{
 	"metadata":      "cc9466ee-6286-4244-a01d-ea76851577b6",
 	"api-test":      "16c93e0f-9f4a-49c0-b5eb-73cc6de8de4e",
 	"import-worker": "1748ff3c-12d6-42a5-86e7-b72004224b24",
-	"duckdb":        "2c72ad12-9713-4b2f-8cf1-f42f0da0aa08",
 	"join":          "74eba434-2323-41f1-946b-07b92adc13a4",
 	"op_log":        "91a377f3-6bce-4e80-a894-b421b28010ce",
 }
@@ -800,22 +799,6 @@ func Example_where_55() {
 	// "2021-05-13T00:00:00Z"
 }
 
-func Example_where_56() {
-	run("SELECT id FROM tb_name WHERE `long-text` ILIKE '%AaA%';")
-	// Unordered output:
-	// "111"
-	// "444"
-}
-
-func Example_where_57() {
-	run("SELECT id FROM tb_name WHERE `long-text` NOT ILIKE '%AaA%';")
-	// Unordered output:
-	// "555"
-	// "222"
-	// "333"
-	// null
-}
-
 func Example_where_62() {
 	run("SELECT date FROM tb_name where date = '2021-05-05T00:00:00Z';")
 	// Unordered output:
@@ -849,9 +832,9 @@ func Example_where_65() {
 func Example_where_66() {
 	run("SELECT * FROM tb_name as t1 where t1.sum = 3 OR sum = 2;")
 	// Unordered output:
-	// 0 | "d" | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | "afafcccaaa" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null
-	// 1 | "e" | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | "afacacacavca" | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null
-	// 3 | "b" | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | "12131e11e1ej1oe1jej1ej1ej1ej1ej1ke1e1e1e1e" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
+	// 0 | "d" | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null
+	// 1 | "e" | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null
+	// 3 | "b" | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
 }
 
 func Example_distinct_1() {
@@ -1367,47 +1350,6 @@ func Example_group_by_m_select_min() {
 	runLarge("SELECT Min(`multi`) FROM explain_table_1 ;")
 	// Output:
 	// "10401"
-}
-
-func Example_group_by_m_select_sum() {
-	flags := optimizer.Flags{ConvertKeys: true, SkipDuckDB: true}
-	sql := "SELECT multiple_select_col, SUM(num_compared_col) FROM Table1 GROUP BY multiple_select_col;"
-	runOnBase("duckdb", sql, flags)
-
-	// Unordered output:
-	// ["tag1"] | 55
-	// ["tag2"] | 44
-	// ["tag3"] | 88
-	// ["tag4"] | 22
-	// ["tag5"] | 55
-	// null | 0
-}
-
-func Example_group_by_m_select_avg() {
-	flags := optimizer.Flags{ConvertKeys: true, SkipDuckDB: true}
-	sql := "SELECT multiple_select_col, AVG(num_compared_col) FROM Table1 GROUP BY multiple_select_col;"
-	runOnBase("duckdb", sql, flags)
-
-	// Unordered output:
-	// ["tag1"] | 18.333333333333332
-	// ["tag2"] | 22
-	// ["tag3"] | 22
-	// ["tag4"] | 22
-	// ["tag5"] | 27.5
-	// null | null
-}
-
-func Example_group_by_m_select_all() {
-	flags := optimizer.Flags{ConvertKeys: true, SkipDuckDB: true}
-	sql := "SELECT `multiple_select_col`,COUNT(*),SUM(`num_compared_col`), AVG(`num_compared_col`) FROM Table1 GROUP BY `multiple_select_col` ORDER BY `multiple_select_col`;"
-	runOnBase("duckdb", sql, flags)
-	// Output:
-	// ["tag5"] | 2 | 55 | 27.5
-	// ["tag1"] | 3 | 55 | 18.333333333333332
-	// ["tag2"] | 2 | 44 | 22
-	// ["tag3"] | 4 | 88 | 22
-	// ["tag4"] | 1 | 22 | 22
-	// null | 2 | 0 | null
 }
 
 func Example_group_by_collaborator_count() {

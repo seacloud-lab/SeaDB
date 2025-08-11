@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,7 +48,40 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	columnKey, err := basemanager.CreateColumn(uuid, req.TableId, req.ColumnName, req.ColumnType, req.ColumnData)
+	base, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close(false)
+
+	table, err := base.GetTableByID(req.TableId, false, nil)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrTableNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "table not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get table %s: %w", req.TableId, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	columnKey, err := table.CreateColumn(req.ColumnName, req.ColumnType, req.ColumnData)
 	if err != nil {
 		return &appError{
 			Error:   err,
@@ -95,7 +129,40 @@ func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	err = basemanager.DeleteColumn(uuid, req.TableId, req.ColumnKey)
+	base, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close(false)
+
+	table, err := base.GetTableByID(req.TableId, false, nil)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrTableNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "table not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get table %s: %w", req.TableId, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	err = table.DeleteColumn(req.ColumnKey)
 	if err != nil {
 		return &appError{
 			Error:   err,
@@ -111,9 +178,10 @@ func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 type CreateColumnOptionRequest struct {
-	TableId    string `json:"table_id"`
-	ColumnKey  string `json:"column_key"`
-	OptionName string `json:"option_name"`
+	TableId    string         `json:"table_id"`
+	ColumnKey  string         `json:"column_key"`
+	OptionName string         `json:"option_name"`
+	OptionData map[string]any `json:"option_data"`
 }
 
 type CreateColumnOptionResponse struct {
@@ -144,7 +212,40 @@ func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	optionId, err := basemanager.CreateColumnOption(uuid, req.TableId, req.ColumnKey, req.OptionName)
+	base, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close(false)
+
+	table, err := base.GetTableByID(req.TableId, false, nil)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrTableNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "table not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get table %s: %w", req.TableId, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	optionId, err := table.CreateColumnOption(req.ColumnKey, req.OptionName, req.OptionData)
 	if err != nil {
 		return &appError{
 			Error:   err,
@@ -193,7 +294,40 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	err = basemanager.DeleteColumnOption(uuid, req.TableId, req.ColumnKey, req.OptionId)
+	base, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close(false)
+
+	table, err := base.GetTableByID(req.TableId, false, nil)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrTableNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "table not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get table %s: %w", req.TableId, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	err = table.DeleteColumnOption(req.ColumnKey, req.OptionId)
 	if err != nil {
 		return &appError{
 			Error:   err,
