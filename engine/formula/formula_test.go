@@ -131,13 +131,13 @@ func checkResultBaseOnKind(formula parser.ExprNode, kind sqltypes.Kind, value in
 }
 
 func calAndCompareRows(formula parser.ExprNode, base *bm.Base, table *bm.Table, result []interface{}, useColumns bool) error {
-	tx, err := base.NewReadTx()
+	rtx, err := base.NewReadTx()
 	if err != nil {
 		return err
 	}
-	defer tx.Discard()
+	defer rtx.Close()
 
-	it, err := table.NewIterator(false, tx)
+	it, err := table.NewIterator(false, rtx)
 	if err != nil {
 		return err
 	}

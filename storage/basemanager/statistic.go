@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/db"
 	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
@@ -83,12 +82,12 @@ func (table *Table) buildHistogram(index *Index, bucketNum int) error {
 }
 
 func (table *Table) buildSingletonHistogramFromIndex(index *Index) (*sqltypes.Histogram, error) {
-	tx, err := table.Base.NewReadTx()
+	rtx, err := table.Base.NewReadTx()
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Discard()
-	it, err := index.NewIterator(nil, false, tx)
+	defer rtx.Close()
+	it, err := index.NewIterator(nil, false, rtx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create index iterator: %w", err)
 	}
@@ -142,12 +141,12 @@ func (table *Table) buildSingletonHistogramFromIndex(index *Index) (*sqltypes.Hi
 }
 
 func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum int) (*sqltypes.Histogram, error) {
-	tx, err := table.Base.NewReadTx()
+	rtx, err := table.Base.NewReadTx()
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Discard()
-	it, err := index.NewIterator(nil, false, tx)
+	defer rtx.Close()
+	it, err := index.NewIterator(nil, false, rtx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create index iterator: %w", err)
 	}
@@ -232,26 +231,22 @@ func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum in
 	return ht, nil
 }
 
-func (table *Table) GetStats(columnKey string, tx db.ReadTxn) (*sqltypes.Histogram, error) {
-	if tx == nil {
+func (table *Table) GetStats(columnKey string, rtx *fkv.RTX) (*sqltypes.Histogram, error) {
+	if rtx == nil {
 		var err error
-		tx, err = table.Base.NewReadTx()
+		rtx, err = table.Base.NewReadTx()
 		if err != nil {
 			return nil, fmt.Errorf("failed to start read tx: %w", err)
 		}
-		defer tx.Discard()
+		defer rtx.Close()
 	}
 	key := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
 	key = append(key, []byte(columnKey)...)
-	item, err := tx.Get(key)
+	val, err := rtx.Get(key)
 	if errors.Is(err, fkv.ErrKeyNotFound) {
 		return nil, nil
 	} else if err != nil {
 		return nil, fmt.Errorf("failed to get stats: %w", err)
-	}
-	val, err := item.ValueCopy(nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to copy value: %w", err)
 	}
 	var ht sqltypes.Histogram
 	if err := json.Unmarshal(val, &ht); err != nil {

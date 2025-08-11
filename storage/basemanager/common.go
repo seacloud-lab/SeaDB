@@ -2,11 +2,11 @@ package basemanager
 
 import (
 	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
-// NewReadTx returns a new ReadTx
-func (base *Base) NewReadTx() (db.Txn, error) {
-	return base.kv.NewTransaction(true)
+func (base *Base) NewReadTx() (*fkv.RTX, error) {
+	return base.kv.NewRTX()
 }
 
 func (base *Base) NewBatchWriter() db.BatchWriter {

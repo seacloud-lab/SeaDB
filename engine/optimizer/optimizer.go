@@ -12,7 +12,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 var SQLConfig option.SQLConfig
@@ -70,7 +70,7 @@ func TableKey(elements ...string) string {
 // Planner generates several logical plans from the SELECT statement and
 // returns the best one.
 // Finally, the physical plan is generated from the logical plan.
-func OptimizeSelectStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.SelectStmt, params []interface{}, bases *Bases, flags Flags, tx db.Txn) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
+func OptimizeSelectStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.SelectStmt, params []interface{}, bases *Bases, flags Flags, rtx *fkv.RTX) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
 	qc := NewQueryContext(ctx, wg, bases)
 	err := CheckSelectStmt(qc, stmt, params, flags.ConvertKeys, flags.ConvertLink, flags.ConvertDate)
 	if err != nil {
@@ -81,12 +81,12 @@ func OptimizeSelectStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.Selec
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to plan select statement: %w", err)
 	}
-	execNode := buildPhysicalPlan(qc, plan, tx)
+	execNode := buildPhysicalPlan(qc, plan, rtx)
 	return qc.metadata, execNode, nil
 }
 
 // OptimizeInsertStmt checks the INSERT statement and returns a execute plan.
-func OptimizeInsertStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.InsertStmt, params []interface{}, kvBase *bm.Base, kv bool, uid, token string, tx db.Txn) (*execute.ExecPlanNode, error) {
+func OptimizeInsertStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.InsertStmt, params []interface{}, kvBase *bm.Base, kv bool, uid, token string, rtx *fkv.RTX) (*execute.ExecPlanNode, error) {
 	bases := NewBases()
 	bases.KV[kvBase.ID] = kvBase
 	qc := NewQueryContext(ctx, wg, bases)
@@ -98,12 +98,12 @@ func OptimizeInsertStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.Inser
 	if err != nil {
 		return nil, fmt.Errorf("failed to plan insert statement: %w", err)
 	}
-	execNode := buildPhysicalPlan(qc, plan, tx)
+	execNode := buildPhysicalPlan(qc, plan, rtx)
 	return execNode, nil
 }
 
 // OptimizeUpdateStmt checks the UPDATE statement and returns a execute plan.
-func OptimizeUpdateStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.UpdateStmt, params []interface{}, kvBase *bm.Base, uid, token string, tx db.Txn) (*execute.ExecPlanNode, error) {
+func OptimizeUpdateStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.UpdateStmt, params []interface{}, kvBase *bm.Base, uid, token string, rtx *fkv.RTX) (*execute.ExecPlanNode, error) {
 	bases := NewBases()
 	bases.KV[kvBase.ID] = kvBase
 	qc := NewQueryContext(ctx, wg, bases)
@@ -115,12 +115,12 @@ func OptimizeUpdateStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.Updat
 	if err != nil {
 		return nil, fmt.Errorf("failed to plan update statement: %w", err)
 	}
-	execNode := buildPhysicalPlan(qc, plan, tx)
+	execNode := buildPhysicalPlan(qc, plan, rtx)
 	return execNode, nil
 }
 
 // OptimizeDeleteStmt checks the DELETE statement and returns a execute plan.
-func OptimizeDeleteStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.DeleteStmt, params []interface{}, kvBase *bm.Base, token string, tx db.Txn) (*execute.ExecPlanNode, error) {
+func OptimizeDeleteStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.DeleteStmt, params []interface{}, kvBase *bm.Base, token string, rtx *fkv.RTX) (*execute.ExecPlanNode, error) {
 	bases := NewBases()
 	bases.KV[kvBase.ID] = kvBase
 	qc := NewQueryContext(ctx, wg, bases)
@@ -132,7 +132,7 @@ func OptimizeDeleteStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.Delet
 	if err != nil {
 		return nil, fmt.Errorf("failed to plan delete statement: %w", err)
 	}
-	execNode := buildPhysicalPlan(qc, plan, tx)
+	execNode := buildPhysicalPlan(qc, plan, rtx)
 	return execNode, nil
 }
 
@@ -151,10 +151,10 @@ func OptimizeExplainStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.Expl
 	return qc.metadata, execNode, nil
 }
 
-func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx db.Txn) *execute.ExecPlanNode {
+func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, rtx *fkv.RTX) *execute.ExecPlanNode {
 	execNode := new(execute.ExecPlanNode)
 	for _, child := range node.Children {
-		execNode.Children = append(execNode.Children, buildPhysicalPlan(qc, child, tx))
+		execNode.Children = append(execNode.Children, buildPhysicalPlan(qc, child, rtx))
 	}
 
 	switch x := node.Op.(type) {
@@ -164,17 +164,17 @@ func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx db.Txn) *execu
 		kvBase := qc.bases.KV[x.BaseID]
 		key := TableKey(x.BaseID, x.TableName)
 		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key])
-		execNode.Op = execute.NewTableScanOp(x, qc.ctx, qc.wg, kvBase, queryColumns, tx)
+		execNode.Op = execute.NewTableScanOp(x, qc.ctx, qc.wg, kvBase, queryColumns, rtx)
 	case *plans.IndexScanOp:
 		kvBase := qc.bases.KV[x.BaseID]
 		key := TableKey(x.BaseID, x.TableName)
 		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key])
-		execNode.Op = execute.NewIndexScanOp(x, qc.ctx, qc.wg, kvBase, queryColumns, tx)
+		execNode.Op = execute.NewIndexScanOp(x, qc.ctx, qc.wg, kvBase, queryColumns, rtx)
 	case *plans.LoopJoinOp:
 		kvBase := qc.bases.KV[x.InnerBaseID]
 		key := TableKey(x.InnerBaseID, x.InnerTableName)
 		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key])
-		execNode.Op = execute.NewLoopJoinOp(x, qc.ctx, qc.wg, kvBase, queryColumns, tx)
+		execNode.Op = execute.NewLoopJoinOp(x, qc.ctx, qc.wg, kvBase, queryColumns, rtx)
 	case *plans.MergeJoinOp:
 		execNode.Op = execute.NewMergeJoinOp(x, qc.ctx, qc.wg)
 	case *plans.SortGroupOp:
@@ -192,11 +192,11 @@ func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx db.Txn) *execu
 	case *plans.SelectOp:
 		execNode.Op = execute.NewSelectOp(x, qc.ctx, qc.cancel, qc.wg)
 	case *plans.InsertOp:
-		execNode.Op = execute.NewInsertOp(x, qc.ctx, qc.cancel, qc.wg, qc.kvBase, tx)
+		execNode.Op = execute.NewInsertOp(x, qc.ctx, qc.cancel, qc.wg, qc.kvBase, rtx)
 	case *plans.UpdateOp:
-		execNode.Op = execute.NewUpdateOp(x, qc.ctx, qc.cancel, qc.wg, qc.kvBase, tx)
+		execNode.Op = execute.NewUpdateOp(x, qc.ctx, qc.cancel, qc.wg, qc.kvBase, rtx)
 	case *plans.DeleteOp:
-		execNode.Op = execute.NewDeleteOp(x, qc.ctx, qc.cancel, qc.wg, qc.kvBase, tx)
+		execNode.Op = execute.NewDeleteOp(x, qc.ctx, qc.cancel, qc.wg, qc.kvBase, rtx)
 	default:
 		return nil
 	}

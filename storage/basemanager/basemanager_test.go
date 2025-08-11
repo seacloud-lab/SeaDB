@@ -59,9 +59,9 @@ func checkMetadata(t *testing.T) {
 }
 
 func checkData(t *testing.T) {
-	tx, _ := base.NewReadTx()
-	defer tx.Discard()
-	table, err := base.GetTableByName("Table1", false, tx)
+	rtx, _ := base.NewReadTx()
+	defer rtx.Close()
+	table, err := base.GetTableByName("Table1", false, rtx)
 	if err != nil {
 		t.Fatalf("failed to get table: %v", err)
 	}

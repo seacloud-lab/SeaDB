@@ -310,11 +310,11 @@ func getStats(qc *queryContext, baseID, tableID, columnKey string) (*sqltypes.Hi
 	if kvBase == nil {
 		return nil, false
 	}
-	kvTable, _ := kvBase.GetTableByID(tableID, false, qc.tx)
+	kvTable, _ := kvBase.GetTableByID(tableID, false, qc.rtx)
 	if kvTable == nil {
 		return nil, false
 	}
-	ht, _ := kvTable.GetStats(columnKey, qc.tx)
+	ht, _ := kvTable.GetStats(columnKey, qc.rtx)
 	if ht == nil || len(ht.Buckets) == 0 {
 		return ht, false
 	}

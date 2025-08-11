@@ -140,7 +140,7 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 	if err != nil {
 		return nil, err
 	}
-	defer rtx.Discard()
+	defer rtx.Close()
 
 	id, err := generateIndexId(table.Base.kv)
 	if err != nil {
@@ -400,7 +400,7 @@ type IndexItem struct {
 // If prefixColumns is not nil, the iterator would only iterate keys with given prefixes.
 // To match the prefix of a string, the string prefix should be the last one in columns parameter of Seek().
 // The input columns should form a prefix to the indexed columns.
-func (index *Index) NewIterator(prefixColumns []interface{}, reverse bool, tx db.ReadTxn) (*IndexIter, error) {
+func (index *Index) NewIterator(prefixColumns []interface{}, reverse bool, rtx *fkv.RTX) (*IndexIter, error) {
 	buf := new(bytes.Buffer)
 	buf.WriteByte(indexKeyFlag)
 	buf.WriteString(index.Id)

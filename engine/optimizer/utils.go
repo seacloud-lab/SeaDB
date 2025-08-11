@@ -546,7 +546,7 @@ func getSortKeysFromGroup(qc *queryContext, group *ast.GroupByClause) (keys []pl
 		case *ast.ColumnNameExpr:
 			var singleGroup bool
 			if expr.Table != "" {
-				tb, err := qc.kvBase.GetTableByID(expr.TableID, false, qc.tx)
+				tb, err := qc.kvBase.GetTableByID(expr.TableID, false, qc.rtx)
 				if err != nil {
 					break
 				}
@@ -615,7 +615,7 @@ func getSelectColSortMap(qc *queryContext, baseID, tableID, columnKey string) ma
 	if kvBase == nil {
 		return nil
 	}
-	kvTable, err := kvBase.GetTableByID(tableID, false, qc.tx)
+	kvTable, err := kvBase.GetTableByID(tableID, false, qc.rtx)
 	if err != nil {
 		return nil
 	}

@@ -8,7 +8,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 // InsertOp inserts a row into key value.
@@ -17,16 +17,16 @@ type InsertOp struct {
 	plan   *plan.InsertOp
 	cancel context.CancelFunc
 	kvBase *bm.Base
-	tx     db.Txn
+	rtx    *fkv.RTX
 }
 
-func NewInsertOp(plan *plan.InsertOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx db.Txn) Operator {
+func NewInsertOp(plan *plan.InsertOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, rtx *fkv.RTX) Operator {
 	op := new(InsertOp)
 	op.initBasicOperator(ctx, wg)
 	op.plan = plan
 	op.cancel = cancel
 	op.kvBase = kvBase
-	op.tx = tx
+	op.rtx = rtx
 	return op
 }
 
@@ -35,7 +35,7 @@ func (op *InsertOp) Start() {
 	op.wg.Add(1)
 	defer op.close()
 
-	table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
+	table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.rtx)
 	if err != nil {
 		op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		return
@@ -59,16 +59,16 @@ type UpdateOp struct {
 	plan   *plan.UpdateOp
 	cancel context.CancelFunc
 	kvBase *bm.Base
-	tx     db.Txn
+	rtx    *fkv.RTX
 }
 
-func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx db.Txn) *UpdateOp {
+func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, rtx *fkv.RTX) *UpdateOp {
 	op := new(UpdateOp)
 	op.initBasicOperator(ctx, wg)
 	op.plan = plan
 	op.cancel = cancel
 	op.kvBase = kvBase
-	op.tx = tx
+	op.rtx = rtx
 	return op
 }
 
@@ -100,13 +100,13 @@ func (op *UpdateOp) Start() {
 	}
 
 	if len(bmRows) > 0 {
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.rtx)
 		if err != nil {
 			op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 			return
 		}
 
-		err = table.Update(op.ctx, bmRows, op.plan.UID, op.tx, nil)
+		err = table.Update(op.ctx, bmRows, op.plan.UID, op.rtx, nil)
 		if err != nil {
 			op.err = err
 			return
@@ -124,10 +124,10 @@ type DeleteOp struct {
 	plan   *plan.DeleteOp
 	cancel context.CancelFunc
 	kvBase *bm.Base
-	tx     db.Txn
+	tx     *fkv.RTX
 }
 
-func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx db.Txn) Operator {
+func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx *fkv.RTX) Operator {
 	op := new(DeleteOp)
 	op.initBasicOperator(ctx, wg)
 	op.plan = plan

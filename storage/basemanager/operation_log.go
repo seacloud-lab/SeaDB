@@ -585,19 +585,19 @@ func restoreAddRow(ctx context.Context, base *Base, op addRowOp) error {
 }
 
 func restoreUpdateRow(ctx context.Context, base *Base, op updateRowOp) error {
-	tx, err := base.NewReadTx()
+	rtx, err := base.NewReadTx()
 	if err != nil {
 		return err
 	}
-	defer tx.Discard()
+	defer rtx.Close()
 	bw := base.NewBatchWriter()
 
-	table, err := base.GetTableByID(op.TableId, false, tx)
+	table, err := base.GetTableByID(op.TableId, false, rtx)
 	if err != nil {
 		return fmt.Errorf("failed to get table %s: %w", op.TableId, err)
 	}
 
-	rowPKs, absentIDs, err := table.GetRowPKs([]string{op.RowId}, tx)
+	rowPKs, absentIDs, err := table.GetRowPKs([]string{op.RowId}, rtx)
 	if err != nil {
 		return fmt.Errorf("failed to get primary keys: %w", err)
 	}
@@ -609,7 +609,7 @@ func restoreUpdateRow(ctx context.Context, base *Base, op updateRowOp) error {
 	bmUpdatedRows := make([]UpdatedRow, 1)
 	bmUpdatedRows[0].PKey = rowPKs[0]
 	bmUpdatedRows[0].Data = op.OldRow
-	err = table.Update(ctx, bmUpdatedRows, utils.GetUserIdFromContext(ctx), tx, bw)
+	err = table.Update(ctx, bmUpdatedRows, utils.GetUserIdFromContext(ctx), rtx, bw)
 	if err != nil {
 		return err
 	}

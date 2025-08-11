@@ -20,7 +20,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/gorilla/mux"
@@ -423,7 +423,7 @@ func writeResponse(writer http.ResponseWriter, success bool, meta *sqltypes.Outp
 // RunQuery
 // If the given tx is not nil, all changes won't commit immediately.
 // This is only the case when this method is called in a SQL transaction.
-func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, req *QueryRequest, onlySelect bool, tx db.Txn) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
+func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, req *QueryRequest, onlySelect bool, rtx *fkv.RTX) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
 	node := req.Node
 
 	// Checking for partition lock is skipped for SELECT queries, even if
@@ -456,7 +456,7 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 				err := fmt.Errorf("base %s not found: %w", uuid, ErrInsertBaseNotExist)
 				return nil, nil, err
 			}
-			err = runInsert(ctx, kvBase, insertStmt, req.Params, token, uid, tx)
+			err = runInsert(ctx, kvBase, insertStmt, req.Params, token, uid, rtx)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -470,7 +470,7 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 			if onlySelect {
 				return nil, nil, ErrUpdatePermissionDenied
 			}
-			err = runUpdate(ctx, kvBase, updateStmt, req.Params, token, uid, tx)
+			err = runUpdate(ctx, kvBase, updateStmt, req.Params, token, uid, rtx)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -483,7 +483,7 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 			if onlySelect {
 				return nil, nil, ErrDeletePermissionDenied
 			}
-			err = runDelete(ctx, kvBase, deleteStmt, req.Params, token, tx)
+			err = runDelete(ctx, kvBase, deleteStmt, req.Params, token, rtx)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -499,7 +499,7 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 	)
 	switch x := node.(type) {
 	case *ast.SelectStmt:
-		meta, plan, err = optimizer.OptimizeSelectStmt(ctx, &wg, x, req.Params, bases, flags, tx)
+		meta, plan, err = optimizer.OptimizeSelectStmt(ctx, &wg, x, req.Params, bases, flags, rtx)
 	case *ast.ExplainStmt:
 		meta, plan, err = optimizer.OptimizeExplainStmt(ctx, &wg, x, req.Params, bases, flags)
 	default:
@@ -558,9 +558,9 @@ func hasJoinOp(plan *execute.ExecPlanNode) bool {
 	return false
 }
 
-func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertStmt, params []interface{}, token, uid string, tx db.Txn) error {
+func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertStmt, params []interface{}, token, uid string, rtx *fkv.RTX) error {
 	var queryWg sync.WaitGroup
-	plan, err := optimizer.OptimizeInsertStmt(ctx, &queryWg, stmt, params, kvBase, true, uid, token, tx)
+	plan, err := optimizer.OptimizeInsertStmt(ctx, &queryWg, stmt, params, kvBase, true, uid, token, rtx)
 	if err != nil {
 		return err
 	}
@@ -571,7 +571,7 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 	if err := plan.Op.Error(); err != nil {
 		return err
 	}
-	if tx == nil {
+	if rtx == nil {
 		tableName := stmt.Table.Name.Name
 		metabase.UpdateBaseStats(kvBase.ID, tableName)
 	}
@@ -579,9 +579,9 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 	return nil
 }
 
-func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateStmt, params []interface{}, token, uid string, tx db.Txn) error {
+func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateStmt, params []interface{}, token, uid string, rtx *fkv.RTX) error {
 	var queryWg sync.WaitGroup
-	plan, err := optimizer.OptimizeUpdateStmt(ctx, &queryWg, stmt, params, kvBase, uid, token, tx)
+	plan, err := optimizer.OptimizeUpdateStmt(ctx, &queryWg, stmt, params, kvBase, uid, token, rtx)
 	if err != nil {
 		return err
 	}
@@ -599,9 +599,9 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 	return nil
 }
 
-func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteStmt, params []interface{}, token string, tx db.Txn) error {
+func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteStmt, params []interface{}, token string, rtx *fkv.RTX) error {
 	var queryWg sync.WaitGroup
-	plan, err := optimizer.OptimizeDeleteStmt(ctx, &queryWg, stmt, params, kvBase, token, tx)
+	plan, err := optimizer.OptimizeDeleteStmt(ctx, &queryWg, stmt, params, kvBase, token, rtx)
 	if err != nil {
 		return err
 	}
@@ -615,7 +615,7 @@ func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteSt
 	if err := execute.Error(ctx, plan); err != nil {
 		return err
 	}
-	if kvBase != nil && tx == nil {
+	if kvBase != nil && rtx == nil {
 		tableName := stmt.Table.Name.Name
 		err = metabase.UpdateBaseStats(kvBase.ID, tableName)
 		if err != nil {

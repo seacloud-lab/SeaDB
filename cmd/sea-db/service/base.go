@@ -133,12 +133,12 @@ func getTablesMetadata(uuid, token string) (*metadataResponse, error) {
 		return nil, err
 	}
 
-	tx, err := base.NewReadTx()
+	rtx, err := base.NewReadTx()
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Discard()
-	tables, err := base.GetTables(tx)
+	defer rtx.Close()
+	tables, err := base.GetTables(rtx)
 	if err != nil {
 		return nil, err
 	}

@@ -788,7 +788,7 @@ func delDuplicateRows(ctx context.Context, tb *Table, justCheck bool) (int64, in
 	if err != nil {
 		return 0, 0, err
 	}
-	defer rtx.Discard()
+	defer rtx.Close()
 
 	it, err := tb.NewIterator(false, rtx)
 	if err != nil {

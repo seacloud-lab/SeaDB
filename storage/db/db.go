@@ -13,12 +13,6 @@ type Sequence interface {
 	Next() (uint64, error)
 }
 
-type Txn interface {
-	Get(key []byte) (Item, error)
-	Commit() error
-	Discard()
-}
-
 type Iterator interface {
 	Item() Item
 
@@ -40,6 +34,3 @@ type Item interface {
 
 	ValueCopy([]byte) ([]byte, error)
 }
-
-// A ReadTxn is just an alias for a Txn created with readOnly parameter.
-type ReadTxn = Txn

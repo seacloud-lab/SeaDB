@@ -5,7 +5,7 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 // RowCache caches rows referenced by formulas.
@@ -15,7 +15,7 @@ type RowCache struct {
 	KvBase *bm.Base
 
 	// References are cached to avoid repeated lookups.
-	tx         db.Txn
+	rtx        *fkv.RTX
 	tables     map[string]*bm.Table
 	indexIters map[string]*bm.IndexIter
 
@@ -39,7 +39,7 @@ func NewRowCache(uuid string, kvBase *bm.Base) (*RowCache, error) {
 
 	if kvBase != nil {
 		var err error
-		cache.tx, err = kvBase.NewReadTx()
+		cache.rtx, err = kvBase.NewReadTx()
 		if err != nil {
 			return nil, fmt.Errorf("failed to start read tx: %w", err)
 		}
@@ -55,14 +55,14 @@ func NewRowCache(uuid string, kvBase *bm.Base) (*RowCache, error) {
 
 // Close releases resources associated with the RowCache.
 func (cache *RowCache) Close() {
-	if cache.tx == nil {
+	if cache.rtx == nil {
 		return
 	}
 
 	for _, it := range cache.indexIters {
 		it.Close()
 	}
-	cache.tx.Discard()
+	cache.rtx.Close()
 }
 
 func (cache *RowCache) ReadRow(tblID, rowID string) (sqltypes.SQLRow, error) {
@@ -79,7 +79,7 @@ func (cache *RowCache) ReadRow(tblID, rowID string) (sqltypes.SQLRow, error) {
 	var err error
 	kvTable, ok := cache.tables[tblID]
 	if !ok {
-		kvTable, err = cache.KvBase.GetTableByID(tblID, false, cache.tx)
+		kvTable, err = cache.KvBase.GetTableByID(tblID, false, cache.rtx)
 		if err != nil {
 			return nil, err
 		}
@@ -92,7 +92,7 @@ func (cache *RowCache) ReadRow(tblID, rowID string) (sqltypes.SQLRow, error) {
 		if err != nil {
 			return nil, err
 		}
-		it, err = index.NewIterator(nil, false, cache.tx)
+		it, err = index.NewIterator(nil, false, cache.rtx)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +112,7 @@ func (cache *RowCache) ReadRow(tblID, rowID string) (sqltypes.SQLRow, error) {
 		return nil, fmt.Errorf("row not found")
 	}
 
-	kvRow, err := kvTable.ReadRow(item.Key, false, cache.tx)
+	kvRow, err := kvTable.ReadRow(item.Key, false, cache.rtx)
 	if err != nil {
 		return nil, err
 	}
