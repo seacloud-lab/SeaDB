@@ -81,7 +81,7 @@
                         "operated_columns":[
 
                         ],
-                        "result_type":"number"
+                        "result_type":"float64"
                     },
                     "permission_type":"",
                     "permitted_users":[
@@ -100,7 +100,7 @@
                         "operated_columns":[
                             "OsO5"
                         ],
-                        "result_type":"number",
+                        "result_type":"float64",
                         "formula":"{formula1}"
                     },
                     "permission_type":"",
@@ -372,7 +372,7 @@
                             "EWyR"
                         ],
                         "result_type":"array",
-                        "array_type":"number",
+                        "array_type":"float64",
                         "array_data":{
 
                         }
@@ -399,7 +399,7 @@
                         "is_row_from_view":false,
                         "other_view_id":"",
                         "link_id":"8Z0n",
-                        "array_type":"number",
+                        "array_type":"float64",
                         "array_data":{
 
                         }
@@ -544,7 +544,7 @@
                         "operated_columns":[
                             "0r9n"
                         ],
-                        "result_type":"date",
+                        "result_type":"datetime",
                         "formula":"{ref_multi}"
                     },
                     "permission_type":"",
@@ -591,7 +591,7 @@
                             "2PXu"
                         ],
                         "result_type":"array",
-                        "array_type":"date",
+                        "array_type":"datetime",
                         "array_data":{
                             "format":"YYYY-MM-DD"
                         }
@@ -658,7 +658,7 @@
                         ],
                         "link_column_key":"2PXu",
                         "level1_linked_table_column_key":"AHMI",
-                        "array_type":"number",
+                        "array_type":"float64",
                         "array_data":{
 
                         }
@@ -713,7 +713,7 @@
                         "link_column_key":"2PXu",
                         "column_key_in_linked_record":"yg7q",
                         "column_key_for_comparison":"0000",
-                        "array_type":"date",
+                        "array_type":"datetime",
                         "array_data":{
                             "format":"YYYY-MM-DD"
                         }
@@ -760,7 +760,7 @@
                             "mxaW"
                         ],
                         "result_type":"array",
-                        "array_type":"number",
+                        "array_type":"float64",
                         "array_data":{
 
                         }
@@ -783,7 +783,7 @@
                         "operated_columns":[
 
                         ],
-                        "result_type":"number"
+                        "result_type":"float64"
                     },
                     "permission_type":"",
                     "permitted_users":[
@@ -858,7 +858,7 @@
                 },
                 {
                     "key":"yg7q",
-                    "type":"date",
+                    "type":"datetime",
                     "name":"date",
                     "editable":true,
                     "width":200,
@@ -953,7 +953,7 @@
                         "operated_columns":[
 
                         ],
-                        "result_type":"number"
+                        "result_type":"float64"
                     },
                     "permission_type":"",
                     "permitted_users":[

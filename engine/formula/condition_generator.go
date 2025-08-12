@@ -28,14 +28,14 @@ const (
 const (
 	COLUMN_TEXT                     = "text"
 	COLUMN_IMAGE                    = "image"
-	COLUMN_DATE                     = "date"
+	COLUMN_DATE                     = "datetime"
 	COLUMN_LONG_TEXT                = "long-text"
-	COLUMN_CHECKBOX                 = "checkbox"
+	COLUMN_CHECKBOX                 = "bool"
 	COLUMN_SINGLE_SELECT            = "single-select"
 	COLUMN_MULTIPLE_SELECT          = "multiple-select"
 	COLUMN_URL                      = "url"
 	COLUMN_DURATION                 = "duration"
-	COLUMN_NUMBER                   = "number"
+	COLUMN_NUMBER                   = "float64"
 	COLUMN_FILE                     = "file"
 	COLUMN_COLLABORATOR             = "collaborator"
 	COLUMN_EMAIL                    = "email"
@@ -1731,7 +1731,7 @@ func genConditionColumn(conditionColType string, kvBase *bm.Base, tableID string
 	case COLUMN_DATE, COLUMN_CTIME, COLUMN_MTIME:
 		filterTermModifier := getStringValue(condition["filter_term_modifier"])
 		return newDateColumn(tableID, filterColumn, filterTerm, filterTermModifier, mode, info)
-	case COLUMN_CHECKBOX, FORMULARESULT_BOOL:
+	case COLUMN_CHECKBOX:
 		return newCheckBoxColumn(tableID, filterColumn, filterTerm, mode, info)
 	case COLUMN_SINGLE_SELECT:
 		return newSingleSelectColumn(tableID, filterColumn, filterTerm, mode, info)

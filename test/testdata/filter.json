@@ -277,7 +277,7 @@
                 },
                 {
                     "key": "Ytci",
-                    "type": "number",
+                    "type": "float64",
                     "name": "Number",
                     "editable": true,
                     "width": 200,
@@ -382,7 +382,7 @@
                 },
                 {
                     "key": "bLd8",
-                    "type": "date",
+                    "type": "datetime",
                     "name": "Date",
                     "editable": true,
                     "width": 200,
@@ -404,7 +404,7 @@
                 },
                 {
                     "key": "vkAH",
-                    "type": "checkbox",
+                    "type": "bool",
                     "name": "CheckBox",
                     "editable": true,
                     "width": 200,
@@ -571,7 +571,7 @@
                         "is_row_from_view": false,
                         "other_view_id": "",
                         "link_id": "WsM4",
-                        "array_type": "number",
+                        "array_type": "float64",
                         "array_data": {
                             "format": "number",
                             "decimal": "dot",
@@ -608,7 +608,7 @@
                         "operated_columns": [
                             "Ytci"
                         ],
-                        "result_type": "number"
+                        "result_type": "float64"
                     },
                     "permission_type": "",
                     "permitted_users": [],
@@ -632,7 +632,7 @@
                             "HKrO"
                         ],
                         "result_type": "array",
-                        "array_type": "number",
+                        "array_type": "float64",
                         "array_data": {
                             "format": "number",
                             "decimal": "dot",
@@ -669,7 +669,7 @@
                         "condition_conjunction": "And",
                         "level1_linked_table_column_key": "xCUa",
                         "level2_linked_table_column_key": null,
-                        "array_type": "number",
+                        "array_type": "float64",
                         "array_data": {
                             "format": "number",
                             "decimal": "dot",
@@ -704,7 +704,7 @@
                         "is_row_from_view": false,
                         "other_view_id": "",
                         "link_id": "YSr7",
-                        "array_type": "date",
+                        "array_type": "datetime",
                         "array_data": {
                             "format": "YYYY-MM-DD"
                         },
@@ -735,7 +735,7 @@
                         "operated_columns": [
                             "bLd8"
                         ],
-                        "result_type": "date"
+                        "result_type": "datetime"
                     },
                     "permission_type": "",
                     "permitted_users": [],
@@ -771,7 +771,7 @@
                             "p233"
                         ],
                         "result_type": "array",
-                        "array_type": "date",
+                        "array_type": "datetime",
                         "array_data": {
                             "format": "YYYY-MM-DD"
                         }
@@ -804,7 +804,7 @@
                         "condition_conjunction": "And",
                         "level1_linked_table_column_key": "tD56",
                         "level2_linked_table_column_key": null,
-                        "array_type": "date",
+                        "array_type": "datetime",
                         "array_data": {
                             "format": "YYYY-MM-DD"
                         }
@@ -1044,7 +1044,7 @@
                             "7gjA"
                         ],
                         "result_type": "array",
-                        "array_type": "checkbox",
+                        "array_type": "bool",
                         "array_data": null
                     },
                     "permission_type": "",
@@ -1075,7 +1075,7 @@
                         "condition_conjunction": "And",
                         "level1_linked_table_column_key": "4h6S",
                         "level2_linked_table_column_key": null,
-                        "array_type": "checkbox",
+                        "array_type": "bool",
                         "array_data": null
                     },
                     "permission_type": "",
@@ -1248,7 +1248,7 @@
                 },
                 {
                     "key": "xCUa",
-                    "type": "number",
+                    "type": "float64",
                     "name": "Number",
                     "editable": true,
                     "width": 200,
@@ -1302,7 +1302,7 @@
                 },
                 {
                     "key": "tD56",
-                    "type": "date",
+                    "type": "datetime",
                     "name": "Date",
                     "editable": true,
                     "width": 200,
@@ -1425,7 +1425,7 @@
                 {
                     "rowType": "header",
                     "key": "4h6S",
-                    "type": "checkbox",
+                    "type": "bool",
                     "name": "CheckBox",
                     "editable": true,
                     "width": 200,

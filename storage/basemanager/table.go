@@ -568,7 +568,7 @@ func (table *Table) initializeColumns() error {
 		pkColumn = &sqltypes.Column{
 			Key:  "_pk",
 			Name: "_pk",
-			Type: "number",
+			Type: "float64",
 		}
 		table.AddColumns([]*sqltypes.Column{pkColumn})
 	}

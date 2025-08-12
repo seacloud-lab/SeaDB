@@ -111,8 +111,12 @@ func (op *basicOperator) satisfy(condition ast.ExprNode, row sqltypes.SQLRow) bo
 		return false
 	}
 	switch kind {
-	case sqltypes.KindFloat, sqltypes.KindDuration:
+	case sqltypes.KindFloat:
 		if val, _ := val.(float64); val == 0 {
+			return false
+		}
+	case sqltypes.KindInt:
+		if val, _ := val.(int64); val == 0 {
 			return false
 		}
 	case sqltypes.KindBool:

@@ -75,15 +75,15 @@ func checkData(t *testing.T) {
 			if _, ok := row.Get(column.Key).(string); !ok {
 				t.Errorf("expected string but got %T", row.Get(column.Key))
 			}
-		case "number":
+		case "float64":
 			if _, ok := row.Get(column.Key).(float64); !ok {
 				t.Errorf("expected float64 but got %T", row.Get(column.Key))
 			}
-		case "checkbox":
+		case "bool":
 			if _, ok := row.Get(column.Key).(bool); !ok {
 				t.Errorf("expected bool but got %T", row.Get(column.Key))
 			}
-		case "date":
+		case "datetime":
 			if _, ok := row.Get(column.Key).(time.Time); !ok {
 				t.Errorf("expected time.Time but got %T", row.Get(column.Key))
 			}

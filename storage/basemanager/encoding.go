@@ -87,6 +87,23 @@ func decodeFloatValue(r *bytes.Reader) (float64, error) {
 	return n, nil
 }
 
+func encodeIntValue(w *bytes.Buffer, v int64) {
+	buf := make([]byte, 8)
+	binary.BigEndian.PutUint64(buf, uint64(v))
+	buf[0] ^= 128
+	w.Write(buf)
+}
+
+func decodeIntValue(r *bytes.Reader) (int64, error) {
+	buf := make([]byte, 8)
+	if n, _ := r.Read(buf); n != len(buf) {
+		return 0, fmt.Errorf("int64 value index corrupted")
+	}
+	buf[0] ^= 128
+	x := binary.BigEndian.Uint64(buf)
+	return int64(x), nil
+}
+
 func encodeStringValue(w *bytes.Buffer, s string, forSeek bool) {
 	nBlock := (len(s) + 7) / 8
 	if nBlock == 0 {

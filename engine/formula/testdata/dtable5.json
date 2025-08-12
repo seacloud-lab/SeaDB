@@ -55,12 +55,12 @@
                 {
                     "key":"4444",
                     "name":"Number1",
-                    "type":"number"
+                    "type":"float64"
                 },
                 {
                     "key":"5555",
                     "name":"Number2",
-                    "type":"number"
+                    "type":"float64"
                 }
             ],
             "rows":[
@@ -151,12 +151,12 @@
                 {
                     "key":"3333",
                     "name":"logical",
-                    "type":"checkbox"
+                    "type":"bool"
                 },
                 {
                     "key":"4444",
                     "name":"Date1",
-                    "type":"date",
+                    "type":"datetime",
                     "data":{
                         "format":"YYYY-MM-DD"
                     }
@@ -164,7 +164,7 @@
                 {
                     "key": "6666",
                     "name": "Number",
-                    "type": "number"
+                    "type": "float64"
                 }
             ],
             "rows":[

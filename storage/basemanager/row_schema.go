@@ -164,9 +164,12 @@ func rowValueToPbValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, field 
 	case sqltypes.KindString:
 		v, _ := value.(string)
 		return protoreflect.ValueOfString(v), nil
-	case sqltypes.KindFloat, sqltypes.KindDuration:
+	case sqltypes.KindFloat:
 		v, _ := value.(float64)
 		return protoreflect.ValueOfFloat64(v), nil
+	case sqltypes.KindInt:
+		v, _ := value.(int64)
+		return protoreflect.ValueOfInt64(v), nil
 	case sqltypes.KindBool:
 		v, _ := value.(bool)
 		return protoreflect.ValueOfBool(v), nil
@@ -248,8 +251,10 @@ func getFieldLabelAndType(kind sqltypes.Kind) (descriptorpb.FieldDescriptorProto
 	switch kind {
 	case sqltypes.KindString:
 		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()
-	case sqltypes.KindFloat, sqltypes.KindDuration:
+	case sqltypes.KindFloat:
 		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_DOUBLE.Enum()
+	case sqltypes.KindInt:
+		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_INT64.Enum()
 	case sqltypes.KindBool:
 		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_BOOL.Enum()
 	case sqltypes.KindTime:

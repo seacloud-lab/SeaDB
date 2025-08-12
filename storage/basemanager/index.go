@@ -302,10 +302,17 @@ func encodeIndexValues(buf *bytes.Buffer, columns []*sqltypes.Column, values []i
 			continue
 		}
 		switch col.Kind {
-		case sqltypes.KindFloat, sqltypes.KindDuration:
+		case sqltypes.KindFloat:
 			if x, ok := values[i].(float64); ok {
 				buf.WriteByte('\x01')
 				encodeFloatValue(buf, x)
+			} else {
+				buf.WriteByte('\x00')
+			}
+		case sqltypes.KindInt:
+			if x, ok := values[i].(int64); ok {
+				buf.WriteByte('\x01')
+				encodeIntValue(buf, x)
 			} else {
 				buf.WriteByte('\x00')
 			}
@@ -355,8 +362,10 @@ func (index *Index) decodeIndexKey(indexKey *bytes.Reader) (*IndexItem, error) {
 		}
 		var err error
 		switch col.Kind {
-		case sqltypes.KindFloat, sqltypes.KindDuration:
+		case sqltypes.KindFloat:
 			item.Value[col.Key], err = decodeFloatValue(indexKey)
+		case sqltypes.KindInt:
+			item.Value[col.Key], err = decodeIntValue(indexKey)
 		case sqltypes.KindBool:
 			item.Value[col.Key], err = decodeBoolValue(indexKey)
 		case sqltypes.KindString, sqltypes.KindSlice:

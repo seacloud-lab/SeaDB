@@ -331,35 +331,51 @@ func ConvertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (i
 	}
 
 	switch col.Kind {
+	case sqltypes.KindFloat:
+		v, ok := val.(int64)
+		if ok {
+			val = float64(v)
+		}
+		if _, ok := val.(float64); !ok {
+			return val, fmt.Errorf("invalid float64 value")
+		}
+	case sqltypes.KindInt:
+		v, ok := val.(float64)
+		if ok {
+			val = int64(v)
+		}
+		if _, ok := val.(int64); !ok {
+			return val, fmt.Errorf("invalid int64 value")
+		}
 	case sqltypes.KindTime:
+		if _, ok := val.(time.Time); ok {
+			break
+		}
 		s, ok := val.(string)
 		if !ok {
-			return val, fmt.Errorf("invalid value")
+			return val, fmt.Errorf("invalid time value")
 		}
 		t, err := utils.ParseTime(s)
 		if err != nil {
-			return val, fmt.Errorf("invalid value")
+			return val, fmt.Errorf("invalid time value")
 		}
 		val = t
 	case sqltypes.KindSlice:
 		val = toSQLSliceOfAny(col.Type, val)
+		if _, ok := val.(*sqltypes.SQLSlice); !ok {
+			return val, fmt.Errorf("invalid slice value")
+		}
 	case sqltypes.KindString:
 		s, ok := val.(string)
 		if !ok {
-			return val, fmt.Errorf("invalid value")
+			return val, fmt.Errorf("invalid text value")
 		}
 		if len(s) > MaxTextValueLimit {
 			val = s[:MaxTextValueLimit]
 		}
-	case sqltypes.KindFloat:
-		_, ok := val.(float64)
-		if !ok {
-			return val, fmt.Errorf("invalid value")
-		}
 	case sqltypes.KindBool:
-		_, ok := val.(bool)
-		if !ok {
-			return val, fmt.Errorf("invalid value")
+		if _, ok := val.(bool); !ok {
+			return val, fmt.Errorf("invalid bool value")
 		}
 	}
 
@@ -880,6 +896,18 @@ func SetBase(uuid string, jsonData []byte) error {
 		if err != nil {
 			return fmt.Errorf("failed to add columns: %w", err)
 		}
+		for _, col := range table.Columns {
+			if col.NeedToIndex() {
+				if index, _ := table.GetIndexMatch(true, col.Key); index == nil {
+					index, err = table.buildIndex(context.Background(), col)
+					if err != nil {
+						return fmt.Errorf("failed to add index for column %s: %w", col.Key, err)
+					}
+					table.Indexes[index.Id] = index
+				}
+			}
+		}
+
 		err = table.SaveMetadata(true)
 		if err != nil {
 			return err

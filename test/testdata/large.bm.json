@@ -6082,12 +6082,12 @@
                 {
                     "key": "t101",
                     "name": "num",
-                    "type": "number"
+                    "type": "float64"
                 },
                 {
                     "key": "t102",
                     "name": "date",
-                    "type": "date",
+                    "type": "datetime",
                     "data": {
                         "format": "YYYY-MM-DD"
                     }
@@ -6128,7 +6128,7 @@
                         "other_table_id": "0200",
                         "display_column_key": "t201",
                         "result_type": "array",
-                        "array_type": "number"
+                        "array_type": "float64"
                     }
                 },
                 {
@@ -6138,7 +6138,7 @@
                     "data": {
                         "formula": "{kv_link.num}",
                         "result_type": "array",
-                        "array_type": "number"
+                        "array_type": "float64"
                     }
                 },
                 {
@@ -6147,7 +6147,7 @@
                     "type": "formula",
                     "data": {
                         "formula": "{kv_link_formula}",
-                        "result_type": "number"
+                        "result_type": "float64"
                     }
                 },
                 {
@@ -6160,7 +6160,7 @@
                         "other_table_id": "0300",
                         "display_column_key": "t301",
                         "result_type": "array",
-                        "array_type": "number"
+                        "array_type": "float64"
                     }
                 },
                 {
@@ -6170,7 +6170,7 @@
                     "data": {
                         "formula": "{dc_link.num}",
                         "result_type": "array",
-                        "array_type": "number"
+                        "array_type": "float64"
                     }
                 },
                 {
@@ -6179,7 +6179,7 @@
                     "type": "formula",
                     "data": {
                         "formula": "{dc_link_formula}",
-                        "result_type": "number"
+                        "result_type": "float64"
                     }
                 }
             ]
@@ -12274,12 +12274,12 @@
                 {
                     "key": "t201",
                     "name": "num",
-                    "type": "number"
+                    "type": "float64"
                 },
                 {
                     "key": "t202",
                     "name": "date",
-                    "type": "date",
+                    "type": "datetime",
                     "data": {
                         "format": "YYYY-MM-DD"
                     }
@@ -12320,7 +12320,7 @@
                         "other_table_id": "0200",
                         "display_column_key": "t101",
                         "result_type": "array",
-                        "array_type": "number"
+                        "array_type": "float64"
                     }
                 }
             ]
@@ -12370,12 +12370,12 @@
                 {
                     "key": "t301",
                     "name": "num",
-                    "type": "number"
+                    "type": "float64"
                 },
                 {
                     "key": "t302",
                     "name": "date",
-                    "type": "date",
+                    "type": "datetime",
                     "data": {
                         "format": "YYYY-MM-DD"
                     }
@@ -12416,7 +12416,7 @@
                         "other_table_id": "0300",
                         "display_column_key": "t301",
                         "result_type": "array",
-                        "array_type": "number"
+                        "array_type": "float64"
                     }
                 }
             ]

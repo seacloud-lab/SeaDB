@@ -287,10 +287,7 @@ func testBaseFormula(t *testing.T) string {
 		{"2-'5'", "Table3", false, []interface{}{-3.0}},
 		{"2.5*'2'", "Table3", false, []interface{}{5.0}},
 		{"{text-Num1}*{text-Num2}", "Table3", true, []interface{}{1000.0, -36.0, 16.5}},
-		{"{text-Num2}/{duration-col1}", "Table3", true, []interface{}{1.0, 0.05, 0.1}},
 		{"({text-Num1}+{text-Num2})/{number1}", "Table3", true, []interface{}{55.0, 9.0, 17.0}},
-		{"{text-Num1}*{duration-col2}", "Table3", true, []interface{}{500.0, -24.0, 11.0}},
-		{"{duration-col1}*{duration-col2}/{number2}", "Table3", true, []interface{}{10.0, -20.0, 12.0}},
 		{"10 + {text-num3}", "Table1", false, []interface{}{11.0, 10.12, 10.0, 11.0, 10.0, parser.ErrValue, 10.205}},
 	}
 

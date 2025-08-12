@@ -379,6 +379,17 @@ SetClause:
             }
         $$ = set
     }
+|   Identifier "=" '-' intLit
+    {
+        columns := []string{$1}
+        value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -$4.(int64)}
+        values := []*ast.ValueExpr{value}
+        set := &ast.SetClause{
+            Columns: columns,
+            Values: values,
+            }
+        $$ = set
+    }
 |   Identifier "=" '(' StringList ')'
     {
         columns := []string{$1}
@@ -459,6 +470,11 @@ ValueList:
        value := &ast.ValueExpr{K: sqltypes.KindFloat, V:-$2.(float64)}
        $$ = &ast.ValueList{Values: []*ast.ValueExpr{value}}
     }
+|   '-' intLit
+    {
+       value := &ast.ValueExpr{K: sqltypes.KindFloat, V:-$2.(int64)}
+       $$ = &ast.ValueList{Values: []*ast.ValueExpr{value}}
+    }
 |   '(' StringList ')'
     {
         $$ = &ast.ValueList{Values: []*ast.ValueExpr{$2.(*ast.ValueExpr)}}
@@ -473,6 +489,13 @@ ValueList:
     {
         list:=$1.(*ast.ValueList)
         value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -$4.(float64)}
+        list.Values = append(list.Values, value)
+        $$ = list
+    }
+|   ValueList ',' '-' intLit
+    {
+        list:=$1.(*ast.ValueList)
+        value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -$4.(int64)}
         list.Values = append(list.Values, value)
         $$ = list
     }
@@ -725,17 +748,17 @@ LimitOption:
     {
         $$ = nil
     }
-|   "LIMIT" floatLit
+|   "LIMIT" intLit
     {
-        $$ = &ast.Limit{Count: int64($2.(float64))}
+        $$ = &ast.Limit{Count: $2.(int64)}
     }
-|	"LIMIT" floatLit ',' floatLit
+|	"LIMIT" intLit ',' intLit
     {
-        $$ = &ast.Limit{Offset: int64($2.(float64)), Count: int64($4.(float64))}
+        $$ = &ast.Limit{Offset: $2.(int64), Count: $4.(int64)}
     }
-|	"LIMIT" floatLit "OFFSET" floatLit
+|	"LIMIT" intLit "OFFSET" intLit
     {
-        $$ = &ast.Limit{Offset: int64($4.(float64)), Count: int64($2.(float64))}
+        $$ = &ast.Limit{Offset: $4.(int64), Count: $2.(int64)}
     }
 
 Expression:
@@ -1344,6 +1367,10 @@ Literal:
     floatLit
     {
         $$ = &ast.ValueExpr{K: sqltypes.KindFloat, V: $1}
+    }
+|   intLit
+    {
+        $$ = &ast.ValueExpr{K: sqltypes.KindInt, V: $1}
     }
 |   StringLiteral
 |   trueKwd

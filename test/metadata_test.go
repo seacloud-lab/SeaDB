@@ -61,5 +61,5 @@ func Example_metadata_12() {
 	sql := "select cycle_formula from Table1"
 	getMetaData(sql)
 	// Unordered output:
-	// formula|number|map[]
+	// formula|float64|map[]
 }

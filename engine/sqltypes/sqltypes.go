@@ -323,7 +323,16 @@ func compare(v1, v2 interface{}) int {
 			return -1
 		}
 	case float64:
-		y, _ := v2.(float64)
+		y, _ := ToFloat64(v2)
+		if x == y {
+			return 0
+		} else if x > y {
+			return +1
+		} else {
+			return -1
+		}
+	case int64:
+		y, _ := toInt64(v2)
 		if x == y {
 			return 0
 		} else if x > y {
@@ -392,6 +401,26 @@ func compare(v1, v2 interface{}) int {
 	}
 }
 
+func ToFloat64(value any) (float64, bool) {
+	switch v := value.(type) {
+	case float64:
+		return v, true
+	case int64:
+		return float64(v), true
+	}
+	return 0, false
+}
+
+func toInt64(value any) (int64, bool) {
+	switch v := value.(type) {
+	case float64:
+		return int64(v), true
+	case int64:
+		return v, true
+	}
+	return 0, false
+}
+
 // IsNullValue checks whether the value is null. It is designed for data that
 // fetched from dtable server, not for internal data.
 func IsNullValue(value interface{}, kind Kind, colType string) bool {
@@ -446,6 +475,7 @@ const (
 	sizeOfPKey      = int(unsafe.Sizeof(uint64(0)))
 	sizeOfBool      = int(unsafe.Sizeof(bool(false)))
 	sizeOfFloat     = int(unsafe.Sizeof(float64(0)))
+	sizeOfInt       = int(unsafe.Sizeof(int64(0)))
 	sizeOfString    = int(unsafe.Sizeof(string("")))
 	sizeOfTime      = int(unsafe.Sizeof(time.Time{}))
 	sizeOfSlice     = int(unsafe.Sizeof([]string{}))
@@ -460,6 +490,8 @@ func SizeOf(a interface{}) int {
 		return sizeOfBool
 	case float64:
 		return sizeOfFloat
+	case int64:
+		return sizeOfInt
 	case string:
 		return sizeOfString + len(x)
 	case time.Time:
