@@ -14,7 +14,7 @@ const (
 	RangeLimit = 100
 
 	txTTL     time.Duration = 4 * time.Second
-	txTimeout int64         = 3000 // milliseconds
+	txTimeout int64         = 5000 // milliseconds
 )
 
 var (

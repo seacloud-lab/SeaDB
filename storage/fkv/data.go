@@ -19,30 +19,7 @@ var (
 	ErrKeyNotFound error = errors.New("key not found")
 )
 
-type Item struct {
-	key []byte
-	val []byte
-}
-
-func (item Item) Key() []byte {
-	return item.key
-}
-
-func (item Item) KeyCopy(buf []byte) []byte {
-	if buf == nil {
-		return item.key
-	}
-	return append(buf, item.key...)
-}
-
-func (item Item) ValueCopy(buf []byte) ([]byte, error) {
-	if buf == nil {
-		return item.val, nil
-	}
-	return append(buf, item.val...), nil
-}
-
-func (fkv *FKV) Get(key []byte) (db.Item, error) {
+func (fkv *FKV) Get(key []byte) ([]byte, error) {
 	rtx, err := fkv.NewRTX()
 	if err != nil {
 		return nil, err
@@ -53,8 +30,7 @@ func (fkv *FKV) Get(key []byte) (db.Item, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	return Item{key: key, val: val}, nil
+	return val, nil
 }
 
 func (fkv *FKV) Set(key, val []byte) error {
@@ -379,6 +355,9 @@ func (seq *Sequence) acquire() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("failed to get fdb key %#v: %w", string(key), err)
 	}
+	if val != nil && len(val) != 8 {
+		return false, fmt.Errorf("sequence key %#v has invalid value", string(key))
+	}
 
 	if val != nil {
 		seq.curr = binary.LittleEndian.Uint64(val)
@@ -408,8 +387,6 @@ func (seq *Sequence) Release() {
 	key := seq.fkv.makeDataKey(seq.key)
 	val, err := wtx.get(fdb.Key(key))
 	if err != nil {
-		return
-	} else if val == nil {
 		return
 	}
 
