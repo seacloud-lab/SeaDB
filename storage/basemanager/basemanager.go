@@ -2,7 +2,6 @@ package basemanager
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,7 +70,7 @@ var (
 
 // Init initialize basemanager.
 // dir is the storage path for key-value databases.
-func Init(testing bool, opLogDB *sql.DB) error {
+func Init(testing bool) error {
 	tmpDir = filepath.Join(option.Storage.DataDir, "tmp")
 	os.MkdirAll(tmpDir, 0777)
 
@@ -90,7 +89,6 @@ func Init(testing bool, opLogDB *sql.DB) error {
 	} else {
 		globalLimiter = rate.NewLimiter(rate.Limit(limit), limit)
 	}
-	InitLogCollector(opLogDB)
 
 	return nil
 }
@@ -103,7 +101,6 @@ func Shutdown() {
 	if backgroundBackupCloser != nil {
 		backgroundBackupCloser.SignalAndWait()
 	}
-	ShutdownLogCollector()
 
 	// we need to ensure that there are no goroutines trying to acquire base at this time
 	// and all bases have been closed.
@@ -646,7 +643,7 @@ func (base *Base) deleteByPrefix(prefix []byte) error {
 	}
 	defer wtx.Close()
 
-	wtx.ClearPrefix(prefix)
+	wtx.DeletePrefix(prefix)
 
 	err = wtx.Commit()
 	if err != nil {
@@ -668,13 +665,9 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 	for _, table := range tables {
 		if contains(objs.tableIDs, table.Id) {
 			prefix := append([]byte{tableKeyFlag}, table.Id...)
-			if err := bw.Delete(prefix); err != nil {
-				return fmt.Errorf("failed to delete: %w", err)
-			}
+			bw.Delete(prefix)
 			prefix = append([]byte{rowSeqKeyFlag}, table.Id...)
-			if err := bw.Delete(prefix); err != nil {
-				return fmt.Errorf("failed to delete: %w", err)
-			}
+			bw.Delete(prefix)
 			continue
 		}
 
@@ -836,7 +829,7 @@ func delDuplicateRows(ctx context.Context, tb *Table, justCheck bool) (int64, in
 	}
 
 	// we don't delete link-record
-	err = tb.Delete(ctx, delKeys, false, nil, false)
+	err = tb.Delete(ctx, delKeys, false, nil, nil, false)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to delete duplicate rows: %w", err)
 	}

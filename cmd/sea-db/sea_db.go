@@ -79,10 +79,10 @@ func runRoot(cmd *cobra.Command, args []string) {
 
 	err = fkv.Init()
 	if err != nil {
-		log.Fatalf("Failed to initialize fkv: %v", err)
+		log.Fatalf("Failed to initialize fdb: %v", err)
 	}
 
-	err = basemanager.Init(false, nil)
+	err = basemanager.Init(false)
 	if err != nil {
 		log.Fatalf("Failed to initialize basemanager: %v", err)
 	}

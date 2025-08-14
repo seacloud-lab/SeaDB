@@ -25,7 +25,7 @@ type LoopJoinOp struct {
 	kvBase       *bm.Base
 	queryColumns *sqltypes.QueryColumns
 
-	rtx             *fkv.RTX
+	tx              fkv.Txn
 	shouldDiscardTx bool // if the tx is a temp, we should discard the tx after read completely
 	kvTable         *bm.Table
 	it              *bm.IndexIter
@@ -34,7 +34,7 @@ type LoopJoinOp struct {
 	user            *utils.UserInfo
 }
 
-func NewLoopJoinOp(plan *plan.LoopJoinOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx *fkv.RTX) *LoopJoinOp {
+func NewLoopJoinOp(plan *plan.LoopJoinOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *LoopJoinOp {
 	op := new(LoopJoinOp)
 	op.initBasicOperator(ctx, wg)
 
@@ -42,7 +42,7 @@ func NewLoopJoinOp(plan *plan.LoopJoinOp, ctx context.Context, wg *sync.WaitGrou
 	op.kvBase = kvBase
 	op.queryColumns = queryColumns
 
-	op.rtx = tx
+	op.tx = tx
 	op.user, _ = ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	return op
 }
@@ -71,8 +71,8 @@ func (op *LoopJoinOp) start() {
 		if op.it != nil {
 			op.it.Close()
 		}
-		if op.shouldDiscardTx && op.rtx != nil {
-			op.rtx.Close()
+		if op.shouldDiscardTx && op.tx != nil {
+			op.tx.Close()
 		}
 	}()
 
@@ -124,7 +124,7 @@ func (op *LoopJoinOp) scanInners(outerRow *sqltypes.JointRow) error {
 			break
 		}
 
-		innerRow, err := op.kvTable.ReadRow(item.Key, true, op.rtx)
+		innerRow, err := op.kvTable.ReadRow(item.Key, true, op.tx)
 		if err != nil {
 			return fmt.Errorf("failed to read row: %w", err)
 		}
@@ -162,15 +162,15 @@ func (op *LoopJoinOp) scanInners(outerRow *sqltypes.JointRow) error {
 // Error cases should be pre-checked by checkJoinColumn() in checker.
 func (op *LoopJoinOp) initIndexIter() error {
 	var err error
-	if op.rtx == nil {
+	if op.tx == nil {
 		op.shouldDiscardTx = true
-		op.rtx, err = op.kvBase.NewReadTx()
+		op.tx, err = op.kvBase.NewReadTx()
 		if err != nil {
 			return fmt.Errorf("failed to start read tx: %w", err)
 		}
 	}
 
-	kvTable, err := op.kvBase.GetTableByID(op.plan.InnerTableID, false, op.rtx)
+	kvTable, err := op.kvBase.GetTableByID(op.plan.InnerTableID, false, op.tx)
 	if err != nil {
 		return fmt.Errorf("kv table %s not found: %w", op.plan.InnerTableID, err)
 	}
@@ -181,7 +181,7 @@ func (op *LoopJoinOp) initIndexIter() error {
 		return fmt.Errorf("index of column %s on table %s not found: %w", op.plan.InnerColumnKey, op.plan.InnerTableID, err)
 	}
 
-	it, err := index.NewIterator(nil, false, op.rtx)
+	it, err := index.NewIterator(nil, false, op.tx)
 	if err != nil {
 		return fmt.Errorf("failed to create index interator of column %s on table %s: %w", op.plan.InnerColumnKey, op.plan.InnerTableID, err)
 	}

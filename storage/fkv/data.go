@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/seafileltd/sea-db/storage/db"
-
 	"github.com/apple/foundationdb/bindings/go/src/fdb"
 )
 
@@ -56,7 +54,7 @@ func (fkv *FKV) Delete(key []byte) error {
 	}
 	defer wtx.Close()
 
-	wtx.Clear(key)
+	wtx.Delete(key)
 
 	err = wtx.Commit()
 	if err != nil {
@@ -65,43 +63,10 @@ func (fkv *FKV) Delete(key []byte) error {
 	return nil
 }
 
-func (rtx *RTX) Get(key []byte) ([]byte, error) {
-	val, err := rtx.get(fdb.Key(rtx.fkv.makeDataKey(key)))
-	if err != nil {
-		return nil, err
-	} else if val == nil {
-		return nil, ErrKeyNotFound
-	}
-	return val, nil
-}
-
-func (wtx *WTX) Get(key []byte) ([]byte, error) {
-	val, err := wtx.get(fdb.Key(wtx.fkv.makeDataKey(key)))
-	if err != nil {
-		return nil, err
-	} else if val == nil {
-		return nil, ErrKeyNotFound
-	}
-	return val, nil
-}
-
-func (wtx *WTX) Set(key, val []byte) {
-	wtx.set(fdb.Key(wtx.fkv.makeDataKey(key)), val)
-}
-
-func (wtx *WTX) Clear(key []byte) {
-	wtx.clear(fdb.Key(wtx.fkv.makeDataKey(key)))
-}
-
-func (wtx *WTX) ClearPrefix(prefix []byte) {
-	wtx.clearPrefix(fdb.Key(wtx.fkv.makeDataKey(prefix)))
-}
-
 type Iterator struct {
 	fkv     *FKV
-	rtx     *RTX
+	tx      Txn
 	key     []byte
-	prefix  []byte
 	reverse bool
 
 	keys [][]byte
@@ -109,27 +74,23 @@ type Iterator struct {
 	more bool
 }
 
-func (fkv *FKV) NewIterator(prefix []byte, reverse bool) (db.Iterator, error) {
-	rtx, err := fkv.NewRTX()
-	if err != nil {
-		return nil, err
-	}
-	defer rtx.Close()
-
+func (fkv *FKV) NewIterator(reverse bool, tx Txn) (*Iterator, error) {
 	it := &Iterator{
 		fkv:     fkv,
-		rtx:     rtx,
-		key:     prefix,
-		prefix:  prefix,
+		tx:      tx,
 		reverse: reverse,
 	}
 	return it, nil
 }
 
+// Close is a no-op (kept for telemetry/testing)
 func (it *Iterator) Close() {
 	// do nothing
 }
 
+// Seek sets the iterator to the first item with a key greater or equal to the
+// given key (if reverse is false), or the first item with a key less to the
+// given key (if reverse is true).
 func (it *Iterator) Seek(key []byte) {
 	if key != nil {
 		it.key = key
@@ -141,6 +102,9 @@ func (it *Iterator) Valid() bool {
 	return len(it.keys) > 0
 }
 
+// ValidForPrefix checks if the first key in the iterator has a prefix that
+// matches the given prefix. This is useful for iterators that are expected to
+// return keys with a specific prefix.
 func (it *Iterator) ValidForPrefix(prefix []byte) bool {
 	if len(it.keys) == 0 {
 		return false
@@ -158,11 +122,13 @@ func (it *Iterator) Next() {
 	}
 }
 
-func (it *Iterator) Item() db.Item {
+// Item returns the current item in the iterator. It is only valid if
+// Valid() or ValidForPrefix() is true and before calling Next().
+func (it *Iterator) Item() IteratorItem {
 	if len(it.keys) > 0 {
 		return IteratorItem{it: it}
 	}
-	return nil
+	return IteratorItem{}
 }
 
 func (it *Iterator) prefetch() {
@@ -173,6 +139,8 @@ func (it *Iterator) prefetch() {
 	)
 	if !it.reverse {
 		begin = it.fkv.makeDataKey(it.key)
+		// The end key is set to the smallest key out of data key space. It
+		// acts as an exclusive end, and not garranteed to be exist.
 		end, err = fdb.Strinc(it.fkv.makeDataKey(nil))
 		if err != nil {
 			return
@@ -181,7 +149,7 @@ func (it *Iterator) prefetch() {
 		begin = it.fkv.makeDataKey(nil)
 		end = it.fkv.makeDataKey(it.key)
 	}
-	items, err := it.rtx.getRange(fdb.Key(begin), fdb.Key(end), it.reverse)
+	items, err := it.tx.getRange(fdb.Key(begin), fdb.Key(end), it.reverse)
 	if err != nil {
 		return
 	}
@@ -190,9 +158,6 @@ func (it *Iterator) prefetch() {
 	it.vals = nil
 	for _, item := range items {
 		key := it.fkv.trimDataKey(item.Key)
-		if it.prefix != nil && !bytes.HasPrefix(key, it.prefix) {
-			break
-		}
 		it.keys = append(it.keys, key)
 		it.vals = append(it.vals, item.Value)
 	}
@@ -201,6 +166,9 @@ func (it *Iterator) prefetch() {
 		it.more = true
 		it.key = it.keys[len(it.keys)-1]
 		if !it.reverse {
+			// The key is set to the smallest key that is greater than the last
+			// fetched key. It acts as an inclusive start key for the next
+			// fetch, and not garranteed to be exist.
 			it.key = append(it.key, '\x00')
 		}
 	} else {
@@ -230,41 +198,52 @@ func (item IteratorItem) ValueCopy(buf []byte) ([]byte, error) {
 	return append(buf, item.it.vals[0]...), nil
 }
 
+// BatchWriter allows to set or delete unlimited number of keys. It
+// automatically flushes the changes to the database when the number of keys
+// reaches a certain threshold (batchSize) or when Flush() is called.
 type BatchWriter struct {
 	fkv *FKV
 
 	keys [][]byte
 	vals [][]byte
-	sync int
+	sync []int
 
 	err error
 }
 
-func (fkv *FKV) NewBatchWriter() db.BatchWriter {
+func (fkv *FKV) NewBatchWriter() *BatchWriter {
 	bw := &BatchWriter{
 		fkv: fkv,
 	}
 	return bw
 }
 
-func (bw *BatchWriter) Set(key, val []byte) error {
+func (bw *BatchWriter) Set(key, val []byte) {
 	bw.keys = append(bw.keys, key)
 	bw.vals = append(bw.vals, val)
-	return bw.flush(false)
+	bw.err = bw.flush(false)
 }
 
-func (bw *BatchWriter) Delete(key []byte) error {
+func (bw *BatchWriter) Delete(key []byte) {
 	bw.keys = append(bw.keys, key)
 	bw.vals = append(bw.vals, nil)
-	return bw.flush(false)
+	bw.err = bw.flush(false)
 }
 
+// SetSyncPoint marks a point in the batch where the changes can be flushed
+// independently. This is useful for large batches where you want to ensure
+// that some changes are persisted atomically, even if the batch is not fully
+// flushed.
 func (bw *BatchWriter) SetSyncPoint() {
-	bw.sync = len(bw.keys)
+	bw.sync = append(bw.sync, len(bw.keys))
 }
 
-func (bw *BatchWriter) Buffered() int {
-	return len(bw.keys)
+func (bw *BatchWriter) BufferedSyncPoints() int {
+	return len(bw.sync)
+}
+
+func (bw *BatchWriter) Error() error {
+	return bw.err
 }
 
 func (bw *BatchWriter) Flush() error {
@@ -280,8 +259,8 @@ func (bw *BatchWriter) flush(force bool) error {
 	}
 
 	n := len(bw.keys)
-	if !force && bw.sync != 0 {
-		n = bw.sync
+	if !force && len(bw.sync) != 0 {
+		n = bw.sync[len(bw.sync)-1]
 	}
 
 	wtx, err := bw.fkv.NewWTX()
@@ -308,11 +287,12 @@ func (bw *BatchWriter) flush(force bool) error {
 
 	bw.keys = bw.keys[n:]
 	bw.vals = bw.vals[n:]
-	bw.sync = 0
+	bw.sync = nil
 
 	return nil
 }
 
+// Sequence is a utility to generate unique sequential numbers.
 type Sequence struct {
 	fkv *FKV
 	key []byte
@@ -321,7 +301,7 @@ type Sequence struct {
 	stop uint64
 }
 
-func (fkv *FKV) NewSequence(key []byte) (db.Sequence, error) {
+func (fkv *FKV) NewSequence(key []byte) (*Sequence, error) {
 	seq := &Sequence{
 		fkv: fkv,
 		key: key,
@@ -368,7 +348,7 @@ func (seq *Sequence) acquire() (bool, error) {
 	wtx.set(fdb.Key(key), val)
 
 	err = wtx.Commit()
-	if isConflictError(err) {
+	if IsConflictError(err) {
 		return false, nil
 	} else if err != nil {
 		return false, err

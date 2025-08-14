@@ -6,25 +6,37 @@ import (
 )
 
 var (
-	baseInfoPrefix    = trimCapacity([]byte("\x01\x00"))
-	basePkeyPrefix    = trimCapacity([]byte("\x01\x01"))
-	baseVersionPrefix = trimCapacity([]byte("\x01\x02"))
+	baseInfoPrefix    = []byte("\x01\x00")
+	basePkeyPrefix    = []byte("\x01\x01")
+	baseVersionPrefix = []byte("\x01\x02")
 )
 
 func makeBaseInfoKey(baseID string) []byte {
-	return append(baseInfoPrefix, baseID...)
+	var buf []byte
+	buf = append(buf, baseInfoPrefix...)
+	buf = append(buf, baseID...)
+	return buf
 }
 
 func makeBasePkeyKey(pkey uint32) []byte {
-	return binary.LittleEndian.AppendUint32(basePkeyPrefix, pkey)
+	var buf []byte
+	buf = append(buf, basePkeyPrefix...)
+	buf = binary.LittleEndian.AppendUint32(buf, pkey)
+	return buf
 }
 
 func makeBaseVersionKey(pkey uint32) []byte {
-	return binary.LittleEndian.AppendUint32(baseVersionPrefix, pkey)
+	var buf []byte
+	buf = append(buf, baseVersionPrefix...)
+	buf = binary.LittleEndian.AppendUint32(buf, pkey)
+	return buf
 }
 
 func (fkv *FKV) makeDataKey(key []byte) []byte {
-	return append(fkv.dataPrefix, key...)
+	var buf []byte
+	buf = append(buf, fkv.dataPrefix...)
+	buf = append(buf, key...)
+	return buf
 }
 
 func (fkv *FKV) trimDataKey(key []byte) []byte {

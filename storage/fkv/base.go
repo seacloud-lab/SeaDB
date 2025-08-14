@@ -19,14 +19,14 @@ type BaseInfo struct {
 }
 
 func (fkv *FKV) createBase() error {
-	rtx, err := fkv.NewRTX()
+	wtx, err := fkv.NewWTX()
 	if err != nil {
 		return err
 	}
-	defer rtx.Close()
+	defer wtx.Close()
 
 	key := makeBaseInfoKey(fkv.baseID)
-	val, err := rtx.get(fdb.Key(key))
+	val, err := wtx.get(fdb.Key(key))
 	if err != nil {
 		return err
 	} else if val != nil {
@@ -37,7 +37,7 @@ func (fkv *FKV) createBase() error {
 		pkey := rand.Uint32()
 
 		key := makeBasePkeyKey(pkey)
-		val, err := rtx.get(fdb.Key(key))
+		val, err := wtx.get(fdb.Key(key))
 		if err != nil {
 			return err
 		} else if val != nil {
@@ -45,12 +45,9 @@ func (fkv *FKV) createBase() error {
 			continue
 		}
 
-		ok, err := fkv.initBaseInfo(pkey)
+		err = fkv.initBaseInfo(pkey, wtx)
 		if err != nil {
 			return err
-		} else if !ok {
-			// conflict, try again
-			continue
 		}
 
 		return nil
@@ -59,36 +56,13 @@ func (fkv *FKV) createBase() error {
 	return fmt.Errorf("reached max attempts to create base")
 }
 
-func (fkv *FKV) initBaseInfo(pkey uint32) (bool, error) {
-	wtx, err := fkv.NewWTX()
-	if err != nil {
-		return false, err
-	}
-	defer wtx.Close()
-
-	key := makeBaseInfoKey(fkv.baseID)
-	val, err := wtx.get(fdb.Key(key))
-	if err != nil {
-		return false, err
-	}
-	if val != nil {
-		return true, nil // base info already exists
-	}
-	key = makeBasePkeyKey(pkey)
-	val, err = wtx.get(fdb.Key(key))
-	if err != nil {
-		return false, err
-	}
-	if val != nil {
-		return false, nil // base pkey already exists
-	}
-
+func (fkv *FKV) initBaseInfo(pkey uint32, wtx *WTX) error {
 	info := BaseInfo{
 		PKey: pkey,
 	}
-	val, err = json.Marshal(info)
+	val, err := json.Marshal(info)
 	if err != nil {
-		return false, fmt.Errorf("failed to marshal base info: %w", err)
+		return fmt.Errorf("failed to marshal base info: %w", err)
 	}
 
 	wtx.set(fdb.Key(makeBaseInfoKey(fkv.baseID)), val)
@@ -96,13 +70,11 @@ func (fkv *FKV) initBaseInfo(pkey uint32) (bool, error) {
 	wtx.set(fdb.Key(makeBaseVersionKey(pkey)), make([]byte, 8))
 
 	err = wtx.rawTx.Commit().Get()
-	if isConflictError(err) {
-		return false, nil
-	} else if err != nil {
-		return false, err
+	if err != nil {
+		return err
 	}
 
-	return true, nil
+	return nil
 }
 
 func (fkv *FKV) loadBaseInfo() error {

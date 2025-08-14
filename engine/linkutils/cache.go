@@ -15,7 +15,7 @@ type RowCache struct {
 	KvBase *bm.Base
 
 	// References are cached to avoid repeated lookups.
-	rtx        *fkv.RTX
+	tx         fkv.Txn
 	tables     map[string]*bm.Table
 	indexIters map[string]*bm.IndexIter
 
@@ -39,7 +39,7 @@ func NewRowCache(uuid string, kvBase *bm.Base) (*RowCache, error) {
 
 	if kvBase != nil {
 		var err error
-		cache.rtx, err = kvBase.NewReadTx()
+		cache.tx, err = kvBase.NewReadTx()
 		if err != nil {
 			return nil, fmt.Errorf("failed to start read tx: %w", err)
 		}
@@ -55,14 +55,14 @@ func NewRowCache(uuid string, kvBase *bm.Base) (*RowCache, error) {
 
 // Close releases resources associated with the RowCache.
 func (cache *RowCache) Close() {
-	if cache.rtx == nil {
+	if cache.tx == nil {
 		return
 	}
 
 	for _, it := range cache.indexIters {
 		it.Close()
 	}
-	cache.rtx.Close()
+	cache.tx.Close()
 }
 
 func (cache *RowCache) ReadRow(tblID, rowID string) (sqltypes.SQLRow, error) {
@@ -79,7 +79,7 @@ func (cache *RowCache) ReadRow(tblID, rowID string) (sqltypes.SQLRow, error) {
 	var err error
 	kvTable, ok := cache.tables[tblID]
 	if !ok {
-		kvTable, err = cache.KvBase.GetTableByID(tblID, false, cache.rtx)
+		kvTable, err = cache.KvBase.GetTableByID(tblID, false, cache.tx)
 		if err != nil {
 			return nil, err
 		}
@@ -92,7 +92,7 @@ func (cache *RowCache) ReadRow(tblID, rowID string) (sqltypes.SQLRow, error) {
 		if err != nil {
 			return nil, err
 		}
-		it, err = index.NewIterator(nil, false, cache.rtx)
+		it, err = index.NewIterator(nil, false, cache.tx)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +112,7 @@ func (cache *RowCache) ReadRow(tblID, rowID string) (sqltypes.SQLRow, error) {
 		return nil, fmt.Errorf("row not found")
 	}
 
-	kvRow, err := kvTable.ReadRow(item.Key, false, cache.rtx)
+	kvRow, err := kvTable.ReadRow(item.Key, false, cache.tx)
 	if err != nil {
 		return nil, err
 	}

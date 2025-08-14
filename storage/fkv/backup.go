@@ -55,7 +55,13 @@ func (fkv *FKV) Backup(w io.Writer) (uint64, error) {
 }
 
 func (fkv *FKV) backupData(w io.Writer) error {
-	it, err := fkv.NewIterator(nil, false)
+	rtx, err := fkv.NewRTX()
+	if err != nil {
+		return err
+	}
+	defer rtx.Close()
+
+	it, err := fkv.NewIterator(false, rtx)
 	if err != nil {
 		return err
 	}
@@ -135,7 +141,10 @@ func (fkv *FKV) restoreData(r *bufio.Reader) error {
 		} else if val == nil {
 			return io.ErrUnexpectedEOF
 		}
-		err = bw.Set(key, val)
+
+		bw.Set(key, val)
+
+		err = bw.Error()
 		if err != nil {
 			return err
 		}

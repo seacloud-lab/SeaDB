@@ -408,7 +408,7 @@ func deleteRows(ctx context.Context, token, uuid, tableId, tableName string, row
 		return 0, appErr
 	}
 
-	err = bmTable.Delete(ctx, rowPKs, true, nil, true)
+	err = bmTable.Delete(ctx, rowPKs, true, nil, nil, true)
 	if err != nil {
 		return 0, &appError{
 			Error:   fmt.Errorf("failed to delete rows in base %s: %w", uuid, err),

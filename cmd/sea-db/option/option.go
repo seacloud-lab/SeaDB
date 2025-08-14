@@ -30,16 +30,15 @@ type Config struct {
 		LogDir   string `envconfig:"SEADB_LOG_DIR"`
 		LogLevel string `envconfig:"SEADB_LOG_LEVEL" default:"info"`
 
-		SlowQueryThreshold          int    // unit: millisecond
-		SlowQueryThresholdDuration  string `envconfig:"SEADB_SLOW_QUERY_THRESHOLD" default:"1000ms"`
-		RowUpdateLimit              int    `envconfig:"SEADB_ROW_UPDATE_LIMIT" default:"5000"`
-		GlobalRowUpdateLimit        int    `envconfig:"SEADB_GLOBAL_ROW_UPDATE_LIMIT" default:"30000"`
-		DevMod                      bool   `envconfig:"SEADB_DEV_MOD"`
-		TransactionTimeout          int    // unit: second
-		TransactionTimeoutDuration  string `envconfig:"SEADB_TRANSACTION_TIMEOUT" default:"300s"`
-		QueryPerMinuteLimit         int64  `envconfig:"SEADB_QUERY_PER_MINUTE_LIMIT" default:"50000"`
-		PrivateKey                  string `envconfig:"JWT_PRIVATE_KEY"`
-		OpLogDeleteRestoreThreshold int
+		SlowQueryThreshold         int    // unit: millisecond
+		SlowQueryThresholdDuration string `envconfig:"SEADB_SLOW_QUERY_THRESHOLD" default:"1000ms"`
+		RowUpdateLimit             int    `envconfig:"SEADB_ROW_UPDATE_LIMIT" default:"5000"`
+		GlobalRowUpdateLimit       int    `envconfig:"SEADB_GLOBAL_ROW_UPDATE_LIMIT" default:"30000"`
+		DevMod                     bool   `envconfig:"SEADB_DEV_MOD"`
+		TransactionTimeout         int    // unit: second
+		TransactionTimeoutDuration string `envconfig:"SEADB_TRANSACTION_TIMEOUT" default:"300s"`
+		QueryPerMinuteLimit        int64  `envconfig:"SEADB_QUERY_PER_MINUTE_LIMIT" default:"50000"`
+		PrivateKey                 string `envconfig:"JWT_PRIVATE_KEY"`
 	}
 
 	Profile struct {
@@ -52,7 +51,7 @@ type Config struct {
 	Storage struct {
 		DataDir            string `envconfig:"SEADB_DATA_DIR"`
 		KeyPrefix          string `envconfig:"SEADB_KEY_PREFIX"`
-		ClusterFile        string `envconfig:"SEADB_CLUSTER_FILE"`
+		FDBClusterFile     string `envconfig:"SEADB_FDB_CLUSTER_FILE"`
 		StorageCleanupTime string `envconfig:"SEADB_STORAGE_CLEANUP_TIME" default:"00:00"`
 	}
 

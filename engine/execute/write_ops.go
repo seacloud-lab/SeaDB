@@ -17,16 +17,16 @@ type InsertOp struct {
 	plan   *plan.InsertOp
 	cancel context.CancelFunc
 	kvBase *bm.Base
-	rtx    *fkv.RTX
+	tx     fkv.Txn
 }
 
-func NewInsertOp(plan *plan.InsertOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, rtx *fkv.RTX) Operator {
+func NewInsertOp(plan *plan.InsertOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx fkv.Txn) Operator {
 	op := new(InsertOp)
 	op.initBasicOperator(ctx, wg)
 	op.plan = plan
 	op.cancel = cancel
 	op.kvBase = kvBase
-	op.rtx = rtx
+	op.tx = tx
 	return op
 }
 
@@ -35,13 +35,23 @@ func (op *InsertOp) Start() {
 	op.wg.Add(1)
 	defer op.close()
 
-	table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.rtx)
+	var mod fkv.Modifier
+	if op.tx != nil {
+		wtx, ok := op.tx.(*fkv.WTX)
+		if !ok {
+			op.err = fmt.Errorf("invalid txn type %T for kv write", op.tx)
+			return
+		}
+		mod = wtx
+	}
+
+	table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 	if err != nil {
 		op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		return
 	}
 
-	err = table.Insert(op.ctx, op.plan.Rows, op.plan.UID, nil)
+	err = table.Insert(op.ctx, op.plan.Rows, op.plan.UID, mod)
 	if err != nil {
 		op.err = err
 		return
@@ -59,16 +69,16 @@ type UpdateOp struct {
 	plan   *plan.UpdateOp
 	cancel context.CancelFunc
 	kvBase *bm.Base
-	rtx    *fkv.RTX
+	tx     fkv.Txn
 }
 
-func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, rtx *fkv.RTX) *UpdateOp {
+func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx fkv.Txn) *UpdateOp {
 	op := new(UpdateOp)
 	op.initBasicOperator(ctx, wg)
 	op.plan = plan
 	op.cancel = cancel
 	op.kvBase = kvBase
-	op.rtx = rtx
+	op.tx = tx
 	return op
 }
 
@@ -100,13 +110,23 @@ func (op *UpdateOp) Start() {
 	}
 
 	if len(bmRows) > 0 {
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.rtx)
+		var mod fkv.Modifier
+		if op.tx != nil {
+			wtx, ok := op.tx.(*fkv.WTX)
+			if !ok {
+				op.err = fmt.Errorf("invalid txn type %T for kv write", op.tx)
+				return
+			}
+			mod = wtx
+		}
+
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 			return
 		}
 
-		err = table.Update(op.ctx, bmRows, op.plan.UID, op.rtx, nil)
+		err = table.Update(op.ctx, bmRows, op.plan.UID, op.tx, mod)
 		if err != nil {
 			op.err = err
 			return
@@ -124,10 +144,10 @@ type DeleteOp struct {
 	plan   *plan.DeleteOp
 	cancel context.CancelFunc
 	kvBase *bm.Base
-	tx     *fkv.RTX
+	tx     fkv.Txn
 }
 
-func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx *fkv.RTX) Operator {
+func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx fkv.Txn) Operator {
 	op := new(DeleteOp)
 	op.initBasicOperator(ctx, wg)
 	op.plan = plan
@@ -163,13 +183,23 @@ func (op *DeleteOp) Start() {
 	}
 
 	if len(keys) > 0 {
+		var mod fkv.Modifier
+		if op.tx != nil {
+			wtx, ok := op.tx.(*fkv.WTX)
+			if !ok {
+				op.err = fmt.Errorf("invalid txn type %T for kv write", op.tx)
+				return
+			}
+			mod = wtx
+		}
+
 		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 			return
 		}
 
-		err = table.Delete(op.ctx, keys, true, nil, true)
+		err = table.Delete(op.ctx, keys, true, op.tx, mod, true)
 		if err != nil {
 			op.err = err
 			return

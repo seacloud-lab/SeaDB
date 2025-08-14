@@ -51,14 +51,14 @@ type queryContext struct {
 	// TableName and kvTable refer to the table used in the query.
 	// They are effective only for single table queries.
 	TableName string
-	// rtx and kvTable are filled in planner.
-	rtx     *fkv.RTX
+	// tx and kvTable are filled in planner.
+	tx      fkv.Txn
 	kvBase  *bm.Base
 	kvTable *bm.Table
 
 	// The following fields are used for multi-table join queries.
-	bases   *Bases
-	rtxById map[string]*fkv.RTX
+	bases  *Bases
+	txById map[string]fkv.Txn
 
 	tableJoinIndex map[string]int
 
@@ -129,7 +129,7 @@ func NewQueryContext(ctx context.Context, wg *sync.WaitGroup, bases *Bases) *que
 		RefColumns:           make(map[string][]string),
 		FilterColumns:        make(map[string][]string),
 		tableNeedCalLinkCost: make(map[string]bool),
-		rtxById:              make(map[string]*fkv.RTX),
+		txById:               make(map[string]fkv.Txn),
 		tableJoinIndex:       make(map[string]int),
 		wg:                   wg,
 		metadata:             new(sqltypes.OutputMetadata),
@@ -431,7 +431,7 @@ func checkSQLFrom(qc *queryContext, from *ast.TableRefsClause) error {
 			return fmt.Errorf("no such base: %s", baseID)
 		}
 		name := ref.Name.Name
-		table, err := kvBase.GetTableByName(name, false, qc.rtx)
+		table, err := kvBase.GetTableByName(name, false, qc.tx)
 		if err != nil {
 			return fmt.Errorf("no such table: %s: %w", name, err)
 		}
@@ -539,7 +539,7 @@ func expandAsteriskField(qc *queryContext, stmt *ast.SelectStmt) ([]*ast.SelectF
 			if kvBase == nil {
 				return nil, fmt.Errorf("unknown base %s", baseID)
 			}
-			table, err := kvBase.GetTableByName(name, false, qc.rtx)
+			table, err := kvBase.GetTableByName(name, false, qc.tx)
 			if err != nil {
 				return nil, fmt.Errorf("unknown table %s: %w", name, err)
 			}
@@ -567,7 +567,7 @@ func produceOutputColumn(qc *queryContext, index int, field *ast.SelectField, ki
 
 	if cname, ok := field.Expr.(*ast.ColumnNameExpr); ok {
 		if kvBase, ok := qc.bases.KV[cname.BaseID]; ok {
-			if table, err := kvBase.GetTableByID(cname.TableID, false, qc.rtx); err == nil {
+			if table, err := kvBase.GetTableByID(cname.TableID, false, qc.tx); err == nil {
 				if column, ok := table.ColumnsByKey[cname.Key]; ok {
 					output.Key = column.Key
 					output.Name = column.Name
@@ -633,7 +633,7 @@ func produceProjection(qc *queryContext, index int, expr ast.ExprNode, convertKe
 		return &projection
 	}
 
-	table, err := qc.kvBase.GetTableByID(cname.TableID, false, qc.rtx)
+	table, err := qc.kvBase.GetTableByID(cname.TableID, false, qc.tx)
 	if err != nil {
 		return &projection
 	}
@@ -722,7 +722,7 @@ func getColumnDataFromAggFunc(qc *queryContext, node ast.AggFuncNode) interface{
 	if !ok {
 		return nil
 	}
-	table, err := qc.kvBase.GetTableByName(cname.Table, false, qc.rtx)
+	table, err := qc.kvBase.GetTableByName(cname.Table, false, qc.tx)
 	if err != nil {
 		return nil
 	}
@@ -1107,7 +1107,7 @@ func checkInsertStmt(qc *queryContext, stmt *ast.InsertStmt, params []interface{
 	}
 
 	name := stmt.Table.Name.Name
-	table, err := qc.kvBase.GetTableByName(name, false, qc.rtx)
+	table, err := qc.kvBase.GetTableByName(name, false, qc.tx)
 	if err != nil {
 		return fmt.Errorf("table %s doesn't exist: %w", name, err)
 	}
@@ -1148,7 +1148,7 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 	}
 
 	name := stmt.Table.Name.Name
-	table, err := qc.kvBase.GetTableByName(name, false, qc.rtx)
+	table, err := qc.kvBase.GetTableByName(name, false, qc.tx)
 	if err != nil {
 		return fmt.Errorf("table %s doesn't exist: %w", name, err)
 	}
@@ -1209,7 +1209,7 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 	}
 
 	name := stmt.Table.Name.Name
-	table, err := qc.kvBase.GetTableByName(name, false, qc.rtx)
+	table, err := qc.kvBase.GetTableByName(name, false, qc.tx)
 	if err != nil {
 		return fmt.Errorf("table %s doesn't exist: %w", name, err)
 	}

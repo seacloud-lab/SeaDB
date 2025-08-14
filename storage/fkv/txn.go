@@ -1,0 +1,229 @@
+package fkv
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/apple/foundationdb/bindings/go/src/fdb"
+)
+
+const (
+	RangeLimit = 100
+
+	// Transaction time-to-live before renewal
+	txTTL time.Duration = 4 * time.Second
+
+	// Transaction timeout in milliseconds
+	txTimeout int64 = 5000
+)
+
+var (
+	txVersionIncrement = []byte("\x01\x00\x00\x00\x00\x00\x00\x00")
+)
+
+// Txn defines the interface for generic transaction operations.
+// It is implemented by RTX and WTX.
+type Txn interface {
+	Close()
+	Commit() error
+
+	Get(key []byte) ([]byte, error)
+	NewIterator(reverse bool) (*Iterator, error)
+
+	// Following methods are used internally, which require fully encoded keys.
+	// To avoid confusion, they only accept fdb.KeyConvertible types.
+	get(key fdb.KeyConvertible) ([]byte, error)
+	getRange(begin, end fdb.KeyConvertible, reverse bool) ([]fdb.KeyValue, error)
+}
+
+// Modifier defines the interface for write operations.
+// It is implemented by WTX and BatchWriter.
+type Modifier interface {
+	Set(key []byte, val []byte)
+	Delete(key []byte)
+}
+
+// RTX represents a read-only transaction with automatic renewal upon
+// expiration.
+// It uses an FDB snapshot to read data without causing conflicts.
+type RTX struct {
+	fkv    *FKV
+	rawTx  fdb.Transaction
+	rawSs  fdb.Snapshot
+	expire time.Time
+}
+
+func (fkv *FKV) NewRTX() (*RTX, error) {
+	tx, err := database.CreateTransaction()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create fdb tx: %w", err)
+	}
+	rtx := &RTX{
+		fkv:    fkv,
+		rawTx:  tx,
+		rawSs:  tx.Snapshot(),
+		expire: time.Now().Add(txTTL),
+	}
+	return rtx, nil
+}
+
+// Close is a no-op (kept for telemetry/testing)
+func (rtx *RTX) Close() {
+	// do nothing
+}
+
+func (rtx *RTX) Commit() error {
+	return nil
+}
+
+func (rtx *RTX) Get(key []byte) ([]byte, error) {
+	val, err := rtx.get(fdb.Key(rtx.fkv.makeDataKey(key)))
+	if err != nil {
+		return nil, err
+	} else if val == nil {
+		return nil, ErrKeyNotFound
+	}
+	return val, nil
+}
+
+func (rtx *RTX) get(key fdb.KeyConvertible) ([]byte, error) {
+	rtx.renew()
+
+	val, err := rtx.rawSs.Get(key).Get()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get fdb key %v: %w", key.FDBKey().String(), err)
+	}
+	return val, nil
+}
+
+func (rtx *RTX) getRange(begin, end fdb.KeyConvertible, reverse bool) ([]fdb.KeyValue, error) {
+	rtx.renew()
+
+	r := fdb.KeyRange{Begin: begin, End: end}
+	o := fdb.RangeOptions{Reverse: reverse, Limit: RangeLimit}
+	items, err := rtx.rawSs.GetRange(r, o).GetSliceWithError()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get fdb range: %w", err)
+	}
+	return items, nil
+}
+
+func (rtx *RTX) getEstimatedRangeSizeBytes(prefix fdb.KeyConvertible) (int64, error) {
+	rtx.renew()
+
+	r, err := fdb.PrefixRange(prefix.FDBKey())
+	if err != nil {
+		return 0, fmt.Errorf("failed to create prefix range: %w", err)
+	}
+	size, err := rtx.rawSs.GetEstimatedRangeSizeBytes(r).Get()
+	if err != nil {
+		return 0, fmt.Errorf("failed to get fdb size: %w", err)
+	}
+	return size, nil
+}
+
+func (rtx *RTX) NewIterator(reverse bool) (*Iterator, error) {
+	return rtx.fkv.NewIterator(reverse, rtx)
+}
+
+func (rtx *RTX) renew() {
+	if time.Until(rtx.expire) < 0 {
+		rtx.rawTx.Reset()
+		rtx.expire = time.Now().Add(txTTL)
+	}
+}
+
+// WTX represents a read-write transaction at a lower abstraction level.
+// It has limitations on transaction size and timeout. For most scenarios,
+// RTX, Iterator, or BatchWriter are preferred.
+type WTX struct {
+	fkv   *FKV
+	rawTx fdb.Transaction
+}
+
+func (fkv *FKV) NewWTX() (*WTX, error) {
+	tx, err := database.CreateTransaction()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create fdb tx: %w", err)
+	}
+	wtx := &WTX{
+		fkv:   fkv,
+		rawTx: tx,
+	}
+	return wtx, nil
+}
+
+// Close is a no-op (kept for telemetry/testing)
+func (wtx *WTX) Close() {
+	// do nothing
+}
+
+func (wtx *WTX) Commit() error {
+	key := makeBaseVersionKey(wtx.fkv.info.PKey)
+	wtx.rawTx.Add(fdb.Key(key), txVersionIncrement)
+	err := wtx.rawTx.Commit().Get()
+	if err != nil {
+		return fmt.Errorf("failed to commit fdb tx: %w", err)
+	}
+	return nil
+}
+
+func (wtx *WTX) Get(key []byte) ([]byte, error) {
+	val, err := wtx.get(fdb.Key(wtx.fkv.makeDataKey(key)))
+	if err != nil {
+		return nil, err
+	} else if val == nil {
+		return nil, ErrKeyNotFound
+	}
+	return val, nil
+}
+
+func (wtx *WTX) get(key fdb.KeyConvertible) ([]byte, error) {
+	val, err := wtx.rawTx.Get(key).Get()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get fdb key %v: %w", key.FDBKey().String(), err)
+	}
+	return val, nil
+}
+
+func (wtx *WTX) getRange(begin, end fdb.KeyConvertible, reverse bool) ([]fdb.KeyValue, error) {
+	r := fdb.KeyRange{Begin: begin, End: end}
+	o := fdb.RangeOptions{Reverse: reverse, Limit: RangeLimit}
+	items, err := wtx.rawTx.GetRange(r, o).GetSliceWithError()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get fdb range: %w", err)
+	}
+	return items, nil
+}
+
+func (wtx *WTX) Set(key, val []byte) {
+	wtx.set(fdb.Key(wtx.fkv.makeDataKey(key)), val)
+}
+
+func (wtx *WTX) set(key fdb.KeyConvertible, val []byte) {
+	wtx.rawTx.Set(key, val)
+}
+
+func (wtx *WTX) Delete(key []byte) {
+	wtx.clear(fdb.Key(wtx.fkv.makeDataKey(key)))
+}
+
+func (wtx *WTX) clear(key fdb.KeyConvertible) {
+	wtx.rawTx.Clear(key)
+}
+
+func (wtx *WTX) DeletePrefix(prefix []byte) {
+	wtx.clearPrefix(fdb.Key(wtx.fkv.makeDataKey(prefix)))
+}
+
+func (wtx *WTX) clearPrefix(prefix fdb.KeyConvertible) {
+	r, err := fdb.PrefixRange(prefix.FDBKey())
+	if err != nil {
+		return
+	}
+	wtx.rawTx.ClearRange(r)
+}
+
+func (wtx *WTX) NewIterator(reverse bool) (*Iterator, error) {
+	return wtx.fkv.NewIterator(reverse, wtx)
+}

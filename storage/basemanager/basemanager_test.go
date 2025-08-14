@@ -108,7 +108,7 @@ func prepareDatabase(t *testing.T, filename, baseID string) {
 	if err != nil {
 		t.Fatalf("failed to init: %v", err)
 	}
-	err = Init(true, nil)
+	err = Init(true)
 	if err != nil {
 		t.Fatalf("failed to init: %v", err)
 	}

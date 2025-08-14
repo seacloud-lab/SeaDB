@@ -80,9 +80,9 @@ func clean() {
 func initBMBase(files map[string]string) error {
 	err := fkv.Init()
 	if err != nil {
-		return fmt.Errorf("failed to initialize fkv: %w", err)
+		return fmt.Errorf("failed to initialize fdb: %w", err)
 	}
-	err = bm.Init(true, nil)
+	err = bm.Init(true)
 	if err != nil {
 		return fmt.Errorf("failed to initialize basemanager: %w", err)
 	}

@@ -20,8 +20,14 @@ func (table *Table) UpdateStatistics() error {
 		}
 	}
 
+	rtx, err := table.Base.NewReadTx()
+	if err != nil {
+		return err
+	}
+	defer rtx.Close()
+
 	// delete statistics without corresponding indexes
-	it, err := table.Base.kv.NewIterator(nil, false)
+	it, err := rtx.NewIterator(false)
 	if err != nil {
 		return fmt.Errorf("failed to create iterator: %w", err)
 	}
@@ -31,9 +37,7 @@ func (table *Table) UpdateStatistics() error {
 	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 		key := it.Item().KeyCopy(nil)
 		if _, ok := colKeys[string(key[len(prefix):])]; !ok {
-			if err := bw.Delete(key); err != nil {
-				return fmt.Errorf("failed to delete: %w", err)
-			}
+			bw.Delete(key)
 		}
 	}
 	if err := bw.Flush(); err != nil {
@@ -231,18 +235,18 @@ func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum in
 	return ht, nil
 }
 
-func (table *Table) GetStats(columnKey string, rtx *fkv.RTX) (*sqltypes.Histogram, error) {
-	if rtx == nil {
+func (table *Table) GetStats(columnKey string, tx fkv.Txn) (*sqltypes.Histogram, error) {
+	if tx == nil {
 		var err error
-		rtx, err = table.Base.NewReadTx()
+		tx, err = table.Base.NewReadTx()
 		if err != nil {
 			return nil, fmt.Errorf("failed to start read tx: %w", err)
 		}
-		defer rtx.Close()
+		defer tx.Close()
 	}
 	key := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
 	key = append(key, []byte(columnKey)...)
-	val, err := rtx.Get(key)
+	val, err := tx.Get(key)
 	if errors.Is(err, fkv.ErrKeyNotFound) {
 		return nil, nil
 	} else if err != nil {

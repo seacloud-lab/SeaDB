@@ -54,7 +54,7 @@ func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.Plan
 			return nil, fmt.Errorf("failed to start read tx: %w", err)
 		}
 		defer rtx.Close()
-		planner.qc.rtxById[kvBase.ID] = rtx
+		planner.qc.txById[kvBase.ID] = rtx
 	}
 
 	err := planner.buildJoinTree()
@@ -365,7 +365,7 @@ func (planner *SelectPlanner) buildIndexScanPlans(ts *TableSet) {
 
 	tableKey := TableKey(baseID, tableID)
 	stats := planner.tableStats[tableKey]
-	table, err := kvBase.GetTableByID(tableID, false, planner.qc.rtxById[kvBase.ID])
+	table, err := kvBase.GetTableByID(tableID, false, planner.qc.txById[kvBase.ID])
 	if err != nil {
 		return
 	}
@@ -1144,7 +1144,7 @@ func buildSelectPlan(qc *queryContext, stmt *ast.SelectStmt) (*plans.PlanNode, e
 }
 
 func buildInsertPlan(qc *queryContext, stmt *ast.InsertStmt, kv bool, uid, token string) (*plans.PlanNode, error) {
-	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.rtx)
+	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.tx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
@@ -1185,7 +1185,7 @@ func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) 
 		return nil, err
 	}
 
-	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.rtx)
+	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.tx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
@@ -1208,7 +1208,7 @@ func buildDeletePlan(qc *queryContext, stmt *ast.DeleteStmt, token string) (*pla
 		return nil, err
 	}
 
-	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.rtx)
+	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.tx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}

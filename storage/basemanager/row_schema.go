@@ -53,13 +53,13 @@ func (table *Table) NewRowSchema() error {
 	return nil
 }
 
-func (table *Table) loadRowSchema(rtx *fkv.RTX) error {
+func (table *Table) loadRowSchema(tx fkv.Txn) error {
 	rowSchema := new(RowSchema)
 	key := new(bytes.Buffer)
 	key.WriteByte(rowSchemaFlag)
 	key.WriteString(table.Id)
 	key.WriteString("schema_next_field_number")
-	value, err := rtx.Get(key.Bytes())
+	value, err := tx.Get(key.Bytes())
 	if err != nil {
 		return fmt.Errorf("failed to get next field number: %w", err)
 	}
@@ -70,7 +70,7 @@ func (table *Table) loadRowSchema(rtx *fkv.RTX) error {
 	key.WriteByte(rowSchemaFlag)
 	key.WriteString(table.Id)
 	key.WriteString("schema_descriptor")
-	value, err = rtx.Get(key.Bytes())
+	value, err = tx.Get(key.Bytes())
 	if err != nil {
 		return fmt.Errorf("failed to get file descriptor proto: %w", err)
 	}

@@ -26,18 +26,18 @@ type TableScanOp struct {
 
 	kvBase       *bm.Base
 	queryColumns *sqltypes.QueryColumns
-	rtx          *fkv.RTX
+	tx           fkv.Txn
 	user         *utils.UserInfo
 }
 
-func NewTableScanOp(plan *plan.TableScanOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, rtx *fkv.RTX) *TableScanOp {
+func NewTableScanOp(plan *plan.TableScanOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *TableScanOp {
 	op := new(TableScanOp)
 	op.initBasicOperator(ctx, wg)
 
 	op.plan = plan
 	op.kvBase = kvBase
 	op.queryColumns = queryColumns
-	op.rtx = rtx
+	op.tx = tx
 	op.user, _ = ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	return op
 }
@@ -55,14 +55,14 @@ func (op *TableScanOp) start() {
 		<-op.input
 	}
 
-	if op.rtx == nil {
+	if op.tx == nil {
 		var err error
-		op.rtx, err = op.kvBase.NewReadTx()
+		op.tx, err = op.kvBase.NewReadTx()
 		if err != nil {
 			op.err = fmt.Errorf("failed to start read tx: %w", err)
 			return
 		}
-		defer op.rtx.Close()
+		defer op.tx.Close()
 	}
 
 	var cal *formula.Calculator
@@ -71,7 +71,7 @@ func (op *TableScanOp) start() {
 		defer cal.Close()
 	}
 
-	kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.rtx)
+	kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 	if errors.Is(err, bm.ErrTableNotExist) {
 		return
 	} else if err != nil {
@@ -79,7 +79,7 @@ func (op *TableScanOp) start() {
 		return
 	}
 
-	it, err := kvTable.NewIterator(true, op.rtx)
+	it, err := kvTable.NewIterator(true, op.tx)
 	if err != nil {
 		op.err = fmt.Errorf("table scan operator: %w", err)
 		return
@@ -136,14 +136,14 @@ type IndexScanOp struct {
 	kvBase       *bm.Base
 	queryColumns *sqltypes.QueryColumns
 
-	rtx     *fkv.RTX
+	tx      fkv.Txn
 	kvTable *bm.Table
 	cal     *formula.Calculator
 	cmp     func(v1, v2 interface{}) int
 	user    *utils.UserInfo
 }
 
-func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, rtx *fkv.RTX) *IndexScanOp {
+func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *IndexScanOp {
 	op := new(IndexScanOp)
 	op.initBasicOperator(ctx, wg)
 
@@ -151,7 +151,7 @@ func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, wg *sync.WaitGr
 	op.kvBase = kvBase
 	op.queryColumns = queryColumns
 
-	op.rtx = rtx
+	op.tx = tx
 	op.user, _ = ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	return op
 }
@@ -170,16 +170,16 @@ func (op *IndexScanOp) start() {
 	}
 
 	var err error
-	if op.rtx == nil {
-		op.rtx, err = op.kvBase.NewReadTx()
+	if op.tx == nil {
+		op.tx, err = op.kvBase.NewReadTx()
 		if err != nil {
 			op.err = fmt.Errorf("failed to start read tx: %w", err)
 			return
 		}
-		defer op.rtx.Close()
+		defer op.tx.Close()
 	}
 
-	kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.rtx)
+	kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 	if err != nil {
 		op.err = fmt.Errorf("index scan operator: kv table %s not found: %w", op.plan.TableID, err)
 		return
@@ -191,7 +191,7 @@ func (op *IndexScanOp) start() {
 		op.err = fmt.Errorf("index scan operator: index %s not found in table %s", op.plan.IndexID, op.plan.TableName)
 		return
 	}
-	it, err := kvIndex.NewIterator(nil, op.plan.Descending, op.rtx)
+	it, err := kvIndex.NewIterator(nil, op.plan.Descending, op.tx)
 	if err != nil {
 		op.err = fmt.Errorf("index scan operator: failed to create index iterator: %w", err)
 		return
@@ -368,7 +368,7 @@ func (op *IndexScanOp) scanIndex(it *bm.IndexIter) error {
 }
 
 func (op *IndexScanOp) writeKVRow(key uint64) error {
-	kvRow, err := op.kvTable.ReadRow(key, true, op.rtx)
+	kvRow, err := op.kvTable.ReadRow(key, true, op.tx)
 	if err != nil {
 		return fmt.Errorf("failed to read row: %w", err)
 	}

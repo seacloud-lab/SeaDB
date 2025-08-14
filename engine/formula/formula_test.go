@@ -181,7 +181,7 @@ func initBase(uuid, path string) (*bm.Base, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = bm.Init(true, nil)
+	err = bm.Init(true)
 	if err != nil {
 		return nil, err
 	}

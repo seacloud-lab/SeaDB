@@ -173,6 +173,12 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/rows{stash:\/?}`).Handler(newAppHandler("DELETE ROWS", deleteRowsCB))
 	r.Methods("POST").Path(`/api/v1/query-multi-bases{stash:\/?}`).Handler(newAppHandler("QUERY MULTI BASE", queryMultiBasesCB))
 
+	// for transaction APIs
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/begin{stash:\/?}`).Handler(newAppHandler("BEGIN TXN", beginTxnCB))
+	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/exec{stash:\/?}`).Handler(newAppHandler("EXEC SQL", execTxnCB))
+	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/commit{stash:\/?}`).Handler(newAppHandler("COMMIT TXN", commitTxnCB))
+	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/rollback{stash:\/?}`).Handler(newAppHandler("ROLLBACK TXN", rollBackTxnCB))
+
 	r.Methods("GET").Path(`/api/v1/backups{stash:\/?}`).Handler(newAppHandler("LIST BACKED UP BASES", listBackedUpBasesCB))
 	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/backup{stash:\/?}`).Handler(newReadOnlyAppHandler("LIST BASE BACKUPS", listBaseBackupsCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/backup{stash:\/?}`).Handler(newAppHandler("DELETE BACKUPS", deleteBackupsCB))

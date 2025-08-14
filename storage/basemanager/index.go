@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/db"
 	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
@@ -22,14 +21,12 @@ type Index struct {
 	// ColumnKeys are indexed columns in indexed order
 	ColumnKeys []string `json:"columns"`
 	// ColumnKinds is Kind slice of ColumnKeys
-	ColumnKinds []sqltypes.Kind `json:"kinds"`
+	ColumnKinds []sqltypes.Kind    `json:"kinds"`
+	columns     []*sqltypes.Column `json:"-"`
 
 	// IsDeleted is deprecated, use table.DeletedIndexes instead.
 	// It is kept for backward compatibility of old table metadata.
 	IsDeleted bool `json:"is_deleted"` // only accessed within basemanager
-
-	base    *Base              `json:"-"`
-	columns []*sqltypes.Column `json:"-"`
 }
 
 // GetIndexMatch returns the index which matches the columnKeys, it
@@ -142,7 +139,7 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 	}
 	defer rtx.Close()
 
-	id, err := generateIndexId(table.Base.kv)
+	id, err := generateIndexId(rtx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate index id: %w", err)
 	}
@@ -183,6 +180,10 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 		if err != nil {
 			return nil, fmt.Errorf("failed to update index: %w", err)
 		}
+		err = bw.Error()
+		if err != nil {
+			return nil, fmt.Errorf("failed to write index: %w", err)
+		}
 		select {
 		case <-ctx.Done():
 			return nil, context.Canceled
@@ -197,8 +198,8 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 	return &index, nil
 }
 
-func generateIndexId(kv *fkv.FKV) (string, error) {
-	it, err := kv.NewIterator(nil, false)
+func generateIndexId(tx fkv.Txn) (string, error) {
+	it, err := tx.NewIterator(false)
 	if err != nil {
 		return "", fmt.Errorf("failed to create iterator: %w", err)
 	}
@@ -241,32 +242,32 @@ func (index *Index) isKindMatched() bool {
 
 // insert will take values from item according to index columns and write to tx.
 // Each slice column will expand recursively.
-func (index *Index) insert(item *Item, bw db.BatchWriter) error {
+func (index *Index) insert(item *Item, mod fkv.Modifier) error {
 	if index.isKindMatched() {
-		return index.updateExpanded(item, nil, bw, addIndex)
+		return index.updateExpanded(item, nil, mod, addIndex)
 	}
 	return nil
 }
 
-func (index *Index) delete(item *Item, bw db.BatchWriter) error {
+func (index *Index) delete(item *Item, mod fkv.Modifier) error {
 	if index.isKindMatched() {
-		return index.updateExpanded(item, nil, bw, delIndex)
+		return index.updateExpanded(item, nil, mod, delIndex)
 	}
 	return nil
 }
 
-func (index *Index) updateExpanded(item *Item, values []interface{}, bw db.BatchWriter, im IndexModification) error {
+func (index *Index) updateExpanded(item *Item, values []interface{}, mod fkv.Modifier, im IndexModification) error {
 	if len(values) < len(index.columns) {
 		col := index.columns[len(values)]
 		if col.Kind != sqltypes.KindSlice || item.row[col.Key] == nil {
-			return index.updateExpanded(item, append(values, item.row[col.Key]), bw, im)
+			return index.updateExpanded(item, append(values, item.row[col.Key]), mod, im)
 		}
 		list, _ := item.row[col.Key].([]interface{})
 		if len(list) == 0 {
-			return index.updateExpanded(item, append(values, nil), bw, im)
+			return index.updateExpanded(item, append(values, nil), mod, im)
 		}
 		for _, val := range list {
-			if err := index.updateExpanded(item, append(values, val), bw, im); err != nil {
+			if err := index.updateExpanded(item, append(values, val), mod, im); err != nil {
 				return err
 			}
 		}
@@ -284,12 +285,9 @@ func (index *Index) updateExpanded(item *Item, values []interface{}, bw db.Batch
 	binary.BigEndian.PutUint64(buf, item.key)
 	indexKey.Write(buf)
 	if im == addIndex {
-		err = bw.Set(indexKey.Bytes(), nil)
+		mod.Set(indexKey.Bytes(), nil)
 	} else if im == delIndex {
-		err = bw.Delete(indexKey.Bytes())
-	}
-	if err != nil {
-		return fmt.Errorf("failed to set or delete: %w", err)
+		mod.Delete(indexKey.Bytes())
 	}
 	return nil
 }
@@ -400,7 +398,7 @@ type IndexItem struct {
 // If prefixColumns is not nil, the iterator would only iterate keys with given prefixes.
 // To match the prefix of a string, the string prefix should be the last one in columns parameter of Seek().
 // The input columns should form a prefix to the indexed columns.
-func (index *Index) NewIterator(prefixColumns []interface{}, reverse bool, rtx *fkv.RTX) (*IndexIter, error) {
+func (index *Index) NewIterator(prefixColumns []interface{}, reverse bool, tx fkv.Txn) (*IndexIter, error) {
 	buf := new(bytes.Buffer)
 	buf.WriteByte(indexKeyFlag)
 	buf.WriteString(index.Id)
@@ -409,7 +407,7 @@ func (index *Index) NewIterator(prefixColumns []interface{}, reverse bool, rtx *
 		return nil, fmt.Errorf("failed to encode index values: %w", err)
 	}
 	var iter IndexIter
-	iter.iter, err = index.base.kv.NewIterator(nil, reverse)
+	iter.iter, err = tx.NewIterator(reverse)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create iterator: %w", err)
 	}
