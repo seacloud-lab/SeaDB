@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	batchSize int = 500
+	batchSize int = 100
 )
 
 var (

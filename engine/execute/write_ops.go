@@ -35,6 +35,10 @@ func (op *InsertOp) Start() {
 	op.wg.Add(1)
 	defer op.close()
 
+	// When op.tx is nil, a write transaction (WTX) is opened automatically.
+	// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
+	// will fail, causing transaction errors. To handle high-volume row
+	// processing, use the API instead.
 	var mod fkv.Modifier
 	if op.tx != nil {
 		wtx, ok := op.tx.(*fkv.WTX)
@@ -110,6 +114,10 @@ func (op *UpdateOp) Start() {
 	}
 
 	if len(bmRows) > 0 {
+		// When op.tx is nil, a write transaction (WTX) is opened automatically.
+		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
+		// will fail, causing transaction errors. To handle high-volume row
+		// processing, use the API instead.
 		var mod fkv.Modifier
 		if op.tx != nil {
 			wtx, ok := op.tx.(*fkv.WTX)
@@ -183,6 +191,10 @@ func (op *DeleteOp) Start() {
 	}
 
 	if len(keys) > 0 {
+		// When op.tx is nil, a write transaction (WTX) is opened automatically.
+		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
+		// will fail, causing transaction errors. To handle high-volume row
+		// processing, use the API instead.
 		var mod fkv.Modifier
 		if op.tx != nil {
 			wtx, ok := op.tx.(*fkv.WTX)
