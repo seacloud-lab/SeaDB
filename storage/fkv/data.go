@@ -219,6 +219,11 @@ func (fkv *FKV) NewBatchWriter() *BatchWriter {
 }
 
 func (bw *BatchWriter) Set(key, val []byte) {
+	// We use nil values to distinguish between a set and a delete operation.
+	// So we always convert nil values to empty byte slices in set operations.
+	if val == nil {
+		val = []byte{}
+	}
 	bw.keys = append(bw.keys, key)
 	bw.vals = append(bw.vals, val)
 	bw.err = bw.flush(false)
