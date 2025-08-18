@@ -285,7 +285,7 @@ func (index *Index) updateExpanded(item *Item, values []interface{}, mod fkv.Mod
 	binary.BigEndian.PutUint64(buf, item.key)
 	indexKey.Write(buf)
 	if im == addIndex {
-		mod.Set(indexKey.Bytes(), nil)
+		mod.Set(indexKey.Bytes(), []byte{})
 	} else if im == delIndex {
 		mod.Delete(indexKey.Bytes())
 	}
