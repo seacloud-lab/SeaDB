@@ -1675,6 +1675,22 @@ func (expr *PatternInExpr) Check(refs map[string]*TableNameRef, tableCols map[st
 	}
 	expr.valuesCache = make(map[string]struct{})
 	expr.linearScan = false
+
+	kind := sqltypes.KindDefault
+	for _, e := range expr.List.List {
+		k, _, err := e.Check(refs, tableCols, alias)
+		if err != nil {
+			return sqltypes.KindError, sqltypes.KindError, err
+		}
+		if kind == sqltypes.KindDefault {
+			kind = k
+		}
+		if kind != k {
+			err := fmt.Errorf("type mismatch: %v", expr.Text())
+			return sqltypes.KindError, sqltypes.KindError, err
+		}
+	}
+
 	switch elmKind {
 	case sqltypes.KindTime:
 		for _, e := range expr.List.List {
@@ -1742,14 +1758,6 @@ func (expr *PatternInExpr) Check(refs map[string]*TableNameRef, tableCols map[st
 
 			if elmKind != k2 {
 				if elmKind == sqltypes.KindInt && k2 == sqltypes.KindFloat {
-					value, ok := e.(*ValueExpr)
-					if !ok {
-						err := fmt.Errorf("type mismatch: %v", expr.Text())
-						return sqltypes.KindError, sqltypes.KindError, err
-					}
-					f, _ := value.V.(float64)
-					value.K = sqltypes.KindInt
-					value.V = int64(f)
 					continue
 				} else if elmKind == sqltypes.KindFloat && k2 == sqltypes.KindInt {
 					value, ok := e.(*ValueExpr)
