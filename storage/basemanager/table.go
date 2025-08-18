@@ -12,12 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
-	"github.com/dgraph-io/badger/v3"
 	"github.com/dgraph-io/ristretto/z"
 	log "github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
@@ -95,7 +93,7 @@ func (table *Table) genPrimaryKey() {
 		table.pkCloser.Done()
 	}()
 
-	var seq *db.Sequence
+	var seq *fkv.Sequence
 	var err error
 
 	for {
@@ -109,7 +107,7 @@ func (table *Table) genPrimaryKey() {
 			}
 			if seq == nil {
 				key := append([]byte{rowSeqKeyFlag}, []byte(table.Id)...)
-				seq, err = db.GetSequence(table.Base.db, key, 1000)
+				seq, err = table.Base.kv.NewSequence(key)
 				if err != nil {
 					rsp := &pkResponse{0, err}
 					req.res <- rsp
@@ -252,11 +250,7 @@ func (base *Base) NewTable(tableID, tableName string, dtableFormatVersion int) (
 }
 
 func (table *Table) SaveMetadata(saveRowSchema bool) error {
-	tx, err := table.Base.NewWriteTx()
-	if err != nil {
-		return err
-	}
-	defer tx.Discard()
+	bw := table.Base.NewBatchWriter()
 
 	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
 
@@ -264,9 +258,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
-	if err := tx.Set(key, value); err != nil {
-		return fmt.Errorf("failed to update table: %w", err)
-	}
+	bw.Set(key, value)
 
 	if saveRowSchema {
 		buf := make([]byte, 8)
@@ -275,10 +267,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 		key.WriteByte(rowSchemaFlag)
 		key.WriteString(table.Id)
 		key.WriteString("schema_next_field_number")
-		err = tx.Set(key.Bytes(), buf)
-		if err != nil {
-			return fmt.Errorf("failed to set next field number: %w", err)
-		}
+		bw.Set(key.Bytes(), buf)
 
 		fileDescProto := protodesc.ToFileDescriptorProto(table.rowSchema)
 		data, err := proto.Marshal(fileDescProto)
@@ -289,13 +278,10 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 		key.WriteByte(rowSchemaFlag)
 		key.WriteString(table.Id)
 		key.WriteString("schema_descriptor")
-		err = tx.Set(key.Bytes(), data)
-		if err != nil {
-			return fmt.Errorf("failed to set file descriptor proto: %w", err)
-		}
+		bw.Set(key.Bytes(), data)
 	}
 
-	if err := tx.Commit(); err != nil {
+	if err := bw.Flush(); err != nil {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
 
@@ -317,7 +303,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 // GetTableByName looks up a table by its name.
 // The skipCache parameter should be true if the table is going to be modified.
 // If a table is not found, ErrTableNotExist is returned.
-func (base *Base) GetTableByName(name string, skipCache bool, tx db.ReadTxn) (*Table, error) {
+func (base *Base) GetTableByName(name string, skipCache bool, tx fkv.Txn) (*Table, error) {
 	table, err := base.getTableByName(name, skipCache, nil)
 	if err != nil {
 		return nil, err
@@ -329,7 +315,7 @@ func (base *Base) GetTableByName(name string, skipCache bool, tx db.ReadTxn) (*T
 
 // getTableByName is the internal function for GetTableByName.
 // It doesn't check whether the table is marked as deleted.
-func (base *Base) getTableByName(name string, skipCache bool, tx db.ReadTxn) (*Table, error) {
+func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Table, error) {
 	if skipCache {
 		return base.readTableByName(name, tx)
 	}
@@ -355,17 +341,20 @@ func (base *Base) getTableByName(name string, skipCache bool, tx db.ReadTxn) (*T
 	return table, nil
 }
 
-func (base *Base) readTableByName(name string, tx db.ReadTxn) (*Table, error) {
+func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
 	if tx == nil {
 		var err error
 		tx, err = base.NewReadTx()
 		if err != nil {
 			return nil, err
 		}
-		defer tx.Discard()
+		defer tx.Close()
 	}
 	prefix := []byte{tableKeyFlag}
-	it := tx.NewIterator(badger.DefaultIteratorOptions)
+	it, err := tx.NewIterator(false)
+	if err != nil {
+		return nil, err
+	}
 	defer it.Close()
 	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 		value, err := it.Item().ValueCopy(nil)
@@ -391,7 +380,7 @@ func (base *Base) readTableByName(name string, tx db.ReadTxn) (*Table, error) {
 // GetTableByID looks up a table by its id.
 // The skipCache parameter should be true if the table is going to be modified.
 // If a table is not found, ErrTableNotExist is returned.
-func (base *Base) GetTableByID(id string, skipCache bool, tx db.ReadTxn) (*Table, error) {
+func (base *Base) GetTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, error) {
 	table, err := base.getTableByID(id, skipCache, tx)
 	if err != nil {
 		return nil, err
@@ -403,7 +392,7 @@ func (base *Base) GetTableByID(id string, skipCache bool, tx db.ReadTxn) (*Table
 
 // getTableByID is the internal function for GetTableByID.
 // It doesn't check whether the table is marked as deleted.
-func (base *Base) getTableByID(id string, skipCache bool, tx db.ReadTxn) (*Table, error) {
+func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, error) {
 	if skipCache {
 		return base.readTableByID(id, tx)
 	}
@@ -429,26 +418,22 @@ func (base *Base) getTableByID(id string, skipCache bool, tx db.ReadTxn) (*Table
 	return table, nil
 }
 
-func (base *Base) readTableByID(id string, tx db.ReadTxn) (*Table, error) {
+func (base *Base) readTableByID(id string, tx fkv.Txn) (*Table, error) {
 	if tx == nil {
 		var err error
 		tx, err = base.NewReadTx()
 		if err != nil {
 			return nil, err
 		}
-		defer tx.Discard()
+		defer tx.Close()
 	}
-	item, err := tx.Get(
+	value, err := tx.Get(
 		append([]byte{tableKeyFlag}, []byte(id)...),
 	)
-	if errors.Is(err, badger.ErrKeyNotFound) {
+	if errors.Is(err, fkv.ErrKeyNotFound) {
 		return nil, ErrTableNotExist
 	} else if err != nil {
 		return nil, fmt.Errorf("failed to get db item: %w", err)
-	}
-	value, err := item.ValueCopy(nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to copy value: %w", err)
 	}
 	var table Table
 	err = json.Unmarshal(value, &table)
@@ -482,29 +467,21 @@ func initializeIndexKinds(table *Table) error {
 		}
 	}
 	if needSaveColumnKinds {
-		tx, err := table.Base.NewWriteTx()
-		if err != nil {
-			return err
-		}
-		defer tx.Discard()
 		value, err := json.Marshal(table)
 		if err != nil {
 			return fmt.Errorf("failed to marshal json: %w", err)
 		}
 
 		key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
-		if err := tx.Set(key, value); err != nil {
+		if err := table.Base.kv.Set(key, value); err != nil {
 			return fmt.Errorf("failed to set pairs: %w", err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("failed to commit: %w", err)
 		}
 	}
 
 	return nil
 }
 
-func initializeTable(base *Base, table *Table, tx db.ReadTxn) error {
+func initializeTable(base *Base, table *Table, tx fkv.Txn) error {
 	if table.Indexes == nil {
 		table.Indexes = make(map[string]*Index)
 	}
@@ -618,21 +595,16 @@ func (table *Table) updateRowCount(rowCount int) error {
 	table.rowCountMutex.Lock()
 	defer table.rowCountMutex.Unlock()
 	atomic.AddInt64(&table.RowCount, int64(rowCount))
-	tx, err := table.Base.NewWriteTx()
-	if err != nil {
-		return err
-	}
 	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
 	val, err := json.Marshal(table)
 	if err != nil {
 		return err
 	}
-
-	if err := tx.Set(key, val); err != nil {
+	err = table.Base.kv.Set(key, val)
+	if err != nil {
 		return err
 	}
-
-	return tx.Commit()
+	return nil
 }
 
 // ScanAndUpdateRowCount
@@ -642,8 +614,11 @@ func (table *Table) ScanAndUpdateRowCount() error {
 	if err != nil {
 		return err
 	}
-	defer rtx.Discard()
-	it := table.NewIterator(false, rtx)
+	defer rtx.Close()
+	it, err := table.NewIterator(false, rtx)
+	if err != nil {
+		return err
+	}
 	defer it.Close()
 
 	count := 0
@@ -662,44 +637,36 @@ type Item struct {
 
 // ReadRow reads a row by its primary key
 // If tx is nil, a new transaction will be created.
-func (table *Table) ReadRow(key uint64, forJoin bool, tx db.ReadTxn) (*sqltypes.KVRow, error) {
+func (table *Table) ReadRow(key uint64, forJoin bool, tx fkv.Txn) (*sqltypes.KVRow, error) {
 	if tx == nil {
 		var err error
 		tx, err = table.Base.NewReadTx()
 		if err != nil {
 			return nil, err
 		}
-		defer tx.Discard()
+		defer tx.Close()
 	}
 	buf := make([]byte, 8)
 	binary.BigEndian.PutUint64(buf, key)
-	item, err := tx.Get(append(
+	value, err := tx.Get(append(
 		append([]byte{rowKeyFlag}, []byte(table.Id)...), buf...,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("failed to get db item: %w", err)
-	}
-	value, err := item.ValueCopy(nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to copy item: %w", err)
 	}
 	descriptor := table.rowSchema.Messages().ByName("Row")
 	row := sqltypes.NewKVRow(descriptor, key, value, forJoin)
 	return row, nil
 }
 
-func (table *Table) readRow(key uint64, tx db.ReadTxn) (sqltypes.Row, error) {
+func (table *Table) readRow(key uint64, tx fkv.Txn) (sqltypes.Row, error) {
 	buf := make([]byte, 8)
 	binary.BigEndian.PutUint64(buf, key)
-	item, err := tx.Get(append(
+	value, err := tx.Get(append(
 		append([]byte{rowKeyFlag}, []byte(table.Id)...), buf...,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("failed to get db item: %w", err)
-	}
-	value, err := item.ValueCopy(nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to copy value: %w", err)
 	}
 	row, err := table.unmarshalRow(value)
 	if err != nil {
@@ -726,13 +693,17 @@ type TableItem struct {
 }
 
 // NewIterator creates a new table iterator, it is essential to call Close() before end of tx.
-func (table *Table) NewIterator(forJoin bool, tx db.ReadTxn) *TableIter {
+func (table *Table) NewIterator(forJoin bool, tx fkv.Txn) (*TableIter, error) {
 	var iter TableIter
-	iter.iter = tx.NewIterator(badger.DefaultIteratorOptions)
+	it, err := tx.NewIterator(false)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create iterator: %w", err)
+	}
+	iter.iter = it
 	iter.prefix = append([]byte{rowKeyFlag}, []byte(table.Id)...)
 	iter.table = table
 	iter.forJoin = forJoin
-	return &iter
+	return &iter, nil
 }
 
 // Item returns current key-value pair, or returns nil if iterator is invalid.
@@ -784,7 +755,7 @@ func (iter *TableIter) Seek(key uint64) {
 
 // GetTables gets a table by its name
 // If tx is nil, a new transaction will be created.
-func (base *Base) GetTables(tx db.ReadTxn) ([]*Table, error) {
+func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 	var tables []*Table
 	if tx == nil {
 		var err error
@@ -792,10 +763,13 @@ func (base *Base) GetTables(tx db.ReadTxn) ([]*Table, error) {
 		if err != nil {
 			return nil, err
 		}
-		defer tx.Discard()
+		defer tx.Close()
 	}
 	prefix := []byte{tableKeyFlag}
-	it := tx.NewIterator(badger.DefaultIteratorOptions)
+	it, err := tx.NewIterator(false)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create iterator: %w", err)
+	}
 	defer it.Close()
 	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 		value, err := it.Item().ValueCopy(nil)
@@ -818,21 +792,22 @@ func (base *Base) GetTables(tx db.ReadTxn) ([]*Table, error) {
 
 // Insert inserts a row in table with an operation log.
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid string, tx db.WriteTxn) error {
+func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid string, mod fkv.Modifier) error {
 	if len(inputRows) == 0 {
 		return nil
 	}
 
-	shouldCommit := false
-	if tx == nil {
+	var shouldCommit bool
+	if mod == nil {
 		shouldCommit = true
-		var err error
-		tx, err = table.Base.NewWriteTx()
-		if err != nil {
-			return err
-		}
-		defer tx.Discard()
+		mod = table.Base.NewBatchWriter()
 	}
+
+	var bw *fkv.BatchWriter
+	if x, ok := mod.(*fkv.BatchWriter); ok {
+		bw = x
+	}
+
 	rows := make([]sqltypes.Row, 0, len(inputRows))
 	for _, row := range inputRows {
 		// we ignore already exists rows
@@ -861,22 +836,23 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 		if err != nil {
 			return fmt.Errorf("failed to get next sequence: %w", err)
 		}
-		err = table.insertRow(primaryKey, row, uid, tx)
+		err = table.insertRow(primaryKey, row, uid, mod)
 		if err != nil {
 			return fmt.Errorf("failed to insert row: %w", err)
 		}
-		if tx.SavePoint == 0 {
-			count += pending
-			pending = 0
-		}
-		pending++
-		err = tx.MarkSavepoint()
-		if err != nil {
-			return fmt.Errorf("failed to mark tx save point: %w", err)
-		}
-		if tx.SavePoint == 0 {
-			count += pending
-			pending = 0
+		if bw != nil {
+			err = bw.Error()
+			if err != nil {
+				return fmt.Errorf("failed to write rows: %w", err)
+			}
+
+			pending++
+			bw.SetSyncPoint()
+			n := bw.BufferedSyncPoints()
+			if pending != n {
+				count += pending - n
+				pending = n
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -886,16 +862,14 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 	}
 
 	if shouldCommit {
-		err := tx.Commit()
+		err := bw.Flush()
 		if err != nil {
 			return fmt.Errorf("failed to commit rows: %w", err)
 		}
 	}
 
 	count = len(rows)
-	if count > 0 {
-		LogAddRows(table.Base.ID, table.Id, uid, rows)
-	}
+
 	select {
 	case <-ctx.Done():
 		return context.Canceled
@@ -904,7 +878,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 	}
 }
 
-func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, tx db.WriteTxn) error {
+func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, mod fkv.Modifier) error {
 	newItem := &Item{key: primaryKey, row: row}
 
 	key := makeRowKey(table.Id, newItem.key)
@@ -914,13 +888,10 @@ func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, t
 		return fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
 
-	err = tx.Set(key, val)
-	if err != nil {
-		return fmt.Errorf("failed to set pairs: %w", err)
-	}
+	mod.Set(key, val)
 
 	for _, index := range table.Indexes {
-		if err := index.insert(newItem, tx); err != nil {
+		if err := index.insert(newItem, mod); err != nil {
 			return fmt.Errorf("failed to insert index item: %w", err)
 		}
 	}
@@ -947,20 +918,28 @@ type UpdatedRow struct {
 
 // Update with an operation log
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, tx db.WriteTxn) error {
-	shouldCommit := false
+func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, tx fkv.Txn, mod fkv.Modifier) error {
 	if tx == nil {
-		shouldCommit = true
 		var err error
-		tx, err = table.Base.NewWriteTx()
+		tx, err = table.Base.NewReadTx()
 		if err != nil {
 			return err
 		}
-		defer tx.Discard()
+		defer tx.Close()
+	}
+
+	var shouldCommit bool
+	if mod == nil {
+		shouldCommit = true
+		mod = table.Base.NewBatchWriter()
+	}
+
+	var bw *fkv.BatchWriter
+	if x, ok := mod.(*fkv.BatchWriter); ok {
+		bw = x
 	}
 
 	var oldRow sqltypes.Row
-	var keys []string
 	if len(rows) == 1 {
 		oldRow = make(sqltypes.Row, len(rows[0].Data))
 		row, err := table.readRow(rows[0].PKey, tx)
@@ -970,7 +949,6 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		for k := range rows[0].Data {
 			// we only record updating columns
 			oldRow[k] = row[k]
-			keys = append(keys, k)
 		}
 		// we always set name (key is 0000) for title display.
 		if !rows[0].Data.Exist("0000") {
@@ -986,14 +964,17 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		if err != nil {
 			return fmt.Errorf("failed to wait on row update limiter: %w", err)
 		}
-		err = table.updateRow(row.PKey, row.Data, uid, tx)
+		err = table.updateRow(row.PKey, row.Data, uid, tx, mod)
 		if err != nil {
 			return fmt.Errorf("failed to update row: %w", err)
 		}
 
-		err = tx.MarkSavepoint()
-		if err != nil {
-			return fmt.Errorf("failed to mark tx save point: %w", err)
+		if bw != nil {
+			err = bw.Error()
+			if err != nil {
+				return fmt.Errorf("failed to write rows: %w", err)
+			}
+			bw.SetSyncPoint()
 		}
 
 		select {
@@ -1002,16 +983,14 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		default:
 		}
 	}
+
 	if shouldCommit {
-		err := tx.Commit()
+		err := bw.Flush()
 		if err != nil {
 			return fmt.Errorf("failed to commit rows: %w", err)
 		}
 	}
 
-	if len(rows) > 0 {
-		LogUpdateRows(table.Base.ID, table.Id, uid, keys, rows, "", oldRow)
-	}
 	select {
 	case <-ctx.Done():
 		return context.Canceled
@@ -1020,7 +999,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 	}
 }
 
-func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid string, tx db.WriteTxn) error {
+func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid string, tx fkv.Txn, mod fkv.Modifier) error {
 	row, err := table.readRow(primaryKey, tx)
 	if err != nil {
 		return fmt.Errorf("failed to read row %d from table %s: %w", primaryKey, table.Id, err)
@@ -1029,7 +1008,7 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 
 	for key := range updatedRow {
 		for _, index := range table.GetIndexContains(key) {
-			err = index.delete(&item, tx)
+			err = index.delete(&item, mod)
 			if err != nil {
 				return fmt.Errorf("failed to delete index item: %w", err)
 			}
@@ -1049,13 +1028,11 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 	if err != nil {
 		return fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
-	if err := tx.Set(rowKey, rowVal); err != nil {
-		return fmt.Errorf("failed to set pairs: %w", err)
-	}
+	mod.Set(rowKey, rowVal)
 
 	for key := range updatedRow {
 		for _, index := range table.GetIndexContains(key) {
-			err = index.insert(&item, tx)
+			err = index.insert(&item, mod)
 			if err != nil {
 				return fmt.Errorf("failed to insert index item: %w", err)
 			}
@@ -1068,37 +1045,40 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 // Delete
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
 // if record is true, it will create an operation log.
-func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, wtx db.WriteTxn, recordLogs bool) error {
-	if wtx == nil {
+func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier, recordLogs bool) error {
+	if txn == nil {
 		var err error
-		wtx, err = table.Base.NewWriteTx()
+		txn, err = table.Base.NewReadTx()
 		if err != nil {
 			return err
 		}
-		defer wtx.Discard()
-		rtx, err := table.Base.NewReadTx()
-		if err != nil {
-			return err
-		}
-		defer rtx.Discard()
-		err = table.delete(ctx, primaryKeys, deleteLinks, rtx, wtx, recordLogs)
-		if err != nil {
-			return err
-		}
-		err = wtx.Commit()
-		if err != nil {
-			return fmt.Errorf("failed to commit rows: %w", err)
-		}
-	} else {
-		err := table.delete(ctx, primaryKeys, deleteLinks, wtx, wtx, recordLogs)
+		defer txn.Close()
+	}
+
+	var shouldCommit bool
+	var bw *fkv.BatchWriter
+	if mod == nil {
+		shouldCommit = true
+		bw = table.Base.NewBatchWriter()
+		mod = bw
+	}
+
+	err := table.delete(ctx, primaryKeys, deleteLinks, txn, mod, recordLogs)
+	if err != nil {
+		return err
+	}
+
+	if shouldCommit {
+		err = bw.Flush()
 		if err != nil {
 			return err
 		}
 	}
+
 	return nil
 }
 
-func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, rtx db.Txn, wtx db.WriteTxn, record bool) error {
+func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier, record bool) error {
 	var count int
 	defer func() {
 		tableCount := atomic.LoadInt64(&table.RowCount)
@@ -1113,17 +1093,9 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 		}
 	}()
 
-	uid := utils.GetUserIdFromContext(ctx)
-	var deletedRows []sqltypes.Row
-	if record && len(primaryKeys) <= option.General.OpLogDeleteRestoreThreshold {
-		deletedRows = make([]sqltypes.Row, 0, len(primaryKeys))
-		for _, pk := range primaryKeys {
-			deletedRow, err := table.readRow(pk, rtx)
-			if err != nil {
-				return err
-			}
-			deletedRows = append(deletedRows, deletedRow)
-		}
+	var bw *fkv.BatchWriter
+	if x, ok := mod.(*fkv.BatchWriter); ok {
+		bw = x
 	}
 
 	var pending int
@@ -1136,23 +1108,26 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 		if err != nil {
 			return fmt.Errorf("failed to wait on row update limiter: %w", err)
 		}
-		err = table.deleteRow(key, deleteLinks, rtx, wtx)
+		err = table.deleteRow(key, deleteLinks, txn, mod)
 		if err != nil {
 			return fmt.Errorf("failed to delete row: %w", err)
 		}
-		if wtx.SavePoint == 0 {
-			count += pending
-			pending = 0
+
+		if bw != nil {
+			err = bw.Error()
+			if err != nil {
+				return fmt.Errorf("failed to write rows: %w", err)
+			}
+
+			pending++
+			bw.SetSyncPoint()
+			n := bw.BufferedSyncPoints()
+			if pending != n {
+				count += pending - n
+				pending = n
+			}
 		}
-		pending++
-		err = wtx.MarkSavepoint()
-		if err != nil {
-			return fmt.Errorf("failed to mark tx save point: %w", err)
-		}
-		if wtx.SavePoint == 0 {
-			count += pending
-			pending = 0
-		}
+
 		select {
 		case <-ctx.Done():
 			return context.Canceled
@@ -1161,9 +1136,7 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	}
 
 	count = len(primaryKeys)
-	if record && count > 0 {
-		LogDeleteRows(table.Base.ID, table.Id, uid, primaryKeys, deletedRows)
-	}
+
 	select {
 	case <-ctx.Done():
 		return context.Canceled
@@ -1172,8 +1145,8 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	}
 }
 
-func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, rtx db.ReadTxn, wtx db.WriteTxn) error {
-	row, err := table.readRow(primaryKey, rtx)
+func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier) error {
+	row, err := table.readRow(primaryKey, txn)
 	if err != nil {
 		return err
 	}
@@ -1182,12 +1155,10 @@ func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, rtx db.ReadTx
 
 	key := makeRowKey(table.Id, newItem.key)
 
-	if err := wtx.Delete(key); err != nil {
-		return fmt.Errorf("failed to delete: %v", err)
-	}
+	mod.Delete(key)
 
 	for _, index := range table.Indexes {
-		if err := index.delete(newItem, wtx); err != nil {
+		if err := index.delete(newItem, mod); err != nil {
 			return fmt.Errorf("failed to delete index: %w", err)
 		}
 	}
@@ -1195,7 +1166,7 @@ func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, rtx db.ReadTx
 	return nil
 }
 
-func (table *Table) ReadRowByID(rowID string, tx db.ReadTxn) (sqltypes.SQLRow, error) {
+func (table *Table) ReadRowByID(rowID string, tx fkv.Txn) (sqltypes.SQLRow, error) {
 	if table.RowCount == 0 {
 		return nil, fmt.Errorf("row %s doesn't exist in table %s", rowID, table.Id)
 	}
@@ -1206,7 +1177,7 @@ func (table *Table) ReadRowByID(rowID string, tx db.ReadTxn) (sqltypes.SQLRow, e
 		if err != nil {
 			return nil, err
 		}
-		defer tx.Discard()
+		defer tx.Close()
 	}
 
 	index, err := table.GetIndexMatch(true, "_id")
@@ -1244,14 +1215,14 @@ func (table *Table) ReadRowByID(rowID string, tx db.ReadTxn) (sqltypes.SQLRow, e
 	return row, nil
 }
 
-func (table *Table) GetRowPKs(ids []string, tx db.ReadTxn) ([]uint64, []string, error) {
+func (table *Table) GetRowPKs(ids []string, tx fkv.Txn) ([]uint64, []string, error) {
 	if tx == nil {
 		var err error
 		tx, err = table.Base.NewReadTx()
 		if err != nil {
 			return nil, nil, err
 		}
-		defer tx.Discard()
+		defer tx.Close()
 	}
 
 	index, err := table.GetIndexMatch(true, "_id")
@@ -1294,17 +1265,20 @@ func (table *Table) GetRowPKs(ids []string, tx db.ReadTxn) ([]uint64, []string, 
 	return rowPKs, absentIDs, nil
 }
 
-func (table *Table) ReadRows(pks []uint64, tx db.ReadTxn) ([]sqltypes.Row, error) {
+func (table *Table) ReadRows(pks []uint64, tx fkv.Txn) ([]sqltypes.Row, error) {
 	if tx == nil {
 		var err error
 		tx, err = table.Base.NewReadTx()
 		if err != nil {
 			return nil, err
 		}
-		defer tx.Discard()
+		defer tx.Close()
 	}
 
-	it := table.NewIterator(false, tx)
+	it, err := table.NewIterator(false, tx)
+	if err != nil {
+		return nil, err
+	}
 	defer it.Close()
 
 	var rows []sqltypes.Row

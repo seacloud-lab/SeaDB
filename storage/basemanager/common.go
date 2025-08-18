@@ -1,26 +1,24 @@
 package basemanager
 
 import (
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
-// NewReadTx returns a new ReadTx
-func (base *Base) NewReadTx() (db.Txn, error) {
-	return base.db.NewTransaction(true)
+func (base *Base) NewReadTx() (fkv.Txn, error) {
+	return base.kv.NewRTX()
 }
 
-// NewWriteTx returns a new WriteTx
-func (base *Base) NewWriteTx() (*db.WriteTx, error) {
-	tx, err := base.db.NewTransaction(false)
-	if err != nil {
-		return nil, err
-	}
-	return db.NewWriteTx(base.db, tx), nil
+func (base *Base) NewWriteTx() (fkv.Txn, error) {
+	return base.kv.NewWTX()
+}
+
+func (base *Base) NewBatchWriter() *fkv.BatchWriter {
+	return base.kv.NewBatchWriter()
 }
 
 // iterator this is warp of db.Iterator, for simplify the use of iterators for table, link, index.
 type iterator struct {
-	iter   db.Iterator
+	iter   *fkv.Iterator
 	prefix []byte
 }
 

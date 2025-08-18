@@ -10,7 +10,7 @@ import (
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/kvstore"
+	"github.com/seafileltd/sea-db/storage/fkv"
 
 	"github.com/google/uuid"
 )
@@ -25,11 +25,17 @@ func TestMain(m *testing.M) {
 }
 
 func TestImportDTable(t *testing.T) {
-	prepareDatabase(t, "testdata/dtable.json")
+	id1 := uuid.NewString()
+	defer fkv.DropBase(id1)
+
+	prepareDatabase(t, "testdata/dtable.json", id1)
 	check(t)
 	clearDatabase(false)
 
-	backupAndLoadDB(t)
+	id2 := uuid.NewString()
+	defer fkv.DropBase(id2)
+
+	backupAndLoadDB(t, id2)
 	check(t)
 	clearDatabase(true)
 }
@@ -53,9 +59,9 @@ func checkMetadata(t *testing.T) {
 }
 
 func checkData(t *testing.T) {
-	tx, _ := base.NewReadTx()
-	defer tx.Discard()
-	table, err := base.GetTableByName("Table1", false, tx)
+	rtx, _ := base.NewReadTx()
+	defer rtx.Close()
+	table, err := base.GetTableByName("Table1", false, rtx)
 	if err != nil {
 		t.Fatalf("failed to get table: %v", err)
 	}
@@ -93,19 +99,21 @@ func checkData(t *testing.T) {
 	}
 }
 
-func prepareDatabase(t *testing.T, filename string) {
+func prepareDatabase(t *testing.T, filename, baseID string) {
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		t.Fatalf("failed to prepare database: %v", err)
 	}
-	err = Init(true, nil)
+	err = fkv.Init()
 	if err != nil {
 		t.Fatalf("failed to init: %v", err)
 	}
-	kvstore.Init(option.Storage.DataDir)
+	err = Init(true)
+	if err != nil {
+		t.Fatalf("failed to init: %v", err)
+	}
 
-	UUID := uuid.New().String()
-	base, err = GetBase(UUID, true)
+	base, err = GetBase(baseID, true)
 	if err != nil {
 		t.Fatalf("failed to prepare database: %v", err)
 	}
@@ -117,7 +125,7 @@ func prepareDatabase(t *testing.T, filename string) {
 
 	for i := range db.Tables {
 		dt := db.Tables[i]
-		tableId, err := CreateTable(UUID, dt.Name)
+		tableId, err := CreateTable(baseID, dt.Name)
 		if err != nil {
 			t.Fatalf("failed to create table %s: %v", dt.Name, err)
 		}
@@ -143,20 +151,20 @@ func prepareDatabase(t *testing.T, filename string) {
 		if err != nil {
 			t.Fatalf("failed to convert rows: %v", err)
 		}
-		err = table.Insert(context.Background(), rows, UUID, nil)
+		err = table.Insert(context.Background(), rows, baseID, nil)
 		if err != nil {
 			t.Fatalf("failed to insert rows: %v", err)
 		}
 	}
 }
 
-func backupAndLoadDB(t *testing.T) {
+func backupAndLoadDB(t *testing.T, baseID string) {
 	file, err := os.CreateTemp(option.Storage.DataDir, "backup")
 	if err != nil {
 		t.Errorf("failed to open temp file: %v", err)
 	}
 	defer os.Remove(file.Name())
-	_, err = base.Backup(file, 0)
+	_, err = base.Backup(file)
 	if err != nil {
 		t.Errorf("failed to backup: %v", err)
 	}
@@ -166,14 +174,13 @@ func backupAndLoadDB(t *testing.T) {
 		t.Errorf("failed to seek file: %v", err)
 	}
 
-	UUID := uuid.New().String()
-	err = Load(file, UUID, true)
+	err = Load(baseID, file)
 	if err != nil {
 		t.Errorf("failed to restore: %v", err)
 	}
-	base, err = GetBase(UUID, false)
+	base, err = GetBase(baseID, false)
 	if err != nil {
-		t.Errorf("failed to get base %s: %v", UUID, err)
+		t.Errorf("failed to get base %s: %v", baseID, err)
 	}
 }
 

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
@@ -53,19 +53,15 @@ func (table *Table) NewRowSchema() error {
 	return nil
 }
 
-func (table *Table) loadRowSchema(tx db.Txn) error {
+func (table *Table) loadRowSchema(tx fkv.Txn) error {
 	rowSchema := new(RowSchema)
 	key := new(bytes.Buffer)
 	key.WriteByte(rowSchemaFlag)
 	key.WriteString(table.Id)
 	key.WriteString("schema_next_field_number")
-	item, err := tx.Get(key.Bytes())
+	value, err := tx.Get(key.Bytes())
 	if err != nil {
 		return fmt.Errorf("failed to get next field number: %w", err)
-	}
-	value, err := item.ValueCopy(nil)
-	if err != nil {
-		return fmt.Errorf("failed to copy item: %w", err)
 	}
 	rowSchema.NextFieldNumber = binary.BigEndian.Uint64(value)
 
@@ -74,13 +70,9 @@ func (table *Table) loadRowSchema(tx db.Txn) error {
 	key.WriteByte(rowSchemaFlag)
 	key.WriteString(table.Id)
 	key.WriteString("schema_descriptor")
-	item, err = tx.Get(key.Bytes())
+	value, err = tx.Get(key.Bytes())
 	if err != nil {
 		return fmt.Errorf("failed to get file descriptor proto: %w", err)
-	}
-	value, err = item.ValueCopy(nil)
-	if err != nil {
-		return fmt.Errorf("failed to copy item: %w", err)
 	}
 
 	var fileDescProto descriptorpb.FileDescriptorProto

@@ -13,26 +13,55 @@ jobs:
           go-version: "1.24"
           check-latest: true
 
-      - name: Download Modules
+      - name: cache foundationdb
+        uses: actions/cache@v3
+        id: cache
+        with:
+          path: |
+            ./foundationdb-clients_7.3.63-1_amd64.deb
+            ./foundationdb-server_7.3.63-1_amd64.deb
+          key: foundationdb-7.3.63-1_amd64.deb
+
+      - name: download foundationdb
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          go mod download all
-          go install honnef.co/go/tools/cmd/staticcheck@v0.6.1
+          curl -L -O https://github.com/apple/foundationdb/releases/download/7.3.63/foundationdb-clients_7.3.63-1_amd64.deb
+          curl -L -O https://github.com/apple/foundationdb/releases/download/7.3.63/foundationdb-server_7.3.63-1_amd64.deb
+
+      - name: cache go modules
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: install dependencies
+        run: |
+          sudo dpkg -i ./foundationdb-clients_7.3.63-1_amd64.deb
+          sudo dpkg -i ./foundationdb-server_7.3.63-1_amd64.deb
+          go mod tidy
 
       - uses: golangci/golangci-lint-action@v6
         with:
           version: v1.64.2
-          args: --timeout=5m 
+          args: --timeout=5m
 
-      - uses: actions/setup-python@v3
-        with:
-          python-version: "3.11"
-
-      - name: Static Check
+      - name: run gofmt
         run: |
-          [ "$(gofmt -l . 2>&1)" == "" ]
+          [ "$(gofmt -s -l . | wc -l)" -eq 0 ]
+
+      - name: run go vet
+        run: |
           go vet ./...
+
+      - name: run staticcheck
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.6.1
           staticcheck ./...
 
-      - name: Run Test
+      - name: run tests
         run: |
-          TZ=UTC go test ./... -v
+          TZ=UTC go test -v ./...

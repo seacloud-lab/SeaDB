@@ -12,7 +12,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 var (
@@ -52,13 +52,13 @@ type queryContext struct {
 	// They are effective only for single table queries.
 	TableName string
 	// tx and kvTable are filled in planner.
-	tx      db.ReadTxn
+	tx      fkv.Txn
 	kvBase  *bm.Base
 	kvTable *bm.Table
 
 	// The following fields are used for multi-table join queries.
 	bases  *Bases
-	txById map[string]db.ReadTxn
+	txById map[string]fkv.Txn
 
 	tableJoinIndex map[string]int
 
@@ -129,7 +129,7 @@ func NewQueryContext(ctx context.Context, wg *sync.WaitGroup, bases *Bases) *que
 		RefColumns:           make(map[string][]string),
 		FilterColumns:        make(map[string][]string),
 		tableNeedCalLinkCost: make(map[string]bool),
-		txById:               make(map[string]db.ReadTxn),
+		txById:               make(map[string]fkv.Txn),
 		tableJoinIndex:       make(map[string]int),
 		wg:                   wg,
 		metadata:             new(sqltypes.OutputMetadata),

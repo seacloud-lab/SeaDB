@@ -8,7 +8,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 // InsertOp inserts a row into key value.
@@ -17,10 +17,10 @@ type InsertOp struct {
 	plan   *plan.InsertOp
 	cancel context.CancelFunc
 	kvBase *bm.Base
-	tx     db.Txn
+	tx     fkv.Txn
 }
 
-func NewInsertOp(plan *plan.InsertOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx db.Txn) Operator {
+func NewInsertOp(plan *plan.InsertOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx fkv.Txn) Operator {
 	op := new(InsertOp)
 	op.initBasicOperator(ctx, wg)
 	op.plan = plan
@@ -35,14 +35,18 @@ func (op *InsertOp) Start() {
 	op.wg.Add(1)
 	defer op.close()
 
-	var tx db.WriteTxn
+	// When op.tx is nil, a write transaction (WTX) is opened automatically.
+	// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
+	// will fail, causing transaction errors. To handle high-volume row
+	// processing, use the API instead.
+	var mod fkv.Modifier
 	if op.tx != nil {
-		wtx, ok := op.tx.(db.WriteTxn)
+		wtx, ok := op.tx.(*fkv.WTX)
 		if !ok {
 			op.err = fmt.Errorf("invalid txn type %T for kv write", op.tx)
 			return
 		}
-		tx = wtx
+		mod = wtx
 	}
 
 	table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
@@ -51,7 +55,7 @@ func (op *InsertOp) Start() {
 		return
 	}
 
-	err = table.Insert(op.ctx, op.plan.Rows, op.plan.UID, tx)
+	err = table.Insert(op.ctx, op.plan.Rows, op.plan.UID, mod)
 	if err != nil {
 		op.err = err
 		return
@@ -69,10 +73,10 @@ type UpdateOp struct {
 	plan   *plan.UpdateOp
 	cancel context.CancelFunc
 	kvBase *bm.Base
-	tx     db.Txn
+	tx     fkv.Txn
 }
 
-func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx db.Txn) *UpdateOp {
+func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx fkv.Txn) *UpdateOp {
 	op := new(UpdateOp)
 	op.initBasicOperator(ctx, wg)
 	op.plan = plan
@@ -110,14 +114,18 @@ func (op *UpdateOp) Start() {
 	}
 
 	if len(bmRows) > 0 {
-		var tx db.WriteTxn
+		// When op.tx is nil, a write transaction (WTX) is opened automatically.
+		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
+		// will fail, causing transaction errors. To handle high-volume row
+		// processing, use the API instead.
+		var mod fkv.Modifier
 		if op.tx != nil {
-			wtx, ok := op.tx.(db.WriteTxn)
+			wtx, ok := op.tx.(*fkv.WTX)
 			if !ok {
 				op.err = fmt.Errorf("invalid txn type %T for kv write", op.tx)
 				return
 			}
-			tx = wtx
+			mod = wtx
 		}
 
 		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
@@ -126,7 +134,7 @@ func (op *UpdateOp) Start() {
 			return
 		}
 
-		err = table.Update(op.ctx, bmRows, op.plan.UID, tx)
+		err = table.Update(op.ctx, bmRows, op.plan.UID, op.tx, mod)
 		if err != nil {
 			op.err = err
 			return
@@ -144,10 +152,10 @@ type DeleteOp struct {
 	plan   *plan.DeleteOp
 	cancel context.CancelFunc
 	kvBase *bm.Base
-	tx     db.Txn
+	tx     fkv.Txn
 }
 
-func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx db.Txn) Operator {
+func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx fkv.Txn) Operator {
 	op := new(DeleteOp)
 	op.initBasicOperator(ctx, wg)
 	op.plan = plan
@@ -183,14 +191,18 @@ func (op *DeleteOp) Start() {
 	}
 
 	if len(keys) > 0 {
-		var tx db.WriteTxn
+		// When op.tx is nil, a write transaction (WTX) is opened automatically.
+		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
+		// will fail, causing transaction errors. To handle high-volume row
+		// processing, use the API instead.
+		var mod fkv.Modifier
 		if op.tx != nil {
-			wtx, ok := op.tx.(db.WriteTxn)
+			wtx, ok := op.tx.(*fkv.WTX)
 			if !ok {
 				op.err = fmt.Errorf("invalid txn type %T for kv write", op.tx)
 				return
 			}
-			tx = wtx
+			mod = wtx
 		}
 
 		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
@@ -199,7 +211,7 @@ func (op *DeleteOp) Start() {
 			return
 		}
 
-		err = table.Delete(op.ctx, keys, true, tx, true)
+		err = table.Delete(op.ctx, keys, true, op.tx, mod, true)
 		if err != nil {
 			op.err = err
 			return

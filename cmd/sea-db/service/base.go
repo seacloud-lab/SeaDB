@@ -10,7 +10,7 @@ import (
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/kvstore"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/gorilla/mux"
@@ -128,14 +128,17 @@ func getTablesMetadata(uuid, token string) (*metadataResponse, error) {
 		return nil, err
 	}
 	defer base.Close(false)
-	res.Storage = base.Size()
-
-	tx, err := base.NewReadTx()
+	res.Storage, err = base.Size()
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Discard()
-	tables, err := base.GetTables(tx)
+
+	rtx, err := base.NewReadTx()
+	if err != nil {
+		return nil, err
+	}
+	defer rtx.Close()
+	tables, err := base.GetTables(rtx)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +167,7 @@ func deleteBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 }
 
 func removeBaseLocal(rsp http.ResponseWriter, uuid string) *appError {
-	err := kvstore.RemoveKvStore(uuid)
+	err := fkv.DropBase(uuid)
 	if err != nil {
 		err := fmt.Errorf("failed to delete base %s: %w", uuid, err)
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}

@@ -4,28 +4,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dgraph-io/badger/v3"
-	"github.com/dgraph-io/ristretto/z"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
+
+	"github.com/dgraph-io/ristretto/z"
 	"github.com/stretchr/testify/assert"
 )
 
 type fakeTx struct {
-	commit  bool
-	discard bool
+	fkv.RTX
+	commit bool
+	closed bool
 }
 
-func (f *fakeTx) Get(_ []byte) (db.Item, error) {
-	return nil, nil
-}
-
-func (f *fakeTx) Set(_, _ []byte) error {
-	return nil
-}
-
-func (f *fakeTx) Delete(_ []byte) error {
-	return nil
+func (f *fakeTx) Close() {
+	f.closed = true
 }
 
 func (f *fakeTx) Commit() error {
@@ -33,16 +26,12 @@ func (f *fakeTx) Commit() error {
 	return nil
 }
 
-func (f *fakeTx) Discard() {
-	f.discard = true
+func (f *fakeTx) Get(_ []byte) ([]byte, error) {
+	return nil, nil
 }
 
-func (f *fakeTx) NewIterator(_ badger.IteratorOptions) db.Iterator {
-	return nil
-}
-
-func (f *fakeTx) ReadTs() uint64 {
-	return 0
+func (f *fakeTx) NewIterator(reverse bool) (*fkv.Iterator, error) {
+	return nil, nil
 }
 
 func TestCleanTransaction(t *testing.T) {
@@ -91,7 +80,7 @@ func TestCommit(t *testing.T) {
 	assert.Equal(t, 2, len(tables))
 
 	assert.True(t, fakeTxn.commit)
-	assert.False(t, fakeTxn.discard)
+	assert.False(t, fakeTxn.closed)
 
 	assert.Equal(t, 0, len(manager.txnPool))
 }
@@ -110,7 +99,7 @@ func TestRollback(t *testing.T) {
 
 	Rollback("tx1")
 	assert.False(t, fakeTxn.commit)
-	assert.True(t, fakeTxn.discard)
+	assert.True(t, fakeTxn.closed)
 
 	assert.Equal(t, 0, len(manager.txnPool))
 }

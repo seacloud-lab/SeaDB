@@ -7,7 +7,7 @@ import (
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 
 	"github.com/dgraph-io/ristretto/z"
 	"github.com/google/uuid"
@@ -39,14 +39,14 @@ func Init() {
 func Shutdown() {
 	manager.closer.SignalAndWait()
 	for _, txn := range manager.txnPool {
-		txn.txn.Discard()
+		txn.txn.Close()
 		txn.kvBase.Close(false)
 	}
 }
 
 type TxnWrap struct {
 	id        string
-	txn       db.Txn
+	txn       fkv.Txn
 	aTime     time.Time
 	tableName map[string]struct{} // record updated tables for updating metadata
 	kvBase    *basemanager.Base
@@ -62,7 +62,7 @@ func (t *TxnWrap) SetTable(tableName string) {
 	t.tableName[tableName] = struct{}{}
 }
 
-func (t *TxnWrap) GetTxn() db.Txn {
+func (t *TxnWrap) GetTxn() fkv.Txn {
 	return t.txn
 }
 
@@ -122,7 +122,7 @@ func Rollback(txnId string) {
 	if txnWrap, ok := manager.txnPool[txnId]; ok {
 		delete(manager.txnPool, txnId)
 		manager.lock.Unlock()
-		txnWrap.txn.Discard()
+		txnWrap.txn.Close()
 		txnWrap.kvBase.Close(false)
 	} else {
 		manager.lock.Unlock()
@@ -177,7 +177,7 @@ func (m *txnManager) execClean() {
 	m.lock.Lock()
 	defer m.lock.Unlock()
 	for _, txn := range removeList {
-		txn.txn.Discard()
+		txn.txn.Close()
 		txn.kvBase.Close(false)
 		log.Infof("clean expired transaction: %s, baseId: %s", txn.id, txn.kvBase.ID)
 		delete(m.txnPool, txn.id)

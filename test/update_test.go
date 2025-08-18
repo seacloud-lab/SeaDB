@@ -7,7 +7,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/execute"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
@@ -24,7 +23,6 @@ func TestUpdateDB(t *testing.T) {
 	if err != nil {
 		t.Error(err)
 	}
-	option.General.OpLogDeleteRestoreThreshold = 10
 
 	insertStmt(kvBase, t)
 	updateStmt(kvBase, t)

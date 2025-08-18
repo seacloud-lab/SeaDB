@@ -2,26 +2,21 @@ package basemanager
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/db"
-	"github.com/seafileltd/sea-db/storage/kvstore"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
-	"github.com/dgraph-io/badger/v3"
 	"github.com/dgraph-io/ristretto/z"
 	genuuid "github.com/google/uuid"
 	log "github.com/sirupsen/logrus"
@@ -75,7 +70,7 @@ var (
 
 // Init initialize basemanager.
 // dir is the storage path for key-value databases.
-func Init(testing bool, opLogDB *sql.DB) error {
+func Init(testing bool) error {
 	tmpDir = filepath.Join(option.Storage.DataDir, "tmp")
 	os.MkdirAll(tmpDir, 0777)
 
@@ -94,7 +89,6 @@ func Init(testing bool, opLogDB *sql.DB) error {
 	} else {
 		globalLimiter = rate.NewLimiter(rate.Limit(limit), limit)
 	}
-	InitLogCollector(opLogDB)
 
 	return nil
 }
@@ -107,7 +101,6 @@ func Shutdown() {
 	if backgroundBackupCloser != nil {
 		backgroundBackupCloser.SignalAndWait()
 	}
-	ShutdownLogCollector()
 
 	// we need to ensure that there are no goroutines trying to acquire base at this time
 	// and all bases have been closed.
@@ -136,8 +129,8 @@ type TableValue struct {
 
 // Base is a database object for a given dtable.
 type Base struct {
-	// db is a reference to the low-level kv db storage. It's either a local kv store or a replicated kv store.
-	db               db.DB
+	kv *fkv.FKV
+
 	ID               string
 	rowUpdateLimiter *rate.Limiter
 	// tableCahe caches table metadata in memory.
@@ -173,19 +166,12 @@ type Base struct {
 // ErrBaseNotExist will be returned.
 // Base must be closed to flush all pending updates.
 func GetBase(dtable_uuid string, create bool) (*Base, error) {
-	exists := kvstore.CheckExists(dtable_uuid)
-	if !create && !exists {
+	base, _, err := getBase(dtable_uuid, create)
+	if errors.Is(err, fkv.ErrBaseNotFound) {
 		return nil, ErrBaseNotExist
-	}
-
-	var err error
-	var base *Base
-
-	base, _, err = getBase(dtable_uuid, create)
-	if err != nil {
+	} else if err != nil {
 		return nil, err
 	}
-
 	return base, nil
 }
 
@@ -208,7 +194,7 @@ func GetCachedBase(baseID string) (*Base, bool) {
 }
 
 // getBase should be invoked by GetBase(). It prevents concurrent calls of
-// badger.Open(). An opened base will be returned, as well as a boolean value
+// fkv.Open(). An opened base will be returned, as well as a boolean value
 // which indicates whether the base is retrieved from baseCache.
 func getBase(uuid string, create bool) (*Base, bool, error) {
 	for {
@@ -241,15 +227,14 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 		base.tableCacheByName = make(map[string]*Table)
 		base.tableCacheByID = make(map[string]*Table)
 
-		base.db, err = kvstore.GetKvStore(uuid, create, kvstore.DefaultBadgerOption)
-
+		base.kv, err = fkv.Open(uuid, create)
 		if err != nil {
 			baseCacheMutex.Lock()
 			close(ready) // wakes all goroutines waiting on the channel
 			delete(baseReady, uuid)
 			baseCacheMutex.Unlock()
 
-			if errors.Is(err, kvstore.ErrKvStoreNotExist) {
+			if errors.Is(err, fkv.ErrBaseNotFound) {
 				return nil, false, ErrBaseNotExist
 			}
 			return nil, false, fmt.Errorf("failed to open base %v: %w", uuid, err)
@@ -276,51 +261,6 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 		baseCacheMutex.Unlock()
 		return base, false, nil
 	}
-}
-
-func (base *Base) MaxVersion() uint64 {
-	return base.db.MaxVersion()
-}
-
-func (base *Base) Flatten() error {
-	return base.db.Flatten()
-}
-
-func (base *Base) RunVLogGC() error {
-	return base.db.RunVLogGC()
-}
-
-// Size returns the on-disk storage usage of the base.
-func (base *Base) Size() (totalSize int64) {
-	baseDir := path.Join(option.Storage.DataDir, base.ID)
-	entries, err := os.ReadDir(baseDir)
-	if err != nil {
-		log.Errorf("failed to read dir %s: %v", baseDir, err)
-		return
-	}
-
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		ext := path.Ext(e.Name())
-		switch ext {
-		case ".sst":
-			var stat syscall.Stat_t
-			file := path.Join(baseDir, e.Name())
-			syscall.Stat(file, &stat)
-			// Number of 512B blocks allocated
-			totalSize += stat.Blocks * 512
-		case ".vlog":
-			var stat syscall.Stat_t
-			file := path.Join(baseDir, e.Name())
-			syscall.Stat(file, &stat)
-			// Number of 512B blocks allocated
-			totalSize += stat.Blocks * 512
-		}
-	}
-
-	return
 }
 
 // Close closes a Base, it is safe to close a Base multiple times.
@@ -360,7 +300,7 @@ func (base *Base) Close(waitForClose bool) {
 				table.pkCloser.SignalAndWait()
 			}
 
-			base.db.Close(true)
+			base.kv.Close()
 			log.Debugf("[%v] closed bm base %v", utils.GoID(), base.ID)
 
 			baseCacheMutex.Lock()
@@ -378,6 +318,10 @@ func (base *Base) Close(waitForClose bool) {
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+func (base *Base) Size() (int64, error) {
+	return base.kv.Size()
 }
 
 // ConvertValue convert row values to fitting the format of basemanager.
@@ -545,7 +489,7 @@ func baseCacheGC() (bool, error) {
 	baseCacheMutex.Unlock()
 
 	log.Debugf("bm base gc is closing base %v", expired.ID)
-	expired.db.Close(true)
+	expired.kv.Close()
 	log.Debugf("bm base gc closed base %v", expired.ID)
 
 	for _, table := range expired.tableCacheByName {
@@ -689,34 +633,22 @@ func (base *Base) gatherTrashObjects() (*TrashObjects, error) {
 }
 
 func (base *Base) deleteByPrefix(prefix []byte) error {
-	rtx, err := base.NewReadTx()
-	if err != nil {
-		return fmt.Errorf("failed to create read tx: %w", err)
+	if len(prefix) == 0 {
+		return fmt.Errorf("prefix should not be empty")
 	}
-	defer rtx.Discard()
-	wtx, err := base.NewWriteTx()
-	if err != nil {
-		return fmt.Errorf("failed to create write tx: %w", err)
-	}
-	defer wtx.Discard()
 
-	opts := badger.DefaultIteratorOptions
-	opts.Prefix = prefix
-	it := rtx.NewIterator(opts)
-	defer it.Close()
-
-	for it.Seek(nil); it.Valid(); it.Next() {
-		err := wtx.Delete(it.Item().Key())
-		if err != nil {
-			return fmt.Errorf("failed to delete: %w", err)
-		}
+	wtx, err := base.kv.NewWTX()
+	if err != nil {
+		return err
 	}
+	defer wtx.Close()
+
+	wtx.DeletePrefix(prefix)
 
 	err = wtx.Commit()
 	if err != nil {
-		return fmt.Errorf("failed to commit: %w", err)
+		return err
 	}
-
 	return nil
 }
 
@@ -728,22 +660,14 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 	if err != nil {
 		return fmt.Errorf("failed to get tables: %w", err)
 	}
-	wtx, err := base.NewWriteTx()
-	if err != nil {
-		return fmt.Errorf("failed to create write tx: %w", err)
-	}
-	defer wtx.Discard()
+	bw := base.NewBatchWriter()
 
 	for _, table := range tables {
 		if contains(objs.tableIDs, table.Id) {
 			prefix := append([]byte{tableKeyFlag}, table.Id...)
-			if err := wtx.Delete(prefix); err != nil {
-				return fmt.Errorf("failed to delete: %w", err)
-			}
+			bw.Delete(prefix)
 			prefix = append([]byte{rowSeqKeyFlag}, table.Id...)
-			if err := wtx.Delete(prefix); err != nil {
-				return fmt.Errorf("failed to delete: %w", err)
-			}
+			bw.Delete(prefix)
 			continue
 		}
 
@@ -761,7 +685,7 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 		}
 	}
 
-	err = wtx.Commit()
+	err = bw.Flush()
 	if err != nil {
 		return fmt.Errorf("failed to commit: %w", err)
 	}
@@ -857,16 +781,19 @@ func delDuplicateRows(ctx context.Context, tb *Table, justCheck bool) (int64, in
 	if err != nil {
 		return 0, 0, err
 	}
-	defer rtx.Discard()
+	defer rtx.Close()
 
-	iter := tb.NewIterator(false, rtx)
-	defer iter.Close()
+	it, err := tb.NewIterator(false, rtx)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer it.Close()
 
 	var mp = make(map[string]*tempRowItem)
 	var delKeys = make([]uint64, 0)
 
 	totalRowCount := int64(0)
-	for iter.Seek(0); iter.Valid(); iter.Next() {
+	for it.Seek(0); it.Valid(); it.Next() {
 		select {
 		case <-ctx.Done():
 			return 0, 0, ctx.Err()
@@ -874,7 +801,7 @@ func delDuplicateRows(ctx context.Context, tb *Table, justCheck bool) (int64, in
 		}
 		totalRowCount++
 
-		item, err := iter.Item()
+		item, err := it.Item()
 		if err != nil {
 			return 0, 0, fmt.Errorf("iter table item err: %w", err)
 		}
@@ -902,7 +829,7 @@ func delDuplicateRows(ctx context.Context, tb *Table, justCheck bool) (int64, in
 	}
 
 	// we don't delete link-record
-	err = tb.Delete(ctx, delKeys, false, nil, false)
+	err = tb.Delete(ctx, delKeys, false, nil, nil, false)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to delete duplicate rows: %w", err)
 	}

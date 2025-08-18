@@ -9,7 +9,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -25,7 +25,7 @@ type LoopJoinOp struct {
 	kvBase       *bm.Base
 	queryColumns *sqltypes.QueryColumns
 
-	tx              db.ReadTxn
+	tx              fkv.Txn
 	shouldDiscardTx bool // if the tx is a temp, we should discard the tx after read completely
 	kvTable         *bm.Table
 	it              *bm.IndexIter
@@ -34,7 +34,7 @@ type LoopJoinOp struct {
 	user            *utils.UserInfo
 }
 
-func NewLoopJoinOp(plan *plan.LoopJoinOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx db.Txn) *LoopJoinOp {
+func NewLoopJoinOp(plan *plan.LoopJoinOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *LoopJoinOp {
 	op := new(LoopJoinOp)
 	op.initBasicOperator(ctx, wg)
 
@@ -72,7 +72,7 @@ func (op *LoopJoinOp) start() {
 			op.it.Close()
 		}
 		if op.shouldDiscardTx && op.tx != nil {
-			op.tx.Discard()
+			op.tx.Close()
 		}
 	}()
 

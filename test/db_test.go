@@ -20,7 +20,8 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/kvstore"
+	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 var testdata = map[string]string{
@@ -48,7 +49,7 @@ func testMain(m *testing.M) int {
 	option.Others.Env = "test"
 	option.Storage.DataDir = "testdata/data"
 	option.SQL.DefaultResultRows = 10000
-	defer os.RemoveAll("testdata/data")
+	defer clean()
 
 	service.Init()
 	execute.Init(option.Storage.DataDir)
@@ -67,9 +68,21 @@ func testMain(m *testing.M) int {
 	return m.Run()
 }
 
+func clean() {
+	os.RemoveAll("testdata/data")
+
+	for _, baseID := range testdata {
+		fkv.DropBase(baseID)
+	}
+	fkv.DropBase(utils.MetabaseUUID)
+}
+
 func initBMBase(files map[string]string) error {
-	kvstore.Init(option.Storage.DataDir)
-	err := bm.Init(true, nil)
+	err := fkv.Init()
+	if err != nil {
+		return fmt.Errorf("failed to initialize fdb: %w", err)
+	}
+	err = bm.Init(true)
 	if err != nil {
 		return fmt.Errorf("failed to initialize basemanager: %w", err)
 	}
@@ -276,11 +289,11 @@ func Example_fields_4() {
 func Example_fields_5() {
 	run("SELECT * FROM tb;")
 	// Unordered output:
-	// 0 | "a" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z"
-	// 1 | "b" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z"
-	// 2 | "c" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z"
-	// 3 | "d" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z"
-	// 4 | "e" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z"
+	// 1 | "a" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z"
+	// 2 | "b" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z"
+	// 3 | "c" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z"
+	// 4 | "d" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z"
+	// 5 | "e" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z"
 }
 
 func Example_fields_6() {
@@ -832,19 +845,19 @@ func Example_where_65() {
 func Example_where_66() {
 	run("SELECT * FROM tb_name as t1 where t1.sum = 3 OR sum = 2;")
 	// Unordered output:
-	// 0 | "d" | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null
-	// 1 | "e" | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null
-	// 3 | "b" | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
+	// 1 | "d" | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null
+	// 2 | "e" | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null
+	// 4 | "b" | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
 }
 
 func Example_distinct_1() {
 	run("SELECT DISTINCT * FROM tb;")
 	// Unordered output:
-	// 0 | "a" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z"
-	// 1 | "b" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z"
-	// 2 | "c" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z"
-	// 3 | "d" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z"
-	// 4 | "e" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z"
+	// 1 | "a" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z"
+	// 2 | "b" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z"
+	// 3 | "c" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z"
+	// 4 | "d" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z"
+	// 5 | "e" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z"
 }
 
 func Example_distinct_2() {
@@ -1451,11 +1464,11 @@ func TestExplain_21(t *testing.T) {
 func Example_convert_1() {
 	runConvertKeys("SELECT * FROM tb;")
 	// Unordered output:
-	// 0 | "a" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z"
-	// 1 | "b" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z"
-	// 2 | "c" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z"
-	// 3 | "d" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z"
-	// 4 | "e" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z"
+	// 1 | "a" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z"
+	// 2 | "b" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z"
+	// 3 | "c" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z"
+	// 4 | "d" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z"
+	// 5 | "e" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z"
 }
 
 func Example_convert_2() {
@@ -1469,11 +1482,11 @@ func Example_convert_2() {
 func Example_convert_3() {
 	runConvertKeys("SELECT DISTINCT * FROM tb;")
 	// Unordered output:
-	// 0 | "a" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z"
-	// 1 | "b" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z"
-	// 2 | "c" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z"
-	// 3 | "d" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z"
-	// 4 | "e" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z"
+	// 1 | "a" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z"
+	// 2 | "b" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z"
+	// 3 | "c" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z"
+	// 4 | "d" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z"
+	// 5 | "e" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z"
 }
 
 func Example_convert_4() {

@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/dgraph-io/badger/v3"
 	"github.com/seafileltd/sea-db/cmd/sea-db/service"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/storage/sqltxn"
+
 	"github.com/stretchr/testify/assert"
 )
 
@@ -134,6 +135,6 @@ func TestUpdateWithTxn(t *testing.T) {
 
 		// tx2 should be conflict
 		_, err = sqltxn.Commit(tx2)
-		assert.Equal(t, badger.ErrConflict, err)
+		assert.True(t, fkv.IsConflictError(err))
 	})
 }

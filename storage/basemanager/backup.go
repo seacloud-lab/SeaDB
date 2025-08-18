@@ -4,31 +4,26 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
-	"path"
-	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"sort"
 	"time"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/DataDog/zstd"
-	"github.com/dgraph-io/badger/v3"
 	log "github.com/sirupsen/logrus"
 )
 
 // Backup generates backups of DB.
-// If version is not zero, an incremental backup will be generated.
-func (base *Base) Backup(w io.Writer, version uint64) (uint64, error) {
-	version, err := base.db.Backup(w, version)
+func (base *Base) Backup(w io.Writer) (uint64, error) {
+	version, err := base.kv.Backup(w)
 	if err != nil {
 		err := fmt.Errorf("failed to backup base %s: %v", base.ID, err)
 		return 0, err
@@ -37,29 +32,11 @@ func (base *Base) Backup(w io.Writer, version uint64) (uint64, error) {
 }
 
 // Load restores DB from backups.
-func Load(r io.Reader, uuid string, firstPartition bool) error {
-	dir := path.Join(option.Storage.DataDir, uuid)
-	_, err := os.Stat(dir)
-	if firstPartition && !os.IsNotExist(err) {
-		err := fmt.Errorf("cannot restore an existing base %s", uuid)
-		return err
-	}
-
-	opts := badger.DefaultOptions(dir)
-	opts = opts.WithLoggingLevel(badger.ERROR)
-	db, err := badger.Open(opts)
+func Load(baseID string, r io.Reader) error {
+	err := fkv.Restore(baseID, r)
 	if err != nil {
-		err := fmt.Errorf("failed to open database for restore %s: %v", uuid, err)
 		return err
 	}
-	defer db.Close()
-
-	err = db.Load(r, 16)
-	if err != nil {
-		err := fmt.Errorf("failed to restore base %s: %v", uuid, err)
-		return err
-	}
-
 	return nil
 }
 
@@ -92,33 +69,13 @@ func Restore(baseID string, restoreLatest bool, restoreVersion uint64, newBaseID
 		version = restoreVersion
 	}
 
-	dir, err := os.MkdirTemp(tmpDir, "restore-*")
-	if err != nil {
-		return fmt.Errorf("failed to create temporary dir: %w", err)
-	}
-	defer os.RemoveAll(dir)
 	r, err := fetchBackup(baseID, version)
 	if err != nil {
 		return fmt.Errorf("failed to fetch backups: %w", err)
 	}
-	err = restoreBackup(r, dir)
+	err = restoreBackup(baseID, r)
 	if err != nil {
 		return fmt.Errorf("failed to restore backups: %w", err)
-	}
-
-	src := filepath.Join(dir, "base")
-	dst := filepath.Join(option.Storage.DataDir, newBaseID)
-	_, err = os.Stat(dst)
-	if errors.Is(err, fs.ErrNotExist) {
-		// do nothing
-	} else if err != nil {
-		return fmt.Errorf("failed to read stat: %w", err)
-	} else {
-		return fmt.Errorf("new base id already exists")
-	}
-	err = os.Rename(src, dst)
-	if err != nil {
-		return fmt.Errorf("failed to rename base: %w", err)
 	}
 
 	return nil
@@ -379,8 +336,12 @@ func backupBase(uuid string) error {
 	if len(backups) > 0 {
 		latestVersion = backups[0].Version
 	}
+	version, err := base.kv.MaxVersion()
+	if err != nil {
+		return fmt.Errorf("failed to get max version: %w", err)
+	}
 	// If the latest backup version is up to date, we skip backing up this base.
-	if latestVersion >= base.db.MaxVersion() {
+	if latestVersion >= version {
 		return nil
 	}
 
@@ -409,7 +370,7 @@ func putBase(base *Base) error {
 
 	// We are reducing the buffer file size by using zstd compressor.
 	encoder := zstd.NewWriterLevel(file, 3)
-	version, err := base.Backup(encoder, 0)
+	version, err := base.Backup(encoder)
 	if err != nil {
 		return err
 	}
@@ -444,37 +405,13 @@ func putBase(base *Base) error {
 
 // restoreBackups restores backups to a base named "base".
 // dir parameter is the temporary working directory for restoring.
-func restoreBackup(r io.ReadCloser, dir string) error {
+func restoreBackup(baseID string, r io.ReadCloser) error {
 	defer r.Close()
 
-	name := filepath.Join(dir, "base")
-	opts := badger.DefaultOptions(name)
-	opts = opts.WithLoggingLevel(badger.ERROR)
-	opts = opts.WithMemTableSize(1024 * 1024 * 1)
-	opts = opts.WithValueThreshold(1024 * 1)
-	opts = opts.WithNumMemtables(1)
-	opts = opts.WithNumLevelZeroTables(64)
-	opts = opts.WithNumLevelZeroTablesStall(128)
-	opts = opts.WithNumGoroutines(1)
-	db, err := badger.Open(opts)
+	err := fkv.Restore(baseID, r)
 	if err != nil {
-		return fmt.Errorf("failed to open db: %w", err)
+		return err
 	}
-	defer db.Close()
-
-	err = db.Load(r, 1)
-	if err != nil {
-		return fmt.Errorf("failed to load db: %w", err)
-	}
-	err = db.Flatten(1)
-	if err != nil {
-		return fmt.Errorf("failed to flatten db: %w", err)
-	}
-	err = db.Sync()
-	if err != nil {
-		return fmt.Errorf("failed to sync db: %w", err)
-	}
-
 	return nil
 }
 

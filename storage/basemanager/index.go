@@ -12,9 +12,7 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/db"
-
-	"github.com/dgraph-io/badger/v3"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 // Index contains metadata for a index
@@ -139,18 +137,14 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 	if err != nil {
 		return nil, err
 	}
-	defer rtx.Discard()
+	defer rtx.Close()
 
 	id, err := generateIndexId(rtx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate index id: %w", err)
 	}
 
-	wtx, err := table.Base.NewWriteTx()
-	if err != nil {
-		return nil, err
-	}
-	defer wtx.Discard()
+	bw := table.Base.NewBatchWriter()
 
 	index := Index{Id: id, columns: columns}
 	index.ColumnKeys = make([]string, len(columns))
@@ -163,7 +157,10 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 		return &index, nil
 	}
 
-	it := table.NewIterator(false, rtx)
+	it, err := table.NewIterator(false, rtx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create table iterator: %w", err)
+	}
 	defer it.Close()
 
 	for it.Seek(0); it.Valid(); it.Next() {
@@ -179,9 +176,13 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get table item: %w", err)
 		}
-		err = index.insert(item, wtx)
+		err = index.insert(item, bw)
 		if err != nil {
 			return nil, fmt.Errorf("failed to update index: %w", err)
+		}
+		err = bw.Error()
+		if err != nil {
+			return nil, fmt.Errorf("failed to write index: %w", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -190,15 +191,18 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 		}
 	}
 
-	if err := wtx.Commit(); err != nil {
+	if err := bw.Flush(); err != nil {
 		return nil, fmt.Errorf("failed to commit WriteTx : %w", err)
 	}
 
 	return &index, nil
 }
 
-func generateIndexId(tx db.ReadTxn) (string, error) {
-	it := tx.NewIterator(badger.IteratorOptions{})
+func generateIndexId(tx fkv.Txn) (string, error) {
+	it, err := tx.NewIterator(false)
+	if err != nil {
+		return "", fmt.Errorf("failed to create iterator: %w", err)
+	}
 	defer it.Close()
 	for i := 0; i < 20; i++ {
 		num, err := rand.Int(rand.Reader, big.NewInt(14776336)) // 62 ** 4
@@ -238,32 +242,32 @@ func (index *Index) isKindMatched() bool {
 
 // insert will take values from item according to index columns and write to tx.
 // Each slice column will expand recursively.
-func (index *Index) insert(item *Item, tx db.WriteTxn) error {
+func (index *Index) insert(item *Item, mod fkv.Modifier) error {
 	if index.isKindMatched() {
-		return index.updateExpanded(item, nil, tx, addIndex)
+		return index.updateExpanded(item, nil, mod, addIndex)
 	}
 	return nil
 }
 
-func (index *Index) delete(item *Item, tx db.WriteTxn) error {
+func (index *Index) delete(item *Item, mod fkv.Modifier) error {
 	if index.isKindMatched() {
-		return index.updateExpanded(item, nil, tx, delIndex)
+		return index.updateExpanded(item, nil, mod, delIndex)
 	}
 	return nil
 }
 
-func (index *Index) updateExpanded(item *Item, values []interface{}, tx db.WriteTxn, im IndexModification) error {
+func (index *Index) updateExpanded(item *Item, values []interface{}, mod fkv.Modifier, im IndexModification) error {
 	if len(values) < len(index.columns) {
 		col := index.columns[len(values)]
 		if col.Kind != sqltypes.KindSlice || item.row[col.Key] == nil {
-			return index.updateExpanded(item, append(values, item.row[col.Key]), tx, im)
+			return index.updateExpanded(item, append(values, item.row[col.Key]), mod, im)
 		}
 		list, _ := item.row[col.Key].([]interface{})
 		if len(list) == 0 {
-			return index.updateExpanded(item, append(values, nil), tx, im)
+			return index.updateExpanded(item, append(values, nil), mod, im)
 		}
 		for _, val := range list {
-			if err := index.updateExpanded(item, append(values, val), tx, im); err != nil {
+			if err := index.updateExpanded(item, append(values, val), mod, im); err != nil {
 				return err
 			}
 		}
@@ -281,12 +285,9 @@ func (index *Index) updateExpanded(item *Item, values []interface{}, tx db.Write
 	binary.BigEndian.PutUint64(buf, item.key)
 	indexKey.Write(buf)
 	if im == addIndex {
-		err = tx.Set(indexKey.Bytes(), nil)
+		mod.Set(indexKey.Bytes(), nil)
 	} else if im == delIndex {
-		err = tx.Delete(indexKey.Bytes())
-	}
-	if err != nil {
-		return fmt.Errorf("failed to set or delete: %w", err)
+		mod.Delete(indexKey.Bytes())
 	}
 	return nil
 }
@@ -397,7 +398,7 @@ type IndexItem struct {
 // If prefixColumns is not nil, the iterator would only iterate keys with given prefixes.
 // To match the prefix of a string, the string prefix should be the last one in columns parameter of Seek().
 // The input columns should form a prefix to the indexed columns.
-func (index *Index) NewIterator(prefixColumns []interface{}, reverse bool, tx db.ReadTxn) (*IndexIter, error) {
+func (index *Index) NewIterator(prefixColumns []interface{}, reverse bool, tx fkv.Txn) (*IndexIter, error) {
 	buf := new(bytes.Buffer)
 	buf.WriteByte(indexKeyFlag)
 	buf.WriteString(index.Id)
@@ -406,7 +407,10 @@ func (index *Index) NewIterator(prefixColumns []interface{}, reverse bool, tx db
 		return nil, fmt.Errorf("failed to encode index values: %w", err)
 	}
 	var iter IndexIter
-	iter.iter = tx.NewIterator(badger.IteratorOptions{Reverse: reverse})
+	iter.iter, err = tx.NewIterator(reverse)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create iterator: %w", err)
+	}
 	iter.reverse = reverse
 	iter.prefix = buf.Bytes()
 	iter.pclen = len(prefixColumns)
@@ -450,7 +454,7 @@ func (iter *IndexIter) Seek(columns []interface{}) error {
 	if iter.reverse {
 		// If this is a reverse iterating, we need to first seek to a key that
 		// slightly greater than the provided key, and then traverse backward.
-		// This is because badgerdb's Seek() method will locate the largest key
+		// This is because the Seek() method will locate the largest key
 		// smaller than the given key, when the key doesn't exist in reverse
 		// mode. However, we want to start traversing from the largest key with
 		// the given key as prefix.

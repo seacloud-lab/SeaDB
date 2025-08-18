@@ -13,10 +13,10 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
 	"github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/storage/sqltxn"
 	"github.com/seafileltd/sea-db/utils"
 
-	"github.com/dgraph-io/badger/v3"
 	"github.com/gorilla/mux"
 	log "github.com/sirupsen/logrus"
 )
@@ -155,7 +155,7 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 			}
 
-		case errors.Is(err, badger.ErrConflict):
+		case fkv.IsConflictError(err):
 			return &appError{
 				Message: "please retry",
 				Code:    http.StatusBadRequest,
@@ -203,7 +203,7 @@ func commitTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 			}
 		}
-		if errors.Is(err, badger.ErrConflict) {
+		if fkv.IsConflictError(err) {
 			return &appError{
 				Error:   err,
 				Message: "please retry",

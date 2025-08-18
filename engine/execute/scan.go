@@ -12,7 +12,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -26,11 +26,11 @@ type TableScanOp struct {
 
 	kvBase       *bm.Base
 	queryColumns *sqltypes.QueryColumns
-	tx           db.Txn
+	tx           fkv.Txn
 	user         *utils.UserInfo
 }
 
-func NewTableScanOp(plan *plan.TableScanOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx db.Txn) *TableScanOp {
+func NewTableScanOp(plan *plan.TableScanOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *TableScanOp {
 	op := new(TableScanOp)
 	op.initBasicOperator(ctx, wg)
 
@@ -62,7 +62,7 @@ func (op *TableScanOp) start() {
 			op.err = fmt.Errorf("failed to start read tx: %w", err)
 			return
 		}
-		defer op.tx.Discard()
+		defer op.tx.Close()
 	}
 
 	var cal *formula.Calculator
@@ -79,7 +79,11 @@ func (op *TableScanOp) start() {
 		return
 	}
 
-	it := kvTable.NewIterator(true, op.tx)
+	it, err := kvTable.NewIterator(true, op.tx)
+	if err != nil {
+		op.err = fmt.Errorf("table scan operator: %w", err)
+		return
+	}
 	defer it.Close()
 
 	for it.Seek(0); it.Valid(); it.Next() {
@@ -132,14 +136,14 @@ type IndexScanOp struct {
 	kvBase       *bm.Base
 	queryColumns *sqltypes.QueryColumns
 
-	tx      db.ReadTxn
+	tx      fkv.Txn
 	kvTable *bm.Table
 	cal     *formula.Calculator
 	cmp     func(v1, v2 interface{}) int
 	user    *utils.UserInfo
 }
 
-func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx db.Txn) *IndexScanOp {
+func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *IndexScanOp {
 	op := new(IndexScanOp)
 	op.initBasicOperator(ctx, wg)
 
@@ -172,7 +176,7 @@ func (op *IndexScanOp) start() {
 			op.err = fmt.Errorf("failed to start read tx: %w", err)
 			return
 		}
-		defer op.tx.Discard()
+		defer op.tx.Close()
 	}
 
 	kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)

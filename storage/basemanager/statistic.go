@@ -8,9 +8,7 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/db"
-
-	"github.com/dgraph-io/badger/v3"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 func (table *Table) UpdateStatistics() error {
@@ -22,29 +20,27 @@ func (table *Table) UpdateStatistics() error {
 		}
 	}
 
-	// delete statistics without corresponding indexes
 	rtx, err := table.Base.NewReadTx()
 	if err != nil {
 		return err
 	}
-	defer rtx.Discard()
-	it := rtx.NewIterator(badger.IteratorOptions{})
-	defer it.Close()
-	wtx, err := table.Base.NewWriteTx()
+	defer rtx.Close()
+
+	// delete statistics without corresponding indexes
+	it, err := rtx.NewIterator(false)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to create iterator: %w", err)
 	}
-	defer wtx.Discard()
+	defer it.Close()
+	bw := table.Base.NewBatchWriter()
 	prefix := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
 	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 		key := it.Item().KeyCopy(nil)
 		if _, ok := colKeys[string(key[len(prefix):])]; !ok {
-			if err := wtx.Delete(key); err != nil {
-				return fmt.Errorf("failed to delete: %w", err)
-			}
+			bw.Delete(key)
 		}
 	}
-	if err := wtx.Commit(); err != nil {
+	if err := bw.Flush(); err != nil {
 		return fmt.Errorf("failed to commit: %w", err)
 	}
 
@@ -75,34 +71,27 @@ func (table *Table) buildHistogram(index *Index, bucketNum int) error {
 		return fmt.Errorf("failed to build histogram from index: %w", err)
 	}
 
-	tx, err := table.Base.NewWriteTx()
-	if err != nil {
-		return err
-	}
-	defer tx.Discard()
 	key := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
 	key = append(key, []byte(col.Key)...)
 	val, err := json.Marshal(ht)
 	if err != nil {
 		return fmt.Errorf("failed to marshal json: %w", err)
 	}
-	if err := tx.Set(key, val); err != nil {
+	err = table.Base.kv.Set(key, val)
+	if err != nil {
 		return fmt.Errorf("failed to set pairs: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit: %w", err)
 	}
 
 	return nil
 }
 
 func (table *Table) buildSingletonHistogramFromIndex(index *Index) (*sqltypes.Histogram, error) {
-	tx, err := table.Base.NewReadTx()
+	rtx, err := table.Base.NewReadTx()
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Discard()
-	it, err := index.NewIterator(nil, false, tx)
+	defer rtx.Close()
+	it, err := index.NewIterator(nil, false, rtx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create index iterator: %w", err)
 	}
@@ -156,12 +145,12 @@ func (table *Table) buildSingletonHistogramFromIndex(index *Index) (*sqltypes.Hi
 }
 
 func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum int) (*sqltypes.Histogram, error) {
-	tx, err := table.Base.NewReadTx()
+	rtx, err := table.Base.NewReadTx()
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Discard()
-	it, err := index.NewIterator(nil, false, tx)
+	defer rtx.Close()
+	it, err := index.NewIterator(nil, false, rtx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create index iterator: %w", err)
 	}
@@ -246,26 +235,22 @@ func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum in
 	return ht, nil
 }
 
-func (table *Table) GetStats(columnKey string, tx db.ReadTxn) (*sqltypes.Histogram, error) {
+func (table *Table) GetStats(columnKey string, tx fkv.Txn) (*sqltypes.Histogram, error) {
 	if tx == nil {
 		var err error
 		tx, err = table.Base.NewReadTx()
 		if err != nil {
 			return nil, fmt.Errorf("failed to start read tx: %w", err)
 		}
-		defer tx.Discard()
+		defer tx.Close()
 	}
 	key := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
 	key = append(key, []byte(columnKey)...)
-	item, err := tx.Get(key)
-	if errors.Is(err, badger.ErrKeyNotFound) {
+	val, err := tx.Get(key)
+	if errors.Is(err, fkv.ErrKeyNotFound) {
 		return nil, nil
 	} else if err != nil {
 		return nil, fmt.Errorf("failed to get stats: %w", err)
-	}
-	val, err := item.ValueCopy(nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to copy value: %w", err)
 	}
 	var ht sqltypes.Histogram
 	if err := json.Unmarshal(val, &ht); err != nil {

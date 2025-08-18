@@ -13,7 +13,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/formula/parser"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/kvstore"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -131,13 +131,16 @@ func checkResultBaseOnKind(formula parser.ExprNode, kind sqltypes.Kind, value in
 }
 
 func calAndCompareRows(formula parser.ExprNode, base *bm.Base, table *bm.Table, result []interface{}, useColumns bool) error {
-	tx, err := base.NewReadTx()
+	rtx, err := base.NewReadTx()
 	if err != nil {
 		return err
 	}
-	defer tx.Discard()
+	defer rtx.Close()
 
-	it := table.NewIterator(false, tx)
+	it, err := table.NewIterator(false, rtx)
+	if err != nil {
+		return err
+	}
 	defer it.Close()
 
 	var row sqltypes.SQLRow
@@ -174,11 +177,14 @@ func TestMain(m *testing.M) {
 }
 
 func initBase(uuid, path string) (*bm.Base, error) {
-	err := bm.Init(true, nil)
+	err := fkv.Init()
 	if err != nil {
 		return nil, err
 	}
-	kvstore.Init(option.Storage.DataDir)
+	err = bm.Init(true)
+	if err != nil {
+		return nil, err
+	}
 
 	f, err := os.Open(path)
 	if err != nil {

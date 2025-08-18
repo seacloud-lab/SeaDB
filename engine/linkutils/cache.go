@@ -5,7 +5,7 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/db"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 // RowCache caches rows referenced by formulas.
@@ -15,7 +15,7 @@ type RowCache struct {
 	KvBase *bm.Base
 
 	// References are cached to avoid repeated lookups.
-	tx         db.Txn
+	tx         fkv.Txn
 	tables     map[string]*bm.Table
 	indexIters map[string]*bm.IndexIter
 
@@ -62,7 +62,7 @@ func (cache *RowCache) Close() {
 	for _, it := range cache.indexIters {
 		it.Close()
 	}
-	cache.tx.Discard()
+	cache.tx.Close()
 }
 
 func (cache *RowCache) ReadRow(tblID, rowID string) (sqltypes.SQLRow, error) {

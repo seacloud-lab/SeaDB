@@ -106,11 +106,7 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"BACKUP BASE",
 			"QUERY BACKUP BASE TASK",
 			"FIX TABLE INDEX",
-			"QUERY FIX TABLE INDEX",
-			"FLATTEN BASE",
-			"QUERY FLATTEN TASK",
-			"VLOG GC",
-			"VLOG GC TASK":
+			"QUERY FIX TABLE INDEX":
 			// These APIs won't verify dtable-uuid with JWT token, but do
 			// authorisation by themselves.
 			user, err = tokenVerifier.Verify(jwtToken, "")

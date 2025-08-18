@@ -49,12 +49,12 @@ func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.Plan
 		if kvBase == nil {
 			continue
 		}
-		tx, err := kvBase.NewReadTx()
+		rtx, err := kvBase.NewReadTx()
 		if err != nil {
 			return nil, fmt.Errorf("failed to start read tx: %w", err)
 		}
-		defer tx.Discard()
-		planner.qc.txById[kvBase.ID] = tx
+		defer rtx.Close()
+		planner.qc.txById[kvBase.ID] = rtx
 	}
 
 	err := planner.buildJoinTree()
