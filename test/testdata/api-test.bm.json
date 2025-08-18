@@ -94,7 +94,7 @@
                 {
                     "key": "f54U",
                     "name": "num_col",
-                    "type": "number",
+                    "type": "float64",
                     "data": {
                         "decimal": "dot",
                         "enable_fill_default_value": false,
@@ -117,7 +117,7 @@
                 {
                     "key": "LgUd",
                     "name": "date_col",
-                    "type": "date",
+                    "type": "datetime",
                     "data": {
                         "default_date_type": "specific_date",
                         "default_value": "",
@@ -128,7 +128,7 @@
                 {
                     "key": "hBqO",
                     "name": "duration_col",
-                    "type": "duration",
+                    "type": "int64",
                     "data": {
                         "duration_format": "h:mm:ss",
                         "format": "duration"
@@ -236,7 +236,7 @@
                 {
                     "key": "3efK",
                     "name": "check-box_col",
-                    "type": "checkbox",
+                    "type": "bool",
                     "data": {
                         "default_value": true,
                         "enable_fill_default_value": true
@@ -540,7 +540,7 @@
                 {
                     "key": "0Yv1",
                     "name": "num_col",
-                    "type": "number",
+                    "type": "float64",
                     "data": {
                         "decimal": "dot",
                         "enable_fill_default_value": false,

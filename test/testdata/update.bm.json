@@ -28,7 +28,7 @@
                 {
                     "key": "Lp5u",
                     "name": "num_col",
-                    "type": "number",
+                    "type": "float64",
                     "data": {
                         "decimal": "dot",
                         "enable_fill_default_value": false,
@@ -41,7 +41,7 @@
                 {
                     "key": "Yx9e",
                     "name": "date_col",
-                    "type": "date",
+                    "type": "datetime",
                     "data": {
                         "default_date_type": "specific_date",
                         "default_value": "",
@@ -133,7 +133,7 @@
                 {
                     "key": "15pu",
                     "name": "checkBox_col",
-                    "type": "checkbox",
+                    "type": "bool",
                     "data": {
                         "default_value": false,
                         "enable_fill_default_value": false
@@ -303,7 +303,7 @@
                 {
                     "key": "rjJx",
                     "name": "num_col",
-                    "type": "number",
+                    "type": "float64",
                     "data": {
                         "decimal": "dot",
                         "enable_fill_default_value": false,
@@ -316,7 +316,7 @@
                 {
                     "key": "AV39",
                     "name": "date_col",
-                    "type": "date",
+                    "type": "datetime",
                     "data": {
                         "default_date_type": "specific_date",
                         "default_value": "",
@@ -408,7 +408,7 @@
                 {
                     "key": "0Mui",
                     "name": "checkBox_col",
-                    "type": "checkbox",
+                    "type": "bool",
                     "data": {
                         "default_value": false,
                         "enable_fill_default_value": false
@@ -484,7 +484,7 @@
                 {
                     "key": "UgIh",
                     "name": "num_col",
-                    "type": "number",
+                    "type": "float64",
                     "data": {
                         "decimal": "dot",
                         "enable_fill_default_value": false,
@@ -497,7 +497,7 @@
                 {
                     "key": "D7V1",
                     "name": "date_col",
-                    "type": "date",
+                    "type": "datetime",
                     "data": {
                         "default_date_type": "specific_date",
                         "default_value": "",
@@ -589,7 +589,7 @@
                 {
                     "key": "sZYz",
                     "name": "checkBox_col",
-                    "type": "checkbox",
+                    "type": "bool",
                     "data": {
                         "default_value": false,
                         "enable_fill_default_value": false

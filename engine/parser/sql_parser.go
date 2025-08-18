@@ -776,8 +776,8 @@ func (l *SQLLexer) Lex(lval *yySymType) int {
 		if err != nil {
 			return invalid
 		}
-		lval.literal = float64(n)
-		return floatLit
+		lval.literal = n
+		return intLit
 	case floatLit:
 		f, err := toFloat(tok.Value)
 		if err != nil {

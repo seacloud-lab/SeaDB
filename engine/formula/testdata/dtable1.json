@@ -45,7 +45,7 @@
                     "type":"formula",
                     "data":{
                         "formula":"mod({Number1}, {Number2})",
-                        "result_type":"number",
+                        "result_type":"float64",
                         "operated_columns":[
                             "4444",
                             "5555"
@@ -55,12 +55,12 @@
                 {
                     "key":"4444",
                     "name":"Number1",
-                    "type":"number"
+                    "type":"float64"
                 },
                 {
                     "key":"5555",
                     "name":"Number2",
-                    "type":"number"
+                    "type":"float64"
                 }
             ],
             "rows":[
@@ -242,7 +242,7 @@
                 {
                     "key":"6666",
                     "name":"Number6",
-                    "type":"number"
+                    "type":"float64"
                 }
             ],
             "rows":[

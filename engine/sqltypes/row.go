@@ -179,6 +179,8 @@ func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflec
 		return value.String()
 	case protoreflect.DoubleKind:
 		return value.Float()
+	case protoreflect.Int64Kind:
+		return value.Int()
 	case protoreflect.BoolKind:
 		return value.Bool()
 	case protoreflect.MessageKind:

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 )
 
 var (
@@ -14,6 +13,7 @@ var (
 const (
 	KindDefault Kind = iota
 	KindFloat
+	KindInt
 	KindDuration
 	KindBool
 	KindNULL
@@ -180,21 +180,13 @@ func (col *Column) NeedToIndex() bool {
 }
 
 func NeedToIndex(colKey, colType string) bool {
-	switch colKey {
-	case "_id",
-		"_creator",
-		"_ctime",
-		"_last_modifier",
-		"_mtime":
-		return true
-	}
 	switch colType {
-	case "date",
+	case "datetime",
 		"text",
-		"number",
+		"float64",
+		"int64",
 		"single-select",
-		"multiple-select",
-		"collaborator":
+		"multiple-select":
 		return true
 	}
 	return false
@@ -286,162 +278,6 @@ func (column *Column) RealColumnTypeAndData() (string, interface{}) {
 	return colRealType, colMetadata
 }
 
-func (column *Column) ToDuckDBType() string {
-	switch column.Type {
-	case "text":
-		return "VARCHAR"
-	case "number":
-		return "DOUBLE"
-	case "duration":
-		return "INTEGER"
-	case "long-text":
-		return "VARCHAR"
-	case "image":
-		return "VARCHAR[]"
-	case "single-select":
-		return "VARCHAR"
-	case "multiple-select":
-		return "VARCHAR[]"
-	case "checkbox":
-		return "BOOLEAN"
-	case "date":
-		return "TIMESTAMPTZ"
-	case "file":
-		return "VARCHAR[]"
-	case "collaborator":
-		return "VARCHAR[]"
-	case "url":
-		return "VARCHAR"
-	case "email":
-		return "VARCHAR"
-	case "geolocation":
-		return "VARCHAR"
-	case "creator":
-		return "VARCHAR"
-	case "ctime":
-		return "TIMESTAMPTZ"
-	case "last-modifier":
-		return "VARCHAR"
-	case "mtime":
-		return "TIMESTAMPTZ"
-	case "auto-number":
-		return "VARCHAR"
-	case "rate":
-		return "INTEGER"
-	case "digital-sign":
-		return "VARCHAR"
-	case "button":
-		return "VARCHAR"
-	case "department-single-select":
-		return "INTEGER"
-	}
-
-	return ""
-}
-
-func (column *Column) IsDuckDBTypeMatch(v interface{}) bool {
-	if v == nil {
-		return true
-	}
-	switch column.Type {
-	case "text":
-		if _, ok := v.(string); ok {
-			return true
-		}
-		return false
-	case "number":
-		if _, ok := v.(float64); ok {
-			return true
-		}
-		return false
-	case "duration":
-		if _, ok := v.(float64); ok {
-			return true
-		}
-		return false
-	case "long-text":
-		if _, ok := v.(string); ok {
-			return true
-		}
-		return false
-	case "image":
-		if _, ok := v.(*SQLSlice); ok {
-			return true
-		}
-		return false
-	case "single-select":
-		if _, ok := v.(string); ok {
-			return true
-		}
-		return false
-	case "multiple-select":
-		if _, ok := v.(*SQLSlice); ok {
-			return true
-		}
-		return false
-	case "checkbox":
-		if _, ok := v.(bool); ok {
-			return true
-		}
-		return false
-	case "file":
-		if _, ok := v.(*SQLSlice); ok {
-			return true
-		}
-		return false
-	case "collaborator":
-		if _, ok := v.(*SQLSlice); ok {
-			return true
-		}
-		return false
-	case "url":
-		if _, ok := v.(string); ok {
-			return true
-		}
-		return false
-	case "email":
-		if _, ok := v.(string); ok {
-			return true
-		}
-		return false
-	case "geolocation":
-		return true
-	case "creator":
-		if _, ok := v.(string); ok {
-			return true
-		}
-		return false
-	case "last-modifier":
-		if _, ok := v.(string); ok {
-			return true
-		}
-		return false
-	case "auto-number":
-		if _, ok := v.(string); ok {
-			return true
-		}
-		return false
-	case "rate":
-		if _, ok := v.(float64); ok {
-			return true
-		}
-		return false
-	case "digital-sign":
-		return true
-	case "button":
-		if _, ok := v.(string); ok {
-			return true
-		}
-		return false
-	case "date", "ctime", "mtime":
-		if _, ok := v.(time.Time); ok {
-			return true
-		}
-		return false
-	}
-	return false
-}
-
 func (column *Column) GetTimeFormat() string {
 	formatStr := ""
 	_, realData := column.RealColumnTypeAndData()
@@ -494,6 +330,8 @@ func (k *Kind) UnmarshalJSON(b []byte) error {
 	switch strKind {
 	case "float":
 		*k = KindFloat
+	case "int":
+		*k = KindInt
 	case "duration":
 		*k = KindDuration
 	case "bool":
@@ -520,6 +358,8 @@ func (k *Kind) MarshalJSON() ([]byte, error) {
 	switch *k {
 	case KindFloat:
 		return []byte(`"float"`), nil
+	case KindInt:
+		return []byte(`"int"`), nil
 	case KindDuration:
 		return []byte(`"duration"`), nil
 	case KindBool:
@@ -545,8 +385,10 @@ func SeaTableTypeToKind(t string) Kind {
 	switch t {
 	case "text":
 		columnKind = KindString
-	case "number":
+	case "float64":
 		columnKind = KindFloat
+	case "int64":
+		columnKind = KindInt
 	case "duration":
 		columnKind = KindDuration
 	case "long-text":
@@ -557,9 +399,9 @@ func SeaTableTypeToKind(t string) Kind {
 		columnKind = KindString
 	case "multiple-select":
 		columnKind = KindSlice
-	case "checkbox":
+	case "bool":
 		columnKind = KindBool
-	case "date":
+	case "datetime":
 		columnKind = KindTime
 	case "file":
 		columnKind = KindSlice
@@ -602,13 +444,14 @@ func IsValidSeaTableType(t string) bool {
 	switch t {
 	case
 		"text",
-		"number",
+		"float64",
+		"int64",
 		"image",
 		"duration",
 		"single-select",
 		"multiple-select",
-		"checkbox",
-		"date",
+		"bool",
+		"datetime",
 		"file",
 		"collaborator",
 		"url",
@@ -638,13 +481,15 @@ func KindToSeaTableType(kind Kind) string {
 	case KindString:
 		columnType = "text"
 	case KindFloat:
-		columnType = "number"
+		columnType = "float64"
+	case KindInt:
+		columnType = "int64"
 	case KindDuration:
 		columnType = "duration"
 	case KindTime:
-		columnType = "date"
+		columnType = "datetime"
 	case KindBool:
-		columnType = "checkbox"
+		columnType = "bool"
 	case KindSlice:
 		columnType = "array"
 	}
@@ -655,13 +500,15 @@ func KindToSeaTableType(kind Kind) string {
 func ResultTypeToKind(t string) Kind {
 	columnKind := KindFloat
 	switch t {
-	case "number":
+	case "float64":
 		columnKind = KindFloat
+	case "int64":
+		columnKind = KindInt
 	case "duration":
 		columnKind = KindDuration
 	case "string":
 		columnKind = KindString
-	case "date":
+	case "datetime":
 		columnKind = KindTime
 	case "bool":
 		columnKind = KindBool

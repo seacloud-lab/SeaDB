@@ -133,7 +133,7 @@ func getArchivedBasesStatsColumns() []*sqltypes.Column {
 	column := &sqltypes.Column{Key: "0000", Name: "uuid", Type: "text"}
 	columns = append(columns, column)
 
-	column = &sqltypes.Column{Key: "0001", Name: "storage", Type: "number"}
+	column = &sqltypes.Column{Key: "0001", Name: "storage", Type: "float64"}
 	columns = append(columns, column)
 
 	builtinColumns := []*sqltypes.Column{
@@ -189,12 +189,12 @@ func getArchivedTablesStatsColumns() ([]*sqltypes.Column, []string) {
 	column = &sqltypes.Column{Key: "0002", Name: "table_name", Type: "text"}
 	columns = append(columns, column)
 
-	column = &sqltypes.Column{Key: "0003", Name: "rows", Type: "number"}
+	column = &sqltypes.Column{Key: "0003", Name: "rows", Type: "float64"}
 	columns = append(columns, column)
 
 	// last_rows records the number of rows when we update table's column statistics.
 	// It's used to determine when to update column statistics next time.
-	column = &sqltypes.Column{Key: "0004", Name: "last_rows", Type: "number"}
+	column = &sqltypes.Column{Key: "0004", Name: "last_rows", Type: "float64"}
 	columns = append(columns, column)
 
 	builtinColumns := []*sqltypes.Column{

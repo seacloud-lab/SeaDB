@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
@@ -160,38 +159,6 @@ func convertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (i
 
 	if v == nil {
 		return nil, nil
-	}
-
-	valid := false
-	switch col.Kind {
-	case sqltypes.KindFloat, sqltypes.KindDuration:
-		if _, ok := v.(float64); ok {
-			valid = true
-		}
-	case sqltypes.KindString:
-		if _, ok := v.(string); ok {
-			valid = true
-		}
-	case sqltypes.KindTime:
-		if _, ok := v.(time.Time); ok {
-			valid = true
-		}
-	case sqltypes.KindSlice:
-		if _, ok := v.(*sqltypes.SQLSlice); ok {
-			valid = true
-		}
-	case sqltypes.KindBool:
-		if _, ok := v.(bool); ok {
-			valid = true
-		}
-	case sqltypes.KindOther:
-		if _, ok := v.(map[string]interface{}); ok {
-			valid = true
-		}
-	}
-
-	if !valid {
-		return nil, fmt.Errorf("column %s has invalid value", col.Key)
 	}
 	return v, nil
 }

@@ -43,7 +43,7 @@
                     "type": "formula",
                     "data": {
                         "formula": "{Date1}",
-                        "result_type": "date",
+                        "result_type": "datetime",
                         "operated_columns": [
                             "4444"
                         ]
@@ -52,7 +52,7 @@
                 {
                     "key": "4444",
                     "name": "Number1",
-                    "type": "number"
+                    "type": "float64"
                 },
                 {
                     "key": "5555",
@@ -62,7 +62,7 @@
                 {
                     "key": "6666",
                     "name": "Date1",
-                    "type": "date",
+                    "type": "datetime",
                     "data": {
                         "format": "YYYY-MM-DD HH:mm"
                     }
@@ -70,7 +70,7 @@
                 {
                     "key": "7777",
                     "name": "Date2",
-                    "type": "date",
+                    "type": "datetime",
                     "data": {
                         "format": "YYYY-MM-DD"
                     }
@@ -78,14 +78,14 @@
                 {
                     "key": "8888",
                     "name": "Detail",
-                    "type": "date",
+                    "type": "datetime",
                     "data": {
                         "format": "YYYY-MM-DD HH:mm"
                     }
                 },
                 {
                     "key": "9999",
-                    "type": "duration",
+                    "type": "int64",
                     "name": "duration",
                     "data": {
                         "format": "duration",
@@ -95,7 +95,7 @@
                 {
                     "key": "wqew",
                     "name": "binaryAndFormatNum_col",
-                    "type": "number",
+                    "type": "float64",
                     "data": {
                         "currency_symbol": "K",
                         "currency_symbol_position": "after",
@@ -241,7 +241,7 @@
                 {
                     "key": "5555",
                     "name": "dNumber",
-                    "type": "number"
+                    "type": "float64"
                 },
                 {
                     "key": "VQC3",
@@ -364,22 +364,22 @@
                 {
                     "key": "0001",
                     "name": "duration-col1",
-                    "type": "duration"
+                    "type": "int64"
                 },
                 {
                     "key": "0002",
                     "name": "duration-col2",
-                    "type": "duration"
+                    "type": "int64"
                 },
                 {
                     "key": "2221",
                     "name": "number1",
-                    "type": "number"
+                    "type": "float64"
                 },
                 {
                     "key": "2222",
                     "name": "number2",
-                    "type": "number"
+                    "type": "float64"
                 }
             ],
             "rows": [

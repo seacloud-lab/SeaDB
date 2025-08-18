@@ -394,6 +394,8 @@ func parameterKind(val interface{}) (sqltypes.Kind, interface{}, error) {
 		return sqltypes.KindBool, x, nil
 	case float64:
 		return sqltypes.KindFloat, x, nil
+	case int64:
+		return sqltypes.KindInt, x, nil
 	case string:
 		return sqltypes.KindString, x, nil
 	case []interface{}:

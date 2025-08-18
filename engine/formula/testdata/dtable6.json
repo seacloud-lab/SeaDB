@@ -119,7 +119,7 @@
                 },
                 {
                     "key": "k0qu",
-                    "type": "date",
+                    "type": "datetime",
                     "name": "date_col",
                     "editable": true,
                     "width": 200,
@@ -153,7 +153,7 @@
                 },
                 {
                     "key": "4Pgn",
-                    "type": "number",
+                    "type": "float64",
                     "name": "num_col",
                     "editable": true,
                     "width": 200,
@@ -356,7 +356,7 @@
                 },
                 {
                     "key": "1Ar4",
-                    "type": "checkbox",
+                    "type": "bool",
                     "name": "checkBox_col",
                     "editable": true,
                     "width": 200,
@@ -456,7 +456,7 @@
                         "operated_columns": [
                             "k0qu"
                         ],
-                        "result_type": "date"
+                        "result_type": "datetime"
                     },
                     "permission_type": "",
                     "permitted_users": [],
@@ -481,7 +481,7 @@
                         "operated_columns": [
                             "4Pgn"
                         ],
-                        "result_type": "number"
+                        "result_type": "float64"
                     },
                     "permission_type": "",
                     "permitted_users": [],
@@ -501,7 +501,7 @@
                             "Rkuu",
                             "4Pgn"
                         ],
-                        "result_type": "number"
+                        "result_type": "float64"
                     },
                     "permission_type": "",
                     "permitted_users": [],
@@ -894,7 +894,7 @@
                         ],
                         "link_column_key": "Qcht",
                         "level1_linked_table_column_key": "k0qu",
-                        "array_type": "date",
+                        "array_type": "datetime",
                         "array_data": {
                             "format": "YYYY-MM-DD"
                         }
@@ -1065,7 +1065,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "count_links",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "Qcht"
                         ],
@@ -1115,7 +1115,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "count_links",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "Qcht"
                         ],
@@ -1198,7 +1198,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "count_links",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "Qcht"
                         ],
@@ -1237,7 +1237,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "count_links",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "Qcht"
                         ],
@@ -1330,7 +1330,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "count_links",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "Qcht"
                         ],
@@ -1396,7 +1396,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "count_links",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "Qcht"
                         ],
@@ -1430,7 +1430,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "count_links",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "Qcht"
                         ],
@@ -1599,7 +1599,7 @@
                         "is_row_from_view": false,
                         "other_view_id": "",
                         "link_id": "4dPF",
-                        "array_type": "date",
+                        "array_type": "datetime",
                         "array_data": {
                             "format": "YYYY-MM-DD"
                         },
@@ -1626,7 +1626,7 @@
                         "is_row_from_view": false,
                         "other_view_id": "",
                         "link_id": "NLhg",
-                        "array_type": "number",
+                        "array_type": "float64",
                         "array_data": {
                             "format": "number",
                             "decimal": "dot",
@@ -1657,7 +1657,7 @@
                         "is_row_from_view": false,
                         "other_view_id": "",
                         "link_id": "oYyy",
-                        "array_type": "number",
+                        "array_type": "float64",
                         "array_data": {},
                         "result_type": "array"
                     },
@@ -1932,7 +1932,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "count_links",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "8Mtq"
                         ],
@@ -2030,7 +2030,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "count_links",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "8Mtq"
                         ],
@@ -2141,7 +2141,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "count_links",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "5L5k"
                         ],
@@ -2175,7 +2175,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "count_links",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "8Mtq"
                         ],

@@ -12,11 +12,12 @@ import (
 
 var columns = map[string]*sqltypes.Column{
 	"text":     {Name: "text", Type: "text"},
-	"number":   {Name: "number", Type: "number"},
-	"checkbox": {Name: "checkbox", Type: "checkbox"},
-	"date":     {Name: "date", Type: "date"},
+	"float64":  {Name: "float64", Type: "float64"},
+	"bool":     {Name: "bool", Type: "bool"},
+	"datetime": {Name: "datetime", Type: "datetime"},
 	"single":   {Name: "single", Type: "single-select"},
 	"multiple": {Name: "multiple", Type: "multiple-select"},
+	"int64":    {Name: "int64", Type: "int64"},
 }
 
 func TestRowSchema(t *testing.T) {
@@ -100,7 +101,7 @@ func testRowSchema() (string, error) {
 	}
 
 	for _, column := range columns {
-		if column.Name == "number" || column.Name == "date" {
+		if column.Name == "float64" || column.Name == "datetime" {
 			continue
 		}
 		col := table.ColumnsByName[column.Name]
@@ -148,11 +149,11 @@ func compareRow(columns []*sqltypes.Column, row1, row2 sqltypes.Row) error {
 		}
 
 		switch column.Name {
-		case "text", "number", "checkbox", "single":
+		case "text", "float64", "bool", "single":
 			if v1 != v2 {
 				return fmt.Errorf("failed to check column: %v", column.Name)
 			}
-		case "date":
+		case "datetime":
 			t1, _ := v1.(time.Time)
 			t2, _ := v2.(time.Time)
 			if t1.Local() != t2.Local() {
@@ -175,9 +176,9 @@ func compareRow(columns []*sqltypes.Column, row1, row2 sqltypes.Row) error {
 func buildTestRowData1(columnsByName map[string]*sqltypes.Column) (sqltypes.Row, error) {
 	row := make(sqltypes.Row)
 	row[columnsByName["text"].Key] = "test data"
-	row[columnsByName["number"].Key] = float64(100)
-	row[columnsByName["checkbox"].Key] = true
-	row[columnsByName["date"].Key] = time.Now()
+	row[columnsByName["float64"].Key] = float64(100)
+	row[columnsByName["bool"].Key] = true
+	row[columnsByName["datetime"].Key] = time.Now()
 	value, err := ConvertValue(columnsByName["single"], "tag1", true)
 	if err != nil {
 		return nil, err
@@ -188,14 +189,15 @@ func buildTestRowData1(columnsByName map[string]*sqltypes.Column) (sqltypes.Row,
 		return nil, err
 	}
 	row[columnsByName["multiple"].Key] = value
+	row[columnsByName["int64"].Key] = int64(1111)
 
 	return row, nil
 }
 
 func buildTestRowData2(columnsByName map[string]*sqltypes.Column) sqltypes.Row {
 	row := make(sqltypes.Row)
-	row[columnsByName["number"].Key] = float64(5000)
-	row[columnsByName["date"].Key] = time.Now()
+	row[columnsByName["float64"].Key] = float64(5000)
+	row[columnsByName["datetime"].Key] = time.Now()
 
 	return row
 }
@@ -228,14 +230,14 @@ func testUpdateColumn() (string, error) {
 		return baseID, fmt.Errorf("failed to get table: %w", err)
 	}
 
-	// add text, number, checkbox column.
+	// add text, float64, bool column.
 	for _, column := range columns {
-		if column.Name == "date" || column.Name == "single" || column.Name == "multiple" {
+		if column.Name == "datetime" || column.Name == "single" || column.Name == "multiple" {
 			continue
 		}
 		_, err := table.CreateColumn(column.Name, column.Type, nil)
 		if err != nil {
-			return baseID, fmt.Errorf("failed to create column: %w", err)
+			return baseID, fmt.Errorf("failed to create column %s: %w", column.Name, err)
 		}
 	}
 
@@ -254,14 +256,14 @@ func testUpdateColumn() (string, error) {
 		return baseID, fmt.Errorf("failed to marshal row: %w", err)
 	}
 
-	// add date, single, multiple column.
+	// add datetime, single, multiple column.
 	for _, column := range columns {
-		if column.Name == "text" || column.Name == "number" || column.Name == "checkbox" {
+		if column.Name == "text" || column.Name == "float64" || column.Name == "int64" || column.Name == "bool" {
 			continue
 		}
 		_, err := table.CreateColumn(column.Name, column.Type, nil)
 		if err != nil {
-			return baseID, fmt.Errorf("failed to create column: %w", err)
+			return baseID, fmt.Errorf("failed to create column %s: %w", column.Name, err)
 		}
 	}
 
@@ -312,9 +314,9 @@ func testUpdateColumn() (string, error) {
 		return baseID, fmt.Errorf("failed to marshal row: %v", err)
 	}
 
-	// delete number and date column.
+	// delete float64 and datetime column.
 	for _, column := range columns {
-		if column.Name == "number" || column.Name == "date" {
+		if column.Name == "float64" || column.Name == "datetime" {
 			continue
 		}
 		col := table.ColumnsByName[column.Name]
@@ -347,8 +349,8 @@ func testUpdateColumn() (string, error) {
 func buildTestRowData3(columnsByName map[string]*sqltypes.Column) (sqltypes.Row, error) {
 	row := make(sqltypes.Row)
 	row[columnsByName["text"].Key] = "test data 3"
-	row[columnsByName["number"].Key] = float64(500)
-	row[columnsByName["checkbox"].Key] = false
+	row[columnsByName["float64"].Key] = float64(500)
+	row[columnsByName["bool"].Key] = false
 
 	return row, nil
 }
@@ -356,9 +358,9 @@ func buildTestRowData3(columnsByName map[string]*sqltypes.Column) (sqltypes.Row,
 func buildTestRowData4(columnsByName map[string]*sqltypes.Column) (sqltypes.Row, error) {
 	row := make(sqltypes.Row)
 	row[columnsByName["text"].Key] = "test data 4"
-	row[columnsByName["number"].Key] = float64(600)
-	row[columnsByName["checkbox"].Key] = true
-	row[columnsByName["date"].Key] = time.Now()
+	row[columnsByName["float64"].Key] = float64(600)
+	row[columnsByName["bool"].Key] = true
+	row[columnsByName["datetime"].Key] = time.Now()
 	value, err := ConvertValue(columnsByName["single"], "tag1", true)
 	if err != nil {
 		return nil, err
@@ -369,6 +371,7 @@ func buildTestRowData4(columnsByName map[string]*sqltypes.Column) (sqltypes.Row,
 		return nil, err
 	}
 	row[columnsByName["multiple"].Key] = value
+	row[columnsByName["int64"].Key] = int64(2222)
 
 	return row, nil
 }

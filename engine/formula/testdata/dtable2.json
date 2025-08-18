@@ -55,12 +55,12 @@
                 {
                     "key":"4444",
                     "name":"Number1",
-                    "type":"number"
+                    "type":"float64"
                 },
                 {
                     "key":"5555",
                     "name":"Number2",
-                    "type":"number"
+                    "type":"float64"
                 },
                 {
                     "key":"6666",
@@ -70,7 +70,7 @@
                 {
                     "key": "wqew",
                     "name": "binaryAndFormatNum_col",
-                    "type": "number",
+                    "type": "float64",
                     "data": {
                         "currency_symbol": "K",
                         "currency_symbol_position": "after",
@@ -85,7 +85,7 @@
                 {
                     "key": "pper",
                     "name": "percent",
-                    "type": "number",
+                    "type": "float64",
                     "data": {
                         "format": "percent",
                         "precision": 0
@@ -94,7 +94,7 @@
                 {
                     "key": "ppe1",
                     "name": "percent1",
-                    "type": "number",
+                    "type": "float64",
                     "data": {
                         "format": "percent",
                         "enable_precision":true,
@@ -104,7 +104,7 @@
                 {
                     "key": "ppe2",
                     "name": "number_default",
-                    "type": "number",
+                    "type": "float64",
                     "data": {
                     }
                 }

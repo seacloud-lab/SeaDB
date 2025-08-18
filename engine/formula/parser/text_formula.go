@@ -1992,10 +1992,10 @@ func formatForConcatenate(kind sqltypes.Kind, value interface{}, node ExprNode) 
 		isNumberFormula := false
 		if colType == "formula" {
 			if resultType, ok := formatData["result_type"].(string); ok {
-				isNumberFormula = resultType == "number"
+				isNumberFormula = resultType == "float64"
 			}
 		}
-		isNumber = colType == "number" || isNumberFormula
+		isNumber = colType == "float64" || isNumberFormula
 	}
 	return FormatForConcatenate(kind, value, isNumber, formatData)
 }

@@ -558,11 +558,11 @@ func lookupColumnResultInfo(col *sqltypes.Column) ResultInfo {
 
 	res := ResultInfo{}
 	switch realType {
-	case "number", "duration", "rate":
+	case "float64", "duration", "rate":
 		res.ResultType = ResultTypeNumber
 		res.InheritedColumnData = getValidColumnDataByLookColumn(col.Type, col.Data)
 		return res
-	case "date", "ctime", "mtime":
+	case "datetime", "ctime", "mtime":
 		res.ResultType = ResultTypeDate
 		res.InheritedColumnData = getValidColumnDataByLookColumn(col.Type, col.Data)
 		return res
@@ -588,7 +588,7 @@ func lookupColumnResultInfo(col *sqltypes.Column) ResultInfo {
 		}
 		res.ResultType = ResultTypeString
 		return res
-	case "checkbox":
+	case "bool":
 		res.ResultType = ResultTypeBool
 		return res
 	default:
@@ -601,15 +601,15 @@ var (
 	VALID_ARRAY_DATA_KEYS = map[string][]string{
 		"single-select": {"options"},
 		"multi-select":  {"options"},
-		"number": {
+		"float64": {
 			"format", "currency_symbol", "currency_symbol_position", "decimal",
 			"enable_precision", "precision", "thousands", "duration_format",
 		},
-		"date":        {"format"},
+		"datetime":    {"format"},
 		"geolocation": {"geo_format", "lang"},
 		"duration":    {"format", "duration_format"},
 		"rate":        {"rate_max_number", "rate_style_color", "rate_style_type"},
-		"checkbox":    {"checkbox_style"},
+		"bool":        {"checkbox_style"},
 	}
 )
 

@@ -25,14 +25,13 @@ import (
 )
 
 var testdata = map[string]string{
-	"basic":         "cc9466ee-6286-4244-a01d-ea76851577b4",
-	"large":         "161573ac-ca54-4e2f-b42c-57b268f6dbae",
-	"update":        "33987221-1eb5-472f-8da7-c4b999410973",
-	"metadata":      "cc9466ee-6286-4244-a01d-ea76851577b6",
-	"api-test":      "16c93e0f-9f4a-49c0-b5eb-73cc6de8de4e",
-	"import-worker": "1748ff3c-12d6-42a5-86e7-b72004224b24",
-	"join":          "74eba434-2323-41f1-946b-07b92adc13a4",
-	"op_log":        "91a377f3-6bce-4e80-a894-b421b28010ce",
+	"basic":    "cc9466ee-6286-4244-a01d-ea76851577b4",
+	"large":    "161573ac-ca54-4e2f-b42c-57b268f6dbae",
+	"update":   "33987221-1eb5-472f-8da7-c4b999410973",
+	"metadata": "cc9466ee-6286-4244-a01d-ea76851577b6",
+	"api-test": "16c93e0f-9f4a-49c0-b5eb-73cc6de8de4e",
+	"join":     "74eba434-2323-41f1-946b-07b92adc13a4",
+	"op_log":   "91a377f3-6bce-4e80-a894-b421b28010ce",
 }
 
 func TestMain(m *testing.M) {
@@ -289,11 +288,11 @@ func Example_fields_4() {
 func Example_fields_5() {
 	run("SELECT * FROM tb;")
 	// Unordered output:
-	// 1 | "a" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z"
-	// 2 | "b" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z"
-	// 3 | "c" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z"
-	// 4 | "d" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z"
-	// 5 | "e" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z"
+	// 1 | "a" | "PTWVbJU5QuKbuExroCscLQ" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z"
+	// 2 | "b" | "ScvauIjZTp2DExQdQV4EAw" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z"
+	// 3 | "c" | "LrBys4mDTA-WT4GAMUJJnA" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z"
+	// 4 | "d" | "RQSKRydKTlKVZ7NXkzK0Gg" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z"
+	// 5 | "e" | "BWjw4_q9RRCAZAzynqgFlA" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z"
 }
 
 func Example_fields_6() {
@@ -436,6 +435,169 @@ func Example_fields_35() {
 	// 1800
 	// 900
 	// null
+}
+
+func Example_fields_int_1() {
+	run("SELECT sum_int + 1 FROM tb_name;")
+	// Unordered output:
+	// 3
+	// 4
+	// 2
+	// 4
+	// 5
+	// null
+}
+
+func Example_fields_int_float_1() {
+	run("SELECT sum_int + 1.0 FROM tb_name;")
+	// Unordered output:
+	// 3
+	// 4
+	// 2
+	// 4
+	// 5
+	// null
+}
+
+func Example_fields_int_2() {
+	run("SELECT sum_int + 1 AS s FROM tb_name;")
+	// Unordered output:
+	// 3
+	// 4
+	// 2
+	// 4
+	// 5
+	// null
+}
+
+func Example_fields_int_float_2() {
+	run("SELECT sum_int + 1.0 AS s FROM tb_name;")
+	// Unordered output:
+	// 3
+	// 4
+	// 2
+	// 4
+	// 5
+	// null
+}
+
+func Example_fields_int_3() {
+	run("SELECT sum_int * 2 FROM tb_name;")
+	// Unordered output:
+	// 4
+	// 6
+	// 2
+	// 6
+	// 8
+	// null
+}
+
+func Example_fields_int_float_3() {
+	run("SELECT sum_int * 2.0 FROM tb_name;")
+	// Unordered output:
+	// 4
+	// 6
+	// 2
+	// 6
+	// 8
+	// null
+}
+
+func Example_fields_int_4() {
+	run("SELECT sum_int / 3 FROM tb_name;")
+	// Unordered output:
+	// 0
+	// 1
+	// 0
+	// 1
+	// 1
+	// null
+}
+
+func Example_fields_int_float_4() {
+	run("SELECT sum_int / 3.0 FROM tb_name;")
+	// Unordered output:
+	// 0.6666666666666666
+	// 1
+	// 0.3333333333333333
+	// 1
+	// 1.3333333333333333
+	// null
+}
+
+func Example_fields_int_5() {
+	run("SELECT sum_int FROM tb_name;")
+	// Unordered output:
+	// 2
+	// 3
+	// 1
+	// 3
+	// 4
+	// null
+}
+
+func Example_fields_int_6() {
+	run("SELECT MAX(sum_int) FROM tb_name;")
+	// Unordered output:
+	// 4
+}
+
+func Example_fields_int_7() {
+	run("SELECT MIN(sum_int) FROM tb_name;")
+	// Unordered output:
+	// 1
+}
+
+func Example_fields_int_8() {
+	run("SELECT COUNT(sum_int) FROM tb_name;")
+	// Unordered output:
+	// 5
+}
+
+func Example_fields_int_9() {
+	run("SELECT COUNT(DISTINCT sum_int) FROM tb_name;")
+	// Unordered output:
+	// 4
+}
+
+func Example_fields_int_10() {
+	run("SELECT SUM(sum_int) FROM tb_name;")
+	// Unordered output:
+	// 13
+}
+
+func Example_fields_int_11() {
+	run("SELECT SUM(DISTINCT sum_int) FROM tb_name;")
+}
+
+func Example_fields_int_12() {
+	run("SELECT AVG(sum_int) FROM tb_name;")
+	// Unordered output:
+	// 2.6
+}
+
+func Example_fields_int_13() {
+	run("SELECT AVG(DISTINCT sum_int) FROM tb_name;")
+	// Unordered output:
+	// 2.5
+}
+
+func Example_fields_int_14() {
+	run("SELECT sum_int FROM tb_name ORDER BY sum_int LIMIT 2;")
+	// Unordered output:
+	// 1
+	// 2
+}
+
+func Example_fields_int_15() {
+	run("SELECT sum_int FROM tb_name ORDER BY sum_int LIMIT 1 OFFSET 2;")
+	// Unordered output:
+	// 3
+}
+
+func Example_fields_int_16() {
+	run("SELECT sum_int FROM tb_name LIMIT 0;")
+	// Unordered output:
 }
 
 func Example_table_scan_offset() {
@@ -845,19 +1007,186 @@ func Example_where_65() {
 func Example_where_66() {
 	run("SELECT * FROM tb_name as t1 where t1.sum = 3 OR sum = 2;")
 	// Unordered output:
-	// 1 | "d" | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null
-	// 2 | "e" | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null
-	// 4 | "b" | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
+	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null
+	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
+}
+
+func Example_where_int_1() {
+	run("SELECT id FROM tb_name WHERE sum_int = 3;")
+	// Unordered output:
+	// "222"
+	// "555"
+}
+
+func Example_where_int_float_1() {
+	run("SELECT id FROM tb_name WHERE sum_int = 3.0;")
+	// Unordered output:
+	// "222"
+	// "555"
+}
+
+func Example_where_int_2() {
+	run("SELECT id FROM tb_name WHERE sum_int > 2;")
+	// Unordered output:
+	// "222"
+	// "333"
+	// "555"
+}
+
+func Example_where_int_float_2() {
+	run("SELECT id FROM tb_name WHERE sum_int > 2.0;")
+	// Unordered output:
+	// "222"
+	// "333"
+	// "555"
+}
+
+func Example_where_int_3() {
+	run("SELECT id FROM tb_name WHERE sum_int+1=3;")
+	// Unordered output:
+	// "444"
+}
+
+func Example_where_int_float_3() {
+	run("SELECT id FROM tb_name WHERE sum_int+1.0=3.0;")
+	// Unordered output:
+	// "444"
+}
+
+func Example_where_int_4() {
+	run("SELECT id FROM tb_name WHERE sum_int/2=1;")
+	// Unordered output:
+	// "444"
+	// "555"
+	// "222"
+}
+
+func Example_where_int_float_4() {
+	run("SELECT id FROM tb_name WHERE sum_int/2.0=1.0;")
+	// Unordered output:
+	// "444"
+}
+
+func Example_where_int_5() {
+	run("SELECT id FROM tb_name WHERE sum_int-2=1;")
+	// Unordered output:
+	// "222"
+	// "555"
+}
+
+func Example_where_int_float_5() {
+	run("SELECT id FROM tb_name WHERE sum_int-2.0=1.0;")
+	// Unordered output:
+	// "222"
+	// "555"
+}
+
+func Example_where_int_6() {
+	run("SELECT id FROM tb_name WHERE sum_int*2=4;")
+	// Unordered output:
+	// "444"
+}
+
+func Example_where_int_float_6() {
+	run("SELECT id FROM tb_name WHERE sum_int*2.0=4.0;")
+	// Unordered output:
+	// "444"
+}
+
+func Example_where_int_7() {
+	run("SELECT id FROM tb_name WHERE (sum_int+1)*2=4;")
+	// Unordered output:
+	// "111"
+}
+
+func Example_where_int_float_7() {
+	run("SELECT id FROM tb_name WHERE (sum_int+1.0)*2.0=4.0;")
+	// Unordered output:
+	// "111"
+}
+
+func Example_where_int_8() {
+	run("SELECT id FROM tb_name WHERE sum_int BETWEEN 2 AND 3;")
+	// Unordered output:
+	// "222"
+	// "444"
+	// "555"
+}
+
+func Example_where_int_float_8() {
+	run("SELECT id FROM tb_name WHERE sum_int BETWEEN 2 AND 3;")
+	// Unordered output:
+	// "222"
+	// "444"
+	// "555"
+}
+
+func Example_where_int_9() {
+	run("SELECT id FROM tb_name WHERE sum_int NOT BETWEEN 2 AND 3;")
+	// Unordered output:
+	// "111"
+	// "333"
+	// null
+}
+
+func Example_where_int_float_9() {
+	run("SELECT id FROM tb_name WHERE sum_int NOT BETWEEN 2.0 AND 3.0;")
+	// Unordered output:
+	// "111"
+	// "333"
+	// null
+}
+
+func Example_where_int_10() {
+	run("SELECT id FROM tb_name WHERE sum_int/0 = 1;")
+	// Unordered output:
+}
+
+func Example_where_int_11() {
+	run("SELECT id FROM tb_name WHERE sum_int%0 = 1;")
+	// Unordered output:
+}
+
+func Example_where_int_12() {
+	run("SELECT * FROM tb_name as t1 where t1.sum_int = 3 OR sum_int = 2;")
+	// Unordered output:
+	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null
+	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
+}
+
+func Example_where_int_float_12() {
+	run("SELECT * FROM tb_name as t1 where t1.sum_int = 3.0 OR sum_int = 2;")
+	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null
+	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
+}
+
+func Example_where_int_13() {
+	run("SELECT sum_int FROM tb_name WHERE sum_int IN (2, 3);")
+	// Unordered output:
+	// 2
+	// 3
+	// 3
+}
+
+func Example_where_int_float_13() {
+	run("SELECT sum_int FROM tb_name WHERE sum_int IN (2.0, 3.0);")
+	// Unordered output:
+	// 2
+	// 3
+	// 3
 }
 
 func Example_distinct_1() {
 	run("SELECT DISTINCT * FROM tb;")
 	// Unordered output:
-	// 1 | "a" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z"
-	// 2 | "b" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z"
-	// 3 | "c" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z"
-	// 4 | "d" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z"
-	// 5 | "e" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z"
+	// 1 | "a" | "PTWVbJU5QuKbuExroCscLQ" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z"
+	// 2 | "b" | "ScvauIjZTp2DExQdQV4EAw" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z"
+	// 3 | "c" | "LrBys4mDTA-WT4GAMUJJnA" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z"
+	// 4 | "d" | "RQSKRydKTlKVZ7NXkzK0Gg" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z"
+	// 5 | "e" | "BWjw4_q9RRCAZAzynqgFlA" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z"
 }
 
 func Example_distinct_2() {
@@ -882,6 +1211,32 @@ func Example_distinct_3() {
 
 func Example_distinct_4() {
 	run("SELECT DISTINCT count(sum) FROM tb_name;")
+	// Unordered output:
+	// 5
+}
+
+func Example_distinct_int_1() {
+	run("SELECT DISTINCT sum_int FROM tb_name;")
+	// Unordered output:
+	// 1
+	// 2
+	// 3
+	// 4
+	// null
+}
+
+func Example_distinct_int_2() {
+	run("SELECT DISTINCT sum_int + 1 FROM tb_name;")
+	// Unordered output:
+	// 3
+	// 4
+	// 2
+	// 5
+	// null
+}
+
+func Example_distinct_int_3() {
+	run("SELECT DISTINCT count(sum_int) FROM tb_name;")
 	// Unordered output:
 	// 5
 }
@@ -1106,6 +1461,16 @@ func Example_group_by_23() {
 	// 4 | 1
 }
 
+func Example_group_by_int_23() {
+	run("SELECT sum_int,count(ISOMonth(`date`)) FROM tb_name group by sum_int;")
+	// Unordered output:
+	// null | 0
+	// 1 | 1
+	// 2 | 1
+	// 3 | 2
+	// 4 | 1
+}
+
 func Example_group_by_24() {
 	run("SELECT sum,max(ISOMonth(`date`)) FROM tb_name group by sum;")
 	// Unordered output:
@@ -1120,6 +1485,177 @@ func Example_group_by_31() {
 	run("SELECT ISOMONTH(`date`) AS mon, count(*) FROM tb_name GROUP BY mon HAVING mon = '2021-05';")
 	// Unordered output:
 	// "2021-05" | 4
+}
+
+func Example_group_by_int_1() {
+	run("SELECT sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// null
+	// 1
+	// 2
+	// 3
+	// 4
+}
+
+func Example_group_by_int_2() {
+	run("SELECT sum_int, name FROM tb_name GROUP BY sum_int, name;")
+	// Unordered output:
+	// null | null
+	// 1 | "a"
+	// 2 | "d"
+	// 3 | "b"
+	// 3 | "e"
+	// 4 | "c"
+}
+
+func Example_group_by_int_3() {
+	run("SELECT MAX(sum_int), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// null | null
+	// 1 | 1
+	// 2 | 2
+	// 3 | 3
+	// 4 | 4
+}
+
+func Example_group_by_int_4() {
+	run("SELECT MAX(DISTINCT sum_int), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// null | null
+	// 1 | 1
+	// 2 | 2
+	// 3 | 3
+	// 4 | 4
+}
+
+func Example_group_by_int_5() {
+	run("SELECT MAX(name), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// null | null
+	// "a" | 1
+	// "d" | 2
+	// "e" | 3
+	// "c" | 4
+}
+
+func Example_group_by_int_6() {
+	run("SELECT MIN(name), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// null | null
+	// "a" | 1
+	// "d" | 2
+	// "b" | 3
+	// "c" | 4
+}
+
+func Example_group_by_int_7() {
+	run("SELECT MIN(DISTINCT name), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// null | null
+	// "a" | 1
+	// "d" | 2
+	// "b" | 3
+	// "c" | 4
+}
+
+func Example_group_by_int_8() {
+	run("SELECT COUNT(sum_int), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// 0 | null
+	// 1 | 1
+	// 1 | 2
+	// 2 | 3
+	// 1 | 4
+}
+
+func Example_group_by_int_9() {
+	run("SELECT COUNT(DISTINCT sum_int), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// 1 | 1
+	// 1 | 2
+	// 1 | 3
+	// 1 | 4
+	// 0 | null
+}
+
+func Example_group_by_int_10() {
+	run("SELECT COUNT(*), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// 1 | null
+	// 1 | 1
+	// 1 | 2
+	// 2 | 3
+	// 1 | 4
+}
+
+func Example_group_by_int_11() {
+	run("SELECT COUNT(DISTINCT sum_int, name), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// 1 | 1
+	// 1 | 2
+	// 2 | 3
+	// 1 | 4
+	// 0 | null
+}
+
+func Example_group_by_int_12() {
+	run("SELECT SUM(sum_int), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// 0 | null
+	// 1 | 1
+	// 2 | 2
+	// 6 | 3
+	// 4 | 4
+}
+
+func Example_group_by_int_13() {
+	run("SELECT SUM(DISTINCT sum_int), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// 0 | null
+	// 1 | 1
+	// 2 | 2
+	// 3 | 3
+	// 4 | 4
+}
+
+func Example_group_by_int_14() {
+	run("SELECT AVG(sum_int), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// null | null
+	// 1 | 1
+	// 2 | 2
+	// 3 | 3
+	// 4 | 4
+}
+
+func Example_group_by_int_15() {
+	run("SELECT AVG(DISTINCT sum_int), sum_int FROM tb_name GROUP BY sum_int;")
+	// Unordered output:
+	// null | null
+	// 1 | 1
+	// 2 | 2
+	// 3 | 3
+	// 4 | 4
+}
+
+func Example_group_by_int_16() {
+	run("SELECT sum_int,count(ISOMonth(`date`)) FROM tb_name group by sum_int;")
+	// Unordered output:
+	// null | 0
+	// 1 | 1
+	// 2 | 1
+	// 3 | 2
+	// 4 | 1
+}
+
+func Example_group_by_int_17() {
+	run("SELECT sum_int,max(ISOMonth(`date`)) FROM tb_name group by sum_int;")
+	// Unordered output:
+	// null | null
+	// 1 | "2021-04"
+	// 2 | "2021-05"
+	// 3 | "2021-05"
+	// 4 | "2021-05"
 }
 
 func Example_having_1() {
@@ -1156,6 +1692,37 @@ func Example_having_5() {
 
 func Example_having_6() {
 	run("SELECT sum, count(*) AS count FROM tb_name GROUP BY sum HAVING count(*) > 1;")
+	// Unordered output:
+	// 3 | 2
+}
+
+func Example_having_int_1() {
+	run("SELECT sum_int FROM tb_name GROUP BY sum_int HAVING sum_int > 2;")
+	// Unordered output:
+	// 3
+	// 4
+}
+
+func Example_having_int_2() {
+	run("SELECT name FROM tb_name GROUP BY name HAVING min(sum_int) < 3;")
+	// Unordered output:
+	// "a"
+	// "d"
+}
+
+func Example_having_int_3() {
+	run("SELECT count(*) FROM tb_name HAVING max(sum_int) > 3;")
+	// Unordered output:
+	// 6
+}
+
+func Example_having_int_4() {
+	run("SELECT count(*) FROM tb_name HAVING min(sum_int) > 3;")
+	// Unordered output:
+}
+
+func Example_having_int_5() {
+	run("SELECT sum_int, count(*) AS count FROM tb_name GROUP BY sum_int HAVING count(*) > 1;")
 	// Unordered output:
 	// 3 | 2
 }
@@ -1251,6 +1818,16 @@ func Example_order_by_10() {
 	// null | null
 }
 
+func Example_order_by_int_10() {
+	run("SELECT MAX(name), sum_int FROM tb_name GROUP BY sum_int ORDER BY MAX(name) DESC;")
+	// Output:
+	// "e" | 3
+	// "d" | 2
+	// "c" | 4
+	// "a" | 1
+	// null | null
+}
+
 func Example_order_by_11() {
 	run("SELECT startofweek(`date`) FROM tb_name ORDER BY startofweek(`date`) DESC;")
 	// Output:
@@ -1293,6 +1870,144 @@ func Example_order_by_14() {
 	// ["462663"] | "c"
 	// null | "e"
 	// null | null
+}
+
+func Example_order_by_int_1() {
+	run("SELECT sum_int FROM tb_name ORDER BY sum_int;")
+	// Output:
+	// 1
+	// 2
+	// 3
+	// 3
+	// 4
+	// null
+}
+
+func Example_order_by_int_2() {
+	run("SELECT sum_int FROM tb_name ORDER BY sum_int DESC;")
+	// Output:
+	// 4
+	// 3
+	// 3
+	// 2
+	// 1
+	// null
+}
+
+func Example_order_by_int_3() {
+	run("SELECT sum_int FROM tb_name ORDER BY sum_int ASC;")
+	// Output:
+	// 1
+	// 2
+	// 3
+	// 3
+	// 4
+	// null
+}
+
+func Example_order_by_int_4() {
+	run("SELECT id, sum_int FROM tb_name ORDER BY sum_int DESC, id;")
+	// Output:
+	// "333" | 4
+	// "222" | 3
+	// "555" | 3
+	// "444" | 2
+	// "111" | 1
+	// null | null
+}
+
+func Example_order_by_int_5() {
+	run("SELECT MAX(name), sum_int FROM tb_name GROUP BY sum_int ORDER BY MAX(name);")
+	// Output:
+	// "a" | 1
+	// "c" | 4
+	// "d" | 2
+	// "e" | 3
+	// null | null
+}
+
+func Example_order_by_int_6() {
+	run("SELECT MAX(name), sum_int FROM tb_name GROUP BY sum_int ORDER BY MAX(name) DESC;")
+	// Output:
+	// "e" | 3
+	// "d" | 2
+	// "c" | 4
+	// "a" | 1
+	// null | null
+}
+
+func Example_join_1() {
+	run("SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum = tb.size")
+	// Unordered output:
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+}
+
+func Example_join_2() {
+	run("SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum = tb.size AND tb_name.sum > 2")
+	// Unordered output:
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+}
+
+func Example_join_3() {
+	run("SELECT tb_name.sum, count(*) FROM tb_name, tb WHERE tb_name.sum = tb.size GROUP BY tb_name.sum")
+	// Unordered output:
+	// 1 | 2
+	// 2 | 2
+	// 3 | 2
+}
+
+func Example_join_4() {
+	run("SELECT tb_name.sum FROM tb_name, tb WHERE tb_name.sum = tb.size ORDER BY tb_name.sum")
+	// Output:
+	// 1
+	// 1
+	// 2
+	// 2
+	// 3
+	// 3
+}
+
+func Example_join_int_1() {
+	run("SELECT tb_name.row_id, tb_name.sum_int, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum_int = tb.size")
+	// Unordered output:
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+}
+
+func Example_join_int_2() {
+	run("SELECT tb_name.row_id, tb_name.sum_int, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum_int = tb.size AND tb_name.sum_int > 2")
+	// Unordered output:
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+}
+
+func Example_join_int_3() {
+	run("SELECT tb_name.sum_int, count(*) FROM tb_name, tb WHERE tb_name.sum_int = tb.size GROUP BY tb_name.sum_int")
+	// Unordered output:
+	// 1 | 2
+	// 2 | 2
+	// 3 | 2
+}
+
+func Example_join_int_4() {
+	run("SELECT tb_name.sum_int FROM tb_name, tb WHERE tb_name.sum_int = tb.size ORDER BY tb_name.sum_int")
+	// Output:
+	// 1
+	// 1
+	// 2
+	// 2
+	// 3
+	// 3
 }
 
 func Example_m_select() {
@@ -1365,6 +2080,14 @@ func Example_group_by_m_select_min() {
 	// "10401"
 }
 
+func Example_group_by_m_select_join() {
+	runOnBase("basic", "SELECT tb_name.multiple, count(*), MAX(tb_name.sum), AVG(tb_name.sum) FROM tb_name, tb WHERE tb_name.sum = tb.size GROUP BY tb_name.multiple", optimizer.Flags{ConvertKeys: true})
+	// Unordered output:
+	// ["333"] | 3 | 3 | 1.6666666666666667
+	// ["444"] | 4 | 2 | 1.5
+	// null | 1 | 3 | 3
+}
+
 func Example_group_by_collaborator_count() {
 	runConvertKeys("SELECT `contirbuter` ,COUNT(*) FROM tb_name GROUP BY `contirbuter`;")
 	// Unordered Output:
@@ -1381,6 +2104,7 @@ func TestSQLError(t *testing.T) {
 	items := []SQLError{
 		{"SELECT * FROM tb_name WHERE sum1 > 100;", "no such column"},
 		{"SELECT * FROM tb_name WHERE sum > 'bbb';", "type mismatch"},
+		{"SELECT * FROM tb_name WHERE sum_int > 'bbb';", "type mismatch"},
 		{"SELECT * FROM tb_name WHERE address <> '' ORDER BY 1234;", "type mismatch"},
 		{"SELECT * FROM tb_name WHERE address <> '' ORDER BY time DESC;", "type mismatch"},
 		{"SELECT * FROM tb_name WHERE name LIKE 1234;", "only support string pattern for like clause"},
@@ -1412,7 +2136,7 @@ func TestSQLError(t *testing.T) {
 		{"SELECT * FROM tb_name WHERE table.name = 'bob';", "no such table"},
 		{"SELECT * FROM tb_name WHERE sum LIKE '%11%';", "only support strings or links with string display values for like clause"},
 		{"SELECT * FROM tb_name WHERE name LIKE 111;", "only support string pattern for like clause"},
-		{"SELECT * FROM tb_name WHERE checkbox BETWEEN false AND true;", "only support number(duration) or time for between clause"},
+		{"SELECT * FROM tb_name WHERE checkbox BETWEEN false AND true;", "only support number or time for between clause"},
 		{"SELECT * FROM tb_name WHERE date BETWEEN 2013 AND 2014;", "failed to parse time string"},
 		{"SELECT * FROM tb_name WHERE + name;", "unary operation don't support non-integer numbers"},
 		{"SELECT * FROM tb_name WHERE + true;", "unary operation don't support non-integer numbers"},
@@ -1421,6 +2145,16 @@ func TestSQLError(t *testing.T) {
 		{"SELECT count(*) FROM tb_name HAVING name = 'a';", "column \"cc9466ee-6286-4244-a01d-ea76851577b4.tb_name.name\" must appear in the GROUP BY clause or be used in an aggregate function"},
 		{"SELECT len(id) AS sum FROM tb_name GROUP BY sum;", "column sum is ambiguous"},
 		{"SELECT sum AS num FROM tb_name WHERE num > 0;", "no such column: num"},
+		{"SELECT sum_int, name FROM tb_name GROUP BY sum_int;", "columns in group by should match columns in select"},
+		{"SELECT sum_int, name FROM tb_name GROUP BY sum_int;", "columns in group by should match columns in select"},
+		{"SELECT sum_int, * FROM tb_name GROUP BY sum_int;", "wildcard cannot be used in group by"},
+		{"SELECT sum_int + 1 FROM tb_name GROUP BY sum_int;", "is not a column and should not appear in group by"},
+		{"SELECT sum_int FROM tb_name GROUP BY sum_int + 1;", "is not a column and should not appear in group by"},
+		{"SELECT sum_int FROM tb_name GROUP BY sum_int, name;", "columns in group by should match columns in select"},
+		{"SELECT * FROM tb_name ORDER BY sum_int + 1;", "is not a column or aggregate function,it should not appear in order by"},
+		{"SELECT * FROM tb_name WHERE sum_int = '111';", "type mismatch"},
+		{"SELECT * FROM tb_name WHERE sum_int in (2, 3.0);", "type mismatch"},
+		{"SELECT * FROM tb_name WHERE sum_int LIKE '%11%';", "only support strings or links with string display values for like clause"},
 	}
 
 	for _, item := range items {
@@ -1464,11 +2198,11 @@ func TestExplain_21(t *testing.T) {
 func Example_convert_1() {
 	runConvertKeys("SELECT * FROM tb;")
 	// Unordered output:
-	// 1 | "a" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z"
-	// 2 | "b" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z"
-	// 3 | "c" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z"
-	// 4 | "d" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z"
-	// 5 | "e" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z"
+	// 1 | "a" | "PTWVbJU5QuKbuExroCscLQ" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z"
+	// 2 | "b" | "ScvauIjZTp2DExQdQV4EAw" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z"
+	// 3 | "c" | "LrBys4mDTA-WT4GAMUJJnA" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z"
+	// 4 | "d" | "RQSKRydKTlKVZ7NXkzK0Gg" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z"
+	// 5 | "e" | "BWjw4_q9RRCAZAzynqgFlA" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z"
 }
 
 func Example_convert_2() {
@@ -1482,11 +2216,11 @@ func Example_convert_2() {
 func Example_convert_3() {
 	runConvertKeys("SELECT DISTINCT * FROM tb;")
 	// Unordered output:
-	// 1 | "a" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z"
-	// 2 | "b" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z"
-	// 3 | "c" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z"
-	// 4 | "d" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z"
-	// 5 | "e" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z"
+	// 1 | "a" | "PTWVbJU5QuKbuExroCscLQ" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z"
+	// 2 | "b" | "ScvauIjZTp2DExQdQV4EAw" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z"
+	// 3 | "c" | "LrBys4mDTA-WT4GAMUJJnA" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z"
+	// 4 | "d" | "RQSKRydKTlKVZ7NXkzK0Gg" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z"
+	// 5 | "e" | "BWjw4_q9RRCAZAzynqgFlA" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z"
 }
 
 func Example_convert_4() {
@@ -1510,6 +2244,7 @@ func TestQueryParameters(t *testing.T) {
 	queries := []ParametricQuery{
 		NewParametricQuery("SELECT * FROM tb_name WHERE checkbox = ?", true),
 		NewParametricQuery("SELECT * FROM tb_name WHERE sum = ?", float64(1)),
+		NewParametricQuery("SELECT * FROM tb_name WHERE sum_int = ?", int64(1)),
 		NewParametricQuery("SELECT * FROM tb_name WHERE name = ?", "foo"),
 		NewParametricQuery("SELECT * FROM tb_name WHERE multiple = ?", []interface{}{"333"}),
 

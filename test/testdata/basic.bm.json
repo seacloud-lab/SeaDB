@@ -89,7 +89,7 @@
             "name": "tb_name",
             "rows": [
                 {
-                    "_id": "RuPGfYmCQEa6foFIxvhthw",
+                    "0011": "RuPGfYmCQEa6foFIxvhthw",
                     "_participants": [],
                     "_creator": "dcd712a9f79042e5a2e1cddd526267ad@auth.local",
                     "_ctime": "2021-05-26T05:34:56.622+00:00",
@@ -98,6 +98,7 @@
                     "bT6X": "0004",
                     "0000": "d",
                     "stWQ": 2,
+                    "z103": 2,
                     "UGh0": false,
                     "A7lo": "2021-05-05",
                     "PItH": "155697",
@@ -123,7 +124,7 @@
                     "V451": "444"
                 },
                 {
-                    "_id": "U5_7bzC6QSaSCdVA_x95WQ",
+                    "0011": "U5_7bzC6QSaSCdVA_x95WQ",
                     "_participants": [],
                     "_creator": "dcd712a9f79042e5a2e1cddd526267ad@auth.local",
                     "_ctime": "2021-05-26T05:34:57.642+00:00",
@@ -132,6 +133,7 @@
                     "bT6X": "0005",
                     "0000": "e",
                     "stWQ": 3,
+                    "z103": 3,
                     "UGh0": true,
                     "A7lo": "2021-05-04",
                     "nJ6R": {
@@ -149,7 +151,7 @@
                     "V451": "555"
                 },
                 {
-                    "_id": "RWuo2QFaSZeudFV-M2Sx_g",
+                    "0011": "RWuo2QFaSZeudFV-M2Sx_g",
                     "_participants": [],
                     "_creator": "dcd712a9f79042e5a2e1cddd526267ad@auth.local",
                     "_ctime": "2021-04-27T09:28:29.097+00:00",
@@ -157,6 +159,7 @@
                     "_mtime": "2021-05-26T08:12:18.746+00:00",
                     "bT6X": "0001",
                     "stWQ": 1,
+                    "z103": 1,
                     "0000": "a",
                     "Zv0s": "https://www.baidu.com",
                     "4nvt": 108000,
@@ -200,7 +203,7 @@
                     "V451": "111"
                 },
                 {
-                    "_id": "awV3uGiDSHKFPVLi8PMIcA",
+                    "0011": "awV3uGiDSHKFPVLi8PMIcA",
                     "_participants": [],
                     "_creator": "dcd712a9f79042e5a2e1cddd526267ad@auth.local",
                     "_ctime": "2021-04-27T09:28:29.097+00:00",
@@ -213,6 +216,7 @@
                     ],
                     "A7lo": "2021-05-12",
                     "stWQ": 3,
+                    "z103": 3,
                     "UGh0": true,
                     "PItH": "155697",
                     "nJ6R": {
@@ -234,7 +238,7 @@
                     "V451": "222"
                 },
                 {
-                    "_id": "WT6Ze2UtS1Wh-_UJ7QIHHg",
+                    "0011": "WT6Ze2UtS1Wh-_UJ7QIHHg",
                     "_participants": [],
                     "_creator": "dcd712a9f79042e5a2e1cddd526267ad@auth.local",
                     "_ctime": "2021-04-27T09:28:29.097+00:00",
@@ -244,6 +248,7 @@
                     "0000": "c",
                     "A7lo": "2021-05-13",
                     "stWQ": 4,
+                    "z103": 4,
                     "UGh0": false,
                     "nJ6R": {
                         "text": "afafkj3kjfjafa",
@@ -264,7 +269,7 @@
                     "V451": "333"
                 },
                 {
-                    "_id": "WT6Ze2UtS1Wh-_UJ7QIHzz",
+                    "0011": "WT6Ze2UtS1Wh-_UJ7QIHzz",
                     "_participants": [],
                     "_creator": "dcd712a9f79042e5a2e1cddd526267ad@auth.local",
                     "_ctime": "2021-04-27T09:28:29.097+00:00",
@@ -282,9 +287,36 @@
                     "resizable": true
                 },
                 {
+                    "key": "0011",
+                    "name": "row_id",
+                    "type": "text",
+                    "width": 200,
+                    "editable": true,
+                    "resizable": true
+                },
+                {
                     "key": "stWQ",
-                    "type": "number",
+                    "type": "float64",
                     "name": "sum",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "number",
+                        "precision": 2,
+                        "enable_precision": false,
+                        "enable_fill_default_value": false,
+                        "decimal": "dot",
+                        "thousands": "no"
+                    },
+                    "permission_type": "",
+                    "permitted_users": []
+                },
+                {
+                    "key": "z103",
+                    "type": "int64",
+                    "name": "sum_int",
                     "editable": true,
                     "width": 200,
                     "resizable": true,
@@ -317,7 +349,7 @@
                 },
                 {
                     "key": "UGh0",
-                    "type": "checkbox",
+                    "type": "bool",
                     "name": "checkbox",
                     "editable": true,
                     "width": 200,
@@ -329,7 +361,7 @@
                 },
                 {
                     "key": "A7lo",
-                    "type": "date",
+                    "type": "datetime",
                     "name": "date",
                     "editable": true,
                     "width": 200,
@@ -465,7 +497,7 @@
                 },
                 {
                     "key": "4nvt",
-                    "type": "duration",
+                    "type": "int64",
                     "name": "duration",
                     "editable": true,
                     "width": 200,
@@ -489,7 +521,7 @@
                     "data": {
                         "formula": "abs(3)",
                         "operated_columns": [],
-                        "result_type": "number"
+                        "result_type": "float64"
                     },
                     "permission_type": "",
                     "permitted_users": []
@@ -662,7 +694,7 @@
                 },
                 {
                     "key": "v6u2",
-                    "type": "number",
+                    "type": "float64",
                     "name": "age",
                     "editable": true,
                     "width": 200,
@@ -713,7 +745,7 @@
                         "operated_columns": [
                             "v6u2"
                         ],
-                        "result_type": "number"
+                        "result_type": "float64"
                     },
                     "permission_type": "",
                     "permitted_users": []
@@ -731,7 +763,7 @@
                         "operated_columns": [
                             "DEBk"
                         ],
-                        "result_type": "number"
+                        "result_type": "float64"
                     },
                     "permission_type": "",
                     "permitted_users": []
@@ -763,7 +795,7 @@
                     "data": {
                         "formula": "dateadd(\"2020-02-03\",2,\"years\")",
                         "operated_columns": [],
-                        "result_type": "date"
+                        "result_type": "datetime"
                     },
                     "permission_type": "",
                     "permitted_users": []
@@ -795,7 +827,7 @@
                     "data": {
                         "formula": "max(-1,2,3,1,-1)",
                         "operated_columns": [],
-                        "result_type": "number"
+                        "result_type": "float64"
                     },
                     "permission_type": "",
                     "permitted_users": []
@@ -833,7 +865,7 @@
                         "operated_columns": [
                             "5rc9"
                         ],
-                        "result_type": "number"
+                        "result_type": "float64"
                     },
                     "permission_type": "",
                     "permitted_users": []
@@ -851,7 +883,7 @@
                         "operated_columns": [
                             "sjhu"
                         ],
-                        "result_type": "number"
+                        "result_type": "float64"
                     },
                     "permission_type": "",
                     "permitted_users": []
@@ -866,7 +898,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "lookup(findmax(\"link\",\"formula\"),\"sum\")",
-                        "result_type": "number"
+                        "result_type": "float64"
                     },
                     "permission_type": "",
                     "permitted_users": []
@@ -881,7 +913,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "count_links",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "5rc9"
                         ],
@@ -901,7 +933,7 @@
                     "draggable": true,
                     "data": {
                         "formula": "rollup",
-                        "result_type": "number",
+                        "result_type": "float64",
                         "operated_columns": [
                             "sjhu"
                         ],
@@ -970,7 +1002,7 @@
                         "operated_columns": [
                             "ks59"
                         ],
-                        "result_type": "number"
+                        "result_type": "float64"
                     },
                     "permission_type": "",
                     "permitted_users": []
@@ -1046,7 +1078,7 @@
                 },
                 {
                     "key": "sjhu",
-                    "type": "number",
+                    "type": "float64",
                     "name": "sum",
                     "editable": true,
                     "width": 200,
@@ -1076,7 +1108,7 @@
                         "operated_columns": [
                             "v6u2"
                         ],
-                        "result_type": "number"
+                        "result_type": "float64"
                     },
                     "permission_type": "",
                     "permitted_users": []
@@ -1165,7 +1197,7 @@
             "name": "tb",
             "rows": [
                 {
-                    "_id": "PTWVbJU5QuKbuExroCscLQ",
+                    "0022": "PTWVbJU5QuKbuExroCscLQ",
                     "_participants": [],
                     "_creator": "dcd712a9f79042e5a2e1cddd526267ad@auth.local",
                     "_ctime": "2021-05-12T10:32:42.382+00:00",
@@ -1181,7 +1213,7 @@
                     "2ysY": "111"
                 },
                 {
-                    "_id": "ScvauIjZTp2DExQdQV4EAw",
+                    "0022": "ScvauIjZTp2DExQdQV4EAw",
                     "_participants": [],
                     "_creator": "dcd712a9f79042e5a2e1cddd526267ad@auth.local",
                     "_ctime": "2021-05-26T07:04:45.677+00:00",
@@ -1197,7 +1229,7 @@
                     "2ysY": "222"
                 },
                 {
-                    "_id": "LrBys4mDTA-WT4GAMUJJnA",
+                    "0022": "LrBys4mDTA-WT4GAMUJJnA",
                     "_participants": [],
                     "_creator": "dcd712a9f79042e5a2e1cddd526267ad@auth.local",
                     "_ctime": "2021-05-26T08:21:54.521+00:00",
@@ -1213,7 +1245,7 @@
                     "2ysY": "333"
                 },
                 {
-                    "_id": "RQSKRydKTlKVZ7NXkzK0Gg",
+                    "0022": "RQSKRydKTlKVZ7NXkzK0Gg",
                     "_participants": [],
                     "_creator": "dcd712a9f79042e5a2e1cddd526267ad@auth.local",
                     "_ctime": "2021-05-26T08:21:55.246+00:00",
@@ -1229,7 +1261,7 @@
                     "2ysY": "444"
                 },
                 {
-                    "_id": "BWjw4_q9RRCAZAzynqgFlA",
+                    "0022": "BWjw4_q9RRCAZAzynqgFlA",
                     "_participants": [],
                     "_creator": "dcd712a9f79042e5a2e1cddd526267ad@auth.local",
                     "_ctime": "2021-05-26T08:21:56.225+00:00",
@@ -1259,6 +1291,11 @@
                     "permitted_users": []
                 },
                 {
+                    "key": "0022",
+                    "type": "text",
+                    "name": "row_id"
+                },
+                {
                     "key": "2ysY",
                     "type": "text",
                     "name": "id",
@@ -1275,7 +1312,7 @@
                 },
                 {
                     "key": "VKEP",
-                    "type": "number",
+                    "type": "float64",
                     "name": "size",
                     "editable": true,
                     "width": 200,
@@ -1333,7 +1370,7 @@
                 },
                 {
                     "key": "B0Sp",
-                    "type": "date",
+                    "type": "datetime",
                     "name": "time",
                     "editable": true,
                     "width": 200,
