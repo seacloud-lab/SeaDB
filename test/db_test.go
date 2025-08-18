@@ -1163,6 +1163,22 @@ func Example_where_int_float_12() {
 	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
 }
 
+func Example_where_int_13() {
+	run("SELECT sum_int FROM tb_name WHERE sum_int IN (2, 3);")
+	// Unordered output:
+	// 2
+	// 3
+	// 3
+}
+
+func Example_where_int_float_13() {
+	run("SELECT sum_int FROM tb_name WHERE sum_int IN (2.0, 3.0);")
+	// Unordered output:
+	// 2
+	// 3
+	// 3
+}
+
 func Example_distinct_1() {
 	run("SELECT DISTINCT * FROM tb;")
 	// Unordered output:
@@ -2137,6 +2153,7 @@ func TestSQLError(t *testing.T) {
 		{"SELECT sum_int FROM tb_name GROUP BY sum_int, name;", "columns in group by should match columns in select"},
 		{"SELECT * FROM tb_name ORDER BY sum_int + 1;", "is not a column or aggregate function,it should not appear in order by"},
 		{"SELECT * FROM tb_name WHERE sum_int = '111';", "type mismatch"},
+		{"SELECT * FROM tb_name WHERE sum_int in (2, 3.0);", "type mismatch"},
 		{"SELECT * FROM tb_name WHERE sum_int LIKE '%11%';", "only support strings or links with string display values for like clause"},
 	}
 

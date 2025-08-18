@@ -1658,6 +1658,14 @@ func (expr *PatternInExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}
 			} else if ret && expr.Not {
 				return sqltypes.KindBool, false, nil
 			}
+		} else if kind == sqltypes.KindInt {
+			f1, _ := sqltypes.ToFloat64(v)
+			f2, _ := sqltypes.ToFloat64(v1)
+			if f1 == f2 && !expr.Not {
+				return sqltypes.KindBool, true, nil
+			} else if f1 == f2 && expr.Not {
+				return sqltypes.KindBool, false, nil
+			}
 		}
 	}
 
