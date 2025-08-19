@@ -30,10 +30,10 @@ const (
 
 	tableKeyFlag    byte = '\x00'
 	rowKeyFlag      byte = '\x01'
-	indexKeyFlag    byte = '\x01'
-	rowSeqKeyFlag   byte = '\x02'
-	colStatsKeyFlag byte = '\x03'
-	rowSchemaFlag   byte = '\x04'
+	indexKeyFlag    byte = '\x02'
+	rowSeqKeyFlag   byte = '\x03'
+	colStatsKeyFlag byte = '\x04'
+	rowSchemaFlag   byte = '\x05'
 )
 
 var (
