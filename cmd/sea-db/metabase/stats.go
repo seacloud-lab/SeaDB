@@ -18,6 +18,7 @@ import (
 var statsCh chan *updateStatsRequest
 
 var updateStatsCloser *z.Closer
+var getRowCountCloser *z.Closer
 
 func StatsInit() error {
 	needInitStats := false
@@ -88,6 +89,8 @@ func StatsInit() error {
 	statsCh = make(chan *updateStatsRequest, 64)
 	updateStatsCloser = z.NewCloser(1)
 	go updateStatsWorker()
+	getRowCountCloser = z.NewCloser(1)
+	go getRowCountWorker()
 
 	return nil
 }
@@ -135,16 +138,6 @@ func getArchivedBasesStatsColumns() []*sqltypes.Column {
 
 	column = &sqltypes.Column{Key: "0001", Name: "storage", Type: "float64"}
 	columns = append(columns, column)
-
-	builtinColumns := []*sqltypes.Column{
-		{Key: "_id", Type: "text", Name: "_id"},
-		{Key: "_creator", Type: "text", Name: "_creator"},
-		{Key: "_ctime", Type: "text", Name: "_ctime"},
-		{Key: "_mtime", Type: "text", Name: "_mtime"},
-		{Key: "_last_modifier", Type: "text", Name: "_last_modifier"},
-	}
-
-	columns = append(columns, builtinColumns...)
 
 	return columns
 }
@@ -196,15 +189,6 @@ func getArchivedTablesStatsColumns() ([]*sqltypes.Column, []string) {
 	// It's used to determine when to update column statistics next time.
 	column = &sqltypes.Column{Key: "0004", Name: "last_rows", Type: "float64"}
 	columns = append(columns, column)
-
-	builtinColumns := []*sqltypes.Column{
-		{Key: "_id", Type: "text", Name: "_id"},
-		{Key: "_creator", Type: "text", Name: "_creator"},
-		{Key: "_ctime", Type: "text", Name: "_ctime"},
-		{Key: "_mtime", Type: "text", Name: "_mtime"},
-		{Key: "_last_modifier", Type: "text", Name: "_last_modifier"},
-	}
-	columns = append(columns, builtinColumns...)
 
 	return columns, indexNames
 }
@@ -282,6 +266,55 @@ func UpdateBaseStats(uuid, tableName string) error {
 // UpdateBaseStatsSync updates the space statistics of a base and the rowCount statistics of a table synchronously.
 func UpdateBaseStatsSync(uuid, tableName string) error {
 	return updateStats(kvMetaBase, uuid, tableName)
+}
+
+func getRowCountWorker() {
+	defer func() {
+		if err := recover(); err != nil {
+			log.Errorf("update base stats task crashed: %v\n%s", err, debug.Stack())
+		}
+		getRowCountCloser.Done()
+	}()
+
+	for {
+		select {
+		case task, ok := <-bm.GetRowCountChannel:
+			if !ok {
+				return
+			}
+			if task == nil {
+				continue
+			}
+			go getRowCount(task)
+		case <-getRowCountCloser.HasBeenClosed():
+			return
+		}
+	}
+}
+
+func getRowCount(task *bm.GetRowCountTask) {
+	result := new(bm.GetRowCountResult)
+	if task.BaseId == metabaseUUID {
+		task.Result <- result
+		return
+	}
+
+	sql := fmt.Sprintf("select rows from archived_tables_stats where uuid=\"%s\" and table_id=\"%s\"", task.BaseId, task.TableId)
+	rows, err := executeQuery(kvMetaBase, sql)
+	if err != nil {
+		result.Error = err
+		task.Result <- result
+		return
+	}
+	if len(rows) == 0 {
+		task.Result <- result
+		return
+	}
+	row := rows[0]
+	rowCount, _ := row["rows"].(float64)
+
+	result.RowCount = int64(rowCount)
+	task.Result <- result
 }
 
 func updateStatsWorker() {
@@ -433,6 +466,12 @@ func updateTableStats(kvMetaBase *bm.Base, uuid string, table *bm.Table) (*Table
 		}
 		tableStat := &TableStat{ID: table.Id, Name: table.Name, Rows: float64(table.RowCount), LastRows: lastRowCount}
 		return tableStat, nil
+	}
+
+	// If there are no records in the archived_tables_stats table, we need to first get all rows from the key-value store and then write row count into the archived_tables_stats table.
+	err = table.ScanAndUpdateRowCount()
+	if err != nil {
+		return nil, err
 	}
 
 	sql = fmt.Sprintf("insert into archived_tables_stats (uuid, table_id, table_name, rows) values (\"%s\", \"%s\", \"%s\", %d)", uuid, table.Id, table.Name, table.RowCount)

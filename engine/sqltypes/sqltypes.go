@@ -332,7 +332,7 @@ func compare(v1, v2 interface{}) int {
 			return -1
 		}
 	case int64:
-		y, _ := toInt64(v2)
+		y, _ := ToInt64(v2)
 		if x == y {
 			return 0
 		} else if x > y {
@@ -411,7 +411,7 @@ func ToFloat64(value any) (float64, bool) {
 	return 0, false
 }
 
-func toInt64(value any) (int64, bool) {
+func ToInt64(value any) (int64, bool) {
 	switch v := value.(type) {
 	case float64:
 		return int64(v), true

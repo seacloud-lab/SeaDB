@@ -112,6 +112,9 @@ func initBMBase(files map[string]string) error {
 			if err := table.UpdateStatistics(); err != nil {
 				return fmt.Errorf("failed to init base: %w", err)
 			}
+			if err := metabase.UpdateBaseStatsSync(uuid, table.Name); err != nil {
+				return fmt.Errorf("failed to update base status: %w", err)
+			}
 		}
 	}
 
