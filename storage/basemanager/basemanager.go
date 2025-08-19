@@ -55,8 +55,6 @@ var (
 
 	backgroundBackupCloser *z.Closer
 
-	backgroundBaseCacheGCCloser *z.Closer
-
 	isBackingUp    bool
 	isCleaningBase atomic.Bool
 
@@ -73,9 +71,6 @@ var (
 func Init(testing bool) error {
 	tmpDir = filepath.Join(option.Storage.DataDir, "tmp")
 	os.MkdirAll(tmpDir, 0777)
-
-	backgroundBaseCacheGCCloser = z.NewCloser(1)
-	go backgroundBaseCacheGC()
 
 	if option.Backup.DtableStorageServerUrl != "" {
 		backgroundBackupCloser = z.NewCloser(1)
@@ -97,7 +92,6 @@ func Init(testing bool) error {
 // keep accessing a base while closing, thus we should stop all goroutines that
 // would access the base before calling this function.
 func Shutdown() {
-	backgroundBaseCacheGCCloser.SignalAndWait()
 	if backgroundBackupCloser != nil {
 		backgroundBackupCloser.SignalAndWait()
 	}
@@ -443,81 +437,6 @@ func toSQLSliceOfAny(columnType string, v any) *sqltypes.SQLSlice {
 	default:
 		return nil
 	}
-}
-
-func backgroundBaseCacheGC() {
-	defer backgroundBaseCacheGCCloser.Done()
-	var err error
-	var previousFound bool
-	timer := time.NewTimer(time.Hour)
-	for {
-		select {
-		case <-timer.C:
-		case <-backgroundBaseCacheGCCloser.HasBeenClosed():
-			timer.Stop()
-			return
-		}
-
-		if previousFound, err = baseCacheGC(); err != nil {
-			log.Errorf("background basecache gc error: %v", err)
-		}
-
-		if previousFound {
-			timer.Reset(time.Minute)
-		} else {
-			timer.Reset(time.Hour)
-		}
-	}
-}
-
-func baseCacheGC() (bool, error) {
-	log.Debugf("start bm base gc")
-
-	baseCacheMutex.Lock()
-
-	var expired *Base
-	for _, base := range baseCache {
-		// skip clean up metabase.
-		if base.ID == utils.MetabaseUUID {
-			continue
-		}
-		if base.refCount == 0 && time.Since(base.lastVisited) > time.Hour {
-			expired = base
-			break
-		}
-	}
-	if expired == nil {
-		baseCacheMutex.Unlock()
-		log.Debugf("end bm base gc, no expired base")
-		return false, nil
-	}
-	// If another thread is opening the db again, that means it's been closed by backup.
-	// We no longer need to close it again.
-	if _, ok := baseReady[expired.ID]; ok {
-		baseCacheMutex.Unlock()
-		log.Debugf("end bm base gc, base %v is opening/closing", expired.ID)
-		return true, nil
-	}
-
-	delete(baseCache, expired.ID)
-	ready := make(chan struct{})
-	baseReady[expired.ID] = ready
-	baseCacheMutex.Unlock()
-
-	log.Debugf("bm base gc is closing base %v", expired.ID)
-	expired.kv.Close()
-	log.Debugf("bm base gc closed base %v", expired.ID)
-
-	for _, table := range expired.tableCacheByName {
-		table.pkCloser.SignalAndWait()
-	}
-
-	baseCacheMutex.Lock()
-	close(ready) // wakes all goroutines waiting on the channel
-	delete(baseReady, expired.ID)
-	baseCacheMutex.Unlock()
-
-	return true, nil
 }
 
 // GetBaseList returns all base ids except the metabase.
