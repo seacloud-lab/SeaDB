@@ -21,7 +21,17 @@ func TestMain(m *testing.M) {
 	option.Storage.DataDir = "testdata"
 	option.Backup.BackupInterval = 24 * 3600
 	option.Others.Env = "test"
+	go handleGetRowCount()
 	os.Exit(m.Run())
+}
+
+func handleGetRowCount() {
+	for task := range GetRowCountChannel {
+		if task == nil {
+			continue
+		}
+		task.Result <- &GetRowCountResult{}
+	}
 }
 
 func TestImportDTable(t *testing.T) {
