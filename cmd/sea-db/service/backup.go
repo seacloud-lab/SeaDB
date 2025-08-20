@@ -143,7 +143,7 @@ func restoreBackupCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	base, err := bm.GetBase(newDtableID, false)
 	if err == nil {
-		base.Close(false)
+		base.Close()
 	}
 	if errors.Is(err, bm.ErrBaseNotExist) {
 		// do nothing
@@ -188,7 +188,7 @@ func restoreBackup(dtableID string, restoreLatest bool, version uint64, newDtabl
 	if err != nil {
 		return fmt.Errorf("failed to get base %s: %w", newDtableID, err)
 	}
-	defer base.Close(true)
+	defer base.Close()
 	tables, err := base.GetTables(nil)
 	if err != nil {
 		return fmt.Errorf("failed to get tables from base %s: %w", newDtableID, err)
@@ -310,7 +310,7 @@ func backupBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusNotFound,
 		}
 	}
-	defer kvBase.Close(false)
+	defer kvBase.Close()
 
 	err = bm.BackupBaseWithAsyncTask(uuid)
 	if err != nil {

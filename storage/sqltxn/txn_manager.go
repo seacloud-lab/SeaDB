@@ -40,7 +40,6 @@ func Shutdown() {
 	manager.closer.SignalAndWait()
 	for _, txn := range manager.txnPool {
 		txn.txn.Close()
-		txn.kvBase.Close(false)
 	}
 }
 
@@ -112,7 +111,6 @@ func Commit(txnId string) (map[string]struct{}, error) {
 	// remove reference
 	defer func() {
 		txnWrap.lock.RUnlock()
-		txnWrap.kvBase.Close(false)
 	}()
 	return txnWrap.tableName, txnWrap.txn.Commit()
 }
@@ -123,7 +121,6 @@ func Rollback(txnId string) {
 		delete(manager.txnPool, txnId)
 		manager.lock.Unlock()
 		txnWrap.txn.Close()
-		txnWrap.kvBase.Close(false)
 	} else {
 		manager.lock.Unlock()
 	}
@@ -178,7 +175,6 @@ func (m *txnManager) execClean() {
 	defer m.lock.Unlock()
 	for _, txn := range removeList {
 		txn.txn.Close()
-		txn.kvBase.Close(false)
 		log.Infof("clean expired transaction: %s, baseId: %s", txn.id, txn.kvBase.ID)
 		delete(m.txnPool, txn.id)
 	}

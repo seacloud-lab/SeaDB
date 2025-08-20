@@ -190,7 +190,7 @@ func (builder *IndexBuilder) buildIndex(ctx context.Context, task *IndexTask) er
 	if err != nil {
 		return fmt.Errorf("failed to get kv base %s: %w", task.BaseID, err)
 	}
-	defer kvBase.Close(false)
+	defer kvBase.Close()
 
 	table, err := kvBase.GetTableByID(task.TableID, false, nil)
 	if err != nil {

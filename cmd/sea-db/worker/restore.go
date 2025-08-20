@@ -162,7 +162,7 @@ func (worker *RestoreWorker) restore(task RestoreTask) error {
 	if err != nil {
 		return fmt.Errorf("failed to get base %s: %w", task.NewBaseID, err)
 	}
-	defer base.Close(true)
+	defer base.Close()
 
 	tables, err := base.GetTables(nil)
 	if err != nil {

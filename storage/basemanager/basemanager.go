@@ -20,7 +20,6 @@ import (
 	"github.com/dgraph-io/ristretto/z"
 	genuuid "github.com/google/uuid"
 	log "github.com/sirupsen/logrus"
-	"golang.org/x/time/rate"
 )
 
 const (
@@ -40,8 +39,6 @@ var (
 	ErrBaseNotExist       = fmt.Errorf("base not exist")
 	ErrNeedRedirectLeader = fmt.Errorf("the request should process by leader")
 	tmpDir                string
-
-	globalLimiter *rate.Limiter
 
 	BackupQueue = make(chan BackupTask, 100)
 
@@ -78,13 +75,6 @@ func Init(testing bool) error {
 		go cleanBackupTask()
 	}
 
-	limit := option.General.GlobalRowUpdateLimit
-	if limit <= 0 {
-		globalLimiter = rate.NewLimiter(rate.Inf, 0)
-	} else {
-		globalLimiter = rate.NewLimiter(rate.Limit(limit), limit)
-	}
-
 	return nil
 }
 
@@ -104,7 +94,7 @@ func Shutdown() {
 		base.refCount++
 		baseCacheMutex.Unlock()
 
-		base.Close(true)
+		base.Close()
 	}
 }
 
@@ -125,8 +115,8 @@ type TableValue struct {
 type Base struct {
 	kv *fkv.FKV
 
-	ID               string
-	rowUpdateLimiter *rate.Limiter
+	ID string
+
 	// tableCahe caches table metadata in memory.
 	// As table metadata is rarely changed, this cache can effectively reduce the access time to table metadata from key-value storage.
 	// Return value types for link-formula columns are also calculated and cached in the table struct, to avoid duplicated calculation for return types.
@@ -150,8 +140,7 @@ type Base struct {
 	// The update procedure may then also acquire tableCacheMutex to update tables in cache.
 	updateMDMutex sync.Mutex
 
-	refCount    uint64
-	lastVisited time.Time
+	refCount int64
 }
 
 // GetBase returns a new Base object.
@@ -181,7 +170,6 @@ func GetCachedBase(baseID string) (*Base, bool) {
 	}
 
 	base.refCount++
-	base.lastVisited = time.Now()
 	log.Debugf("[%v] get kv Base %v from cache", utils.GoID(), baseID)
 
 	return base, true
@@ -196,7 +184,6 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 
 		if base, ok := baseCache[uuid]; ok {
 			base.refCount++
-			base.lastVisited = time.Now()
 			baseCacheMutex.Unlock()
 			log.Debugf("[%v] get kv Base %v from cache", utils.GoID(), uuid)
 			return base, true, nil
@@ -235,16 +222,6 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 		}
 
 		base.refCount = 1
-		base.lastVisited = time.Now()
-
-		// limit is a value that units in tokens per second. A zero value means
-		// no limit.
-		limit := option.General.RowUpdateLimit
-		if limit <= 0 {
-			base.rowUpdateLimiter = rate.NewLimiter(rate.Inf, 0)
-		} else {
-			base.rowUpdateLimiter = rate.NewLimiter(rate.Limit(limit), limit)
-		}
 
 		log.Debugf("[%v] opened kv Base %v", utils.GoID(), uuid)
 
@@ -257,61 +234,40 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 	}
 }
 
-// Close closes a Base, it is safe to close a Base multiple times.
-func (base *Base) Close(waitForClose bool) {
+func (base *Base) Close() {
 	baseCacheMutex.Lock()
-	base.refCount--
-	baseCacheMutex.Unlock()
+	defer baseCacheMutex.Unlock()
 
-	if !waitForClose {
-		log.Debugf("[%v] close bm base %v without waiting", utils.GoID(), base.ID)
-		// DB should only be closed when base lifetime end, so we just return.
+	base.refCount--
+
+	if base.refCount > 0 {
 		return
 	}
 
-	last := time.Now().Unix()
-	onlyOnce := true
-	// when waitForClose is true, we should close database when the reference count of base is 0.
-	for {
-		baseCacheMutex.Lock()
-		if base.refCount <= 0 {
-			// If another thread is opening the db again, that means it's been closed by base cache GC.
-			// (Otherwise GetBase should return the base directly from base cache.)
-			// We no longer need to close it again.
-			if _, ok := baseReady[base.ID]; ok {
-				baseCacheMutex.Unlock()
-				log.Debugf("[%v] skip closing bm base %v", utils.GoID(), base.ID)
-				return
-			}
-			// Prevent other threads from opening it, as we need to release the base cache lock when closing db.
-			ready := make(chan struct{})
-			baseReady[base.ID] = ready
-			delete(baseCache, base.ID)
-			baseCacheMutex.Unlock()
-
-			log.Debugf("[%v] closing bm base %v", utils.GoID(), base.ID)
-			for _, table := range base.tableCacheByName {
-				table.pkCloser.SignalAndWait()
-			}
-
-			base.kv.Close()
-			log.Debugf("[%v] closed bm base %v", utils.GoID(), base.ID)
-
-			baseCacheMutex.Lock()
-			close(ready) // wakes all goroutines waiting on the channel
-			delete(baseReady, base.ID)
-			baseCacheMutex.Unlock()
-
-			return
-		}
-		baseCacheMutex.Unlock()
-		log.Debugf("[%v] waiting bm base %s until refcount is zero", utils.GoID(), base.ID)
-		if onlyOnce && time.Now().Unix()-last > 10 {
-			onlyOnce = false
-			log.Warnf("can't close db of base %s, because the refcount of base is %d", base.ID, base.refCount)
-		}
-		time.Sleep(time.Second)
+	// If another thread is opening the db again, that means it's been closed by base cache GC.
+	// (Otherwise GetBase should return the base directly from base cache.)
+	// We no longer need to close it again.
+	if _, ok := baseReady[base.ID]; ok {
+		log.Debugf("[%v] skip closing bm base %v", utils.GoID(), base.ID)
+		return
 	}
+
+	// Prevent other threads from opening it, as we need to release the base cache lock when closing db.
+	ready := make(chan struct{})
+	baseReady[base.ID] = ready
+	delete(baseCache, base.ID)
+	baseCacheMutex.Unlock()
+
+	log.Debugf("[%v] closing bm base %v", utils.GoID(), base.ID)
+	for _, table := range base.tableCacheByName {
+		table.pkCloser.SignalAndWait()
+	}
+	base.kv.Close()
+	log.Debugf("[%v] closed bm base %v", utils.GoID(), base.ID)
+
+	baseCacheMutex.Lock()
+	close(ready) // wakes all goroutines waiting on the channel
+	delete(baseReady, base.ID)
 }
 
 func (base *Base) Size() (int64, error) {
@@ -794,7 +750,7 @@ func SetBase(uuid string, jsonData []byte) error {
 	if err != nil {
 		return err
 	}
-	defer base.Close(true)
+	defer base.Close()
 
 	var db BaseValue
 	if err := json.Unmarshal(jsonData, &db); err != nil {

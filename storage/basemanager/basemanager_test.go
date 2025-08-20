@@ -30,14 +30,12 @@ func TestImportDTable(t *testing.T) {
 
 	prepareDatabase(t, "testdata/dtable.json", id1)
 	check(t)
-	clearDatabase(false)
 
 	id2 := uuid.NewString()
 	defer fkv.DropBase(id2)
 
 	backupAndLoadDB(t, id2)
 	check(t)
-	clearDatabase(true)
 }
 
 func check(t *testing.T) {
@@ -182,9 +180,4 @@ func backupAndLoadDB(t *testing.T, baseID string) {
 	if err != nil {
 		t.Errorf("failed to get base %s: %v", baseID, err)
 	}
-}
-
-func clearDatabase(backup bool) {
-	base.Close(backup)
-	os.RemoveAll("testdata/" + base.ID)
 }

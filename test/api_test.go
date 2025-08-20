@@ -301,7 +301,7 @@ func queryTest(t *testing.T, handler *mux.Router) error {
 	if err != nil {
 		return err
 	}
-	defer base.Close(false)
+	defer base.Close()
 	table, err := base.GetTableByName("Table1", false, nil)
 	if err != nil {
 		return err

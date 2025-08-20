@@ -47,7 +47,7 @@ func TestFilterConvert(t *testing.T) {
 		t.Errorf("failed to get base: %s", err)
 		t.FailNow()
 	}
-	defer base.Close(false)
+	defer base.Close()
 
 	testFilter(t, base)
 }

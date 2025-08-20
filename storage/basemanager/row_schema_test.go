@@ -2,12 +2,12 @@ package basemanager
 
 import (
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 var columns = map[string]*sqltypes.Column{
@@ -21,83 +21,82 @@ var columns = map[string]*sqltypes.Column{
 }
 
 func TestRowSchema(t *testing.T) {
-	baseID, err := testRowSchema()
+	baseID := uuid.NewString()
+	defer fkv.DropBase(baseID)
+
+	err := testRowSchema(baseID)
 	if err != nil {
 		t.Fatalf("%v", err)
 	}
-	if baseID != "" {
-		os.RemoveAll("testdata/" + baseID)
-	}
 }
 
-func testRowSchema() (string, error) {
-	baseID := uuid.New().String()
+func testRowSchema(baseID string) error {
 	base, err := GetBase(baseID, true)
 	if err != nil {
-		return "", fmt.Errorf("failed to create base: %w", err)
+		return fmt.Errorf("failed to create base: %w", err)
 	}
-	defer base.Close(true)
+	defer base.Close()
 
 	tableId, err := CreateTable(baseID, "Table1")
 	if err != nil {
-		return baseID, fmt.Errorf("failed to create table: %w", err)
+		return fmt.Errorf("failed to create table: %w", err)
 	}
 
 	table, err := base.GetTableByID(tableId, false, nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to get table: %w", err)
+		return fmt.Errorf("failed to get table: %w", err)
 	}
 
 	for _, column := range columns {
 		_, err := table.CreateColumn(column.Name, column.Type, nil)
 		if err != nil {
-			return baseID, fmt.Errorf("failed to create column: %w", err)
+			return fmt.Errorf("failed to create column: %w", err)
 		}
 	}
 
 	table, err = base.GetTableByID(tableId, false, nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to get table: %w", err)
+		return fmt.Errorf("failed to get table: %w", err)
 	}
 
 	column := table.ColumnsByName["single"]
 	_, err = table.CreateColumnOption(column.Key, "tag1", nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to create single select option: %w", err)
+		return fmt.Errorf("failed to create single select option: %w", err)
 	}
 	column = table.ColumnsByName["multiple"]
 	_, err = table.CreateColumnOption(column.Key, "tag2", nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to create multiple select option: %w", err)
+		return fmt.Errorf("failed to create multiple select option: %w", err)
 	}
 	_, err = table.CreateColumnOption(column.Key, "tag3", nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to create multimle select option: %w", err)
+		return fmt.Errorf("failed to create multimle select option: %w", err)
 	}
 
 	table, err = base.GetTableByID(tableId, false, nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to get table: %w", err)
+		return fmt.Errorf("failed to get table: %w", err)
 	}
 
 	row, err := buildTestRowData1(table.ColumnsByName)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to build test row data: %w", err)
+		return fmt.Errorf("failed to build test row data: %w", err)
 	}
 
 	data, err := table.marshalRow(row)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to marshal row: %w", err)
+		return fmt.Errorf("failed to marshal row: %w", err)
 	}
 
 	newRow, err := table.unmarshalRow(data)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to unmarshal row: %w", err)
+		return fmt.Errorf("failed to unmarshal row: %w", err)
 	}
 
 	err = compareRow(table.Columns, row, newRow)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to compare row: %w", err)
+		return fmt.Errorf("failed to compare row: %w", err)
 	}
 
 	for _, column := range columns {
@@ -107,36 +106,36 @@ func testRowSchema() (string, error) {
 		col := table.ColumnsByName[column.Name]
 		err := table.DeleteColumn(col.Key)
 		if err != nil {
-			return baseID, fmt.Errorf("failed to delete column: %w", err)
+			return fmt.Errorf("failed to delete column: %w", err)
 		}
 	}
 
 	table, err = base.GetTableByID(tableId, false, nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to get table: %w", err)
+		return fmt.Errorf("failed to get table: %w", err)
 	}
 
 	row = buildTestRowData2(table.ColumnsByName)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to build test row data: %w", err)
+		return fmt.Errorf("failed to build test row data: %w", err)
 	}
 
 	data, err = table.marshalRow(row)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to marshal row: %w", err)
+		return fmt.Errorf("failed to marshal row: %w", err)
 	}
 
 	newRow, err = table.unmarshalRow(data)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to unmarshal row: %w", err)
+		return fmt.Errorf("failed to unmarshal row: %w", err)
 	}
 
 	err = compareRow(table.Columns, row, newRow)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to compare row: %w", err)
+		return fmt.Errorf("failed to compare row: %w", err)
 	}
 
-	return baseID, nil
+	return nil
 }
 
 func compareRow(columns []*sqltypes.Column, row1, row2 sqltypes.Row) error {
@@ -203,31 +202,30 @@ func buildTestRowData2(columnsByName map[string]*sqltypes.Column) sqltypes.Row {
 }
 
 func TestUpdateColumn(t *testing.T) {
-	baseID, err := testUpdateColumn()
+	baseID := uuid.NewString()
+	defer fkv.DropBase(baseID)
+
+	err := testUpdateColumn(baseID)
 	if err != nil {
 		t.Fatalf("%v", err)
 	}
-	if baseID != "" {
-		os.RemoveAll("testdata/" + baseID)
-	}
 }
 
-func testUpdateColumn() (string, error) {
-	baseID := uuid.New().String()
+func testUpdateColumn(baseID string) error {
 	base, err := GetBase(baseID, true)
 	if err != nil {
-		return "", fmt.Errorf("failed to create base: %w", err)
+		return fmt.Errorf("failed to create base: %w", err)
 	}
-	defer base.Close(true)
+	defer base.Close()
 
 	tableId, err := CreateTable(baseID, "Table1")
 	if err != nil {
-		return baseID, fmt.Errorf("failed to create table: %w", err)
+		return fmt.Errorf("failed to create table: %w", err)
 	}
 
 	table, err := base.GetTableByID(tableId, false, nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to get table: %w", err)
+		return fmt.Errorf("failed to get table: %w", err)
 	}
 
 	// add text, float64, bool column.
@@ -237,23 +235,23 @@ func testUpdateColumn() (string, error) {
 		}
 		_, err := table.CreateColumn(column.Name, column.Type, nil)
 		if err != nil {
-			return baseID, fmt.Errorf("failed to create column %s: %w", column.Name, err)
+			return fmt.Errorf("failed to create column %s: %w", column.Name, err)
 		}
 	}
 
 	table, err = base.GetTableByID(tableId, false, nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to get table: %w", err)
+		return fmt.Errorf("failed to get table: %w", err)
 	}
 
 	row, err := buildTestRowData3(table.ColumnsByName)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to build test row data: %w", err)
+		return fmt.Errorf("failed to build test row data: %w", err)
 	}
 
 	data, err := table.marshalRow(row)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to marshal row: %w", err)
+		return fmt.Errorf("failed to marshal row: %w", err)
 	}
 
 	// add datetime, single, multiple column.
@@ -263,55 +261,55 @@ func testUpdateColumn() (string, error) {
 		}
 		_, err := table.CreateColumn(column.Name, column.Type, nil)
 		if err != nil {
-			return baseID, fmt.Errorf("failed to create column %s: %w", column.Name, err)
+			return fmt.Errorf("failed to create column %s: %w", column.Name, err)
 		}
 	}
 
 	table, err = base.GetTableByID(tableId, false, nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to get table: %w", err)
+		return fmt.Errorf("failed to get table: %w", err)
 	}
 
 	column := table.ColumnsByName["single"]
 	_, err = table.CreateColumnOption(column.Key, "tag1", nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to create single select option: %v", err)
+		return fmt.Errorf("failed to create single select option: %v", err)
 	}
 	column = table.ColumnsByName["multiple"]
 	_, err = table.CreateColumnOption(column.Key, "tag2", nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to create multiple select option: %v", err)
+		return fmt.Errorf("failed to create multiple select option: %v", err)
 	}
 	_, err = table.CreateColumnOption(column.Key, "tag3", nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to create multimle select option: %v", err)
+		return fmt.Errorf("failed to create multimle select option: %v", err)
 	}
 
 	table, err = base.GetTableByID(tableId, false, nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to get table: %v", err)
+		return fmt.Errorf("failed to get table: %v", err)
 	}
 
 	// unmarshal old data with new columns.
 	newRow, err := table.unmarshalRow(data)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to unmarshal row: %v", err)
+		return fmt.Errorf("failed to unmarshal row: %v", err)
 	}
 
 	// compare row after add columns.
 	err = compareRow(table.Columns, row, newRow)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to compare row: %v", err)
+		return fmt.Errorf("failed to compare row: %v", err)
 	}
 
 	row, err = buildTestRowData4(table.ColumnsByName)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to build test row data: %v", err)
+		return fmt.Errorf("failed to build test row data: %v", err)
 	}
 
 	data, err = table.marshalRow(row)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to marshal row: %v", err)
+		return fmt.Errorf("failed to marshal row: %v", err)
 	}
 
 	// delete float64 and datetime column.
@@ -322,28 +320,28 @@ func testUpdateColumn() (string, error) {
 		col := table.ColumnsByName[column.Name]
 		err := table.DeleteColumn(col.Key)
 		if err != nil {
-			return baseID, fmt.Errorf("failed to delete column: %v", err)
+			return fmt.Errorf("failed to delete column: %v", err)
 		}
 	}
 
 	table, err = base.GetTableByID(tableId, false, nil)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to get table: %v", err)
+		return fmt.Errorf("failed to get table: %v", err)
 	}
 
 	// unmarshal old data with new columns.
 	newRow, err = table.unmarshalRow(data)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to unmarshal row: %v", err)
+		return fmt.Errorf("failed to unmarshal row: %v", err)
 	}
 
 	// compare row after delete columns.
 	err = compareRow(table.Columns, row, newRow)
 	if err != nil {
-		return baseID, fmt.Errorf("failed to compare row: %v", err)
+		return fmt.Errorf("failed to compare row: %v", err)
 	}
 
-	return baseID, nil
+	return nil
 }
 
 func buildTestRowData3(columnsByName map[string]*sqltypes.Column) (sqltypes.Row, error) {

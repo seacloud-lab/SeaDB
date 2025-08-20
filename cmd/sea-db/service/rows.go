@@ -72,7 +72,7 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	defer kvBase.Close(false)
+	defer kvBase.Close()
 	kvTable, appErr := getTableByIdOrName(kvBase, tableId, tableName)
 	if appErr != nil {
 		return 0, appErr
@@ -228,7 +228,7 @@ func updateRows(ctx context.Context, token, uid, uuid, tableId, tableName string
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	defer kvBase.Close(false)
+	defer kvBase.Close()
 
 	bmTable, appErr := getTableByIdOrName(kvBase, tableId, tableName)
 	if appErr != nil {
@@ -368,7 +368,7 @@ func deleteRows(ctx context.Context, token, uuid, tableId, tableName string, row
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	defer bmBase.Close(false)
+	defer bmBase.Close()
 
 	bmTable, appErr := getTableByIdOrName(bmBase, tableId, tableName)
 	if appErr != nil {

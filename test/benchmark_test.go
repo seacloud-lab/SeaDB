@@ -46,7 +46,7 @@ func benchmark_1(tb *testing.B) {
 	if err != nil {
 		tb.Error(err)
 	}
-	defer kvBase.Close(false)
+	defer kvBase.Close()
 
 	bases := optimizer.NewBases()
 	bases.KV[uuid] = kvBase
@@ -76,7 +76,7 @@ func benchmark_2(tb *testing.B) {
 	if err != nil {
 		tb.Error(err)
 	}
-	defer kvBase.Close(false)
+	defer kvBase.Close()
 
 	bases := optimizer.NewBases()
 	bases.KV[uuid] = kvBase
@@ -106,7 +106,7 @@ func benchmark_3(tb *testing.B) {
 	if err != nil {
 		tb.Error(err)
 	}
-	defer kvBase.Close(false)
+	defer kvBase.Close()
 
 	bases := optimizer.NewBases()
 	bases.KV[uuid] = kvBase
@@ -136,7 +136,7 @@ func benchmark_4(tb *testing.B) {
 	if err != nil {
 		tb.Error(err)
 	}
-	defer kvBase.Close(false)
+	defer kvBase.Close()
 
 	bases := optimizer.NewBases()
 	bases.KV[uuid] = kvBase
