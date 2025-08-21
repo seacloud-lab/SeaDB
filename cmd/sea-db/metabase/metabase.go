@@ -41,7 +41,7 @@ func Init() error {
 
 func Shutdown() {
 	updateStatsCloser.SignalAndWait()
-	kvMetaBase.Close(true)
+	kvMetaBase.Close()
 }
 
 // we should add additional columns in key value, when the metabase of table is updated.

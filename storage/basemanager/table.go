@@ -151,7 +151,7 @@ func CreateTable(baseID, tableName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer base.Close(false)
+	defer base.Close()
 
 	_, err = base.GetTableByName(tableName, false, nil)
 	if err == nil {
@@ -210,7 +210,7 @@ func DeleteTable(baseID, tableId string) error {
 	if err != nil {
 		return err
 	}
-	defer base.Close(false)
+	defer base.Close()
 
 	base.updateMDMutex.Lock()
 	defer base.updateMDMutex.Unlock()
@@ -824,14 +824,6 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 
 	var pending int
 	for _, row := range rows {
-		err := globalLimiter.Wait(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to wait on global row update limiter: %w", err)
-		}
-		err = table.Base.rowUpdateLimiter.Wait(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to wait on row update limiter: %w", err)
-		}
 		primaryKey, err := table.getPrimaryKey()
 		if err != nil {
 			return fmt.Errorf("failed to get next sequence: %w", err)
@@ -956,15 +948,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		}
 	}
 	for _, row := range rows {
-		err := globalLimiter.Wait(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to wait on global row update limiter: %w", err)
-		}
-		err = table.Base.rowUpdateLimiter.Wait(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to wait on row update limiter: %w", err)
-		}
-		err = table.updateRow(row.PKey, row.Data, uid, tx, mod)
+		err := table.updateRow(row.PKey, row.Data, uid, tx, mod)
 		if err != nil {
 			return fmt.Errorf("failed to update row: %w", err)
 		}
@@ -1100,15 +1084,7 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 
 	var pending int
 	for _, key := range primaryKeys {
-		err := globalLimiter.Wait(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to wait on global row update limiter: %w", err)
-		}
-		err = table.Base.rowUpdateLimiter.Wait(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to wait on row update limiter: %w", err)
-		}
-		err = table.deleteRow(key, deleteLinks, txn, mod)
+		err := table.deleteRow(key, deleteLinks, txn, mod)
 		if err != nil {
 			return fmt.Errorf("failed to delete row: %w", err)
 		}

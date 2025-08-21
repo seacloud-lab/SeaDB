@@ -32,8 +32,6 @@ type Config struct {
 
 		SlowQueryThreshold         int    // unit: millisecond
 		SlowQueryThresholdDuration string `envconfig:"SEADB_SLOW_QUERY_THRESHOLD" default:"1000ms"`
-		RowUpdateLimit             int    `envconfig:"SEADB_ROW_UPDATE_LIMIT" default:"5000"`
-		GlobalRowUpdateLimit       int    `envconfig:"SEADB_GLOBAL_ROW_UPDATE_LIMIT" default:"30000"`
 		DevMod                     bool   `envconfig:"SEADB_DEV_MOD"`
 		TransactionTimeout         int    // unit: second
 		TransactionTimeoutDuration string `envconfig:"SEADB_TRANSACTION_TIMEOUT" default:"300s"`

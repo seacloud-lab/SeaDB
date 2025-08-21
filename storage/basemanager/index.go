@@ -164,14 +164,6 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 	defer it.Close()
 
 	for it.Seek(0); it.Valid(); it.Next() {
-		err := globalLimiter.Wait(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to wait on global row update limiter: %w", err)
-		}
-		err = table.Base.rowUpdateLimiter.Wait(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to wait on row update limiter: %w", err)
-		}
 		item, err := it.item()
 		if err != nil {
 			return nil, fmt.Errorf("failed to get table item: %w", err)

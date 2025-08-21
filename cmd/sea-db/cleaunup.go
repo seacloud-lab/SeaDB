@@ -72,7 +72,7 @@ func cleanupBase(id string) error {
 	if err != nil {
 		return fmt.Errorf("failed to get kvBase id: %s, %w", id, err)
 	}
-	defer base.Close(true)
+	defer base.Close()
 
 	err = basemanager.CleanupBase(base)
 	if err != nil {

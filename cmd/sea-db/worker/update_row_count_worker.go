@@ -85,7 +85,7 @@ func (p *updateRowCountPool) handleUpdateRowCount(ctx context.Context, obj worke
 	if err != nil {
 		return fmt.Errorf("failed to get bm base %s: %w", task.BaseId, err)
 	}
-	defer base.Close(false)
+	defer base.Close()
 
 	table, err := base.GetTableByID(task.TableId, false, nil)
 	if err != nil {

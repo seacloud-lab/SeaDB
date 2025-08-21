@@ -87,7 +87,7 @@ func (h *FixIndexHandler) handle(ctx context.Context, obj worker_pool.Task) erro
 	if err != nil {
 		return fmt.Errorf("failed to get kv base: %w", err)
 	}
-	defer kvBase.Close(false)
+	defer kvBase.Close()
 
 	var table *basemanager.Table
 	table, err = kvBase.GetTableByID(task.TableId, true, nil)

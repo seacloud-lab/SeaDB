@@ -127,7 +127,7 @@ func getTablesMetadata(uuid, token string) (*metadataResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer base.Close(false)
+	defer base.Close()
 	res.Storage, err = base.Size()
 	if err != nil {
 		return nil, err
@@ -211,7 +211,7 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 
 	kvBase, err = bm.GetBase(uuid, false)
 	if err == nil {
-		defer kvBase.Close(false)
+		defer kvBase.Close()
 		return nil
 	}
 	if !errors.Is(err, bm.ErrBaseNotExist) {
@@ -230,7 +230,7 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	defer kvBase.Close(false)
+	defer kvBase.Close()
 
 	return nil
 }

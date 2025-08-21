@@ -224,11 +224,11 @@ func initStatsAllBases() error {
 
 		err = initStats(kvMetaBase, base)
 		if err != nil {
-			base.Close(true)
+			base.Close()
 			continue
 		}
 
-		base.Close(true)
+		base.Close()
 	}
 
 	return nil
@@ -340,7 +340,7 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 	if err != nil {
 		return nil
 	}
-	defer base.Close(false)
+	defer base.Close()
 
 	// An emptry table name matches all tables.
 	if tableName == "" {

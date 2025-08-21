@@ -396,7 +396,7 @@ func closeAllBases(bases *optimizer.Bases) {
 	}
 	for _, kvBase := range bases.KV {
 		if kvBase != nil {
-			kvBase.Close(false)
+			kvBase.Close()
 		}
 	}
 }
@@ -816,7 +816,7 @@ func addIndex(uuid, token, tableID string, columnNames []string) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("failed to get kv base %s: %w", uuid, err)
 	}
-	defer kvBase.Close(false)
+	defer kvBase.Close()
 
 	_, err = kvBase.GetTableByID(tableID, false, nil)
 	if errors.Is(err, basemanager.ErrTableNotExist) {
@@ -900,7 +900,7 @@ func deleteIndex(uuid, tableID string, indexID string) error {
 	if err != nil {
 		return fmt.Errorf("failed to get base %s in basemanager: %w", uuid, err)
 	}
-	defer base.Close(false)
+	defer base.Close()
 
 	table, err := base.GetTableByID(tableID, false, nil)
 	if err != nil {

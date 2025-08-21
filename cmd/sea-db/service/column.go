@@ -63,7 +63,7 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	defer base.Close(false)
+	defer base.Close()
 
 	table, err := base.GetTableByID(req.TableId, false, nil)
 	if err != nil {
@@ -144,7 +144,7 @@ func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	defer base.Close(false)
+	defer base.Close()
 
 	table, err := base.GetTableByID(req.TableId, false, nil)
 	if err != nil {
@@ -227,7 +227,7 @@ func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	defer base.Close(false)
+	defer base.Close()
 
 	table, err := base.GetTableByID(req.TableId, false, nil)
 	if err != nil {
@@ -309,7 +309,7 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	defer base.Close(false)
+	defer base.Close()
 
 	table, err := base.GetTableByID(req.TableId, false, nil)
 	if err != nil {

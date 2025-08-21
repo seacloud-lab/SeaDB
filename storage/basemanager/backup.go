@@ -322,7 +322,7 @@ func backupBase(uuid string) error {
 	if err != nil {
 		return fmt.Errorf("failed to get base %s: %w", uuid, err)
 	}
-	defer base.Close(true)
+	defer base.Close()
 
 	backups, err := listBackups(uuid)
 	if err != nil {

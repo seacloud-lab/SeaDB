@@ -102,7 +102,7 @@ func initBMBase(files map[string]string) error {
 		if err != nil {
 			return fmt.Errorf("failed to init base: %w", err)
 		}
-		defer base.Close(false)
+		defer base.Close()
 
 		tables, err := base.GetTables(nil)
 		if err != nil {
@@ -130,7 +130,7 @@ func execOnBase(name, sql string, params []interface{}, flags optimizer.Flags) (
 
 	kvBase, _ := bm.GetBase(uuid, false)
 	if kvBase != nil {
-		defer kvBase.Close(false)
+		defer kvBase.Close()
 	}
 
 	var (
