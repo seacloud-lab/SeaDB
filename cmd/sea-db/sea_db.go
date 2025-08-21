@@ -99,7 +99,7 @@ func runRoot(cmd *cobra.Command, args []string) {
 	worker.Init()
 	service.Init()
 
-	log.Info("Dtable DB started.")
+	log.Info("Sea DB started.")
 
 	server := service.NewServer()
 	serverClosed := make(chan struct{})
