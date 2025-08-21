@@ -239,35 +239,19 @@ func (base *Base) Close() {
 	defer baseCacheMutex.Unlock()
 
 	base.refCount--
-
 	if base.refCount > 0 {
 		return
 	}
 
-	// If another thread is opening the db again, that means it's been closed by base cache GC.
-	// (Otherwise GetBase should return the base directly from base cache.)
-	// We no longer need to close it again.
-	if _, ok := baseReady[base.ID]; ok {
-		log.Debugf("[%v] skip closing bm base %v", utils.GoID(), base.ID)
-		return
-	}
-
-	// Prevent other threads from opening it, as we need to release the base cache lock when closing db.
-	ready := make(chan struct{})
-	baseReady[base.ID] = ready
-	delete(baseCache, base.ID)
-	baseCacheMutex.Unlock()
-
 	log.Debugf("[%v] closing bm base %v", utils.GoID(), base.ID)
+
 	for _, table := range base.tableCacheByName {
 		table.pkCloser.SignalAndWait()
 	}
 	base.kv.Close()
-	log.Debugf("[%v] closed bm base %v", utils.GoID(), base.ID)
+	delete(baseCache, base.ID)
 
-	baseCacheMutex.Lock()
-	close(ready) // wakes all goroutines waiting on the channel
-	delete(baseReady, base.ID)
+	log.Debugf("[%v] closed bm base %v", utils.GoID(), base.ID)
 }
 
 func (base *Base) Size() (int64, error) {
