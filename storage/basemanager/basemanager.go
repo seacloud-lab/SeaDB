@@ -89,12 +89,7 @@ func Shutdown() {
 	// we need to ensure that there are no goroutines trying to acquire base at this time
 	// and all bases have been closed.
 	for _, base := range baseCache {
-		// balance the refCount before closing
-		baseCacheMutex.Lock()
-		base.refCount++
-		baseCacheMutex.Unlock()
-
-		base.Close()
+		base.HardClose()
 	}
 }
 
@@ -139,8 +134,6 @@ type Base struct {
 	// Any goroutines that want to update base metadata need to acquire this mutex first.
 	// The update procedure may then also acquire tableCacheMutex to update tables in cache.
 	updateMDMutex sync.Mutex
-
-	refCount int64
 }
 
 // GetBase returns a new Base object.
@@ -169,7 +162,6 @@ func GetCachedBase(baseID string) (*Base, bool) {
 		return nil, false
 	}
 
-	base.refCount++
 	log.Debugf("[%v] get kv Base %v from cache", utils.GoID(), baseID)
 
 	return base, true
@@ -183,7 +175,6 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 		baseCacheMutex.Lock()
 
 		if base, ok := baseCache[uuid]; ok {
-			base.refCount++
 			baseCacheMutex.Unlock()
 			log.Debugf("[%v] get kv Base %v from cache", utils.GoID(), uuid)
 			return base, true, nil
@@ -221,8 +212,6 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 			return nil, false, fmt.Errorf("failed to open base %v: %w", uuid, err)
 		}
 
-		base.refCount = 1
-
 		log.Debugf("[%v] opened kv Base %v", utils.GoID(), uuid)
 
 		baseCacheMutex.Lock()
@@ -235,13 +224,12 @@ func getBase(uuid string, create bool) (*Base, bool, error) {
 }
 
 func (base *Base) Close() {
+	// do noting
+}
+
+func (base *Base) HardClose() {
 	baseCacheMutex.Lock()
 	defer baseCacheMutex.Unlock()
-
-	base.refCount--
-	if base.refCount > 0 {
-		return
-	}
 
 	log.Debugf("[%v] closing bm base %v", utils.GoID(), base.ID)
 
