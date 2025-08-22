@@ -22,11 +22,11 @@ var getRowCountCloser *z.Closer
 
 func StatsInit() error {
 	needInitStats := false
-	basesStatsTable, err := kvMetaBase.GetTableByName("archived_bases_stats", false, nil)
+	basesStatsTable, err := kvMetaBase.GetTableByName("bases_stats", false, nil)
 	if err != nil {
 		if errors.Is(err, bm.ErrTableNotExist) {
 			needInitStats = true
-			table, err := kvMetaBase.NewTable("0000", "archived_bases_stats", 0)
+			table, err := kvMetaBase.NewTable("0000", "bases_stats", 0)
 			if err != nil {
 				return err
 			}
@@ -49,11 +49,11 @@ func StatsInit() error {
 		}
 	}
 
-	tablesStatsTable, err := kvMetaBase.GetTableByName("archived_tables_stats", false, nil)
+	tablesStatsTable, err := kvMetaBase.GetTableByName("tables_stats", false, nil)
 	if err != nil {
 		if errors.Is(err, bm.ErrTableNotExist) {
 			needInitStats = true
-			table, err := kvMetaBase.NewTable("0001", "archived_tables_stats", 0)
+			table, err := kvMetaBase.NewTable("0001", "tables_stats", 0)
 			if err != nil {
 				return err
 			}
@@ -230,14 +230,14 @@ func initStats(kvMetaBase, base *bm.Base) error {
 	}
 
 	for _, table := range tables {
-		sql := fmt.Sprintf("insert into archived_tables_stats (uuid, table_id, table_name, rows, last_rows) values (\"%s\", \"%s\", \"%s\", %d, %d)", base.ID, table.Id, table.Name, table.RowCount, table.RowCount)
+		sql := fmt.Sprintf("insert into tables_stats (uuid, table_id, table_name, rows, last_rows) values (\"%s\", \"%s\", \"%s\", %d, %d)", base.ID, table.Id, table.Name, table.RowCount, table.RowCount)
 		err := executeInsert(kvMetaBase, sql)
 		if err != nil {
 			return err
 		}
 	}
 
-	sql := fmt.Sprintf("insert into archived_bases_stats (uuid, storage) values (\"%s\", %d)", base.ID, storage)
+	sql := fmt.Sprintf("insert into bases_stats (uuid, storage) values (\"%s\", %d)", base.ID, storage)
 	err = executeInsert(kvMetaBase, sql)
 	if err != nil {
 		return err
@@ -299,7 +299,7 @@ func getRowCount(task *bm.GetRowCountTask) {
 		return
 	}
 
-	sql := fmt.Sprintf("select rows from archived_tables_stats where uuid=\"%s\" and table_id=\"%s\"", task.BaseId, task.TableId)
+	sql := fmt.Sprintf("select rows from tables_stats where uuid=\"%s\" and table_id=\"%s\"", task.BaseId, task.TableId)
 	rows, err := executeQuery(kvMetaBase, sql)
 	if err != nil {
 		result.Error = err
@@ -395,7 +395,7 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 		return nil
 	}
 
-	sql := fmt.Sprintf("select * from archived_bases_stats where uuid=\"%s\"", uuid)
+	sql := fmt.Sprintf("select * from bases_stats where uuid=\"%s\"", uuid)
 	rows, err := executeQuery(kvMetaBase, sql)
 	if err != nil {
 		return err
@@ -408,7 +408,7 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 		if err != nil {
 			return err
 		}
-		sql = fmt.Sprintf("insert into archived_bases_stats (uuid, storage) values (\"%s\", %d)", uuid, storage)
+		sql = fmt.Sprintf("insert into bases_stats (uuid, storage) values (\"%s\", %d)", uuid, storage)
 		err = executeInsert(kvMetaBase, sql)
 		if err != nil {
 			return err
@@ -427,10 +427,10 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 		}
 
 		table.UpdateStatistics()
-		sql := fmt.Sprintf("update archived_tables_stats set last_rows=%d where uuid=\"%s\" and table_id=\"%s\"", int(tableStat.Rows), uuid, tableStat.ID)
+		sql := fmt.Sprintf("update tables_stats set last_rows=%d where uuid=\"%s\" and table_id=\"%s\"", int(tableStat.Rows), uuid, tableStat.ID)
 		err := executeUpdate(kvMetaBase, sql)
 		if err != nil {
-			err := fmt.Errorf("updateStats: failed to update last_row of archived_tables_stats: %v", err)
+			err := fmt.Errorf("updateStats: failed to update last_row of tables_stats: %v", err)
 			return err
 		}
 
@@ -438,10 +438,10 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 		if err != nil {
 			return err
 		}
-		sql = fmt.Sprintf("update archived_bases_stats set storage=%d where uuid=\"%s\"", int(storage), uuid)
+		sql = fmt.Sprintf("update bases_stats set storage=%d where uuid=\"%s\"", int(storage), uuid)
 		err = executeUpdate(kvMetaBase, sql)
 		if err != nil {
-			err := fmt.Errorf("updateStats: failed to update storage of archived_bases_stats: %v", err)
+			err := fmt.Errorf("updateStats: failed to update storage of bases_stats: %v", err)
 			return err
 		}
 	}
@@ -450,7 +450,7 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 }
 
 func updateTableStats(kvMetaBase *bm.Base, uuid string, table *bm.Table) (*TableStat, error) {
-	sql := fmt.Sprintf("select last_rows from archived_tables_stats where uuid=\"%s\" and table_id=\"%s\"", uuid, table.Id)
+	sql := fmt.Sprintf("select last_rows from tables_stats where uuid=\"%s\" and table_id=\"%s\"", uuid, table.Id)
 	rows, err := executeQuery(kvMetaBase, sql)
 	if err != nil {
 		return nil, err
@@ -459,7 +459,7 @@ func updateTableStats(kvMetaBase *bm.Base, uuid string, table *bm.Table) (*Table
 	if len(rows) > 0 {
 		row := rows[0]
 		lastRowCount, _ := row["last_rows"].(float64)
-		sql := fmt.Sprintf("update archived_tables_stats set rows=%d, table_name=\"%s\" where uuid=\"%s\" and table_id=\"%s\"", table.RowCount, table.Name, uuid, table.Id)
+		sql := fmt.Sprintf("update tables_stats set rows=%d, table_name=\"%s\" where uuid=\"%s\" and table_id=\"%s\"", table.RowCount, table.Name, uuid, table.Id)
 		err := executeUpdate(kvMetaBase, sql)
 		if err != nil {
 			return nil, err
@@ -468,13 +468,7 @@ func updateTableStats(kvMetaBase *bm.Base, uuid string, table *bm.Table) (*Table
 		return tableStat, nil
 	}
 
-	// If there are no records in the archived_tables_stats table, we need to first get all rows from the key-value store and then write row count into the archived_tables_stats table.
-	err = table.ScanAndUpdateRowCount()
-	if err != nil {
-		return nil, err
-	}
-
-	sql = fmt.Sprintf("insert into archived_tables_stats (uuid, table_id, table_name, rows) values (\"%s\", \"%s\", \"%s\", %d)", uuid, table.Id, table.Name, table.RowCount)
+	sql = fmt.Sprintf("insert into tables_stats (uuid, table_id, table_name, rows) values (\"%s\", \"%s\", \"%s\", %d)", uuid, table.Id, table.Name, table.RowCount)
 	err = executeInsert(kvMetaBase, sql)
 	if err != nil {
 		return nil, err
@@ -503,7 +497,7 @@ type TableStat struct {
 func StatsOneBase(id string) (*BaseStat, error) {
 	stat := &BaseStat{ID: id}
 
-	sql := fmt.Sprintf("select storage from archived_bases_stats where uuid=\"%s\"", id)
+	sql := fmt.Sprintf("select storage from bases_stats where uuid=\"%s\"", id)
 	rows, err := executeQuery(kvMetaBase, sql)
 	if err != nil {
 		return nil, err
@@ -514,7 +508,7 @@ func StatsOneBase(id string) (*BaseStat, error) {
 		stat.Storage = storage
 	}
 
-	sql = fmt.Sprintf("select table_id, table_name, rows from archived_tables_stats where uuid=\"%s\"", id)
+	sql = fmt.Sprintf("select table_id, table_name, rows from tables_stats where uuid=\"%s\"", id)
 	rows, err = executeQuery(kvMetaBase, sql)
 	if err != nil {
 		return nil, err
@@ -547,7 +541,7 @@ func StatsAllBases() (*BasesStat, error) {
 	stats := &BasesStat{}
 
 	var storageSize float64
-	sql := "select storage from archived_bases_stats"
+	sql := "select storage from bases_stats"
 	rows, err := executeQuery(kvMetaBase, sql)
 	if err != nil {
 		return nil, err
@@ -561,7 +555,7 @@ func StatsAllBases() (*BasesStat, error) {
 	stats.Storage = storageSize
 	stats.NumOfBases = numOfBases
 
-	sql = "select sum(rows) from archived_tables_stats"
+	sql = "select sum(rows) from tables_stats"
 	rows, err = executeQuery(kvMetaBase, sql)
 	if err != nil {
 		return nil, err
@@ -598,7 +592,7 @@ func ListBases(orderBy string, asc, offset, limit int) (*BaseList, error) {
 	rowMap := make(map[string]*BaseStat)
 
 	if orderBy == "rows" {
-		sql := fmt.Sprintf("select uuid, sum(rows) from archived_tables_stats group by uuid order by sum(rows) %s %s", descStr, limitStr)
+		sql := fmt.Sprintf("select uuid, sum(rows) from tables_stats group by uuid order by sum(rows) %s %s", descStr, limitStr)
 		rows, err := executeQuery(kvMetaBase, sql)
 		if err != nil {
 			return nil, err
@@ -617,7 +611,7 @@ func ListBases(orderBy string, asc, offset, limit int) (*BaseList, error) {
 		}
 
 		idList := buildIDList(rowMap)
-		sql = fmt.Sprintf("select uuid, storage from archived_bases_stats where uuid in (%s)", idList)
+		sql = fmt.Sprintf("select uuid, storage from bases_stats where uuid in (%s)", idList)
 		rows, err = executeQuery(kvMetaBase, sql)
 		if err != nil {
 			return nil, err
@@ -631,9 +625,9 @@ func ListBases(orderBy string, asc, offset, limit int) (*BaseList, error) {
 	} else {
 		var sql string
 		if orderBy == "storage" {
-			sql = fmt.Sprintf("select uuid, storage from archived_bases_stats order by storage %s %s", descStr, limitStr)
+			sql = fmt.Sprintf("select uuid, storage from bases_stats order by storage %s %s", descStr, limitStr)
 		} else {
-			sql = fmt.Sprintf("select uuid, storage from archived_bases_stats %s", limitStr)
+			sql = fmt.Sprintf("select uuid, storage from bases_stats %s", limitStr)
 		}
 
 		rows, err := executeQuery(kvMetaBase, sql)
@@ -655,7 +649,7 @@ func ListBases(orderBy string, asc, offset, limit int) (*BaseList, error) {
 		}
 
 		idList := buildIDList(rowMap)
-		sql = fmt.Sprintf("select uuid, sum(rows) from archived_tables_stats where uuid in (%s) group by uuid", idList)
+		sql = fmt.Sprintf("select uuid, sum(rows) from tables_stats where uuid in (%s) group by uuid", idList)
 		rows, err = executeQuery(kvMetaBase, sql)
 		if err != nil {
 			return nil, err
@@ -696,13 +690,13 @@ func buildIDList(rowMap map[string]*BaseStat) string {
 }
 
 func RemoveBase(uuid string) error {
-	query := fmt.Sprintf("DELETE FROM archived_bases_stats WHERE uuid = %q;", uuid)
+	query := fmt.Sprintf("DELETE FROM bases_stats WHERE uuid = %q;", uuid)
 	err := executeDelete(kvMetaBase, query)
 	if err != nil {
 		return fmt.Errorf("failed to delete: %w", err)
 	}
 
-	query = fmt.Sprintf("DELETE FROM archived_tables_stats WHERE uuid = %q;", uuid)
+	query = fmt.Sprintf("DELETE FROM tables_stats WHERE uuid = %q;", uuid)
 	err = executeDelete(kvMetaBase, query)
 	if err != nil {
 		return fmt.Errorf("failed to delete: %w", err)
