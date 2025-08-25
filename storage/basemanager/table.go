@@ -28,6 +28,7 @@ var (
 	// RecalculateRowCountChannel
 	// To avoid circular references between worker and basemanager package, we use a channel to send task to worker pool.
 	RecalculateRowCountChannel = make(chan *UpdateRowCountTask, 100)
+	GetRowCountChannel         = make(chan *GetRowCountTask, 100)
 )
 
 type UpdateRowCountTask struct {
@@ -35,11 +36,22 @@ type UpdateRowCountTask struct {
 	TableId string
 }
 
+type GetRowCountTask struct {
+	BaseId  string
+	TableId string
+	Result  chan *GetRowCountResult
+}
+
+type GetRowCountResult struct {
+	RowCount int64
+	Error    error
+}
+
 // Table is used for accessing data in a table.
 // It also contains metadata for a table.
 type Table struct {
 	// we set RowCount as the first field for atomically access.
-	RowCount            int64     `json:"row_count"`
+	RowCount            int64     `json:"-"`
 	DtableFormatVersion int       `json:"dtable_format_version"`
 	FormatVersion       int       `json:"format_version"`
 	Id                  string    `json:"id"`
@@ -503,9 +515,28 @@ func initializeTable(base *Base, table *Table, tx fkv.Txn) error {
 
 	err = table.loadRowSchema(tx)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to load row schema: %w", err)
 	}
 
+	err = table.getRowCount()
+	if err != nil {
+		return fmt.Errorf("failed to get row count: %w", err)
+	}
+
+	return nil
+}
+
+func (table *Table) getRowCount() error {
+	if table.Base.ID == utils.MetabaseUUID {
+		return nil
+	}
+	resChan := make(chan *GetRowCountResult)
+	GetRowCountChannel <- &GetRowCountTask{BaseId: table.Base.ID, TableId: table.Id, Result: resChan}
+	result := <-resChan
+	if result.Error != nil {
+		return result.Error
+	}
+	table.RowCount = result.RowCount
 	return nil
 }
 
@@ -591,20 +622,10 @@ func (table *Table) initializeColumns() error {
 	return nil
 }
 
-func (table *Table) updateRowCount(rowCount int) error {
+func (table *Table) updateRowCount(rowCount int) {
 	table.rowCountMutex.Lock()
 	defer table.rowCountMutex.Unlock()
 	atomic.AddInt64(&table.RowCount, int64(rowCount))
-	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
-	val, err := json.Marshal(table)
-	if err != nil {
-		return err
-	}
-	err = table.Base.kv.Set(key, val)
-	if err != nil {
-		return err
-	}
-	return nil
 }
 
 // ScanAndUpdateRowCount
@@ -626,7 +647,8 @@ func (table *Table) ScanAndUpdateRowCount() error {
 		count++
 	}
 
-	return table.updateRowCount(count - int(table.RowCount))
+	table.updateRowCount(count - int(table.RowCount))
+	return nil
 }
 
 // Item is for internal use only
@@ -819,7 +841,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 
 	var count int
 	defer func() {
-		_ = table.updateRowCount(count)
+		table.updateRowCount(count)
 	}()
 
 	var pending int
@@ -1068,7 +1090,7 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 		tableCount := atomic.LoadInt64(&table.RowCount)
 		// if the table row count is already less than zero, we don't update statistic info.
 		if tableCount > 0 {
-			_ = table.updateRowCount(-count)
+			table.updateRowCount(-count)
 		}
 		recalculate := tableCount < int64(count)
 		if recalculate {

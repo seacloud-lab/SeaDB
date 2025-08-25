@@ -295,14 +295,15 @@ func encodeIndexValues(buf *bytes.Buffer, columns []*sqltypes.Column, values []i
 		}
 		switch col.Kind {
 		case sqltypes.KindFloat:
-			if x, ok := values[i].(float64); ok {
+			// When comparing int64 with float64, the value needs to be converted to the corresponding column type before encoding.
+			if x, ok := sqltypes.ToFloat64(values[i]); ok {
 				buf.WriteByte('\x01')
 				encodeFloatValue(buf, x)
 			} else {
 				buf.WriteByte('\x00')
 			}
 		case sqltypes.KindInt:
-			if x, ok := values[i].(int64); ok {
+			if x, ok := sqltypes.ToInt64(values[i]); ok {
 				buf.WriteByte('\x01')
 				encodeIntValue(buf, x)
 			} else {

@@ -247,7 +247,6 @@ type TableStats struct {
 	TableID          string
 	Name             string
 	RowCount         int64
-	KVRowCount       int64
 	LinksPerRow      float64
 	LinkedRowsPerRow float64
 }
