@@ -179,16 +179,6 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/commit{stash:\/?}`).Handler(newAppHandler("COMMIT TXN", commitTxnCB))
 	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/rollback{stash:\/?}`).Handler(newAppHandler("ROLLBACK TXN", rollBackTxnCB))
 
-	r.Methods("GET").Path(`/api/v1/backups{stash:\/?}`).Handler(newAppHandler("LIST BACKED UP BASES", listBackedUpBasesCB))
-	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/backup{stash:\/?}`).Handler(newReadOnlyAppHandler("LIST BASE BACKUPS", listBaseBackupsCB))
-	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/backup{stash:\/?}`).Handler(newAppHandler("DELETE BACKUPS", deleteBackupsCB))
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/backup{stash:\/?}`).Handler(newAppHandler("BACKUP BASE", backupBaseCB))
-	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/backup/task{stash:\/?}`).Handler(newAppHandler("QUERY BACKUP BASE TASK", queryBackupTaskCB))
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/restore/{version:[\d]+}{stash:\/?}`).Handler(newAppHandler("RESTORE BACKUP", restoreBackupCB))
-	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/restore/task{stash:\/?}`).Handler(newAppHandler("QUERY RESTORE BASE TASK", queryRestoreTaskCB))
-	r.Methods("POST").Path(`/api/v1/backup-all{stash:\/?}`).Handler(newAppHandler("BACKUP ALL", backupAllCB))
-	r.Methods("POST").Path(`/api/v1/restore-all{stash:\/?}`).Handler(newAppHandler("RESTORE ALL", restoreAllCB))
-
 	r.Methods("GET").Path(`/api/v1/stats{stash:\/?}`).Handler(newReadOnlyAppHandler("GET TOTAL STATS", statsCB))
 	r.Methods("GET").Path(`/api/v1/bases{stash:\/?}`).Handler(newReadOnlyAppHandler("LIST BASE STATS", statsBaseCB))
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base{stash:\/?}`).Handler(newAppHandler("CREATE BASE", createBaseCB))

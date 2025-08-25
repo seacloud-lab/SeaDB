@@ -1,3 +1,4 @@
+//lint:file-ignore U1000 Ignore all unused warnings in this file
 package service
 
 import (

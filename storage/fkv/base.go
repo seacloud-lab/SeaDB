@@ -1,7 +1,6 @@
 package fkv
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,7 +66,7 @@ func (fkv *FKV) initBaseInfo(pkey uint32, wtx *WTX) error {
 
 	wtx.set(fdb.Key(makeBaseInfoKey(fkv.baseID)), val)
 	wtx.set(fdb.Key(makeBasePkeyKey(pkey)), []byte(fkv.baseID))
-	wtx.set(fdb.Key(makeBaseVersionKey(pkey)), make([]byte, 8))
+	// wtx.set(fdb.Key(makeBaseVersionKey(pkey)), make([]byte, 8))
 
 	err = wtx.rawTx.Commit().Get()
 	if err != nil {
@@ -116,7 +115,7 @@ func DropBase(baseID string) error {
 
 	wtx.clear(fdb.Key(makeBaseInfoKey(baseID)))
 	wtx.clear(fdb.Key(makeBasePkeyKey(fkv.info.PKey)))
-	wtx.clear(fdb.Key(makeBaseVersionKey(fkv.info.PKey)))
+	// wtx.clear(fdb.Key(makeBaseVersionKey(fkv.info.PKey)))
 	wtx.clearPrefix(fdb.Key(fkv.makeDataKey(nil)))
 
 	err = wtx.rawTx.Commit().Get()
@@ -127,22 +126,25 @@ func DropBase(baseID string) error {
 }
 
 func (fkv *FKV) MaxVersion() (uint64, error) {
-	rtx, err := fkv.NewRTX()
-	if err != nil {
-		return 0, err
-	}
-	defer rtx.Close()
+	return 0, nil
+	/*
+		rtx, err := fkv.NewRTX()
+		if err != nil {
+			return 0, err
+		}
+		defer rtx.Close()
 
-	key := makeBaseVersionKey(fkv.info.PKey)
-	val, err := rtx.get(fdb.Key(key))
-	if err != nil {
-		return 0, err
-	} else if val == nil {
-		return 0, nil
-	}
+		key := makeBaseVersionKey(fkv.info.PKey)
+		val, err := rtx.get(fdb.Key(key))
+		if err != nil {
+			return 0, err
+		} else if val == nil {
+			return 0, nil
+		}
 
-	version := binary.LittleEndian.Uint64(val)
-	return version, nil
+		version := binary.LittleEndian.Uint64(val)
+		return version, nil
+	*/
 }
 
 func (fkv *FKV) Size() (int64, error) {
