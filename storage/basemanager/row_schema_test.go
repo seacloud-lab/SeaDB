@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/fkv"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 var columns = map[string]*sqltypes.Column{
@@ -84,12 +85,25 @@ func testRowSchema(baseID string) error {
 		return fmt.Errorf("failed to build test row data: %w", err)
 	}
 
+	for k, v := range row {
+		fmt.Printf("row %v: %#v\n", k, v)
+	}
 	data, err := table.marshalRow(row)
 	if err != nil {
 		return fmt.Errorf("failed to marshal row: %w", err)
 	}
 
 	newRow, err := table.unmarshalRow(data)
+	if err != nil {
+		return fmt.Errorf("failed to unmarshal row: %w", err)
+	}
+
+	err = compareRow(table.Columns, row, newRow)
+	if err != nil {
+		return fmt.Errorf("failed to compare row: %w", err)
+	}
+
+	newRow, err = unmarshalRow(table.Columns, table.rowSchema.Messages().ByName("Row"), data)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %w", err)
 	}
@@ -116,9 +130,6 @@ func testRowSchema(baseID string) error {
 	}
 
 	row = buildTestRowData2(table.ColumnsByName)
-	if err != nil {
-		return fmt.Errorf("failed to build test row data: %w", err)
-	}
 
 	data, err = table.marshalRow(row)
 	if err != nil {
@@ -126,6 +137,16 @@ func testRowSchema(baseID string) error {
 	}
 
 	newRow, err = table.unmarshalRow(data)
+	if err != nil {
+		return fmt.Errorf("failed to unmarshal row: %w", err)
+	}
+
+	err = compareRow(table.Columns, row, newRow)
+	if err != nil {
+		return fmt.Errorf("failed to compare row: %w", err)
+	}
+
+	newRow, err = unmarshalRow(table.Columns, table.rowSchema.Messages().ByName("Row"), data)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %w", err)
 	}
@@ -302,6 +323,17 @@ func testUpdateColumn(baseID string) error {
 		return fmt.Errorf("failed to compare row: %v", err)
 	}
 
+	newRow, err = unmarshalRow(table.Columns, table.rowSchema.Messages().ByName("Row"), data)
+	if err != nil {
+		return fmt.Errorf("failed to unmarshal row: %w", err)
+	}
+
+	// compare row after add columns.
+	err = compareRow(table.Columns, row, newRow)
+	if err != nil {
+		return fmt.Errorf("failed to compare row: %v", err)
+	}
+
 	row, err = buildTestRowData4(table.ColumnsByName)
 	if err != nil {
 		return fmt.Errorf("failed to build test row data: %v", err)
@@ -341,6 +373,17 @@ func testUpdateColumn(baseID string) error {
 		return fmt.Errorf("failed to compare row: %v", err)
 	}
 
+	newRow, err = unmarshalRow(table.Columns, table.rowSchema.Messages().ByName("Row"), data)
+	if err != nil {
+		return fmt.Errorf("failed to unmarshal row: %w", err)
+	}
+
+	// compare row after delete columns.
+	err = compareRow(table.Columns, row, newRow)
+	if err != nil {
+		return fmt.Errorf("failed to compare row: %v", err)
+	}
+
 	return nil
 }
 
@@ -371,5 +414,17 @@ func buildTestRowData4(columnsByName map[string]*sqltypes.Column) (sqltypes.Row,
 	row[columnsByName["multiple"].Key] = value
 	row[columnsByName["int64"].Key] = int64(2222)
 
+	return row, nil
+}
+
+func unmarshalRow(cols []*sqltypes.Column, desc protoreflect.MessageDescriptor, data []byte) (sqltypes.Row, error) {
+	row := make(sqltypes.Row)
+	for _, col := range cols {
+		name := protoreflect.Name("_" + col.Key)
+		val := sqltypes.UnmarshalValue(data, desc, name)
+		if val != nil {
+			row[col.Key] = val
+		}
+	}
 	return row, nil
 }
