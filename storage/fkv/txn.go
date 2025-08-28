@@ -17,9 +17,11 @@ const (
 	txTimeout int64 = 5000
 )
 
+/*
 var (
 	txVersionIncrement = []byte("\x01\x00\x00\x00\x00\x00\x00\x00")
 )
+*/
 
 // Txn defines the interface for generic transaction operations.
 // It is implemented by RTX and WTX.
@@ -159,8 +161,8 @@ func (wtx *WTX) Close() {
 }
 
 func (wtx *WTX) Commit() error {
-	key := makeBaseVersionKey(wtx.fkv.info.PKey)
-	wtx.rawTx.Add(fdb.Key(key), txVersionIncrement)
+	// key := makeBaseVersionKey(wtx.fkv.info.PKey)
+	// wtx.rawTx.Add(fdb.Key(key), txVersionIncrement)
 	err := wtx.rawTx.Commit().Get()
 	if err != nil {
 		return fmt.Errorf("failed to commit fdb tx: %w", err)
