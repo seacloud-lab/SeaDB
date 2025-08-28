@@ -17,9 +17,11 @@ const (
 	txTimeout int64 = 5000
 )
 
+/*
 var (
 	txVersionIncrement = []byte("\x01\x00\x00\x00\x00\x00\x00\x00")
 )
+*/
 
 // Txn defines the interface for generic transaction operations.
 // It is implemented by RTX and WTX.
