@@ -25,12 +25,14 @@ func makeBasePkeyKey(pkey uint32) []byte {
 	return buf
 }
 
+/*
 func makeBaseVersionKey(pkey uint32) []byte {
 	var buf []byte
 	buf = append(buf, baseVersionPrefix...)
 	buf = binary.LittleEndian.AppendUint32(buf, pkey)
 	return buf
 }
+*/
 
 func (fkv *FKV) makeDataKey(key []byte) []byte {
 	var buf []byte

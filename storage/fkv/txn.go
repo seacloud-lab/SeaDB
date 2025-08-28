@@ -159,8 +159,8 @@ func (wtx *WTX) Close() {
 }
 
 func (wtx *WTX) Commit() error {
-	key := makeBaseVersionKey(wtx.fkv.info.PKey)
-	wtx.rawTx.Add(fdb.Key(key), txVersionIncrement)
+	// key := makeBaseVersionKey(wtx.fkv.info.PKey)
+	// wtx.rawTx.Add(fdb.Key(key), txVersionIncrement)
 	err := wtx.rawTx.Commit().Get()
 	if err != nil {
 		return fmt.Errorf("failed to commit fdb tx: %w", err)
