@@ -12,177 +12,178 @@ import (
 // It returns nil if the field is not found or if there is an error during
 // unmarshaling.
 func UnmarshalValue(data []byte, desc protoreflect.MessageDescriptor, name protoreflect.Name) any {
-	for len(data) > 0 {
-		fd, v, n := unmarshalFirstValue(data, desc)
-		if n < 0 {
-			return nil
-		}
-		data = data[n:]
-		if fd == nil {
-			continue
-		}
-		if fd.Name() == name {
-			return v
-		}
+	if len(data) == 0 {
+		return nil
 	}
-	return nil
+	fd := desc.Fields().ByName(name)
+	if fd == nil {
+		return nil
+	}
+	n := skipFields(data, fd.Number())
+	if n < 0 {
+		return nil
+	}
+	var v any
+	switch {
+	case fd.IsMap():
+		// The map type is not in use.
+		return nil
+	case fd.IsList():
+		v, n = unmarshalList(data[n:], fd)
+	default:
+		v, n = unmarshalScalar(data[n:], fd)
+	}
+	if n < 0 {
+		return nil
+	}
+	return v
 }
 
-func unmarshalFirstValue(data []byte, desc protoreflect.MessageDescriptor) (field protoreflect.FieldDescriptor, value any, offset int) {
+func skipFields(data []byte, num protowire.Number) int {
+	var offset int
 	for len(data) > 0 {
-		fd, v, n := unmarshalFirstField(data, desc)
+		tag, tp, n := protowire.ConsumeTag(data)
 		if n < 0 {
-			return nil, nil, -1
+			return -1
+		} else if tag > protowire.MaxValidNumber {
+			return -1
+		}
+
+		if tag == num {
+			break
 		}
 		data = data[n:]
 		offset += n
-		if fd != nil {
-			field = fd
-			value = v
-			break
+
+		n = protowire.ConsumeFieldValue(tag, tp, data)
+		if n < 0 {
+			return -1
 		}
+		data = data[n:]
+		offset += n
 	}
-	if field == nil || !field.IsList() {
-		return
+	return offset
+}
+
+func unmarshalList(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
+	if len(data) == 0 {
+		return nil, 0
 	}
 
-	// For list types, we need to continue reading until we find a different
-	// field.
+	var offset int
 	slice := NewSQLSlice(KindString)
-	slice.Elements = append(slice.Elements, value)
 	for len(data) > 0 {
-		fd, v, n := unmarshalFirstField(data, desc)
+		v, n := unmarshalScalar(data, fd)
 		if n < 0 {
-			return nil, nil, -1
-		}
-		if fd == nil || fd.Name() != field.Name() {
+			return nil, -1
+		} else if n == 0 {
 			break
 		}
 		data = data[n:]
 		offset += n
 		slice.Elements = append(slice.Elements, v)
 	}
-	value = slice
-	return
+	return slice, offset
 }
 
-func unmarshalFirstField(data []byte, desc protoreflect.MessageDescriptor) (protoreflect.FieldDescriptor, any, int) {
-	var offset int
+func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
+	if len(data) == 0 {
+		return nil, 0
+	}
 
+	var offset int
 	tag, tp, n := protowire.ConsumeTag(data)
 	if n < 0 {
-		return nil, nil, -1
+		return nil, -1
 	} else if tag > protowire.MaxValidNumber {
-		return nil, nil, -1
+		return nil, -1
 	}
 	data = data[n:]
 	offset += n
 
-	fd := desc.Fields().ByNumber(tag)
-	if fd == nil {
-		n := protowire.ConsumeFieldValue(tag, tp, data)
-		if n < 0 {
-			return nil, nil, -1
-		}
-		offset += n
-		return nil, nil, offset
+	if tag != fd.Number() {
+		return nil, 0
 	}
 
 	switch fd.Kind() {
 	case protoreflect.BoolKind:
 		if tp != protowire.VarintType {
-			return nil, nil, -1
+			return nil, -1
 		}
 		v, n := protowire.ConsumeVarint(data)
 		if n < 0 {
-			return nil, nil, -1
+			return nil, -1
 		}
 		offset += n
-		return fd, protowire.DecodeBool(v), offset
+		return protowire.DecodeBool(v), offset
 
 	case protoreflect.Int32Kind:
 		if tp != protowire.VarintType {
-			return nil, nil, -1
+			return nil, -1
 		}
 		v, n := protowire.ConsumeVarint(data)
 		if n < 0 {
-			return nil, nil, -1
+			return nil, -1
 		}
 		offset += n
-		return fd, int32(v), offset
+		return int32(int64(v)), offset
 
 	case protoreflect.Int64Kind:
 		if tp != protowire.VarintType {
-			return nil, nil, -1
+			return nil, -1
 		}
 		v, n := protowire.ConsumeVarint(data)
 		if n < 0 {
-			return nil, nil, -1
+			return nil, -1
 		}
 		offset += n
-		return fd, int64(v), offset
+		return int64(v), offset
 
 	case protoreflect.DoubleKind:
 		if tp != protowire.Fixed64Type {
-			return nil, nil, -1
+			return nil, -1
 		}
 		v, n := protowire.ConsumeFixed64(data)
 		if n < 0 {
-			return nil, nil, -1
+			return nil, -1
 		}
 		offset += n
-		return fd, math.Float64frombits(v), offset
+		return math.Float64frombits(v), offset
 
 	case protoreflect.StringKind:
 		if tp != protowire.BytesType {
-			return nil, nil, -1
+			return nil, -1
 		}
 		v, n := protowire.ConsumeBytes(data)
 		if n < 0 {
-			return nil, nil, -1
+			return nil, -1
 		}
 		offset += n
-		return fd, string(v), offset
+		return string(v), offset
 
 	case protoreflect.MessageKind:
 		if tp != protowire.BytesType {
-			return nil, nil, -1
+			return nil, -1
 		}
 		chunk, n := protowire.ConsumeBytes(data)
 		if n < 0 {
-			return nil, nil, -1
+			return nil, -1
 		}
 		offset += n
 
-		var (
-			sec  int64
-			nsec int64
-		)
-		for len(chunk) > 0 {
-			d, v, n := unmarshalFirstField(chunk, fd.Message())
-			if n < 0 {
-				return nil, nil, -1
-			}
-			chunk = chunk[n:]
-
-			if d == nil {
-				continue
-			}
-			switch string(d.Name()) {
-			case "seconds":
-				if s, ok := v.(int64); ok {
-					sec = s
-				}
-			case "nanos":
-				if s, ok := v.(int32); ok {
-					nsec = int64(s)
-				}
-			}
+		msg := fd.Message()
+		if msg == nil || msg.FullName() != "google.protobuf.Timestamp" {
+			return nil, -1
 		}
-		return fd, time.Unix(sec, nsec).Local(), offset
+		v := UnmarshalValue(chunk, msg, protoreflect.Name("seconds"))
+		sec, _ := v.(int64)
+		v = UnmarshalValue(chunk, msg, protoreflect.Name("nanos"))
+		nsec, _ := v.(int32)
+
+		return time.Unix(sec, int64(nsec)).Local(), offset
 
 	default:
-		return nil, nil, -1
+		return nil, -1
 	}
 }
 
