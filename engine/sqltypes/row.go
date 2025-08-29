@@ -7,18 +7,12 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 	"google.golang.org/protobuf/encoding/protowire"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/dynamicpb"
 )
 
 const (
 	typeKVRow    = 0x00
 	typeJointRow = 0x01
-)
-
-var (
-	emptyBsonRow, _ = bson.Marshal(make(map[string]interface{}))
 )
 
 // SQLRow defines the interface used in SQL execution.
@@ -90,17 +84,9 @@ type KVRow struct {
 	JoinCache  syncmap                        `bson:"joincache"`
 	ForJoin    bool                           `bson:"forjoin"`
 	Descriptor protoreflect.MessageDescriptor `bson:"-"`
-	message    *dynamicpb.Message
 }
 
 func NewKVRow(descriptor protoreflect.MessageDescriptor, pkey uint64, raw []byte, forJoin bool) *KVRow {
-	// We use empty bson row instead of nil for performance reasons:
-	// (bson.Raw).LookupErr() function would generate a stack trace if nil is
-	// passed, which is quite expensive.
-	if raw == nil {
-		raw = emptyBsonRow
-	}
-
 	if forJoin {
 		return &KVRow{
 			Raw:        raw,
@@ -108,7 +94,6 @@ func NewKVRow(descriptor protoreflect.MessageDescriptor, pkey uint64, raw []byte
 			ForJoin:    true,
 			Descriptor: descriptor,
 		}
-
 	}
 
 	return &KVRow{
@@ -136,26 +121,9 @@ func (row *KVRow) Get(key string) interface{} {
 	if row.Descriptor == nil {
 		return nil
 	}
-	if row.message == nil {
-		message := dynamicpb.NewMessage(row.Descriptor)
-		err := proto.Unmarshal(row.Raw, message)
-		if err != nil {
-			return nil
-		}
-		row.message = message
-	}
 
 	fieldName := protoreflect.Name("_" + key)
-	fieldDesc := row.Descriptor.Fields().ByName(fieldName)
-	if fieldDesc == nil {
-		return nil
-	}
-
-	var v any
-	if row.message.Has(fieldDesc) {
-		reflectValue := row.message.Get(fieldDesc)
-		v = PbValueToRowValue(fieldDesc, reflectValue)
-	}
+	v := UnmarshalValue(row.Raw, row.Descriptor, fieldName)
 
 	if row.ForJoin {
 		row.JoinCache.Store(key, v)
@@ -163,34 +131,6 @@ func (row *KVRow) Get(key string) interface{} {
 		row.Cache[key] = v
 	}
 	return v
-}
-
-func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflect.Value) any {
-	switch fieldDesc.Kind() {
-	case protoreflect.StringKind:
-		if fieldDesc.IsList() {
-			slice := NewSQLSlice(KindString)
-			list := value.List()
-			for i := 0; i < list.Len(); i++ {
-				slice.Elements = append(slice.Elements, list.Get(i).String())
-			}
-			return slice
-		}
-		return value.String()
-	case protoreflect.DoubleKind:
-		return value.Float()
-	case protoreflect.Int64Kind:
-		return value.Int()
-	case protoreflect.BoolKind:
-		return value.Bool()
-	case protoreflect.MessageKind:
-		message := value.Message()
-		seconds := message.Get(message.Descriptor().Fields().ByName("seconds")).Int()
-		nanos := message.Get(message.Descriptor().Fields().ByName("nanos")).Int()
-		return time.Unix(seconds, nanos).Local()
-	}
-
-	return nil
 }
 
 func (row *KVRow) Set(key string, val interface{}) {
@@ -215,22 +155,19 @@ func (row *KVRow) Exist(key string) bool {
 
 	}
 
-	if row.message == nil {
-		message := dynamicpb.NewMessage(row.Descriptor)
-		err := proto.Unmarshal(row.Raw, message)
-		if err != nil {
-			return false
-		}
-		row.message = message
-	}
-
 	fieldName := protoreflect.Name("_" + key)
-	fieldDesc := row.Descriptor.Fields().ByName(fieldName)
-	if fieldDesc == nil {
+	if row.Descriptor.Fields().ByName(fieldName) == nil {
 		return false
 	}
+	v := UnmarshalValue(row.Raw, row.Descriptor, fieldName)
 
-	return row.message.Has(fieldDesc)
+	if row.ForJoin {
+		row.JoinCache.Store(key, v)
+	} else {
+		row.Cache[key] = v
+	}
+
+	return v != nil
 }
 
 func (row *KVRow) PrimaryKey() int64 {

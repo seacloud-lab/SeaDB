@@ -3,6 +3,7 @@ package basemanager
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"testing"
@@ -21,6 +22,13 @@ func TestMain(m *testing.M) {
 	option.Storage.DataDir = "testdata"
 	option.Backup.BackupInterval = 24 * 3600
 	option.Others.Env = "test"
+
+	err := fkv.Init()
+	if err != nil {
+		fmt.Printf("failed to init: %v\n", err)
+		os.Exit(1)
+	}
+
 	go handleGetRowCount()
 	os.Exit(m.Run())
 }
@@ -111,10 +119,6 @@ func prepareDatabase(t *testing.T, filename, baseID string) {
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		t.Fatalf("failed to prepare database: %v", err)
-	}
-	err = fkv.Init()
-	if err != nil {
-		t.Fatalf("failed to init: %v", err)
 	}
 	err = Init(true)
 	if err != nil {
