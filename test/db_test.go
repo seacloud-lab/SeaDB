@@ -48,6 +48,7 @@ func testMain(m *testing.M) int {
 	option.Others.Env = "test"
 	option.Storage.DataDir = "testdata/data"
 	option.SQL.DefaultResultRows = 10000
+	utils.MetabaseUUID = "7ef06a73-d3e6-4564-9b53-759fb7aafa80"
 	defer clean()
 
 	service.Init()

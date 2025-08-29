@@ -17,9 +17,7 @@ import (
 	"gopkg.in/ini.v1"
 )
 
-const (
-	MetabaseUUID = "f5a24a4e-a5bf-463a-b878-13b0a3a509c8"
-)
+var MetabaseUUID = "f5a24a4e-a5bf-463a-b878-13b0a3a509c8"
 
 // ParseTime convert timeStr into time struct.
 // The time string should be in "2020-08-09 12:00:01" format or "2019-10-12T07:20:50.52Z" format.
