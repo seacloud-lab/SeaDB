@@ -36,8 +36,6 @@ type queryContext struct {
 	// FilterColumns contains all referenced column keys by where
 	FilterColumns map[string][]string
 
-	tableNeedCalLinkCost map[string]bool
-
 	// ctx and cancel are used to stop the operator in the middle of the
 	// execution.
 	ctx    context.Context
@@ -122,17 +120,16 @@ func (err CheckError) Is(target error) bool {
 
 func NewQueryContext(ctx context.Context, wg *sync.WaitGroup, bases *Bases) *queryContext {
 	qc := &queryContext{
-		tblRefs:              make(map[string]*ast.TableNameRef),
-		tblCols:              make(map[string]sqltypes.Columns),
-		fieldAlias:           make(map[string]ast.AliasInfo),
-		groupMap:             make(map[string]int),
-		RefColumns:           make(map[string][]string),
-		FilterColumns:        make(map[string][]string),
-		tableNeedCalLinkCost: make(map[string]bool),
-		txById:               make(map[string]fkv.Txn),
-		tableJoinIndex:       make(map[string]int),
-		wg:                   wg,
-		metadata:             new(sqltypes.OutputMetadata),
+		tblRefs:        make(map[string]*ast.TableNameRef),
+		tblCols:        make(map[string]sqltypes.Columns),
+		fieldAlias:     make(map[string]ast.AliasInfo),
+		groupMap:       make(map[string]int),
+		RefColumns:     make(map[string][]string),
+		FilterColumns:  make(map[string][]string),
+		txById:         make(map[string]fkv.Txn),
+		tableJoinIndex: make(map[string]int),
+		wg:             wg,
+		metadata:       new(sqltypes.OutputMetadata),
 	}
 
 	qc.bases = bases

@@ -208,6 +208,14 @@ func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum in
 		}
 
 		passed++
+
+		// The RTX snapshot can become inconsistent once it exceeds the
+		// underlying transaction TTL, so row counts may change during the
+		// second loop (the size can become zero). We therefore perform an
+		// additional check on size.
+		if size == 0 {
+			break
+		}
 	}
 
 	// Add last bucket

@@ -236,8 +236,6 @@ func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, cond *JoinConditi
 	cardinality1, ok1 := getCardinality(qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
 	cardinality2, ok2 := getCardinality(qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
 
-	innerStats := tableStats[TableKey(cond.Base2ID, cond.Table2ID)]
-
 	if !ok1 && !ok2 {
 		cardinality = min(outerTableRowCount, innerTableRowCount)
 	} else if ok1 && ok2 {
@@ -262,7 +260,7 @@ func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, cond *JoinConditi
 		totalJoins = min(totalJoins, innerTableRowCount)
 	}
 
-	overallCost := outerPlan.Cost.OverallCost + RandKVCost*totalJoins + RandKVCost*innerStats.LinksPerRow + RandKVCost*2*innerStats.LinkedRowsPerRow
+	overallCost := outerPlan.Cost.OverallCost + RandKVCost*totalJoins
 
 	return overallCost
 }

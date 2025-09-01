@@ -27,7 +27,6 @@ type SelectPlanner struct {
 	tree *JoinTree
 
 	tableStats map[string]*plans.TableStats
-	linkStats  map[string]*plans.LinkStats
 
 	// interestingOrders is a map from table ID to a list of column keys.
 	interestingOrders map[string][]string
@@ -38,7 +37,6 @@ func newPlanner(qc *queryContext) *SelectPlanner {
 	planner.qc = qc
 	planner.tree = new(JoinTree)
 	planner.tableStats = make(map[string]*plans.TableStats)
-	planner.linkStats = make(map[string]*plans.LinkStats)
 	return planner
 }
 
@@ -329,7 +327,6 @@ func (planner *SelectPlanner) searchPrimitivePlans() {
 	for _, ts := range planner.tree.Level(0) {
 		planner.buildTableScanPlans(ts)
 		planner.buildIndexScanPlans(ts)
-		planner.buildLinkScanPlans(ts)
 	}
 }
 
@@ -343,7 +340,7 @@ func (planner *SelectPlanner) buildTableScanPlans(ts *TableSet) {
 	joinIndex := planner.qc.tableJoinIndex[tableKey]
 
 	outputRows := ts.tableRows * ts.predicateSelectivity
-	overallCost := SeqKVCost*float64(stats.RowCount) + RandKVCost*(outputRows*stats.LinksPerRow) + (RandKVCost*2)*(outputRows*stats.LinkedRowsPerRow)
+	overallCost := SeqKVCost * float64(stats.RowCount)
 
 	plan := plans.NewTableScanPlan(joinIndex, baseID, tableID, stats.Name, predicates)
 	plan.Cost.StartUpCost = 0
@@ -386,7 +383,7 @@ func (planner *SelectPlanner) buildIndexScanPlans(ts *TableSet) {
 
 		qual := plans.NewRangeQual(column.Kind, nil, nil, false, false)
 		outputRows := ts.tableRows * ts.predicateSelectivity
-		overallCost := RandKVCost*float64(stats.RowCount) + RandKVCost*(outputRows*stats.LinksPerRow) + (RandKVCost*2)*(outputRows*stats.LinkedRowsPerRow)
+		overallCost := RandKVCost * float64(stats.RowCount)
 
 		joinIndex := planner.qc.tableJoinIndex[tableKey]
 		plan := plans.NewIndexScanPlan(joinIndex, baseID, table.Id, table.Name, column.Key, column.Name, index.Id, qual, mixPredicates(ts.predicates), 1)
@@ -502,7 +499,8 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, baseID string,
 			kind := index.ColumnKinds[0]
 			if kind != sqltypes.KindTime &&
 				kind != sqltypes.KindFloat &&
-				kind != sqltypes.KindInt {
+				kind != sqltypes.KindInt &&
+				kind != sqltypes.KindString {
 				continue
 			}
 
@@ -512,9 +510,6 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, baseID string,
 			qual = plans.NewRangeQual(cond.rangeKind, cond.loValue, cond.upValue, cond.lowerInc, cond.upperInc)
 		}
 
-		// Additional cost of link columns is included.
-		overallCost += RandKVCost*(outputRows*stats.LinksPerRow) + (RandKVCost*2)*(outputRows*stats.LinkedRowsPerRow)
-
 		if ts.plans.GetOPlan(planKey) == nil || overallCost < ts.plans.GetOPlan(planKey).Cost.OverallCost {
 			plan := plans.NewIndexScanPlan(joinIndex, baseID, table.Id, table.Name, key, name, index.Id, qual, predicates, selectivity)
 			plan.Cost.StartUpCost = 0
@@ -523,24 +518,6 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, baseID string,
 
 			ts.plans.SetSPlan(planKey, plan)
 			ts.plans.SetOPlan(planKey, plan)
-		}
-	}
-}
-
-func (planner *SelectPlanner) buildLinkScanPlans(ts *TableSet) {
-	conds := make(map[string]*columnConds)
-	for _, node := range ts.predicates {
-		switch x := node.(type) {
-		case *ast.BinaryOpExpr:
-			resolveBinaryExpr(x, conds)
-		case *ast.BetweenExpr:
-			resolveBetweenExpr(x, conds)
-		case *ast.PatternInExpr:
-			resolveInExpr(x, conds)
-		case *ast.PatternLikeExpr:
-			resolveLikeExpr(x, conds)
-		case *ast.ExtendedSliceExpr:
-			resolveSliceExpr(x, conds)
 		}
 	}
 }
@@ -796,8 +773,6 @@ func (planner *SelectPlanner) searchAggregationPlans() (*plans.PlanNode, error) 
 			x.SelectList = planner.qc.selectList
 		case *plans.IndexScanOp:
 			x.SelectList = planner.qc.selectList
-		case *plans.LinkScanOp:
-			x.SelectList = planner.qc.selectList
 		case *plans.LoopJoinOp:
 			x.SelectList = planner.qc.selectList
 		case *plans.MergeJoinOp:
@@ -1031,8 +1006,6 @@ func (planner *SelectPlanner) setDescendings(node *plans.PlanNode) {
 		planner.setDescendings(node.Children[1])
 	case *plans.LoopJoinOp:
 		planner.setDescendings(node.Children[0])
-	case *plans.LinkScanOp:
-		return
 	case *plans.IndexScanOp:
 		switch x.IndexQual.(type) {
 		case *plans.RangeQual:
