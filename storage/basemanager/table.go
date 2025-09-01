@@ -28,7 +28,6 @@ var (
 	// RecalculateRowCountChannel
 	// To avoid circular references between worker and basemanager package, we use a channel to send task to worker pool.
 	RecalculateRowCountChannel = make(chan *UpdateRowCountTask, 100)
-	GetRowCountChannel         = make(chan *GetRowCountTask, 100)
 )
 
 type UpdateRowCountTask struct {
@@ -518,26 +517,18 @@ func initializeTable(base *Base, table *Table, tx fkv.Txn) error {
 		return fmt.Errorf("failed to load row schema: %w", err)
 	}
 
-	err = table.getRowCount()
-	if err != nil {
-		return fmt.Errorf("failed to get row count: %w", err)
-	}
+	table.getRowCount(tx)
 
 	return nil
 }
 
-func (table *Table) getRowCount() error {
-	if table.Base.ID == utils.MetabaseUUID {
-		return nil
+func (table *Table) getRowCount(tx fkv.Txn) {
+	key := append([]byte{rowCountKeyFlag}, []byte(table.Id)...)
+	value, err := tx.Get(key)
+	if err != nil {
+		return
 	}
-	resChan := make(chan *GetRowCountResult)
-	GetRowCountChannel <- &GetRowCountTask{BaseId: table.Base.ID, TableId: table.Id, Result: resChan}
-	result := <-resChan
-	if result.Error != nil {
-		return result.Error
-	}
-	table.RowCount = result.RowCount
-	return nil
+	table.RowCount = int64(binary.BigEndian.Uint64(value))
 }
 
 // AddColumns adds new columns to a table. If some columns already exist, it returns an error.
@@ -626,6 +617,16 @@ func (table *Table) updateRowCount(rowCount int) {
 	table.rowCountMutex.Lock()
 	defer table.rowCountMutex.Unlock()
 	atomic.AddInt64(&table.RowCount, int64(rowCount))
+
+	key := append([]byte{rowCountKeyFlag}, []byte(table.Id)...)
+	value := make([]byte, 8)
+	binary.BigEndian.PutUint64(value, uint64(table.RowCount))
+
+	bw := table.Base.NewBatchWriter()
+	bw.Set(key, value)
+	if err := bw.Flush(); err != nil {
+		log.Errorf("failed to update table row count: %v", err)
+	}
 }
 
 // ScanAndUpdateRowCount

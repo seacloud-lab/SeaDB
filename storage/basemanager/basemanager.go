@@ -33,6 +33,7 @@ const (
 	rowSeqKeyFlag   byte = '\x03'
 	colStatsKeyFlag byte = '\x04'
 	rowSchemaFlag   byte = '\x05'
+	rowCountKeyFlag byte = '\x06'
 )
 
 var (
