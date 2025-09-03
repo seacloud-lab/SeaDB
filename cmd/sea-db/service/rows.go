@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
@@ -88,14 +87,6 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 	if err != nil {
 		return 0, &appError{
 			Error:   fmt.Errorf("failed to insert rows to base %s: %w", uuid, err),
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
-	}
-	err = metabase.UpdateBaseStats(uuid, tableName)
-	if err != nil {
-		return 0, &appError{
-			Error:   fmt.Errorf("failed to update base stats for table %s in base %s: %w", tableName, uuid, err),
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
 		}
@@ -379,15 +370,6 @@ func deleteRows(ctx context.Context, token, uuid, tableId, tableName string, row
 	if err != nil {
 		return 0, &appError{
 			Error:   fmt.Errorf("failed to delete rows in base %s: %w", uuid, err),
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
-	}
-
-	err = metabase.UpdateBaseStats(uuid, bmTable.Name)
-	if err != nil {
-		return len(rowPKs), &appError{
-			Error:   fmt.Errorf("failed to update base stats for table %s in base %s: %w", bmTable.Name, uuid, err),
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
 		}

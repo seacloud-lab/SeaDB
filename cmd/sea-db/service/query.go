@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
 	"github.com/seafileltd/sea-db/engine/execute"
 	"github.com/seafileltd/sea-db/engine/optimizer"
@@ -571,10 +570,6 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 	if err := plan.Op.Error(); err != nil {
 		return err
 	}
-	if tx == nil {
-		tableName := stmt.Table.Name.Name
-		metabase.UpdateBaseStats(kvBase.ID, tableName)
-	}
 
 	return nil
 }
@@ -614,13 +609,6 @@ func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteSt
 	queryWg.Wait()
 	if err := execute.Error(ctx, plan); err != nil {
 		return err
-	}
-	if kvBase != nil && tx == nil {
-		tableName := stmt.Table.Name.Name
-		err = metabase.UpdateBaseStats(kvBase.ID, tableName)
-		if err != nil {
-			return fmt.Errorf("failed to update base stats for table %s in base %s: %w", tableName, kvBase.ID, err)
-		}
 	}
 
 	return nil

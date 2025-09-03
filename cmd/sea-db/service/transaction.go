@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
 	"github.com/seafileltd/sea-db/storage/basemanager"
@@ -194,7 +193,7 @@ func commitTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	uuid := wrpTx.GetBase().ID
 
-	updateTables, err := sqltxn.Commit(txnId)
+	_, err = sqltxn.Commit(txnId)
 	if err != nil {
 		if errors.Is(err, sqltxn.ErrTxnNotFound) {
 			return &appError{
@@ -215,10 +214,6 @@ func commitTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
 		}
-	}
-	// update metaData
-	for table := range updateTables {
-		_ = metabase.UpdateBaseStats(uuid, table)
 	}
 	return nil
 }

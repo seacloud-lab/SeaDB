@@ -206,6 +206,15 @@ func (wtx *WTX) set(key fdb.KeyConvertible, val []byte) {
 	wtx.rawTx.Set(key, val)
 }
 
+// Add performs an addition of little-endian integers.
+func (wtx *WTX) Add(key, val []byte) {
+	wtx.add(fdb.Key(wtx.fkv.makeDataKey(key)), val)
+}
+
+func (wtx *WTX) add(key fdb.KeyConvertible, val []byte) {
+	wtx.rawTx.Add(key, val)
+}
+
 func (wtx *WTX) Delete(key []byte) {
 	wtx.clear(fdb.Key(wtx.fkv.makeDataKey(key)))
 }

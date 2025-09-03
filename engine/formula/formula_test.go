@@ -172,18 +172,8 @@ func TestMain(m *testing.M) {
 	option.Storage.DataDir = "testdata"
 	option.Backup.BackupInterval = 24 * 3600
 	option.Others.Env = "test"
-	go handleGetRowCount()
 	code := m.Run()
 	os.Exit(code)
-}
-
-func handleGetRowCount() {
-	for task := range bm.GetRowCountChannel {
-		if task == nil {
-			continue
-		}
-		task.Result <- &bm.GetRowCountResult{}
-	}
 }
 
 func initBase(uuid, path string) (*bm.Base, error) {

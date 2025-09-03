@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
@@ -190,16 +189,6 @@ func restoreBackup(dtableID string, restoreLatest bool, version uint64, newDtabl
 		return fmt.Errorf("failed to get base %s: %w", newDtableID, err)
 	}
 	defer base.Close()
-	tables, err := base.GetTables(nil)
-	if err != nil {
-		return fmt.Errorf("failed to get tables from base %s: %w", newDtableID, err)
-	}
-	for _, table := range tables {
-		err = metabase.UpdateBaseStats(newDtableID, table.Name)
-		if err != nil {
-			return fmt.Errorf("failed to update base stats for table %s in base %s: %w", table.Name, newDtableID, err)
-		}
-	}
 
 	return nil
 }

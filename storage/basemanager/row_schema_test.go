@@ -85,9 +85,6 @@ func testRowSchema(baseID string) error {
 		return fmt.Errorf("failed to build test row data: %w", err)
 	}
 
-	for k, v := range row {
-		fmt.Printf("row %v: %#v\n", k, v)
-	}
 	data, err := table.marshalRow(row)
 	if err != nil {
 		return fmt.Errorf("failed to marshal row: %w", err)

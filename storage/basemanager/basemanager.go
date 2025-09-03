@@ -33,6 +33,7 @@ const (
 	rowSeqKeyFlag   byte = '\x03'
 	colStatsKeyFlag byte = '\x04'
 	rowSchemaFlag   byte = '\x05'
+	rowCountKeyFlag byte = '\x06'
 )
 
 var (
@@ -431,6 +432,10 @@ func CleanupBase(base *Base) error {
 			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
 		}
 		prefix = append([]byte{rowSchemaFlag}, tableID...)
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
+		prefix = append([]byte{rowCountKeyFlag}, tableID...)
 		if err := base.deleteByPrefix(prefix); err != nil {
 			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
 		}

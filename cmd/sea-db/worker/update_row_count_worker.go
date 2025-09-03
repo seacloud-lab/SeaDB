@@ -6,7 +6,6 @@ import (
 
 	"sync"
 
-	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	log "github.com/sirupsen/logrus"
@@ -94,11 +93,6 @@ func (p *updateRowCountPool) handleUpdateRowCount(ctx context.Context, obj worke
 	err = table.ScanAndUpdateRowCount()
 	if err != nil {
 		return fmt.Errorf("failed to update row count for bm table %s in base %s: %w", task.TableId, task.BaseId, err)
-	}
-
-	err = metabase.UpdateBaseStats(task.BaseId, table.Name)
-	if err != nil {
-		log.Errorf("failed to update base stats for table %s in base %s: %v", table.Name, task.BaseId, err)
 	}
 
 	return nil

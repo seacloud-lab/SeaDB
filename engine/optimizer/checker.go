@@ -1059,7 +1059,7 @@ func checkJoinColumn(qc *queryContext, baseID, tableID, columnKey string) bool {
 		return true
 	} else if err != nil {
 		return false
-	} else if table.RowCount == 0 {
+	} else if table.RowCount() == 0 {
 		return true
 	}
 

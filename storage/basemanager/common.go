@@ -8,7 +8,7 @@ func (base *Base) NewReadTx() (fkv.Txn, error) {
 	return base.kv.NewRTX()
 }
 
-func (base *Base) NewWriteTx() (fkv.Txn, error) {
+func (base *Base) NewWriteTx() (*fkv.WTX, error) {
 	return base.kv.NewWTX()
 }
 

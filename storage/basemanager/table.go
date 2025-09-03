@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
@@ -28,7 +26,6 @@ var (
 	// RecalculateRowCountChannel
 	// To avoid circular references between worker and basemanager package, we use a channel to send task to worker pool.
 	RecalculateRowCountChannel = make(chan *UpdateRowCountTask, 100)
-	GetRowCountChannel         = make(chan *GetRowCountTask, 100)
 )
 
 type UpdateRowCountTask struct {
@@ -36,22 +33,10 @@ type UpdateRowCountTask struct {
 	TableId string
 }
 
-type GetRowCountTask struct {
-	BaseId  string
-	TableId string
-	Result  chan *GetRowCountResult
-}
-
-type GetRowCountResult struct {
-	RowCount int64
-	Error    error
-}
-
 // Table is used for accessing data in a table.
 // It also contains metadata for a table.
 type Table struct {
 	// we set RowCount as the first field for atomically access.
-	RowCount            int64     `json:"-"`
 	DtableFormatVersion int       `json:"dtable_format_version"`
 	FormatVersion       int       `json:"format_version"`
 	Id                  string    `json:"id"`
@@ -74,8 +59,6 @@ type Table struct {
 	Indexes map[string]*Index `json:"indexes"`
 	// ids of deleted indexes
 	DeletedIndexes []string `json:"deleted_indexes"` // only accessed within basemanager
-
-	rowCountMutex sync.Mutex
 
 	// a channel for requesting the next primary key.
 	pkCh chan *pkRequest
@@ -518,25 +501,6 @@ func initializeTable(base *Base, table *Table, tx fkv.Txn) error {
 		return fmt.Errorf("failed to load row schema: %w", err)
 	}
 
-	err = table.getRowCount()
-	if err != nil {
-		return fmt.Errorf("failed to get row count: %w", err)
-	}
-
-	return nil
-}
-
-func (table *Table) getRowCount() error {
-	if table.Base.ID == utils.MetabaseUUID {
-		return nil
-	}
-	resChan := make(chan *GetRowCountResult)
-	GetRowCountChannel <- &GetRowCountTask{BaseId: table.Base.ID, TableId: table.Id, Result: resChan}
-	result := <-resChan
-	if result.Error != nil {
-		return result.Error
-	}
-	table.RowCount = result.RowCount
 	return nil
 }
 
@@ -623,9 +587,32 @@ func (table *Table) initializeColumns() error {
 }
 
 func (table *Table) updateRowCount(rowCount int) {
-	table.rowCountMutex.Lock()
-	defer table.rowCountMutex.Unlock()
-	atomic.AddInt64(&table.RowCount, int64(rowCount))
+	key := append([]byte{rowCountKeyFlag}, []byte(table.Id)...)
+	value := make([]byte, 8)
+	binary.LittleEndian.PutUint64(value, uint64(rowCount))
+
+	wtx, err := table.Base.NewWriteTx()
+	if err != nil {
+		log.Errorf("failed to create write transaction in table %s of base %s: %v", table.Name, table.Base.ID, err)
+		return
+	}
+	wtx.Add(key, value)
+	wtx.Commit()
+}
+
+func (table *Table) RowCount() int64 {
+	key := append([]byte{rowCountKeyFlag}, []byte(table.Id)...)
+	rtx, err := table.Base.NewReadTx()
+	if err != nil {
+		log.Errorf("failed to create read transaction in table %s of base %s: %v", table.Name, table.Base.ID, err)
+		return 0
+	}
+	value, err := rtx.Get(key)
+	if err != nil || len(value) == 0 {
+		return 0
+	}
+
+	return int64(binary.LittleEndian.Uint64(value))
 }
 
 // ScanAndUpdateRowCount
@@ -647,7 +634,8 @@ func (table *Table) ScanAndUpdateRowCount() error {
 		count++
 	}
 
-	table.updateRowCount(count - int(table.RowCount))
+	rowCount := table.RowCount()
+	table.updateRowCount(count - int(rowCount))
 	return nil
 }
 
@@ -1087,7 +1075,7 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLink
 func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier, record bool) error {
 	var count int
 	defer func() {
-		tableCount := atomic.LoadInt64(&table.RowCount)
+		tableCount := table.RowCount()
 		// if the table row count is already less than zero, we don't update statistic info.
 		if tableCount > 0 {
 			table.updateRowCount(-count)
@@ -1165,7 +1153,7 @@ func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, 
 }
 
 func (table *Table) ReadRowByID(rowID string, tx fkv.Txn) (sqltypes.SQLRow, error) {
-	if table.RowCount == 0 {
+	if table.RowCount() == 0 {
 		return nil, fmt.Errorf("row %s doesn't exist in table %s", rowID, table.Id)
 	}
 
