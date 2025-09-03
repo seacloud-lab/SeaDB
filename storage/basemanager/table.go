@@ -591,13 +591,7 @@ func (table *Table) updateRowCount(rowCount int) {
 	value := make([]byte, 8)
 	binary.LittleEndian.PutUint64(value, uint64(rowCount))
 
-	wtx, err := table.Base.NewWriteTx()
-	if err != nil {
-		log.Errorf("failed to create write transaction in table %s of base %s: %v", table.Name, table.Base.ID, err)
-		return
-	}
-	wtx.Add(key, value)
-	wtx.Commit()
+	table.Base.kv.Add(key, value)
 }
 
 func (table *Table) RowCount() int64 {

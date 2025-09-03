@@ -63,6 +63,18 @@ func (fkv *FKV) Delete(key []byte) error {
 	return nil
 }
 
+// Add performs an addition of little-endian integers.
+func (fkv *FKV) Add(key, val []byte) {
+	fkv.add(fdb.Key(fkv.makeDataKey(key)), val)
+}
+
+func (fkv *FKV) add(key fdb.KeyConvertible, val []byte) {
+	database.Transact(func(tx fdb.Transaction) (interface{}, error) {
+		tx.Add(key, val)
+		return nil, nil
+	})
+}
+
 type Iterator struct {
 	fkv     *FKV
 	tx      Txn
