@@ -212,7 +212,10 @@ func (wtx *WTX) Add(key, val []byte) {
 }
 
 func (wtx *WTX) add(key fdb.KeyConvertible, val []byte) {
-	wtx.rawTx.Add(key, val)
+	database.Transact(func(tx fdb.Transaction) (interface{}, error) {
+		tx.Add(key, val)
+		return nil, nil
+	})
 }
 
 func (wtx *WTX) Delete(key []byte) {

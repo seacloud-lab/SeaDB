@@ -203,7 +203,7 @@ func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum in
 			// Add previous bucket and open next bucket
 			bucket = append(bucket, prevValue)
 			bucket = append(bucket, passed)
-			bucket = append(bucket, distinctCount)
+			bucket = append(bucket, float64(distinctCount))
 			buckets = append(buckets, bucket)
 			bucket = sqltypes.Bucket{currValue}
 			distinctCount = 1
@@ -221,7 +221,7 @@ func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum in
 	if len(bucket) != 0 {
 		bucket = append(bucket, currValue)
 		bucket = append(bucket, passed)
-		bucket = append(bucket, distinctCount)
+		bucket = append(bucket, float64(distinctCount))
 		buckets = append(buckets, bucket)
 	}
 
