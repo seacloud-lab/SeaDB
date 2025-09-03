@@ -65,11 +65,8 @@ func (op *TableScanOp) start() {
 		defer op.tx.Close()
 	}
 
-	var cal *formula.Calculator
-	if !op.plan.DisableCalc {
-		cal, _ = formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
-		defer cal.Close()
-	}
+	cal, _ := formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
+	defer cal.Close()
 
 	kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 	if errors.Is(err, bm.ErrTableNotExist) {
@@ -204,10 +201,8 @@ func (op *IndexScanOp) start() {
 		op.cmp = sqltypes.CompareAscNL
 	}
 
-	if !op.plan.DisableCalc {
-		op.cal, _ = formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
-		defer op.cal.Close()
-	}
+	op.cal, _ = formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
+	defer op.cal.Close()
 
 	err = op.scanIndex(it)
 	if err != nil {

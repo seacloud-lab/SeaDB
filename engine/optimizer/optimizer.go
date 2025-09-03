@@ -21,7 +21,7 @@ func Init(config option.SQLConfig) {
 	SQLConfig = config
 	CpuOpCost = 0.05
 	HashOpCost = 0.002
-	RandKVCost = 5.0
+	RandKVCost = 3.0
 	BufferFileCost = 2.2
 	SeqKVCost = 1.0
 }
@@ -31,15 +31,6 @@ type Flags struct {
 
 	// This flag forces the optimizer to use table scan plan.
 	ForceTableScan bool
-
-	// This flag forces the optimizer to use DuckDB optimization.
-	ForceDuckDB bool
-	// This flag forces the optimizer to bypass DuckDB optimization.
-	SkipDuckDB bool
-
-	// This flag forces the optimizer to return error when DuckDB optimization
-	// failed.
-	FailDuckDB bool
 
 	ConvertLink bool
 

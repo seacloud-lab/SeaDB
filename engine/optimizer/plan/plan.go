@@ -96,13 +96,9 @@ type TableScanOp struct {
 	JoinIndex int
 	Filter    ast.ExprNode
 
-	// DisableCalc is true if the current operator is a child of LinkScanOp.
-	DisableCalc bool
-
 	// SelectList is empty unless current operator is the root operator of a
 	// JOIN tree.
-	SelectList     []*ast.SelectField
-	DuckDBFormulas map[string]sqltypes.Row
+	SelectList []*ast.SelectField
 
 	// In some cases, like when there is no group_op etc,
 	// the offset can be processed directly by scan_op, which avoids calculate too many useless rows (formula).
@@ -118,17 +114,6 @@ func NewTableScanPlan(joinIndex int, baseID, tableID, name string,
 	op.TableName = name
 	op.JoinIndex = joinIndex
 	op.Filter = filter
-	return newPlanNode(op)
-}
-
-func NewLinkTableScanPlan(joinIndex int, baseID, id, name string, filter ast.ExprNode) *PlanNode {
-	op := new(TableScanOp)
-	op.BaseID = baseID
-	op.TableID = id
-	op.TableName = name
-	op.JoinIndex = joinIndex
-	op.Filter = filter
-	op.DisableCalc = true
 	return newPlanNode(op)
 }
 
@@ -148,13 +133,9 @@ type IndexScanOp struct {
 	Descending bool
 	Filter     ast.ExprNode
 
-	// DisableCalc is true if the current operator is a child of LinkScanOp.
-	DisableCalc bool
-
 	// SelectList is empty unless current operator is the root operator of a
 	// JOIN tree.
-	SelectList     []*ast.SelectField
-	DuckDBFormulas map[string]sqltypes.Row
+	SelectList []*ast.SelectField
 }
 
 func NewIndexScanPlan(joinIndex int, baseID, tableID, tableName, columnKey, columnName, indexID string, indexQual Qualifier, filter ast.ExprNode, condSelectivity float64) *PlanNode {
@@ -168,20 +149,6 @@ func NewIndexScanPlan(joinIndex int, baseID, tableID, tableName, columnKey, colu
 	op.IndexID = indexID
 	op.IndexQual = indexQual
 	op.Filter = filter
-	return newPlanNode(op)
-}
-
-func NewLinkIndexScanPlan(joinIndex int, baseID, tableID, tableName, columnKey, columnName, indexID string, indexQual Qualifier) *PlanNode {
-	op := new(IndexScanOp)
-	op.BaseID = baseID
-	op.TableID = tableID
-	op.TableName = tableName
-	op.JoinIndex = joinIndex
-	op.ColumnKey = columnKey
-	op.ColumnName = columnName
-	op.IndexID = indexID
-	op.IndexQual = indexQual
-	op.DisableCalc = true
 	return newPlanNode(op)
 }
 
@@ -227,50 +194,11 @@ func (op *IndexScanOp) explain(buf *bytes.Buffer) {
 	}
 }
 
-type LinkScanOp struct {
-	BaseID          string
-	TableID         string
-	TableName       string
-	JoinIndex       int
-	LinkedJoinIndex int
-	LinkInfos       []LinkInfo
-	Filter          ast.ExprNode
-
-	// SelectList is empty unless current operator is the root operator of a
-	// JOIN tree.
-	SelectList     []*ast.SelectField
-	DuckDBFormulas map[string]sqltypes.Row
-}
-
 type TableStats struct {
-	BaseID           string
-	TableID          string
-	Name             string
-	RowCount         int64
-	LinksPerRow      float64
-	LinkedRowsPerRow float64
-}
-
-type LinkStats struct {
-	BaseID    string
-	LinkID    string
-	LinkCount int64
-}
-
-func NewLinkScanPlan(joinIndex, linkedJoinIndex int, baseID, tableID, tableName string, linkInfos []LinkInfo, filter ast.ExprNode) *PlanNode {
-	op := new(LinkScanOp)
-	op.BaseID = baseID
-	op.TableID = tableID
-	op.TableName = tableName
-	op.JoinIndex = joinIndex
-	op.LinkedJoinIndex = linkedJoinIndex
-	op.LinkInfos = linkInfos
-	op.Filter = filter
-	return newPlanNode(op)
-}
-
-func (op *LinkScanOp) explain(buf *bytes.Buffer) {
-	fmt.Fprintf(buf, "Link Scan on %s", op.TableName)
+	BaseID   string
+	TableID  string
+	Name     string
+	RowCount int64
 }
 
 type LoopJoinOp struct {
@@ -297,8 +225,7 @@ type LoopJoinOp struct {
 
 	// SelectList is empty unless current operator is the root operator of a
 	// JOIN tree.
-	SelectList     []*ast.SelectField
-	DuckDBFormulas map[string]sqltypes.Row
+	SelectList []*ast.SelectField
 }
 
 func NewLoopJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTableID, outerTableName, outerColumnKey, outerColumnName, innerBaseID, innerTableID, innerTableName, innerColumnKey, innerColumnName string, innerTableFilter, multiTableFilter ast.ExprNode) *PlanNode {
@@ -546,12 +473,6 @@ type ColumnInfo struct {
 	TableID    string
 	ColumnKey  string
 	ColumnKind sqltypes.Kind
-}
-
-type LinkInfo struct {
-	TableID      string
-	LinkID       string
-	IsLinkedBack bool
 }
 
 type SortKey struct {
