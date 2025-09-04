@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"runtime/debug"
 	"time"
 
@@ -26,9 +27,16 @@ var (
 	// RecalculateRowCountChannel
 	// To avoid circular references between worker and basemanager package, we use a channel to send task to worker pool.
 	RecalculateRowCountChannel = make(chan *UpdateRowCountTask, 100)
+
+	UpdateStatisticsChannel = make(chan *UpdateStatisticsTask, 100)
 )
 
 type UpdateRowCountTask struct {
+	BaseId  string
+	TableId string
+}
+
+type UpdateStatisticsTask struct {
 	BaseId  string
 	TableId string
 }
@@ -587,21 +595,73 @@ func (table *Table) initializeColumns() error {
 }
 
 func (table *Table) updateRowCount(rowCount int) {
-	key := append([]byte{rowCountKeyFlag}, []byte(table.Id)...)
+	key := new(bytes.Buffer)
+	key.WriteByte(rowCountKeyFlag)
+	key.WriteString(table.Id)
+	key.WriteString("row_count")
+
+	table.updateRowCountWithKey(key.Bytes(), rowCount)
+
+	table.checkAndUpdateStatistics()
+}
+
+func (table *Table) updateRowCountWithKey(key []byte, rowCount int) {
 	value := make([]byte, 8)
 	binary.LittleEndian.PutUint64(value, uint64(rowCount))
 
 	table.Base.kv.Add(key, value)
 }
 
+func (table *Table) checkAndUpdateStatistics() {
+	currentRows := table.RowCount()
+	lastRows := table.LastRowCount()
+
+	if lastRows == 0 {
+		go func() {
+			UpdateStatisticsChannel <- &UpdateStatisticsTask{BaseId: table.Base.ID, TableId: table.Id}
+		}()
+		return
+	}
+
+	changes := math.Abs(float64(currentRows-int64(lastRows))) / float64(lastRows)
+	if changes >= StatisticRefreshThreshold {
+		go func() {
+			UpdateStatisticsChannel <- &UpdateStatisticsTask{BaseId: table.Base.ID, TableId: table.Id}
+		}()
+		return
+	}
+}
+
 func (table *Table) RowCount() int64 {
-	key := append([]byte{rowCountKeyFlag}, []byte(table.Id)...)
-	rtx, err := table.Base.NewReadTx()
-	if err != nil {
-		log.Errorf("failed to create read transaction in table %s of base %s: %v", table.Name, table.Base.ID, err)
+	key := new(bytes.Buffer)
+	key.WriteByte(rowCountKeyFlag)
+	key.WriteString(table.Id)
+	key.WriteString("row_count")
+
+	value, err := table.Base.kv.Get(key.Bytes())
+	if err != nil || len(value) == 0 {
 		return 0
 	}
-	value, err := rtx.Get(key)
+
+	return int64(binary.LittleEndian.Uint64(value))
+}
+
+func (table *Table) updateLastRowCount(rowCount int) {
+	key := new(bytes.Buffer)
+	key.WriteByte(rowCountKeyFlag)
+	key.WriteString(table.Id)
+	key.WriteString("last_row_count")
+
+	table.updateRowCountWithKey(key.Bytes(), rowCount)
+}
+
+func (table *Table) LastRowCount() int64 {
+	key := new(bytes.Buffer)
+	key.WriteByte(rowCountKeyFlag)
+	key.WriteString(table.Id)
+	key.WriteString("last_row_count")
+
+	value, err := table.Base.kv.Get(key.Bytes())
 	if err != nil || len(value) == 0 {
 		return 0
 	}

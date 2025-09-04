@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"reflect"
 	"time"
 
@@ -88,6 +87,8 @@ func (table *Table) buildHistogram(index *Index, bucketNum int) (*sqltypes.Histo
 	if err != nil {
 		return nil, fmt.Errorf("failed to set pairs: %w", err)
 	}
+
+	table.updateLastRowCount(ht.LastRowCount - int(table.LastRowCount()))
 
 	return ht, nil
 }
@@ -256,23 +257,7 @@ func (table *Table) GetStats(columnKey string, tx fkv.Txn) (*sqltypes.Histogram,
 	key = append(key, []byte(columnKey)...)
 	val, err := tx.Get(key)
 	if errors.Is(err, fkv.ErrKeyNotFound) {
-		index, err := table.GetIndexMatch(true, columnKey)
-		if err != nil {
-			return nil, nil
-		}
-		ht, err := table.buildHistogram(index, 100)
-		if err != nil {
-			return nil, err
-		}
-		if col != nil && col.Kind == sqltypes.KindTime {
-			for _, b := range ht.Buckets {
-				s, _ := b[0].(string)
-				b[0], _ = time.Parse(time.RFC3339Nano, s)
-				s, _ = b[1].(string)
-				b[1], _ = time.Parse(time.RFC3339Nano, s)
-			}
-		}
-		return ht, nil
+		return nil, nil
 	} else if err != nil {
 		return nil, fmt.Errorf("failed to get stats: %w", err)
 	}
@@ -281,16 +266,6 @@ func (table *Table) GetStats(columnKey string, tx fkv.Txn) (*sqltypes.Histogram,
 		return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 	}
 
-	if table.needToUpdate(ht) {
-		index, err := table.GetIndexMatch(true, columnKey)
-		if err != nil {
-			return nil, err
-		}
-		ht, err = table.buildHistogram(index, 100)
-		if err != nil {
-			return nil, err
-		}
-	}
 	if col != nil && col.Kind == sqltypes.KindTime {
 		for _, b := range ht.Buckets {
 			s, _ := b[0].(string)
@@ -300,16 +275,4 @@ func (table *Table) GetStats(columnKey string, tx fkv.Txn) (*sqltypes.Histogram,
 		}
 	}
 	return ht, nil
-}
-
-func (table *Table) needToUpdate(ht *sqltypes.Histogram) bool {
-	currentRows := table.RowCount()
-	rows := ht.LastRowCount
-
-	if rows == 0 {
-		return true
-	}
-
-	changes := math.Abs(float64(currentRows-int64(rows))) / float64(rows)
-	return changes >= StatisticRefreshThreshold
 }
