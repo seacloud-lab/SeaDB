@@ -369,24 +369,21 @@ func toSQLSliceOfAny(columnType string, v any) *sqltypes.SQLSlice {
 
 // GetBaseList returns all base ids except the metabase.
 func GetBaseList() ([]string, error) {
-	entries, err := os.ReadDir(option.Storage.DataDir)
+	baseIds, err := fkv.ListBases()
 	if err != nil {
 		return nil, err
 	}
 
 	var ids []string
-	for _, entry := range entries {
-		if !entry.IsDir() {
+	for _, baseId := range baseIds {
+		if baseId == utils.MetabaseUUID {
 			continue
 		}
-		if entry.Name() == utils.MetabaseUUID {
-			continue
-		}
-		_, err := genuuid.Parse(entry.Name())
+		_, err := genuuid.Parse(baseId)
 		if err != nil {
 			continue
 		}
-		ids = append(ids, entry.Name())
+		ids = append(ids, baseId)
 	}
 	return ids, nil
 }

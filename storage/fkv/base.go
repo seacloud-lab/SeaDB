@@ -98,6 +98,32 @@ func (fkv *FKV) loadBaseInfo() error {
 	return nil
 }
 
+func ListBases() ([]string, error) {
+	bases := []string{}
+	prefix, _ := fdb.PrefixRange(baseInfoPrefix)
+	_, err := database.ReadTransact(func(tr fdb.ReadTransaction) (interface{}, error) {
+		it := tr.GetRange(prefix, fdb.RangeOptions{}).Iterator()
+
+		for it.Advance() {
+			kv, err := it.Get()
+			if err != nil {
+				return nil, err
+			}
+			if len(kv.Key) < 2 {
+				continue
+			}
+			bases = append(bases, string(kv.Key[2:]))
+		}
+
+		return nil, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return bases, nil
+}
+
 func DropBase(baseID string) error {
 	fkv, err := Open(baseID, false)
 	if errors.Is(err, ErrBaseNotFound) {
