@@ -17,7 +17,7 @@ const (
 	StatisticRefreshThreshold float64 = 0.1
 )
 
-func (table *Table) UpdateStatistics() error {
+func (table *Table) UpdateStatistics(rowCount int64) error {
 	colKeys := make(map[string]struct{})
 	for _, index := range table.Indexes {
 		// only single column indexes should be used to create statistics
@@ -53,7 +53,7 @@ func (table *Table) UpdateStatistics() error {
 	// rebuild statistics from indexes
 	for _, index := range table.Indexes {
 		if len(index.columns) == 1 {
-			if _, err := table.buildHistogram(index, 100); err != nil {
+			if _, err := table.buildHistogram(index, 100, rowCount); err != nil {
 				return fmt.Errorf("failed to build histogram: %w", err)
 			}
 		}
@@ -62,7 +62,7 @@ func (table *Table) UpdateStatistics() error {
 	return nil
 }
 
-func (table *Table) buildHistogram(index *Index, bucketNum int) (*sqltypes.Histogram, error) {
+func (table *Table) buildHistogram(index *Index, bucketNum int, rowCount int64) (*sqltypes.Histogram, error) {
 	var err error
 	var ht *sqltypes.Histogram
 	col := index.columns[0]
@@ -88,7 +88,12 @@ func (table *Table) buildHistogram(index *Index, bucketNum int) (*sqltypes.Histo
 		return nil, fmt.Errorf("failed to set pairs: %w", err)
 	}
 
-	table.updateLastRowCount(ht.LastRowCount - int(table.LastRowCount()))
+	lastRowCount, err := table.LastRowCount()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get last row count: %w", err)
+	}
+
+	table.updateLastRowCount(int(rowCount - lastRowCount))
 
 	return ht, nil
 }

@@ -219,9 +219,12 @@ func initStats(kvMetaBase, base *bm.Base) error {
 	}
 
 	for _, table := range tables {
-		rowCount := table.RowCount()
+		rowCount, err := table.RowCount()
+		if err != nil {
+			return err
+		}
 		sql := fmt.Sprintf("insert into tables_stats (uuid, table_id, table_name, rows, last_rows) values (\"%s\", \"%s\", \"%s\", %d, %d)", base.ID, table.Id, table.Name, rowCount, rowCount)
-		err := executeInsert(kvMetaBase, sql)
+		err = executeInsert(kvMetaBase, sql)
 		if err != nil {
 			return err
 		}
@@ -366,7 +369,10 @@ func updateTableStats(kvMetaBase *bm.Base, uuid string, table *bm.Table) (*Table
 		return nil, err
 	}
 
-	rowCount := table.RowCount()
+	rowCount, err := table.RowCount()
+	if err != nil {
+		return nil, err
+	}
 	if len(rows) > 0 {
 		row := rows[0]
 		lastRowCount, _ := row["last_rows"].(float64)

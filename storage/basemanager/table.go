@@ -37,8 +37,9 @@ type UpdateRowCountTask struct {
 }
 
 type UpdateStatisticsTask struct {
-	BaseId  string
-	TableId string
+	BaseId   string
+	TableId  string
+	RowCount int64
 }
 
 // Table is used for accessing data in a table.
@@ -602,7 +603,9 @@ func (table *Table) updateRowCount(rowCount int) {
 
 	table.updateRowCountWithKey(key.Bytes(), rowCount)
 
-	table.checkAndUpdateStatistics()
+	if err := table.checkAndUpdateStatistics(); err != nil {
+		log.Errorf("failed to check and update statistics for base %s table %s: %v", table.Base.ID, table.Id, err)
+	}
 }
 
 func (table *Table) updateRowCountWithKey(key []byte, rowCount int) {
@@ -612,38 +615,49 @@ func (table *Table) updateRowCountWithKey(key []byte, rowCount int) {
 	table.Base.kv.Add(key, value)
 }
 
-func (table *Table) checkAndUpdateStatistics() {
-	currentRows := table.RowCount()
-	lastRows := table.LastRowCount()
+func (table *Table) checkAndUpdateStatistics() error {
+	currentRows, err := table.RowCount()
+	if err != nil {
+		return err
+	}
+	lastRows, err := table.LastRowCount()
+	if err != nil {
+		return err
+	}
 
 	if lastRows == 0 {
 		go func() {
-			UpdateStatisticsChannel <- &UpdateStatisticsTask{BaseId: table.Base.ID, TableId: table.Id}
+			UpdateStatisticsChannel <- &UpdateStatisticsTask{BaseId: table.Base.ID, TableId: table.Id, RowCount: currentRows}
 		}()
-		return
+		return nil
 	}
 
 	changes := math.Abs(float64(currentRows-int64(lastRows))) / float64(lastRows)
 	if changes >= StatisticRefreshThreshold {
 		go func() {
-			UpdateStatisticsChannel <- &UpdateStatisticsTask{BaseId: table.Base.ID, TableId: table.Id}
+			UpdateStatisticsChannel <- &UpdateStatisticsTask{BaseId: table.Base.ID, TableId: table.Id, RowCount: currentRows}
 		}()
-		return
+		return nil
 	}
+
+	return nil
 }
 
-func (table *Table) RowCount() int64 {
+func (table *Table) RowCount() (int64, error) {
 	key := new(bytes.Buffer)
 	key.WriteByte(rowCountKeyFlag)
 	key.WriteString(table.Id)
 	key.WriteString("row_count")
 
-	value, err := table.Base.kv.Get(key.Bytes())
-	if err != nil || len(value) == 0 {
-		return 0
+	value, err := table.Base.kv.GetInt(key.Bytes())
+	if err != nil {
+		return 0, err
+	}
+	if len(value) == 0 {
+		return 0, nil
 	}
 
-	return int64(binary.LittleEndian.Uint64(value))
+	return int64(binary.LittleEndian.Uint64(value)), nil
 }
 
 func (table *Table) updateLastRowCount(rowCount int) {
@@ -655,18 +669,21 @@ func (table *Table) updateLastRowCount(rowCount int) {
 	table.updateRowCountWithKey(key.Bytes(), rowCount)
 }
 
-func (table *Table) LastRowCount() int64 {
+func (table *Table) LastRowCount() (int64, error) {
 	key := new(bytes.Buffer)
 	key.WriteByte(rowCountKeyFlag)
 	key.WriteString(table.Id)
 	key.WriteString("last_row_count")
 
-	value, err := table.Base.kv.Get(key.Bytes())
-	if err != nil || len(value) == 0 {
-		return 0
+	value, err := table.Base.kv.GetInt(key.Bytes())
+	if err != nil {
+		return 0, err
+	}
+	if len(value) == 0 {
+		return 0, nil
 	}
 
-	return int64(binary.LittleEndian.Uint64(value))
+	return int64(binary.LittleEndian.Uint64(value)), nil
 }
 
 // ScanAndUpdateRowCount
@@ -688,7 +705,10 @@ func (table *Table) ScanAndUpdateRowCount() error {
 		count++
 	}
 
-	rowCount := table.RowCount()
+	rowCount, err := table.RowCount()
+	if err != nil {
+		return err
+	}
 	table.updateRowCount(count - int(rowCount))
 	return nil
 }
@@ -1129,7 +1149,11 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLink
 func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier, record bool) error {
 	var count int
 	defer func() {
-		tableCount := table.RowCount()
+		tableCount, err := table.RowCount()
+		if err != nil {
+			log.Errorf("failed to get base %s table %s row count: %v", table.Base.ID, table.Id, err)
+			return
+		}
 		// if the table row count is already less than zero, we don't update statistic info.
 		if tableCount > 0 {
 			table.updateRowCount(-count)
@@ -1204,55 +1228,6 @@ func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, 
 	}
 
 	return nil
-}
-
-func (table *Table) ReadRowByID(rowID string, tx fkv.Txn) (sqltypes.SQLRow, error) {
-	if table.RowCount() == 0 {
-		return nil, fmt.Errorf("row %s doesn't exist in table %s", rowID, table.Id)
-	}
-
-	if tx == nil {
-		var err error
-		tx, err = table.Base.NewReadTx()
-		if err != nil {
-			return nil, err
-		}
-		defer tx.Close()
-	}
-
-	index, err := table.GetIndexMatch(true, "_id")
-	if index == nil {
-		if err != nil {
-			return nil, fmt.Errorf("failed to get _id index from table %s : %w", table.Id, err)
-		}
-		return nil, fmt.Errorf("failed to get _id index from table %s", table.Id)
-	}
-	indexIter, err := index.NewIterator(nil, false, tx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create index iter: %w", err)
-	}
-	defer indexIter.Close()
-
-	err = indexIter.Seek([]interface{}{rowID})
-	if err != nil {
-		return nil, fmt.Errorf("failed to seek index iter: %w", err)
-	}
-	if !indexIter.Valid() {
-		return nil, fmt.Errorf("failed to get primary key for row %v from table %v", rowID, table.Id)
-	}
-	item, err := indexIter.Item()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get index item: %w", err)
-	} else if item.Value["_id"] != rowID {
-		return nil, fmt.Errorf("failed to find row %v from table %v", rowID, table.Id)
-	}
-
-	row, err := table.ReadRow(item.Key, false, tx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read row %v from table %v: %w", rowID, table.Id, err)
-	}
-
-	return row, nil
 }
 
 func (table *Table) GetRowPKs(ids []string, tx fkv.Txn) ([]uint64, []string, error) {
