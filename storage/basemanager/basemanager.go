@@ -27,13 +27,14 @@ const (
 	MaxCleanupTime             = time.Hour * 24
 	MaxTextValueLimit          = 100000
 
-	tableKeyFlag    byte = '\x00'
-	rowKeyFlag      byte = '\x01'
-	indexKeyFlag    byte = '\x02'
-	rowSeqKeyFlag   byte = '\x03'
-	colStatsKeyFlag byte = '\x04'
-	rowSchemaFlag   byte = '\x05'
-	rowCountKeyFlag byte = '\x06'
+	tableKeyFlag     byte = '\x00'
+	rowKeyFlag       byte = '\x01'
+	indexKeyFlag     byte = '\x02'
+	rowSeqKeyFlag    byte = '\x03'
+	colStatsKeyFlag  byte = '\x04'
+	rowSchemaFlag    byte = '\x05'
+	rowCountKeyFlag  byte = '\x06'
+	tableLockKeyFlag byte = '\x07'
 )
 
 var (
@@ -748,7 +749,8 @@ func SetBase(uuid string, jsonData []byte) error {
 		for _, col := range table.Columns {
 			if col.NeedToIndex() {
 				if index, _ := table.GetIndexMatch(true, col.Key); index == nil {
-					index, err = table.buildIndex(context.Background(), col)
+					now := time.Now().Unix()
+					index, err = table.buildIndex(context.Background(), now, col)
 					if err != nil {
 						return fmt.Errorf("failed to add index for column %s: %w", col.Key, err)
 					}

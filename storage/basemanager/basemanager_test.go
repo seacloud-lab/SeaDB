@@ -3,6 +3,7 @@ package basemanager
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -153,6 +154,12 @@ func prepareDatabase(t *testing.T, filename, baseID string) {
 		if err != nil {
 			t.Fatalf("failed to convert rows: %v", err)
 		}
+		table.lock()
+		err = table.Insert(context.Background(), rows, baseID, nil)
+		if !errors.Is(err, ErrTableLocked) {
+			t.Fatalf("failed to lock table: %v", err)
+		}
+		table.unlock()
 		err = table.Insert(context.Background(), rows, baseID, nil)
 		if err != nil {
 			t.Fatalf("failed to insert rows: %v", err)

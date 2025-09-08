@@ -210,6 +210,10 @@ func (wtx *WTX) Delete(key []byte) {
 	wtx.clear(fdb.Key(wtx.fkv.makeDataKey(key)))
 }
 
+func (wtx *WTX) Add(key, val []byte) {
+	wtx.rawTx.Add(fdb.Key(wtx.fkv.makeDataKey(key)), val)
+}
+
 func (wtx *WTX) clear(key fdb.KeyConvertible) {
 	wtx.rawTx.Clear(key)
 }
