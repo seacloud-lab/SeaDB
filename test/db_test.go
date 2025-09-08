@@ -110,7 +110,11 @@ func initBMBase(files map[string]string) error {
 			return fmt.Errorf("failed to init base: %w", err)
 		}
 		for _, table := range tables {
-			if err := table.UpdateStatistics(); err != nil {
+			rowCount, err := table.RowCount()
+			if err != nil {
+				return fmt.Errorf("failed to get row count: %w", err)
+			}
+			if err := table.UpdateStatistics(rowCount); err != nil {
 				return fmt.Errorf("failed to init base: %w", err)
 			}
 			if err := metabase.UpdateBaseStatsSync(uuid, table.Name); err != nil {

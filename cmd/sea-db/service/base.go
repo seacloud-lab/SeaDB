@@ -162,6 +162,15 @@ func deleteBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 		}
 	}
 
+	base, err := bm.GetBase(uuid, false)
+	if err == nil {
+		defer base.HardClose()
+	}
+
+	if errors.Is(err, bm.ErrBaseNotExist) {
+		return nil
+	}
+
 	return removeBaseLocal(rsp, uuid)
 
 }

@@ -189,7 +189,11 @@ func (planner *SelectPlanner) attachStatistics() error {
 			stats.BaseID = kvBase.ID
 			stats.TableID = table.Id
 			stats.Name = table.Name
-			stats.RowCount += table.RowCount
+			rowCount, err := table.RowCount()
+			if err != nil {
+				return err
+			}
+			stats.RowCount += rowCount
 		}
 	}
 

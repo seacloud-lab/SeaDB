@@ -29,17 +29,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	go handleGetRowCount()
 	os.Exit(m.Run())
-}
-
-func handleGetRowCount() {
-	for task := range GetRowCountChannel {
-		if task == nil {
-			continue
-		}
-		task.Result <- &GetRowCountResult{}
-	}
 }
 
 func TestImportDTable(t *testing.T) {

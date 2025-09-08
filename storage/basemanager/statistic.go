@@ -11,7 +11,13 @@ import (
 	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
-func (table *Table) UpdateStatistics() error {
+const (
+	// StatisticRefreshThreshold the threshold of (changes of row count) /
+	// (previous row count), before the statistic being refreshed.
+	StatisticRefreshThreshold float64 = 0.1
+)
+
+func (table *Table) UpdateStatistics(rowCount int64) error {
 	colKeys := make(map[string]struct{})
 	for _, index := range table.Indexes {
 		// only single column indexes should be used to create statistics
@@ -47,7 +53,7 @@ func (table *Table) UpdateStatistics() error {
 	// rebuild statistics from indexes
 	for _, index := range table.Indexes {
 		if len(index.columns) == 1 {
-			if err := table.buildHistogram(index, 100); err != nil {
+			if _, err := table.buildHistogram(index, 100, rowCount); err != nil {
 				return fmt.Errorf("failed to build histogram: %w", err)
 			}
 		}
@@ -56,7 +62,7 @@ func (table *Table) UpdateStatistics() error {
 	return nil
 }
 
-func (table *Table) buildHistogram(index *Index, bucketNum int) error {
+func (table *Table) buildHistogram(index *Index, bucketNum int, rowCount int64) (*sqltypes.Histogram, error) {
 	var err error
 	var ht *sqltypes.Histogram
 	col := index.columns[0]
@@ -65,24 +71,31 @@ func (table *Table) buildHistogram(index *Index, bucketNum int) error {
 	} else if sqltypes.HistogramType(col.Type) == "equi-height" {
 		ht, err = table.buildEquiHeightHistogramFromIndex(index, bucketNum)
 	} else {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("failed to build histogram from index: %w", err)
+		return nil, fmt.Errorf("failed to build histogram from index: %w", err)
 	}
 
 	key := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
 	key = append(key, []byte(col.Key)...)
 	val, err := json.Marshal(ht)
 	if err != nil {
-		return fmt.Errorf("failed to marshal json: %w", err)
+		return nil, fmt.Errorf("failed to marshal json: %w", err)
 	}
 	err = table.Base.kv.Set(key, val)
 	if err != nil {
-		return fmt.Errorf("failed to set pairs: %w", err)
+		return nil, fmt.Errorf("failed to set pairs: %w", err)
 	}
 
-	return nil
+	lastRowCount, err := table.LastRowCount()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get last row count: %w", err)
+	}
+
+	table.updateLastRowCount(int(rowCount - lastRowCount))
+
+	return ht, nil
 }
 
 func (table *Table) buildSingletonHistogramFromIndex(index *Index) (*sqltypes.Histogram, error) {
@@ -196,7 +209,7 @@ func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum in
 			// Add previous bucket and open next bucket
 			bucket = append(bucket, prevValue)
 			bucket = append(bucket, passed)
-			bucket = append(bucket, distinctCount)
+			bucket = append(bucket, float64(distinctCount))
 			buckets = append(buckets, bucket)
 			bucket = sqltypes.Bucket{currValue}
 			distinctCount = 1
@@ -222,7 +235,7 @@ func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum in
 	if len(bucket) != 0 {
 		bucket = append(bucket, currValue)
 		bucket = append(bucket, passed)
-		bucket = append(bucket, distinctCount)
+		bucket = append(bucket, float64(distinctCount))
 		buckets = append(buckets, bucket)
 	}
 
@@ -252,6 +265,7 @@ func (table *Table) GetStats(columnKey string, tx fkv.Txn) (*sqltypes.Histogram,
 		}
 		defer tx.Close()
 	}
+	col := table.ColumnsByKey[columnKey]
 	key := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
 	key = append(key, []byte(columnKey)...)
 	val, err := tx.Get(key)
@@ -260,11 +274,11 @@ func (table *Table) GetStats(columnKey string, tx fkv.Txn) (*sqltypes.Histogram,
 	} else if err != nil {
 		return nil, fmt.Errorf("failed to get stats: %w", err)
 	}
-	var ht sqltypes.Histogram
+	var ht *sqltypes.Histogram
 	if err := json.Unmarshal(val, &ht); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 	}
-	col := table.ColumnsByKey[columnKey]
+
 	if col != nil && col.Kind == sqltypes.KindTime {
 		for _, b := range ht.Buckets {
 			s, _ := b[0].(string)
@@ -273,5 +287,5 @@ func (table *Table) GetStats(columnKey string, tx fkv.Txn) (*sqltypes.Histogram,
 			b[1], _ = time.Parse(time.RFC3339Nano, s)
 		}
 	}
-	return &ht, nil
+	return ht, nil
 }

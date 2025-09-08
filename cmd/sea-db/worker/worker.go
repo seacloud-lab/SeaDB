@@ -9,6 +9,7 @@ import (
 var (
 	IndexBuilderPool      *worker_pool.WorkerPool
 	UpdateRowCountPool    *updateRowCountPool
+	UpdateStatisticsPool  *updateStatisticsPool
 	RestoreWorkerPool     *worker_pool.WorkerPool
 	FixIndexPool          *worker_pool.WorkerPool
 	ErrTaskAlreadyRunning = errors.New("task is already running")
@@ -18,6 +19,7 @@ var (
 func Init() {
 	IndexBuilderPool = worker_pool.NewWorkerPool(3, indexBuilder.Handle, indexBuilder.Check)
 	UpdateRowCountPool = newUpdateRowCountPool()
+	UpdateStatisticsPool = newUpdateStatisticsPool()
 	RestoreWorkerPool = worker_pool.NewWorkerPool(1, restoreWorker.handle, restoreWorker.check)
 	FixIndexPool = worker_pool.NewWorkerPool(3, fixIndexHandler.handle, fixIndexHandler.check)
 
@@ -34,5 +36,6 @@ func Init() {
 func Shutdown() {
 	IndexBuilderPool.Shutdown()
 	UpdateRowCountPool.Shutdown()
+	UpdateStatisticsPool.Shutdown()
 	RestoreWorkerPool.Shutdown()
 }

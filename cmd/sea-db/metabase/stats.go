@@ -15,10 +15,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-var statsCh chan *updateStatsRequest
-
 var updateStatsCloser *z.Closer
-var getRowCountCloser *z.Closer
 
 func StatsInit() error {
 	needInitStats := false
@@ -86,18 +83,10 @@ func StatsInit() error {
 		}
 	}
 
-	statsCh = make(chan *updateStatsRequest, 64)
 	updateStatsCloser = z.NewCloser(1)
 	go updateStatsWorker()
-	getRowCountCloser = z.NewCloser(1)
-	go getRowCountWorker()
 
 	return nil
-}
-
-type updateStatsRequest struct {
-	uuid      string
-	tableName string
 }
 
 func initArchivedBasesStats(table *bm.Table) error {
@@ -230,8 +219,12 @@ func initStats(kvMetaBase, base *bm.Base) error {
 	}
 
 	for _, table := range tables {
-		sql := fmt.Sprintf("insert into tables_stats (uuid, table_id, table_name, rows, last_rows) values (\"%s\", \"%s\", \"%s\", %d, %d)", base.ID, table.Id, table.Name, table.RowCount, table.RowCount)
-		err := executeInsert(kvMetaBase, sql)
+		rowCount, err := table.RowCount()
+		if err != nil {
+			return err
+		}
+		sql := fmt.Sprintf("insert into tables_stats (uuid, table_id, table_name, rows, last_rows) values (\"%s\", \"%s\", \"%s\", %d, %d)", base.ID, table.Id, table.Name, rowCount, rowCount)
+		err = executeInsert(kvMetaBase, sql)
 		if err != nil {
 			return err
 		}
@@ -246,75 +239,9 @@ func initStats(kvMetaBase, base *bm.Base) error {
 	return nil
 }
 
-// UpdateBaseStats updates the space statistics of a base and the rowCount statistics of a table.
-func UpdateBaseStats(uuid, tableName string) error {
-	if uuid == metabaseUUID {
-		return nil
-	}
-
-	req := &updateStatsRequest{uuid, tableName}
-
-	// Avoid blocking when statsCh is full.
-	select {
-	case statsCh <- req:
-	default:
-	}
-
-	return nil
-}
-
 // UpdateBaseStatsSync updates the space statistics of a base and the rowCount statistics of a table synchronously.
 func UpdateBaseStatsSync(uuid, tableName string) error {
 	return updateStats(kvMetaBase, uuid, tableName)
-}
-
-func getRowCountWorker() {
-	defer func() {
-		if err := recover(); err != nil {
-			log.Errorf("update base stats task crashed: %v\n%s", err, debug.Stack())
-		}
-		getRowCountCloser.Done()
-	}()
-
-	for {
-		select {
-		case task, ok := <-bm.GetRowCountChannel:
-			if !ok {
-				return
-			}
-			if task == nil {
-				continue
-			}
-			go getRowCount(task)
-		case <-getRowCountCloser.HasBeenClosed():
-			return
-		}
-	}
-}
-
-func getRowCount(task *bm.GetRowCountTask) {
-	result := new(bm.GetRowCountResult)
-	if task.BaseId == metabaseUUID {
-		task.Result <- result
-		return
-	}
-
-	sql := fmt.Sprintf("select rows from tables_stats where uuid=\"%s\" and table_id=\"%s\"", task.BaseId, task.TableId)
-	rows, err := executeQuery(kvMetaBase, sql)
-	if err != nil {
-		result.Error = err
-		task.Result <- result
-		return
-	}
-	if len(rows) == 0 {
-		task.Result <- result
-		return
-	}
-	row := rows[0]
-	rowCount, _ := row["rows"].(float64)
-
-	result.RowCount = int64(rowCount)
-	task.Result <- result
 }
 
 func updateStatsWorker() {
@@ -325,21 +252,11 @@ func updateStatsWorker() {
 		updateStatsCloser.Done()
 	}()
 
-	var slice []*updateStatsRequest
-	ticker := time.NewTicker(10 * time.Second)
+	ticker := time.NewTicker(24 * time.Hour)
 	for {
 		select {
-		case req, ok := <-statsCh:
-			if !ok {
-				return
-			}
-			if req == nil {
-				continue
-			}
-			slice = append(slice, req)
 		case <-ticker.C:
-			updateStatsBatch(slice)
-			slice = nil
+			updateStatsBatch()
 		case <-updateStatsCloser.HasBeenClosed():
 			ticker.Stop()
 			return
@@ -347,20 +264,17 @@ func updateStatsWorker() {
 	}
 }
 
-func updateStatsBatch(slice []*updateStatsRequest) {
-	updated := make(map[string]struct{})
-	for _, req := range slice {
-		uuid := req.uuid
-		tableName := req.tableName
-		if _, ok := updated[uuid+tableName]; ok {
-			continue
-		}
+func updateStatsBatch() {
+	ids, err := bm.GetBaseList()
+	if err != nil {
+		log.Errorf("failed to get base list: %v", err)
+		return
+	}
 
-		err := updateStats(kvMetaBase, uuid, tableName)
+	for _, id := range ids {
+		err := updateStats(kvMetaBase, id, "")
 		if err != nil {
-			log.Errorf("failed to update stats of table %s in base %s: %v", tableName, uuid, err)
-		} else {
-			updated[uuid+tableName] = struct{}{}
+			log.Errorf("failed to update stats in base %s: %v", id, err)
 		}
 	}
 }
@@ -426,7 +340,6 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 			return nil
 		}
 
-		table.UpdateStatistics()
 		sql := fmt.Sprintf("update tables_stats set last_rows=%d where uuid=\"%s\" and table_id=\"%s\"", int(tableStat.Rows), uuid, tableStat.ID)
 		err := executeUpdate(kvMetaBase, sql)
 		if err != nil {
@@ -456,25 +369,29 @@ func updateTableStats(kvMetaBase *bm.Base, uuid string, table *bm.Table) (*Table
 		return nil, err
 	}
 
+	rowCount, err := table.RowCount()
+	if err != nil {
+		return nil, err
+	}
 	if len(rows) > 0 {
 		row := rows[0]
 		lastRowCount, _ := row["last_rows"].(float64)
-		sql := fmt.Sprintf("update tables_stats set rows=%d, table_name=\"%s\" where uuid=\"%s\" and table_id=\"%s\"", table.RowCount, table.Name, uuid, table.Id)
+		sql := fmt.Sprintf("update tables_stats set rows=%d, table_name=\"%s\" where uuid=\"%s\" and table_id=\"%s\"", rowCount, table.Name, uuid, table.Id)
 		err := executeUpdate(kvMetaBase, sql)
 		if err != nil {
 			return nil, err
 		}
-		tableStat := &TableStat{ID: table.Id, Name: table.Name, Rows: float64(table.RowCount), LastRows: lastRowCount}
+		tableStat := &TableStat{ID: table.Id, Name: table.Name, Rows: float64(rowCount), LastRows: lastRowCount}
 		return tableStat, nil
 	}
 
-	sql = fmt.Sprintf("insert into tables_stats (uuid, table_id, table_name, rows) values (\"%s\", \"%s\", \"%s\", %d)", uuid, table.Id, table.Name, table.RowCount)
+	sql = fmt.Sprintf("insert into tables_stats (uuid, table_id, table_name, rows) values (\"%s\", \"%s\", \"%s\", %d)", uuid, table.Id, table.Name, rowCount)
 	err = executeInsert(kvMetaBase, sql)
 	if err != nil {
 		return nil, err
 	}
 
-	tableStat := &TableStat{ID: table.Id, Name: table.Name, Rows: float64(table.RowCount), LastRows: 0}
+	tableStat := &TableStat{ID: table.Id, Name: table.Name, Rows: float64(rowCount), LastRows: 0}
 
 	return tableStat, nil
 }

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/dgraph-io/ristretto/z"
-	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 
@@ -163,17 +162,6 @@ func (worker *RestoreWorker) restore(task RestoreTask) error {
 		return fmt.Errorf("failed to get base %s: %w", task.NewBaseID, err)
 	}
 	defer base.Close()
-
-	tables, err := base.GetTables(nil)
-	if err != nil {
-		return fmt.Errorf("failed to get tables from base %s: %w", task.NewBaseID, err)
-	}
-	for _, table := range tables {
-		err = metabase.UpdateBaseStats(task.NewBaseID, table.Name)
-		if err != nil {
-			return fmt.Errorf("failed to update base stats for table %s in base %s: %w", table.Name, task.NewBaseID, err)
-		}
-	}
 
 	return nil
 }
