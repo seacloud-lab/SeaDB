@@ -51,6 +51,7 @@ type Config struct {
 		KeyPrefix          string `envconfig:"SEADB_KEY_PREFIX"`
 		FDBClusterFile     string `envconfig:"SEADB_FDB_CLUSTER_FILE"`
 		StorageCleanupTime string `envconfig:"SEADB_STORAGE_CLEANUP_TIME" default:"00:00"`
+		UpdateBaseStatsAt  string `envconfig:"SEADB_UPDATE_BASE_STATS_AT" default:"01:00"`
 	}
 
 	SQL SQLConfig
@@ -106,6 +107,11 @@ func LoadOptions() error {
 	_, err = time.Parse("15:04", config.Storage.StorageCleanupTime)
 	if err != nil {
 		config.Storage.StorageCleanupTime = "00:00"
+	}
+
+	_, err = time.Parse("15:04", config.Storage.UpdateBaseStatsAt)
+	if err != nil {
+		config.Storage.UpdateBaseStatsAt = "01:00"
 	}
 
 	// validate sql section

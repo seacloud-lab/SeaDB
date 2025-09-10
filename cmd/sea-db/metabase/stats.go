@@ -8,8 +8,10 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/dgraph-io/ristretto/z"
 	log "github.com/sirupsen/logrus"
@@ -252,13 +254,19 @@ func updateStatsWorker() {
 		updateStatsCloser.Done()
 	}()
 
-	ticker := time.NewTicker(24 * time.Hour)
+	t, err := time.Parse("15:04", option.Storage.UpdateBaseStatsAt)
+	if err != nil {
+		log.Errorf("failed to update base stats: %s", err)
+		return
+	}
+
 	for {
+		triggerTime := utils.CalculateNextTriggerDuration(t)
+		timer := time.NewTimer(triggerTime)
 		select {
-		case <-ticker.C:
+		case <-timer.C:
 			updateStatsBatch()
 		case <-updateStatsCloser.HasBeenClosed():
-			ticker.Stop()
 			return
 		}
 	}
