@@ -76,25 +76,14 @@ func (op *TableScanOp) start() {
 		return
 	}
 
-	it, err := kvTable.NewIterator(true, op.tx)
-	if err != nil {
-		op.err = fmt.Errorf("table scan operator: %w", err)
-		return
-	}
-	defer it.Close()
-
-	for it.Seek(0); it.Valid(); it.Next() {
+	it := kvTable.ScanKVRows(true, op.tx)
+	for _, kvRow := range it.Range() {
 		if skippedCount < op.plan.Offset {
 			skippedCount++
 			continue
 		}
 
-		item, err := it.Item()
-		if err != nil {
-			op.err = fmt.Errorf("table scan operator: %w", err)
-			return
-		}
-		row := sqltypes.SQLRow(item.Value)
+		row := sqltypes.SQLRow(kvRow)
 
 		if cal != nil {
 			cal.Calc(row, nil, formula.FilterMode)
@@ -119,6 +108,10 @@ func (op *TableScanOp) start() {
 			op.err = fmt.Errorf("table scan operator: %w", err)
 			return
 		}
+	}
+	if it.Error() != nil {
+		op.err = fmt.Errorf("table scan operator: %w", it.Error())
+		return
 	}
 }
 

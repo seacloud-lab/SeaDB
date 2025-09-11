@@ -5,23 +5,22 @@ import (
 	"time"
 
 	"github.com/apple/foundationdb/bindings/go/src/fdb"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 const (
-	RangeLimit = 100
+	// Transaction timeout in milliseconds
+	txTimeout int64 = 5000
 
 	// Transaction time-to-live before renewal
 	txTTL time.Duration = 4 * time.Second
 
-	// Transaction timeout in milliseconds
-	txTimeout int64 = 5000
+	txMaxRetries int = 1
 )
 
-/*
-var (
-	txVersionIncrement = []byte("\x01\x00\x00\x00\x00\x00\x00\x00")
-)
-*/
+// var (
+// 	txVersionIncrement = []byte("\x01\x00\x00\x00\x00\x00\x00\x00")
+// )
 
 // Txn defines the interface for generic transaction operations.
 // It is implemented by RTX and WTX.
@@ -31,11 +30,13 @@ type Txn interface {
 
 	Get(key []byte) ([]byte, error)
 	NewIterator(reverse bool) (*Iterator, error)
+	ScanPrefix(prefix []byte, reverse bool) *utils.Iter2[[]byte, []byte]
 
 	// Following methods are used internally, which require fully encoded keys.
 	// To avoid confusion, they only accept fdb.KeyConvertible types.
 	get(key fdb.KeyConvertible) ([]byte, error)
-	getRange(begin, end fdb.KeyConvertible, reverse bool) ([]fdb.KeyValue, error)
+	getRange(begin, end fdb.KeyConvertible, reverse bool, limit int) ([]fdb.KeyValue, error)
+	getRangeSplitPoints(prefix fdb.KeyConvertible, size int64) ([]fdb.Key, error)
 }
 
 // Modifier defines the interface for write operations.
@@ -69,9 +70,8 @@ func (fkv *FKV) NewRTX() (*RTX, error) {
 	return rtx, nil
 }
 
-// Close is a no-op (kept for telemetry/testing)
 func (rtx *RTX) Close() {
-	// do nothing
+	rtx.rawTx.Cancel()
 }
 
 func (rtx *RTX) Commit() error {
@@ -89,38 +89,106 @@ func (rtx *RTX) Get(key []byte) ([]byte, error) {
 }
 
 func (rtx *RTX) get(key fdb.KeyConvertible) ([]byte, error) {
-	rtx.renew()
+	rtx.renew(false)
+	var retries int
 
+retry:
 	val, err := rtx.rawSs.Get(key).Get()
-	if err != nil {
+	if IsTxTooOld(err) && retries < txMaxRetries {
+		rtx.renew(true)
+		retries++
+		goto retry
+	} else if err != nil {
 		return nil, fmt.Errorf("failed to get fdb key %v: %w", key.FDBKey().String(), err)
 	}
+
 	return val, nil
 }
 
-func (rtx *RTX) getRange(begin, end fdb.KeyConvertible, reverse bool) ([]fdb.KeyValue, error) {
-	rtx.renew()
+func (rtx *RTX) getBatch(keys []fdb.KeyConvertible) ([][]byte, error) {
+	rtx.renew(false)
+	var retries int
 
+retry:
+	var futures []fdb.FutureByteSlice
+	for _, key := range keys {
+		future := rtx.rawSs.Get(key)
+		futures = append(futures, future)
+	}
+	var values [][]byte
+	for i, future := range futures {
+		val, err := future.Get()
+		if IsTxTooOld(err) && retries < txMaxRetries {
+			rtx.renew(true)
+			retries++
+			goto retry
+		} else if err != nil {
+			return nil, fmt.Errorf("failed to get fdb key %v: %w", keys[i].FDBKey().String(), err)
+		}
+		values = append(values, val)
+	}
+
+	return values, nil
+}
+
+func (rtx *RTX) getRange(begin, end fdb.KeyConvertible, reverse bool, limit int) ([]fdb.KeyValue, error) {
+	rtx.renew(false)
+	var retries int
+
+retry:
 	r := fdb.KeyRange{Begin: begin, End: end}
-	o := fdb.RangeOptions{Reverse: reverse, Limit: RangeLimit}
+	o := fdb.RangeOptions{Reverse: reverse, Limit: limit}
 	items, err := rtx.rawSs.GetRange(r, o).GetSliceWithError()
-	if err != nil {
+	if IsTxTooOld(err) && retries < txMaxRetries {
+		rtx.renew(true)
+		retries++
+		goto retry
+	} else if err != nil {
 		return nil, fmt.Errorf("failed to get fdb range: %w", err)
 	}
+
 	return items, nil
 }
 
-func (rtx *RTX) getEstimatedRangeSizeBytes(prefix fdb.KeyConvertible) (int64, error) {
-	rtx.renew()
+func (rtx *RTX) getRangeSplitPoints(prefix fdb.KeyConvertible, size int64) ([]fdb.Key, error) {
+	rtx.renew(false)
+	var retries int
 
+retry:
+	r, err := fdb.PrefixRange(prefix.FDBKey())
+	if err != nil {
+		return nil, fmt.Errorf("failed to create prefix range: %w", err)
+	}
+	keys, err := rtx.rawSs.GetRangeSplitPoints(r, size).Get()
+	if IsTxTooOld(err) && retries < txMaxRetries {
+		rtx.renew(true)
+		retries++
+		goto retry
+	} else if err != nil {
+		return nil, fmt.Errorf("failed to get fdb range split points: %w", err)
+	}
+
+	return keys, nil
+}
+
+func (rtx *RTX) getEstimatedRangeSizeBytes(prefix fdb.KeyConvertible) (int64, error) {
+	rtx.renew(false)
+	var retries int
+
+retry:
 	r, err := fdb.PrefixRange(prefix.FDBKey())
 	if err != nil {
 		return 0, fmt.Errorf("failed to create prefix range: %w", err)
 	}
 	size, err := rtx.rawSs.GetEstimatedRangeSizeBytes(r).Get()
-	if err != nil {
+	if IsTxTooOld(err) && retries < txMaxRetries {
+		rtx.renew(true)
+		retries++
+		goto retry
+	} else if err != nil {
 		return 0, fmt.Errorf("failed to get fdb size: %w", err)
 	}
+
 	return size, nil
 }
 
@@ -128,8 +196,12 @@ func (rtx *RTX) NewIterator(reverse bool) (*Iterator, error) {
 	return rtx.fkv.NewIterator(reverse, rtx)
 }
 
-func (rtx *RTX) renew() {
-	if time.Until(rtx.expire) < 0 {
+func (rtx *RTX) ScanPrefix(prefix []byte, reverse bool) *utils.Iter2[[]byte, []byte] {
+	return rtx.fkv.ScanPrefix(prefix, reverse, rtx)
+}
+
+func (rtx *RTX) renew(force bool) {
+	if force || time.Until(rtx.expire) < 0 {
 		rtx.rawTx.Reset()
 		rtx.expire = time.Now().Add(txTTL)
 	}
@@ -155,9 +227,8 @@ func (fkv *FKV) NewWTX() (*WTX, error) {
 	return wtx, nil
 }
 
-// Close is a no-op (kept for telemetry/testing)
 func (wtx *WTX) Close() {
-	// do nothing
+	wtx.rawTx.Cancel()
 }
 
 func (wtx *WTX) Commit() error {
@@ -188,14 +259,26 @@ func (wtx *WTX) get(key fdb.KeyConvertible) ([]byte, error) {
 	return val, nil
 }
 
-func (wtx *WTX) getRange(begin, end fdb.KeyConvertible, reverse bool) ([]fdb.KeyValue, error) {
+func (wtx *WTX) getRange(begin, end fdb.KeyConvertible, reverse bool, limit int) ([]fdb.KeyValue, error) {
 	r := fdb.KeyRange{Begin: begin, End: end}
-	o := fdb.RangeOptions{Reverse: reverse, Limit: RangeLimit}
+	o := fdb.RangeOptions{Reverse: reverse, Limit: limit}
 	items, err := wtx.rawTx.GetRange(r, o).GetSliceWithError()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get fdb range: %w", err)
 	}
 	return items, nil
+}
+
+func (wtx *WTX) getRangeSplitPoints(prefix fdb.KeyConvertible, size int64) ([]fdb.Key, error) {
+	r, err := fdb.PrefixRange(prefix.FDBKey())
+	if err != nil {
+		return nil, fmt.Errorf("failed to create prefix range: %w", err)
+	}
+	keys, err := wtx.rawTx.GetRangeSplitPoints(r, size).Get()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get fdb range split points: %w", err)
+	}
+	return keys, nil
 }
 
 func (wtx *WTX) Set(key, val []byte) {
@@ -232,4 +315,8 @@ func (wtx *WTX) clearPrefix(prefix fdb.KeyConvertible) {
 
 func (wtx *WTX) NewIterator(reverse bool) (*Iterator, error) {
 	return wtx.fkv.NewIterator(reverse, wtx)
+}
+
+func (wtx *WTX) ScanPrefix(prefix []byte, reverse bool) *utils.Iter2[[]byte, []byte] {
+	return wtx.fkv.ScanPrefix(prefix, reverse, wtx)
 }

@@ -177,17 +177,8 @@ func (table *Table) buildIndex(ctx context.Context, leaseExpire int64, columns .
 		return &index, nil
 	}
 
-	it, err := table.NewIterator(false, rtx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create table iterator: %w", err)
-	}
-	defer it.Close()
-
-	for it.Seek(0); it.Valid(); it.Next() {
-		item, err := it.item()
-		if err != nil {
-			return nil, fmt.Errorf("failed to get table item: %w", err)
-		}
+	it := table.scanRowItems(rtx)
+	for item := range it.Range() {
 		err = index.insert(item, bw)
 		if err != nil {
 			return nil, fmt.Errorf("failed to update index: %w", err)
@@ -205,6 +196,9 @@ func (table *Table) buildIndex(ctx context.Context, leaseExpire int64, columns .
 			return nil, context.Canceled
 		default:
 		}
+	}
+	if it.Error() != nil {
+		return nil, fmt.Errorf("failed to range row items for table %v: %w", table.Id, it.Error())
 	}
 
 	if err := bw.Flush(); err != nil {

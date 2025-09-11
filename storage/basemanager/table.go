@@ -707,15 +707,15 @@ func (table *Table) ScanAndUpdateRowCount() error {
 		return err
 	}
 	defer rtx.Close()
-	it, err := table.NewIterator(false, rtx)
-	if err != nil {
-		return err
-	}
-	defer it.Close()
 
-	count := 0
-	for it.Seek(0); it.Valid(); it.Next() {
+	var count int
+
+	it := table.ScanKVRows(false, rtx)
+	for range it.Range() {
 		count++
+	}
+	if it.Error() != nil {
+		return fmt.Errorf("failed to range kv rows for table %v: %w", table.Id, it.Error())
 	}
 
 	rowCount, err := table.RowCount()
@@ -778,76 +778,51 @@ func (table *Table) readRow(key uint64, tx fkv.Txn) (sqltypes.Row, error) {
 	return row, nil
 }
 
-type TableIter struct {
-	iterator
-	table   *Table
-	forJoin bool
-}
-
-type TableItem struct {
-	Key   uint64
-	Value *sqltypes.KVRow
-}
-
-// NewIterator creates a new table iterator, it is essential to call Close() before end of tx.
-func (table *Table) NewIterator(forJoin bool, tx fkv.Txn) (*TableIter, error) {
-	var iter TableIter
-	it, err := tx.NewIterator(false)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create iterator: %w", err)
-	}
-	iter.iter = it
-	iter.prefix = append([]byte{rowKeyFlag}, []byte(table.Id)...)
-	iter.table = table
-	iter.forJoin = forJoin
-	return &iter, nil
-}
-
-// Item returns current key-value pair, or returns nil if iterator is invalid.
-func (iter *TableIter) Item() (*TableItem, error) {
-	if !iter.Valid() {
-		return nil, nil
-	}
-	value, err := iter.iter.Item().ValueCopy(nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to copy value: %w", err)
-	}
-	key := binary.BigEndian.Uint64(iter.iter.Item().Key()[5:])
-	descriptor := iter.table.rowSchema.Messages().ByName("Row")
-	item := &TableItem{Key: key, Value: sqltypes.NewKVRow(descriptor, key, value, iter.forJoin)}
-	return item, nil
-}
-
-func (iter *TableIter) item() (*Item, error) {
-	if !iter.Valid() {
-		return nil, nil
-	}
-	var item Item
-	item.key = binary.BigEndian.Uint64(iter.iter.Item().Key()[5:])
-	value, err := iter.iter.Item().ValueCopy(nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to copy value: %w", err)
-	}
-	row, err := iter.table.unmarshalRow(value)
-	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal protobuf: %w", err)
-	}
-	// convert values from BSON types to Go types
-	for key, val := range row {
-		if t, ok := val.(time.Time); ok {
-			row[key] = t.Local()
+func (table *Table) ScanKVRows(forJoin bool, tx fkv.Txn) *utils.Iter2[uint64, *sqltypes.KVRow] {
+	return utils.NewIter2(func(yield func(uint64, *sqltypes.KVRow) bool) error {
+		descriptor := table.rowSchema.Messages().ByName("Row")
+		prefix := append([]byte{rowKeyFlag}, table.Id...)
+		it := tx.ScanPrefix(prefix, false)
+		for key, val := range it.Range() {
+			pkey := binary.BigEndian.Uint64(key[5:])
+			kvRow := sqltypes.NewKVRow(descriptor, pkey, val, forJoin)
+			if !yield(pkey, kvRow) {
+				return nil
+			}
 		}
-	}
-	item.row = row
-	return &item, nil
+		if it.Error() != nil {
+			return fmt.Errorf("failed to range prefix: %w", it.Error())
+		}
+		return nil
+	})
 }
 
-// Seek would seek to the provided key if present. If absent, it would seek to the next
-// smallest key greater than the provided key.
-func (iter *TableIter) Seek(key uint64) {
-	buf := make([]byte, 8)
-	binary.BigEndian.PutUint64(buf, key)
-	iter.iter.Seek(append(append([]byte{}, iter.prefix...), buf...))
+func (table *Table) scanRowItems(tx fkv.Txn) *utils.Iter[*Item] {
+	return utils.NewIter(func(yield func(*Item) bool) error {
+		prefix := append([]byte{rowKeyFlag}, table.Id...)
+		it := tx.ScanPrefix(prefix, false)
+		for key, val := range it.Range() {
+			pkey := binary.BigEndian.Uint64(key[5:])
+			row, err := table.unmarshalRow(val)
+			if err != nil {
+				return fmt.Errorf("failed to unmarshal protobuf: %w", err)
+			}
+			// convert values from BSON types to Go types
+			for key, val := range row {
+				if t, ok := val.(time.Time); ok {
+					row[key] = t.Local()
+				}
+			}
+			item := Item{key: pkey, row: row}
+			if !yield(&item) {
+				return nil
+			}
+		}
+		if it.Error() != nil {
+			return fmt.Errorf("failed to range prefix: %w", it.Error())
+		}
+		return nil
+	})
 }
 
 // GetTables gets a table by its name
@@ -1465,38 +1440,6 @@ func (table *Table) GetRowPKs(ids []string, tx fkv.Txn) ([]uint64, []string, err
 	}
 
 	return rowPKs, absentIDs, nil
-}
-
-func (table *Table) ReadRows(pks []uint64, tx fkv.Txn) ([]sqltypes.Row, error) {
-	if tx == nil {
-		var err error
-		tx, err = table.Base.NewReadTx()
-		if err != nil {
-			return nil, err
-		}
-		defer tx.Close()
-	}
-
-	it, err := table.NewIterator(false, tx)
-	if err != nil {
-		return nil, err
-	}
-	defer it.Close()
-
-	var rows []sqltypes.Row
-	for _, pk := range pks {
-		it.Seek(pk)
-		if !it.Valid() {
-			continue
-		}
-		item, err := it.item()
-		if err != nil {
-			return nil, fmt.Errorf("failed to get table item in base %s: %w", table.Base.ID, err)
-		}
-		rows = append(rows, item.row)
-	}
-
-	return rows, nil
 }
 
 func (table *Table) lock() (int64, error) {

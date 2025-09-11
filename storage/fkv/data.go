@@ -7,10 +7,13 @@ import (
 	"fmt"
 
 	"github.com/apple/foundationdb/bindings/go/src/fdb"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 const (
-	batchSize = 100
+	rangeChunkSize int64 = 1 << 20 // 1 MB
+	rangeLimit     int   = 100
+	batchSize      int   = 100
 )
 
 var (
@@ -166,7 +169,7 @@ func (it *Iterator) prefetch() {
 		begin = it.fkv.makeDataKey(nil)
 		end = it.fkv.makeDataKey(it.key)
 	}
-	items, err := it.tx.getRange(fdb.Key(begin), fdb.Key(end), it.reverse)
+	items, err := it.tx.getRange(fdb.Key(begin), fdb.Key(end), it.reverse, rangeLimit)
 	if err != nil {
 		return
 	}
@@ -179,7 +182,7 @@ func (it *Iterator) prefetch() {
 		it.vals = append(it.vals, item.Value)
 	}
 
-	if len(it.keys) == RangeLimit {
+	if len(it.keys) == rangeLimit {
 		it.more = true
 		it.key = it.keys[len(it.keys)-1]
 		if !it.reverse {
@@ -213,6 +216,46 @@ func (item IteratorItem) ValueCopy(buf []byte) ([]byte, error) {
 		return item.it.vals[0], nil
 	}
 	return append(buf, item.it.vals[0]...), nil
+}
+
+func (fkv *FKV) ScanPrefix(prefix []byte, reverse bool, tx Txn) *utils.Iter2[[]byte, []byte] {
+	return utils.NewIter2(func(yield func([]byte, []byte) bool) error {
+		key := fkv.makeDataKey(prefix)
+		keys, err := tx.getRangeSplitPoints(fdb.Key(key), rangeChunkSize)
+		if err != nil {
+			return fmt.Errorf("failed to get range split points: %w", err)
+		}
+		if !reverse {
+			for i := 0; i < len(keys)-1; i++ {
+				items, err := tx.getRange(keys[i], keys[i+1], reverse, 0)
+				if err != nil {
+					return fmt.Errorf("failed to get range: %w", err)
+				}
+				for _, item := range items {
+					key := fkv.trimDataKey(item.Key)
+					val := item.Value
+					if !yield(key, val) {
+						return nil
+					}
+				}
+			}
+		} else {
+			for i := len(keys) - 2; i >= 0; i-- {
+				items, err := tx.getRange(keys[i], keys[i+1], reverse, 0)
+				if err != nil {
+					return fmt.Errorf("failed to get range: %w", err)
+				}
+				for _, item := range items {
+					key := fkv.trimDataKey(item.Key)
+					val := item.Value
+					if !yield(key, val) {
+						return nil
+					}
+				}
+			}
+		}
+		return nil
+	})
 }
 
 // BatchWriter allows to set or delete unlimited number of keys. It
@@ -370,7 +413,7 @@ func (seq *Sequence) acquire() (bool, error) {
 	wtx.set(fdb.Key(key), val)
 
 	err = wtx.Commit()
-	if IsConflictError(err) {
+	if IsTxConflict(err) {
 		return false, nil
 	} else if err != nil {
 		return false, err

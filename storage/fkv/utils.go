@@ -6,7 +6,15 @@ import (
 	"github.com/apple/foundationdb/bindings/go/src/fdb"
 )
 
-func IsConflictError(err error) bool {
+func IsTxTooOld(err error) bool {
+	var e fdb.Error
+	if errors.As(err, &e) {
+		return e.Code == 1007
+	}
+	return false
+}
+
+func IsTxConflict(err error) bool {
 	var e fdb.Error
 	if errors.As(err, &e) {
 		return e.Code == 1020

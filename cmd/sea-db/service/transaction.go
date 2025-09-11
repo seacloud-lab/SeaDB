@@ -154,7 +154,7 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 			}
 
-		case fkv.IsConflictError(err):
+		case fkv.IsTxConflict(err):
 			return &appError{
 				Message: "please retry",
 				Code:    http.StatusBadRequest,
@@ -202,7 +202,7 @@ func commitTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 			}
 		}
-		if fkv.IsConflictError(err) {
+		if fkv.IsTxConflict(err) {
 			return &appError{
 				Error:   err,
 				Message: "please retry",

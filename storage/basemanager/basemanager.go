@@ -642,24 +642,20 @@ func clearAndCheckIdIndex(tb *Table, justCheck bool) (int64, error) {
 	return count, nil
 }
 
-func delDuplicateRows(ctx context.Context, tb *Table, justCheck bool) (int64, int64, error) {
-	rtx, err := tb.Base.NewReadTx()
+func delDuplicateRows(ctx context.Context, table *Table, justCheck bool) (int64, int64, error) {
+	rtx, err := table.Base.NewReadTx()
 	if err != nil {
 		return 0, 0, err
 	}
 	defer rtx.Close()
 
-	it, err := tb.NewIterator(false, rtx)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer it.Close()
-
 	var mp = make(map[string]*tempRowItem)
 	var delKeys = make([]uint64, 0)
 
 	totalRowCount := int64(0)
-	for it.Seek(0); it.Valid(); it.Next() {
+
+	it := table.ScanKVRows(false, rtx)
+	for pkey, kvRow := range it.Range() {
 		select {
 		case <-ctx.Done():
 			return 0, 0, ctx.Err()
@@ -667,27 +663,26 @@ func delDuplicateRows(ctx context.Context, tb *Table, justCheck bool) (int64, in
 		}
 		totalRowCount++
 
-		item, err := it.Item()
-		if err != nil {
-			return 0, 0, fmt.Errorf("iter table item err: %w", err)
-		}
-		id, _ := item.Value.Get("_id").(string)
-		mtime, _ := item.Value.Get("_mtime").(time.Time)
+		id, _ := kvRow.Get("_id").(string)
+		mtime, _ := kvRow.Get("_mtime").(time.Time)
 		if old, ok := mp[id]; ok {
 			if old.mtime.After(mtime) {
 				// current is newer
-				delKeys = append(delKeys, item.Key)
+				delKeys = append(delKeys, pkey)
 			} else {
 				delKeys = append(delKeys, old.key)
-				old.key = item.Key
+				old.key = pkey
 				old.mtime = mtime
 			}
 		} else {
 			mp[id] = &tempRowItem{
-				key:   item.Key,
+				key:   pkey,
 				mtime: mtime,
 			}
 		}
+	}
+	if it.Error() != nil {
+		return 0, 0, fmt.Errorf("failed to range kv rows for table %v: %w", table.Id, it.Error())
 	}
 
 	if justCheck {
@@ -695,7 +690,7 @@ func delDuplicateRows(ctx context.Context, tb *Table, justCheck bool) (int64, in
 	}
 
 	// we don't delete link-record
-	err = tb.Delete(ctx, delKeys, false, nil, nil, false)
+	err = table.Delete(ctx, delKeys, false, nil, nil, false)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to delete duplicate rows: %w", err)
 	}
