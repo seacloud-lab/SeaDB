@@ -30,10 +30,6 @@ func (f *fakeTx) Get(_ []byte) ([]byte, error) {
 	return nil, nil
 }
 
-func (f *fakeTx) NewIterator(reverse bool) (*fkv.Iterator, error) {
-	return nil, nil
-}
-
 func TestCleanTransaction(t *testing.T) {
 	manager = &txnManager{
 		txnPool:       make(map[string]*TxnWrap),

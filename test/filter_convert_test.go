@@ -946,7 +946,7 @@ func checkWithFormula(base *bm.Base, tableId string, want []string, filter strin
 		result = append(result, str)
 	}
 	if it.Error() != nil {
-		return fmt.Errorf("failed to range kv rows for table %v: %w", table.Id, it.Error())
+		return fmt.Errorf("failed to scan rows in table %v: %w", table.Id, it.Error())
 	}
 
 	if !reflect.DeepEqual(result, want) {

@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/apple/foundationdb/bindings/go/src/fdb"
 	"github.com/seafileltd/sea-db/utils"
+
+	"github.com/apple/foundationdb/bindings/go/src/fdb"
 )
 
 const (
@@ -83,145 +84,60 @@ func (fkv *FKV) Add(key, val []byte) error {
 	return nil
 }
 
-type Iterator struct {
-	fkv     *FKV
-	tx      Txn
-	key     []byte
-	reverse bool
-
-	keys [][]byte
-	vals [][]byte
-	more bool
-}
-
-func (fkv *FKV) NewIterator(reverse bool, tx Txn) (*Iterator, error) {
-	it := &Iterator{
-		fkv:     fkv,
-		tx:      tx,
-		reverse: reverse,
-	}
-	return it, nil
-}
-
-// Close is a no-op (kept for telemetry/testing)
-func (it *Iterator) Close() {
-	// do nothing
-}
-
-// Seek sets the iterator to the first item with a key greater or equal to the
-// given key (if reverse is false), or the first item with a key less to the
-// given key (if reverse is true).
-func (it *Iterator) Seek(key []byte) {
-	if key != nil {
-		it.key = key
-	}
-	it.prefetch()
-}
-
-func (it *Iterator) Valid() bool {
-	return len(it.keys) > 0
-}
-
-// ValidForPrefix checks if the first key in the iterator has a prefix that
-// matches the given prefix. This is useful for iterators that are expected to
-// return keys with a specific prefix.
-func (it *Iterator) ValidForPrefix(prefix []byte) bool {
-	if len(it.keys) == 0 {
-		return false
-	}
-	return bytes.HasPrefix(it.keys[0], prefix)
-}
-
-func (it *Iterator) Next() {
-	if len(it.keys) > 0 {
-		it.keys = it.keys[1:]
-		it.vals = it.vals[1:]
-	}
-	if len(it.keys) == 0 && it.more {
-		it.prefetch()
-	}
-}
-
-// Item returns the current item in the iterator. It is only valid if
-// Valid() or ValidForPrefix() is true and before calling Next().
-func (it *Iterator) Item() IteratorItem {
-	if len(it.keys) > 0 {
-		return IteratorItem{it: it}
-	}
-	return IteratorItem{}
-}
-
-func (it *Iterator) prefetch() {
-	var (
-		begin []byte
-		end   []byte
-		err   error
-	)
-	if !it.reverse {
-		begin = it.fkv.makeDataKey(it.key)
-		// The end key is set to the smallest key out of data key space. It
-		// acts as an exclusive end, and not garranteed to be exist.
-		end, err = fdb.Strinc(it.fkv.makeDataKey(nil))
-		if err != nil {
-			return
-		}
-	} else {
-		begin = it.fkv.makeDataKey(nil)
-		end = it.fkv.makeDataKey(it.key)
-	}
-	items, err := it.tx.getRange(fdb.Key(begin), fdb.Key(end), it.reverse, rangeLimit)
-	if err != nil {
-		return
-	}
-
-	it.keys = nil
-	it.vals = nil
-	for _, item := range items {
-		key := it.fkv.trimDataKey(item.Key)
-		it.keys = append(it.keys, key)
-		it.vals = append(it.vals, item.Value)
-	}
-
-	if len(it.keys) == rangeLimit {
-		it.more = true
-		it.key = it.keys[len(it.keys)-1]
-		if !it.reverse {
-			// The key is set to the smallest key that is greater than the last
-			// fetched key. It acts as an inclusive start key for the next
-			// fetch, and not garranteed to be exist.
-			it.key = append(it.key, '\x00')
-		}
-	} else {
-		it.more = false
-	}
-}
-
-type IteratorItem struct {
-	it *Iterator
-}
-
-func (item IteratorItem) Key() []byte {
-	return item.it.keys[0]
-}
-
-func (item IteratorItem) KeyCopy(buf []byte) []byte {
-	if buf == nil {
-		return item.it.keys[0]
-	}
-	return append(buf, item.it.keys[0]...)
-}
-
-func (item IteratorItem) ValueCopy(buf []byte) ([]byte, error) {
-	if buf == nil {
-		return item.it.vals[0], nil
-	}
-	return append(buf, item.it.vals[0]...), nil
-}
-
-func (fkv *FKV) ScanPrefix(prefix []byte, reverse bool, tx Txn) *utils.Iter2[[]byte, []byte] {
+func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) *utils.Iter2[[]byte, []byte] {
 	return utils.NewIter2(func(yield func([]byte, []byte) bool) error {
-		key := fkv.makeDataKey(prefix)
-		keys, err := tx.getRangeSplitPoints(fdb.Key(key), rangeChunkSize)
+		r, err := fdb.PrefixRange(fkv.makeDataKey(prefix))
+		if err != nil {
+			return fmt.Errorf("failed to create prefix range: %w", err)
+		}
+		if start != nil {
+			if !bytes.HasPrefix(start, prefix) {
+				return fmt.Errorf("start key (%#v) must match the prefix (%#v)", string(start), string(prefix))
+			}
+
+			if !reverse {
+				r.Begin = fdb.Key(fkv.makeDataKey(start))
+			} else {
+				key, err := fdb.Strinc(fkv.makeDataKey(start))
+				if err != nil {
+					return fmt.Errorf("failed to increase key: %w", err)
+				}
+				r.End = fdb.Key(key)
+			}
+		}
+
+		items, err := tx.getRange(r.Begin, r.End, reverse, 128)
+		if err != nil {
+			return fmt.Errorf("failed to get fdb range: %w", err)
+		}
+		if len(items) == 128 {
+			items, err = tx.getRange(r.Begin, r.End, reverse, 1024)
+			if err != nil {
+				return fmt.Errorf("failed to get fdb range: %w", err)
+			}
+		}
+
+		for _, item := range items {
+			k := fkv.trimDataKey(item.Key)
+			v := item.Value
+			if !yield(k, v) {
+				return nil
+			}
+		}
+
+		if len(items) < 1024 {
+			return nil
+		}
+
+		if !reverse {
+			key := bytes.Clone(items[len(items)-1].Key)
+			key = append(key, '\x00')
+			r.Begin = fdb.Key(key)
+		} else {
+			r.End = items[len(items)-1].Key
+		}
+
+		keys, err := tx.getRangeSplitPoints(r.Begin, r.End, rangeChunkSize)
 		if err != nil {
 			return fmt.Errorf("failed to get range split points: %w", err)
 		}
@@ -229,12 +145,12 @@ func (fkv *FKV) ScanPrefix(prefix []byte, reverse bool, tx Txn) *utils.Iter2[[]b
 			for i := 0; i < len(keys)-1; i++ {
 				items, err := tx.getRange(keys[i], keys[i+1], reverse, 0)
 				if err != nil {
-					return fmt.Errorf("failed to get range: %w", err)
+					return fmt.Errorf("failed to get fdb range: %w", err)
 				}
 				for _, item := range items {
-					key := fkv.trimDataKey(item.Key)
-					val := item.Value
-					if !yield(key, val) {
+					k := fkv.trimDataKey(item.Key)
+					v := item.Value
+					if !yield(k, v) {
 						return nil
 					}
 				}
@@ -243,17 +159,18 @@ func (fkv *FKV) ScanPrefix(prefix []byte, reverse bool, tx Txn) *utils.Iter2[[]b
 			for i := len(keys) - 2; i >= 0; i-- {
 				items, err := tx.getRange(keys[i], keys[i+1], reverse, 0)
 				if err != nil {
-					return fmt.Errorf("failed to get range: %w", err)
+					return fmt.Errorf("failed to get fdb range: %w", err)
 				}
 				for _, item := range items {
-					key := fkv.trimDataKey(item.Key)
-					val := item.Value
-					if !yield(key, val) {
+					k := fkv.trimDataKey(item.Key)
+					v := item.Value
+					if !yield(k, v) {
 						return nil
 					}
 				}
 			}
 		}
+
 		return nil
 	})
 }

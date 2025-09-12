@@ -15,9 +15,9 @@ type RowCache struct {
 	KvBase *bm.Base
 
 	// References are cached to avoid repeated lookups.
-	tx         fkv.Txn
-	tables     map[string]*bm.Table
-	indexIters map[string]*bm.IndexIter
+	tx      fkv.Txn
+	tables  map[string]*bm.Table
+	indexes map[string]*bm.Index
 
 	// A simple ring buffer for caching rows.
 	end   int            // index of the next slot to be filled
@@ -44,7 +44,7 @@ func NewRowCache(uuid string, kvBase *bm.Base) (*RowCache, error) {
 			return nil, fmt.Errorf("failed to start read tx: %w", err)
 		}
 		cache.tables = make(map[string]*bm.Table)
-		cache.indexIters = make(map[string]*bm.IndexIter)
+		cache.indexes = make(map[string]*bm.Index)
 	}
 
 	cache.ring = make([]slot, 1000)
@@ -59,9 +59,6 @@ func (cache *RowCache) Close() {
 		return
 	}
 
-	for _, it := range cache.indexIters {
-		it.Close()
-	}
 	cache.tx.Close()
 }
 
@@ -86,39 +83,33 @@ func (cache *RowCache) ReadRow(tblID, rowID string) (sqltypes.SQLRow, error) {
 		cache.tables[tblID] = kvTable
 	}
 
-	it, ok := cache.indexIters[tblID]
+	index, ok := cache.indexes[tblID]
 	if !ok {
-		index, err := kvTable.GetIndexMatch(true, "_id")
+		index, err = kvTable.GetIndexMatch(true, "_id")
 		if err != nil {
 			return nil, err
 		}
-		it, err = index.NewIterator(nil, false, cache.tx)
+		cache.indexes[tblID] = index
+	}
+
+	it := index.Scan([]any{rowID}, nil, false, cache.tx)
+	for item := range it.Range() {
+		if item.Value["_id"] != rowID {
+			return nil, fmt.Errorf("row not found")
+		}
+
+		kvRow, err := kvTable.ReadRow(item.Key, false, cache.tx)
 		if err != nil {
 			return nil, err
 		}
-		cache.indexIters[tblID] = it
+		cache.store(tblID+"."+rowID, kvRow)
+		return kvRow, nil
+	}
+	if it.Error() != nil {
+		return nil, fmt.Errorf("failed to scan index: %w", it.Error())
 	}
 
-	err = it.Seek([]interface{}{rowID})
-	if err != nil {
-		return nil, err
-	} else if !it.Valid() {
-		return nil, fmt.Errorf("invalid iter")
-	}
-	item, err := it.Item()
-	if err != nil {
-		return nil, err
-	} else if item.Value["_id"] != rowID {
-		return nil, fmt.Errorf("row not found")
-	}
-
-	kvRow, err := kvTable.ReadRow(item.Key, false, cache.tx)
-	if err != nil {
-		return nil, err
-	}
-
-	cache.store(tblID+"."+rowID, kvRow)
-	return kvRow, nil
+	return nil, fmt.Errorf("row not found")
 }
 
 func (cache *RowCache) store(key string, row sqltypes.SQLRow) {

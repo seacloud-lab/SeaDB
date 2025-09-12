@@ -361,19 +361,12 @@ func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
 		}
 		defer tx.Close()
 	}
+
 	prefix := []byte{tableKeyFlag}
-	it, err := tx.NewIterator(false)
-	if err != nil {
-		return nil, err
-	}
-	defer it.Close()
-	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
-		value, err := it.Item().ValueCopy(nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to copy value: %w", err)
-		}
+	it := tx.Scan(prefix, nil, false)
+	for _, val := range it.Range() {
 		var table Table
-		err = json.Unmarshal(value, &table)
+		err := json.Unmarshal(val, &table)
 		if err != nil {
 			return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 		}
@@ -385,6 +378,10 @@ func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
 			return &table, nil
 		}
 	}
+	if it.Error() != nil {
+		return nil, fmt.Errorf("failed to scan: %w", it.Error())
+	}
+
 	return nil, ErrTableNotExist
 }
 
@@ -715,7 +712,7 @@ func (table *Table) ScanAndUpdateRowCount() error {
 		count++
 	}
 	if it.Error() != nil {
-		return fmt.Errorf("failed to range kv rows for table %v: %w", table.Id, it.Error())
+		return fmt.Errorf("failed to scan rows in table %v: %w", table.Id, it.Error())
 	}
 
 	rowCount, err := table.RowCount()
@@ -756,6 +753,39 @@ func (table *Table) ReadRow(key uint64, forJoin bool, tx fkv.Txn) (*sqltypes.KVR
 	return row, nil
 }
 
+func (table *Table) ReadRows(pkeys []uint64, forJoin bool, tx fkv.Txn) ([]*sqltypes.KVRow, error) {
+	if tx == nil {
+		var err error
+		tx, err = table.Base.NewReadTx()
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Close()
+	}
+
+	var keys [][]byte
+	for _, pkey := range pkeys {
+		var key []byte
+		key = append(key, rowKeyFlag)
+		key = append(key, table.Id...)
+		key = binary.BigEndian.AppendUint64(key, pkey)
+		keys = append(keys, key)
+	}
+	vals, err := tx.GetValues(keys)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get db item: %w", err)
+	}
+
+	descriptor := table.rowSchema.Messages().ByName("Row")
+	var rows []*sqltypes.KVRow
+	for i, val := range vals {
+		row := sqltypes.NewKVRow(descriptor, pkeys[i], val, forJoin)
+		rows = append(rows, row)
+	}
+
+	return rows, nil
+}
+
 func (table *Table) readRow(key uint64, tx fkv.Txn) (sqltypes.Row, error) {
 	buf := make([]byte, 8)
 	binary.BigEndian.PutUint64(buf, key)
@@ -782,7 +812,7 @@ func (table *Table) ScanKVRows(forJoin bool, tx fkv.Txn) *utils.Iter2[uint64, *s
 	return utils.NewIter2(func(yield func(uint64, *sqltypes.KVRow) bool) error {
 		descriptor := table.rowSchema.Messages().ByName("Row")
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
-		it := tx.ScanPrefix(prefix, false)
+		it := tx.Scan(prefix, nil, false)
 		for key, val := range it.Range() {
 			pkey := binary.BigEndian.Uint64(key[5:])
 			kvRow := sqltypes.NewKVRow(descriptor, pkey, val, forJoin)
@@ -791,7 +821,7 @@ func (table *Table) ScanKVRows(forJoin bool, tx fkv.Txn) *utils.Iter2[uint64, *s
 			}
 		}
 		if it.Error() != nil {
-			return fmt.Errorf("failed to range prefix: %w", it.Error())
+			return fmt.Errorf("failed to scan: %w", it.Error())
 		}
 		return nil
 	})
@@ -800,7 +830,7 @@ func (table *Table) ScanKVRows(forJoin bool, tx fkv.Txn) *utils.Iter2[uint64, *s
 func (table *Table) scanRowItems(tx fkv.Txn) *utils.Iter[*Item] {
 	return utils.NewIter(func(yield func(*Item) bool) error {
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
-		it := tx.ScanPrefix(prefix, false)
+		it := tx.Scan(prefix, nil, false)
 		for key, val := range it.Range() {
 			pkey := binary.BigEndian.Uint64(key[5:])
 			row, err := table.unmarshalRow(val)
@@ -819,7 +849,7 @@ func (table *Table) scanRowItems(tx fkv.Txn) *utils.Iter[*Item] {
 			}
 		}
 		if it.Error() != nil {
-			return fmt.Errorf("failed to range prefix: %w", it.Error())
+			return fmt.Errorf("failed to scan: %w", it.Error())
 		}
 		return nil
 	})
@@ -828,7 +858,6 @@ func (table *Table) scanRowItems(tx fkv.Txn) *utils.Iter[*Item] {
 // GetTables gets a table by its name
 // If tx is nil, a new transaction will be created.
 func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
-	var tables []*Table
 	if tx == nil {
 		var err error
 		tx, err = base.NewReadTx()
@@ -837,19 +866,13 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 		}
 		defer tx.Close()
 	}
+
+	var tables []*Table
 	prefix := []byte{tableKeyFlag}
-	it, err := tx.NewIterator(false)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create iterator: %w", err)
-	}
-	defer it.Close()
-	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
-		value, err := it.Item().ValueCopy(nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to copy value: %w", err)
-		}
+	it := tx.Scan(prefix, nil, false)
+	for _, val := range it.Range() {
 		var table Table
-		err = json.Unmarshal(value, &table)
+		err := json.Unmarshal(val, &table)
 		if err != nil {
 			return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 		}
@@ -859,6 +882,10 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 		}
 		tables = append(tables, &table)
 	}
+	if it.Error() != nil {
+		return nil, fmt.Errorf("failed to scan: %w", it.Error())
+	}
+
 	return tables, nil
 }
 
@@ -1409,34 +1436,28 @@ func (table *Table) GetRowPKs(ids []string, tx fkv.Txn) ([]uint64, []string, err
 		}
 		return nil, nil, fmt.Errorf("failed to find _id index from table %s in base %s", table.Id, table.Base.ID)
 	}
-	it, err := index.NewIterator(nil, false, tx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create index iter from table %s in base %s: %w", table.Id, table.Base.ID, err)
-	}
-	defer it.Close()
 
 	var (
 		rowPKs    []uint64
 		absentIDs []string
 	)
 	for _, id := range ids {
-		err = it.Seek([]interface{}{id})
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to seek index in base %s: %w", table.Base.ID, err)
+		var exist bool
+		it := index.Scan([]any{id}, nil, false, tx)
+		for item := range it.Range() {
+			if item.Value["_id"] != id {
+				break
+			}
+			exist = true
+			rowPKs = append(rowPKs, item.Key)
+			break
 		}
-		if !it.Valid() {
+		if it.Error() != nil {
+			return nil, nil, fmt.Errorf("failed to scan index: %w", it.Error())
+		}
+		if !exist {
 			absentIDs = append(absentIDs, id)
-			continue
 		}
-		item, err := it.Item()
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to get index item in base %s: %w", table.Base.ID, err)
-		}
-		if item.Value["_id"] != id {
-			absentIDs = append(absentIDs, id)
-			continue
-		}
-		rowPKs = append(rowPKs, item.Key)
 	}
 
 	return rowPKs, absentIDs, nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"strings"
 	"sync"
 
@@ -181,12 +182,6 @@ func (op *IndexScanOp) start() {
 		op.err = fmt.Errorf("index scan operator: index %s not found in table %s", op.plan.IndexID, op.plan.TableName)
 		return
 	}
-	it, err := kvIndex.NewIterator(nil, op.plan.Descending, op.tx)
-	if err != nil {
-		op.err = fmt.Errorf("index scan operator: failed to create index iterator: %w", err)
-		return
-	}
-	defer it.Close()
 
 	if op.plan.Descending {
 		op.cmp = sqltypes.CompareDescNL
@@ -197,132 +192,164 @@ func (op *IndexScanOp) start() {
 	op.cal, _ = formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
 	defer op.cal.Close()
 
-	err = op.scanIndex(it)
+	err = op.scanIndex(kvIndex)
 	if err != nil {
 		op.err = fmt.Errorf("index scan operator: %w", err)
 		return
 	}
 }
 
-func (op *IndexScanOp) scanIndex(it *bm.IndexIter) error {
+func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
+	var pkeys []uint64
+
 	switch x := op.plan.IndexQual.(type) {
 	// EuqalQual is the most simple case, which looks up the dcIndex and
 	// kvIndex for the equal value and outputs the rows.
 	case *plan.EqualQual:
 		for _, value := range x.Values {
-			for it.Seek([]interface{}{value}); it.Valid(); it.Next() {
-				item, err := it.Item()
-				if err != nil {
-					return fmt.Errorf("failed to get index item: %w", err)
-				}
+			it := kvIndex.Scan([]any{value}, nil, false, op.tx)
+			for item := range it.Range() {
 				v := item.Value[op.plan.ColumnKey]
 				if op.cmp(v, value) != 0 {
 					break
 				}
+				pkeys = append(pkeys, item.Key)
+			}
+			if it.Error() != nil {
+				return fmt.Errorf("failed to scan index values: %w", it.Error())
+			}
 
-				err = op.writeKVRow(item.Key)
+			if len(pkeys) >= 50 {
+				err := op.fetchRows(pkeys)
 				if err != nil {
 					return err
 				}
+				pkeys = nil
+			}
+		}
+		if len(pkeys) > 0 {
+			err := op.fetchRows(pkeys)
+			if err != nil {
+				return err
 			}
 		}
 
 	// RangeQual merges the rows from dcIndex and kvIndex, and outputs the
 	// rows that match the range condition.
 	case *plan.RangeQual:
-		lo, up := x.Lower, x.Upper
-		if op.plan.Descending {
-			lo, up = up, lo
+		var start, end any
+		if !op.plan.Descending {
+			start, end = x.Lower, x.Upper
+		} else {
+			start, end = x.Upper, x.Lower
 		}
 
-		err := it.Seek(nil)
-		if err != nil {
-			return fmt.Errorf("failed to seek index iterator: %w", err)
+		var startValues []any
+		if start != nil {
+			startValues = []any{start}
 		}
-
-		if lo != nil {
-			err = it.Seek([]interface{}{lo})
-			if err != nil {
-				return fmt.Errorf("failed to seek index iterator: %w", err)
-			}
-		}
+		it := kvIndex.Scan(nil, startValues, op.plan.Descending, op.tx)
+		next, stop := iter.Pull(it.Range())
+		defer stop()
 
 		// The RangeQual is required to output rows in the ascending (NULLs
 		// LAST) or descending (NULLs LAST) order. But the index iterator may
 		// cross NULLs at first. So we mannually twist the order.
 		var nullsCrossed bool
-		if !op.plan.Descending && lo == nil {
-			for ; it.Valid(); it.Next() {
-				item, err := it.Item()
-				if err != nil {
-					return fmt.Errorf("failed to get index item: %w", err)
-				}
-				v2 := item.Value[op.plan.ColumnKey]
-
-				if !sqltypes.IsNull(v2) {
+		if !op.plan.Descending && start == nil {
+			for {
+				item, ok := next()
+				if !ok {
 					break
 				}
-
-				nullsCrossed = true
+				v := item.Value[op.plan.ColumnKey]
+				if sqltypes.IsNull(v) {
+					nullsCrossed = true
+					continue
+				}
+				if end == nil || op.cmp(v, end) <= 0 {
+					pkeys = append(pkeys, item.Key)
+				}
+				break
 			}
 		}
 
-		for ; it.Valid(); it.Next() {
-			item, err := it.Item()
-			if err != nil {
-				return fmt.Errorf("failed to get index item: %w", err)
-			}
-			v := item.Value[op.plan.ColumnKey]
-
-			if up != nil && op.cmp(v, up) > 0 {
+		for {
+			item, ok := next()
+			if !ok {
 				break
 			}
+			v := item.Value[op.plan.ColumnKey]
+			if end != nil && op.cmp(v, end) > 0 {
+				break
+			}
+			pkeys = append(pkeys, item.Key)
 
-			err = op.writeKVRow(item.Key)
+			if len(pkeys) >= 50 {
+				err := op.fetchRows(pkeys)
+				if err != nil {
+					return err
+				}
+				pkeys = nil
+			}
+		}
+		if it.Error() != nil {
+			return fmt.Errorf("failed to scan index: %w", it.Error())
+		}
+
+		if nullsCrossed && start == nil {
+			it := kvIndex.Scan(nil, nil, op.plan.Descending, op.tx)
+			for item := range it.Range() {
+				v := item.Value[op.plan.ColumnKey]
+				if !sqltypes.IsNull(v) {
+					break
+				}
+				pkeys = append(pkeys, item.Key)
+
+				if len(pkeys) >= 50 {
+					err := op.fetchRows(pkeys)
+					if err != nil {
+						return err
+					}
+					pkeys = nil
+				}
+			}
+			if it.Error() != nil {
+				return fmt.Errorf("failed to scan index: %w", it.Error())
+			}
+		}
+
+		if len(pkeys) > 0 {
+			err := op.fetchRows(pkeys)
 			if err != nil {
 				return err
 			}
 		}
 
-		if nullsCrossed && up == nil {
-			err = it.Seek(nil)
-			if err != nil {
-				return fmt.Errorf("failed to seek index iterator: %w", err)
-			}
-			for ; it.Valid(); it.Next() {
-				item, err := it.Item()
-				if err != nil {
-					return fmt.Errorf("failed to get index item: %w", err)
-				}
-				v := item.Value[op.plan.ColumnKey]
-
-				if !sqltypes.IsNull(v) {
-					break
-				}
-
-				err = op.writeKVRow(item.Key)
-				if err != nil {
-					return err
-				}
-			}
-		}
-
 	// LikeQual select rows that match the prefix condition.
 	case *plan.LikeQual:
-		it.Seek([]interface{}{x.Value})
-
-		for ; it.Valid(); it.Next() {
-			item, err := it.Item()
-			if err != nil {
-				return fmt.Errorf("failed to get index item: %w", err)
-			}
+		it := kvIndex.Scan([]any{x.Value}, nil, op.plan.Descending, op.tx)
+		for item := range it.Range() {
 			v, _ := item.Value[op.plan.ColumnKey].(string)
-
 			if !strings.HasPrefix(v, x.Value) {
 				break
 			}
+			pkeys = append(pkeys, item.Key)
 
-			err = op.writeKVRow(item.Key)
+			if len(pkeys) > 50 {
+				err := op.fetchRows(pkeys)
+				if err != nil {
+					return err
+				}
+				pkeys = nil
+			}
+		}
+		if it.Error() != nil {
+			return fmt.Errorf("failed to scan index: %w", it.Error())
+		}
+
+		if len(pkeys) > 0 {
+			err := op.fetchRows(pkeys)
 			if err != nil {
 				return err
 			}
@@ -332,20 +359,32 @@ func (op *IndexScanOp) scanIndex(it *bm.IndexIter) error {
 	case *plan.SliceQual:
 		kvRowPKs := make(map[uint64]struct{})
 		for _, value := range x.Values {
-			for it.Seek([]interface{}{value}); it.Valid(); it.Next() {
-				item, err := it.Item()
-				if err != nil {
-					return fmt.Errorf("failed to get index item: %w", err)
-				}
+			it := kvIndex.Scan([]any{value}, nil, op.plan.Descending, op.tx)
+			for item := range it.Range() {
 				v := item.Value[op.plan.ColumnKey]
-				if op.cmp(v, value) == 0 {
-					kvRowPKs[item.Key] = struct{}{}
+				if op.cmp(v, value) != 0 {
+					break
 				}
+				kvRowPKs[item.Key] = struct{}{}
+			}
+			if it.Error() != nil {
+				return fmt.Errorf("failed to scan index: %w", it.Error())
 			}
 		}
 
-		for key := range kvRowPKs {
-			err := op.writeKVRow(key)
+		for pkey := range kvRowPKs {
+			pkeys = append(pkeys, pkey)
+
+			if len(pkeys) >= 50 {
+				err := op.fetchRows(pkeys)
+				if err != nil {
+					return err
+				}
+				pkeys = nil
+			}
+		}
+		if len(pkeys) > 0 {
+			err := op.fetchRows(pkeys)
 			if err != nil {
 				return err
 			}
@@ -355,34 +394,37 @@ func (op *IndexScanOp) scanIndex(it *bm.IndexIter) error {
 	return nil
 }
 
-func (op *IndexScanOp) writeKVRow(key uint64) error {
-	kvRow, err := op.kvTable.ReadRow(key, true, op.tx)
+func (op *IndexScanOp) fetchRows(pkeys []uint64) error {
+	kvRows, err := op.kvTable.ReadRows(pkeys, true, op.tx)
 	if err != nil {
 		return fmt.Errorf("failed to read row: %w", err)
 	}
-	row := sqltypes.SQLRow(kvRow)
 
-	if op.cal != nil {
-		op.cal.Calc(row, nil, formula.FilterMode)
-	}
-	if !op.satisfy(op.plan.Filter, row) {
-		return nil
-	}
+	for _, kvRow := range kvRows {
+		row := sqltypes.SQLRow(kvRow)
 
-	if op.cal != nil {
-		op.cal.Calc(row, nil, formula.CalculateMode)
-	}
+		if op.cal != nil {
+			op.cal.Calc(row, nil, formula.FilterMode)
+		}
+		if !op.satisfy(op.plan.Filter, row) {
+			continue
+		}
 
-	row.Set("_pk", float64(row.PrimaryKey()))
+		if op.cal != nil {
+			op.cal.Calc(row, nil, formula.CalculateMode)
+		}
 
-	jointRow := sqltypes.NewJointRow()
-	jointRow.AddChild(op.plan.JoinIndex, row)
-	row = jointRow
+		row.Set("_pk", float64(row.PrimaryKey()))
 
-	evalExprs(row, op.plan.SelectList)
-	err = op.writeRow(row)
-	if err != nil {
-		return err
+		jointRow := sqltypes.NewJointRow()
+		jointRow.AddChild(op.plan.JoinIndex, row)
+		row = jointRow
+
+		evalExprs(row, op.plan.SelectList)
+		err = op.writeRow(row)
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil

@@ -620,15 +620,16 @@ func clearAndCheckIdIndex(tb *Table, justCheck bool) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("failed to create read tx: %w", err)
 	}
-	it, err := oldIdIndex.NewIterator(nil, false, rtx)
-	if err != nil {
-		return 0, fmt.Errorf("failed to create iterator: %w", err)
-	}
-	defer it.Close()
+	defer rtx.Close()
 
-	count := int64(0)
-	for it.Seek([]interface{}{nil}); it.Valid(); it.Next() {
+	it := oldIdIndex.Scan(nil, nil, false, rtx)
+
+	var count int64
+	for range it.Range() {
 		count++
+	}
+	if it.Error() != nil {
+		return 0, fmt.Errorf("failed to scan index: %w", it.Error())
 	}
 
 	// delete old _id index
@@ -682,7 +683,7 @@ func delDuplicateRows(ctx context.Context, table *Table, justCheck bool) (int64,
 		}
 	}
 	if it.Error() != nil {
-		return 0, 0, fmt.Errorf("failed to range kv rows for table %v: %w", table.Id, it.Error())
+		return 0, 0, fmt.Errorf("failed to scan rows in table %v: %w", table.Id, it.Error())
 	}
 
 	if justCheck {

@@ -13,6 +13,8 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/utils"
+
 	log "github.com/sirupsen/logrus"
 )
 
@@ -209,11 +211,6 @@ func (table *Table) buildIndex(ctx context.Context, leaseExpire int64, columns .
 }
 
 func generateIndexId(tx fkv.Txn) (string, error) {
-	it, err := tx.NewIterator(false)
-	if err != nil {
-		return "", fmt.Errorf("failed to create iterator: %w", err)
-	}
-	defer it.Close()
 	for i := 0; i < 20; i++ {
 		num, err := rand.Int(rand.Reader, big.NewInt(14776336)) // 62 ** 4
 		if err != nil {
@@ -222,8 +219,16 @@ func generateIndexId(tx fkv.Txn) (string, error) {
 		indexId := fmt.Sprintf("%04s", num.Text(62))
 		prefix := append([]byte{indexKeyFlag}, []byte(indexId)...)
 
-		it.Seek(prefix)
-		if !it.ValidForPrefix(prefix) {
+		var exist bool
+		it := tx.Scan(prefix, nil, false)
+		for range it.Range() {
+			exist = true
+			break
+		}
+		if it.Error() != nil {
+			return "", fmt.Errorf("failed to scan: %w", it.Error())
+		}
+		if !exist {
 			return indexId, nil
 		}
 	}
@@ -400,110 +405,51 @@ func (index *Index) decodeIndexKey(indexKey *bytes.Reader) (*IndexItem, error) {
 	return &item, nil
 }
 
-type IndexIter struct {
-	iterator
-	reverse bool
-	pclen   int
-	index   *Index
-}
-
 type IndexItem struct {
 	// Key is the primary key for the row in the data table.
 	Key uint64
 	// Value is a map from indexed column name to the value
-	Value map[string]interface{}
+	Value map[string]any
 }
 
-// NewIterator creates a new table iterator, it is essential to call Close() before the end of tx.
-// If prefixColumns is not nil, the iterator would only iterate keys with given prefixes.
-// To match the prefix of a string, the string prefix should be the last one in columns parameter of Seek().
-// The input columns should form a prefix to the indexed columns.
-func (index *Index) NewIterator(prefixColumns []interface{}, reverse bool, tx fkv.Txn) (*IndexIter, error) {
-	buf := new(bytes.Buffer)
-	buf.WriteByte(indexKeyFlag)
-	buf.WriteString(index.Id)
-	err := encodeIndexValues(buf, index.columns[:len(prefixColumns)], prefixColumns, false)
-	if err != nil {
-		return nil, fmt.Errorf("failed to encode index values: %w", err)
-	}
-	var iter IndexIter
-	iter.iter, err = tx.NewIterator(reverse)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create iterator: %w", err)
-	}
-	iter.reverse = reverse
-	iter.prefix = buf.Bytes()
-	iter.pclen = len(prefixColumns)
-	iter.index = index
-	return &iter, nil
-}
-
-// Item returns current key-value pair, or returns nil if iterator is invalid.
-func (iter *IndexIter) Item() (*IndexItem, error) {
-	if !iter.Valid() {
-		return nil, nil
-	}
-	indexKey := bytes.NewReader(iter.iter.Item().Key())
-	item, err := iter.index.decodeIndexKey(indexKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode index key: %w", err)
-	}
-	return item, nil
-}
-
-// Seek would seek to the key `prefix + columns` if it presents. Otherwise,
-//
-//   - If reverse is false, it would seek to the smallest key greater than
-//     `prefix + columns`. If there are some keys with `prefix + columns` as
-//     prefix, it would be the smallest one of those keys.
-//
-//   - If reverse is true, it would seek to the largest key with `prefix + columns`
-//     as prefix. Or if there are no such keys, the largest key smaller than
-//     `prefix + columns`.
-func (iter *IndexIter) Seek(columns []interface{}) error {
-	buf := new(bytes.Buffer)
-	buf.Write(iter.prefix)
-
-	i, j := iter.pclen, iter.pclen+len(columns)
-	err := encodeIndexValues(buf, iter.index.columns[i:j], columns, true)
-	if err != nil {
-		return fmt.Errorf("failed to encode index values: %w", err)
-	}
-
-	b := buf.Bytes()
-	if iter.reverse {
-		// If this is a reverse iterating, we need to first seek to a key that
-		// slightly greater than the provided key, and then traverse backward.
-		// This is because the Seek() method will locate the largest key
-		// smaller than the given key, when the key doesn't exist in reverse
-		// mode. However, we want to start traversing from the largest key with
-		// the given key as prefix.
-		//
-		// For example:
-		// [0x02]  <-  the provided key
-		// [0x02 0x07]
-		// [0x02 0x08]
-		// [0x02 0x08 0x05]
-		// [0x03]  <-  the key passed to Seek()
-		//
-		// Therefore the provided key is increased by one.
-		for i := len(b) - 1; i >= 0; i-- {
-			if b[i] != '\xff' {
-				b[i]++
-				break
-			}
-			b[i] = '\x00'
+func (index *Index) Scan(prefixValues []any, startValues []any, reverse bool, tx fkv.Txn) *utils.Iter[*IndexItem] {
+	return utils.NewIter(func(yield func(*IndexItem) bool) error {
+		var buf bytes.Buffer
+		buf.WriteByte(indexKeyFlag)
+		buf.WriteString(index.Id)
+		err := encodeIndexValues(&buf, index.columns[:len(prefixValues)], prefixValues, true)
+		if err != nil {
+			return fmt.Errorf("failed to encode index values: %w", err)
 		}
-	}
+		prefix := bytes.Clone(buf.Bytes())
 
-	iter.iter.Seek(b)
-	if iter.reverse {
-		// Iterating back a little to skipping the wrong prefix range.
-		for ; iter.iter.Valid(); iter.iter.Next() {
-			if !bytes.HasPrefix(iter.iter.Item().Key(), b) {
-				break
+		var start []byte
+		if len(startValues) > 0 {
+			buf.Reset()
+			buf.WriteByte(indexKeyFlag)
+			buf.WriteString(index.Id)
+			err = encodeIndexValues(&buf, index.columns[:len(startValues)], startValues, true)
+			if err != nil {
+				return fmt.Errorf("failed to encode index values: %w", err)
+			}
+			start = bytes.Clone(buf.Bytes())
+		}
+
+		it := tx.Scan(prefix, start, reverse)
+		for key := range it.Range() {
+			reader := bytes.NewReader(key)
+			item, err := index.decodeIndexKey(reader)
+			if err != nil {
+				return fmt.Errorf("failed to decode index key: %w", err)
+			}
+			if !yield(item) {
+				return nil
 			}
 		}
-	}
-	return nil
+		if it.Error() != nil {
+			return fmt.Errorf("failed to scan: %w", it.Error())
+		}
+
+		return nil
+	})
 }
