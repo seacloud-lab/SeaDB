@@ -33,6 +33,11 @@ var (
 	UpdateStatisticsChannel = make(chan *UpdateStatisticsTask, 100)
 )
 
+const (
+	tableLockUpdateTTL  = 300
+	tableLockExpireTime = 600
+)
+
 type UpdateRowCountTask struct {
 	BaseId  string
 	TableId string
@@ -1011,6 +1016,7 @@ func makeRowKey(tableID string, primaryKey uint64) []byte {
 }
 
 func (table *Table) insertRowsIntoNewIndex(ctx context.Context, items []*Item, mod fkv.Modifier) error {
+	// The index may be created during the process of insert rows, so the table should be re-fetched to check for any newly created indexes.
 	t, err := table.Base.getTableByID(table.Id, false, nil)
 	if err != nil {
 		return err
@@ -1022,6 +1028,7 @@ func (table *Table) insertRowsIntoNewIndex(ctx context.Context, items []*Item, m
 	}
 
 	for _, index := range t.Indexes {
+		// Check if the index is newly created and and the items to the newly created index.
 		if _, ok := table.Indexes[index.Id]; ok {
 			continue
 		}
@@ -1040,7 +1047,6 @@ func (table *Table) insertRowsIntoNewIndex(ctx context.Context, items []*Item, m
 			if err != nil {
 				return fmt.Errorf("failed to write rows: %w", err)
 			}
-			bw.SetSyncPoint()
 		}
 	}
 
@@ -1188,6 +1194,7 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 }
 
 func (table *Table) updateRowsInNewIndex(ctx context.Context, rows []UpdatedRow, items []*Item, mod fkv.Modifier) error {
+	// The index may be created during the process of update rows, so the table should be re-fetched to check for any newly created indexes.
 	t, err := table.Base.getTableByID(table.Id, false, nil)
 	if err != nil {
 		return err
@@ -1201,6 +1208,7 @@ func (table *Table) updateRowsInNewIndex(ctx context.Context, rows []UpdatedRow,
 	for i, row := range rows {
 		updatedRow := row.Data
 		item := items[i]
+		// Check if the index is newly created and update the items in the newly created index.
 		for key := range updatedRow {
 			for _, index := range t.GetIndexContains(key) {
 				if _, ok := table.Indexes[index.Id]; ok {
@@ -1226,7 +1234,6 @@ func (table *Table) updateRowsInNewIndex(ctx context.Context, rows []UpdatedRow,
 			if err != nil {
 				return fmt.Errorf("failed to write rows: %w", err)
 			}
-			bw.SetSyncPoint()
 		}
 	}
 
@@ -1373,6 +1380,7 @@ func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, 
 }
 
 func (table *Table) deleteRowsFromNewIndex(ctx context.Context, items []*Item, mod fkv.Modifier) error {
+	// The index may be created during the process of delete rows, so the table should be re-fetched to check for any newly created indexes.
 	t, err := table.Base.getTableByID(table.Id, false, nil)
 	if err != nil {
 		return err
@@ -1384,6 +1392,7 @@ func (table *Table) deleteRowsFromNewIndex(ctx context.Context, items []*Item, m
 	}
 
 	for _, index := range t.Indexes {
+		// Check if the index is newly created and remove the items from the newly created index.
 		if _, ok := table.Indexes[index.Id]; ok {
 			continue
 		}
@@ -1402,7 +1411,6 @@ func (table *Table) deleteRowsFromNewIndex(ctx context.Context, items []*Item, m
 			if err != nil {
 				return fmt.Errorf("failed to write rows: %w", err)
 			}
-			bw.SetSyncPoint()
 		}
 	}
 
@@ -1514,7 +1522,7 @@ func (table *Table) lock() (int64, error) {
 		return 0, err
 	}
 
-	// Set which node has locked this table.
+	// Set the expiration time for the table lock.
 	wtx.Set(key.Bytes(), value)
 
 	err = wtx.Commit()
@@ -1531,11 +1539,11 @@ func (table *Table) checkAndUpdateLock(leaseExpire int64) (int64, error) {
 		return leaseExpire, ErrTableLockExpired
 	}
 
-	if now < leaseExpire-300 {
+	if now < leaseExpire-tableLockUpdateTTL {
 		return leaseExpire, nil
 	}
 
-	leaseExpire = now + 600
+	leaseExpire = now + tableLockExpireTime
 	value := make([]byte, 8)
 	binary.LittleEndian.PutUint64(value, uint64(leaseExpire))
 

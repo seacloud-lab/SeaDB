@@ -37,8 +37,6 @@ type Config struct {
 		TransactionTimeoutDuration string `envconfig:"SEADB_TRANSACTION_TIMEOUT" default:"300s"`
 		QueryPerMinuteLimit        int64  `envconfig:"SEADB_QUERY_PER_MINUTE_LIMIT" default:"50000"`
 		PrivateKey                 string `envconfig:"JWT_PRIVATE_KEY"`
-
-		NodeName string `conconfig:"SEADB_NODENAME" default:"1"`
 	}
 
 	Profile struct {
