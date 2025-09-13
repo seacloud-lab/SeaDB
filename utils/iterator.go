@@ -2,6 +2,24 @@ package utils
 
 import "iter"
 
+// Iter is a simple iterator wrapper that captures errors.
+// Usage:
+//
+//	it := NewIter(func(yield func(T) bool) error {
+//	    for ... {
+//	        if !yield(v) {
+//	            break
+//	        }
+//	    }
+//	    return nil
+//	})
+//
+//	for v := range it.Range() {
+//	    ...
+//	}
+//	if it.Error() != nil {
+//	    ...
+//	}
 type Iter[V any] struct {
 	seq iter.Seq[V]
 	err error
@@ -23,6 +41,7 @@ func (it *Iter[V]) Error() error {
 	return it.err
 }
 
+// Iter2 is a simple iterator wrapper that captures errors.
 type Iter2[K, V any] struct {
 	seq iter.Seq2[K, V]
 	err error

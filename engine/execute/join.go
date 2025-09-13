@@ -116,7 +116,7 @@ func (op *LoopJoinOp) scanInners(outerRow *sqltypes.JointRow) error {
 		}
 		pkeys = append(pkeys, item.Key)
 
-		if len(pkeys) >= 50 {
+		if len(pkeys) >= vectorizedFetchRows {
 			err := op.fetchRows(outerRow, pkeys)
 			if err != nil {
 				return err

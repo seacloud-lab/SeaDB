@@ -36,7 +36,6 @@ type Txn interface {
 	// Following methods are used internally, which require fully encoded keys.
 	// To avoid confusion, they only accept fdb.KeyConvertible types.
 	get(key fdb.KeyConvertible) ([]byte, error)
-	getPrefix(prefixes []fdb.KeyConvertible, limit int) ([][]fdb.KeyValue, error)
 	getRange(begin, end fdb.KeyConvertible, reverse bool, limit int) ([]fdb.KeyValue, error)
 	getRangeSplitPoints(begin, end fdb.KeyConvertible, size int64) ([]fdb.Key, error)
 }
@@ -149,38 +148,6 @@ retry:
 	}
 
 	return values, nil
-}
-
-func (rtx *RTX) getPrefix(prefixes []fdb.KeyConvertible, limit int) ([][]fdb.KeyValue, error) {
-	rtx.renew(false)
-	var retries int
-
-retry:
-	var futures []fdb.RangeResult
-	for _, prefix := range prefixes {
-		r, err := fdb.PrefixRange(prefix.FDBKey())
-		if err != nil {
-			return nil, fmt.Errorf("failed to create prefix range: %w", err)
-		}
-		o := fdb.RangeOptions{Limit: limit}
-		future := rtx.rawSs.GetRange(r, o)
-		futures = append(futures, future)
-	}
-
-	var items [][]fdb.KeyValue
-	for _, future := range futures {
-		item, err := future.GetSliceWithError()
-		if IsTxTooOld(err) && retries < txMaxRetries {
-			rtx.renew(true)
-			retries++
-			goto retry
-		} else if err != nil {
-			return nil, fmt.Errorf("failed to get fdb range: %w", err)
-		}
-		items = append(items, item)
-	}
-
-	return items, nil
 }
 
 func (rtx *RTX) getRange(begin, end fdb.KeyConvertible, reverse bool, limit int) ([]fdb.KeyValue, error) {
@@ -337,30 +304,6 @@ func (wtx *WTX) getValues(keys []fdb.KeyConvertible) ([][]byte, error) {
 		values = append(values, val)
 	}
 	return values, nil
-}
-
-func (wtx *WTX) getPrefix(prefixes []fdb.KeyConvertible, limit int) ([][]fdb.KeyValue, error) {
-	var futures []fdb.RangeResult
-	for _, prefix := range prefixes {
-		r, err := fdb.PrefixRange(prefix.FDBKey())
-		if err != nil {
-			return nil, fmt.Errorf("failed to create prefix range: %w", err)
-		}
-		o := fdb.RangeOptions{Limit: limit}
-		future := wtx.rawTx.GetRange(r, o)
-		futures = append(futures, future)
-	}
-
-	var items [][]fdb.KeyValue
-	for _, future := range futures {
-		item, err := future.GetSliceWithError()
-		if err != nil {
-			return nil, fmt.Errorf("failed to get fdb range: %w", err)
-		}
-		items = append(items, item)
-	}
-
-	return items, nil
 }
 
 func (wtx *WTX) getRange(begin, end fdb.KeyConvertible, reverse bool, limit int) ([]fdb.KeyValue, error) {

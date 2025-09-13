@@ -13,7 +13,6 @@ import (
 
 const (
 	rangeChunkSize int64 = 1 << 20 // 1 MB
-	rangeLimit     int   = 100
 	batchSize      int   = 100
 )
 
@@ -84,6 +83,24 @@ func (fkv *FKV) Add(key, val []byte) error {
 	return nil
 }
 
+// Scan returns an iterator that scans data incrementally.
+// For example, the database with following keys:
+//
+//	"a/1" -> "1"
+//	"a/2" -> "2"
+//	"a/21" -> "3"
+//	"a/3" -> "4"
+//	"b/1" -> "5"
+//
+// Scan(nil, nil, false) yields: [("a/1", "1"), ("a/2", "2"), ("a/21", "3"), ("a/3", "4"), ("b/1", "5")]
+// Scan(nil, nil, true) yields: [("b/1", "5"), ("a/3", "4"), ("a/21", "3"), ("a/2", "2"), ("a/1", "1")]
+// Scan("a/", nil, false) yields: [("a/1", "1"), ("a/2", "2"), ("a/21", "3"), ("a/3", "4")]
+// Scan("a/", "a/2", false) yields: [("a/2", "2"), ("a/21", "3"), ("a/3", "4")]
+// Scan("a/", "a/2", true) yields: [("a/21", "3"), ("a/2", "2"), ("a/1", "1")]
+// Scan(nil, "a/3", false) yields: [("a/3", "4"), ("b/1", "5")]
+//
+// The start key must match the prefix if it is not nil. It is recommended to
+// use the prefix to limit the scan range for better performance.
 func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) *utils.Iter2[[]byte, []byte] {
 	return utils.NewIter2(func(yield func([]byte, []byte) bool) error {
 		r, err := fdb.PrefixRange(fkv.makeDataKey(prefix))
@@ -98,6 +115,8 @@ func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) *utils.I
 			if !reverse {
 				r.Begin = fdb.Key(fkv.makeDataKey(start))
 			} else {
+				// In reverse scan, the end key is exclusive, so we need to
+				// increase it to include the start key.
 				key, err := fdb.Strinc(fkv.makeDataKey(start))
 				if err != nil {
 					return fmt.Errorf("failed to increase key: %w", err)
@@ -106,17 +125,11 @@ func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) *utils.I
 			}
 		}
 
+		// First, we do a small range read to see if the range is small enough.
 		items, err := tx.getRange(r.Begin, r.End, reverse, 128)
 		if err != nil {
 			return fmt.Errorf("failed to get fdb range: %w", err)
 		}
-		if len(items) == 128 {
-			items, err = tx.getRange(r.Begin, r.End, reverse, 1024)
-			if err != nil {
-				return fmt.Errorf("failed to get fdb range: %w", err)
-			}
-		}
-
 		for _, item := range items {
 			k := fkv.trimDataKey(item.Key)
 			v := item.Value
@@ -124,7 +137,30 @@ func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) *utils.I
 				return nil
 			}
 		}
+		if len(items) < 128 {
+			return nil
+		}
 
+		if !reverse {
+			key := bytes.Clone(items[len(items)-1].Key)
+			key = append(key, '\x00')
+			r.Begin = fdb.Key(key)
+		} else {
+			r.End = items[len(items)-1].Key
+		}
+
+		// Next, we do a medium range read to see if the range is medium size.
+		items, err = tx.getRange(r.Begin, r.End, reverse, 1024)
+		if err != nil {
+			return fmt.Errorf("failed to get fdb range: %w", err)
+		}
+		for _, item := range items {
+			k := fkv.trimDataKey(item.Key)
+			v := item.Value
+			if !yield(k, v) {
+				return nil
+			}
+		}
 		if len(items) < 1024 {
 			return nil
 		}
@@ -137,6 +173,8 @@ func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) *utils.I
 			r.End = items[len(items)-1].Key
 		}
 
+		// The range is large, we need to split it into chunks. Each chunk is
+		// large enough (1MB) to reduce the number of range reads.
 		keys, err := tx.getRangeSplitPoints(r.Begin, r.End, rangeChunkSize)
 		if err != nil {
 			return fmt.Errorf("failed to get range split points: %w", err)

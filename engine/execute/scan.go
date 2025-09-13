@@ -219,7 +219,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 				return fmt.Errorf("failed to scan index values: %w", it.Error())
 			}
 
-			if len(pkeys) >= 50 {
+			if len(pkeys) >= vectorizedFetchRows {
 				err := op.fetchRows(pkeys)
 				if err != nil {
 					return err
@@ -285,7 +285,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 			}
 			pkeys = append(pkeys, item.Key)
 
-			if len(pkeys) >= 50 {
+			if len(pkeys) >= vectorizedFetchRows {
 				err := op.fetchRows(pkeys)
 				if err != nil {
 					return err
@@ -306,7 +306,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 				}
 				pkeys = append(pkeys, item.Key)
 
-				if len(pkeys) >= 50 {
+				if len(pkeys) >= vectorizedFetchRows {
 					err := op.fetchRows(pkeys)
 					if err != nil {
 						return err
@@ -336,7 +336,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 			}
 			pkeys = append(pkeys, item.Key)
 
-			if len(pkeys) > 50 {
+			if len(pkeys) >= vectorizedFetchRows {
 				err := op.fetchRows(pkeys)
 				if err != nil {
 					return err
@@ -375,7 +375,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 		for pkey := range kvRowPKs {
 			pkeys = append(pkeys, pkey)
 
-			if len(pkeys) >= 50 {
+			if len(pkeys) >= vectorizedFetchRows {
 				err := op.fetchRows(pkeys)
 				if err != nil {
 					return err

@@ -412,6 +412,22 @@ type IndexItem struct {
 	Value map[string]any
 }
 
+// Scan returns an iterator that scans the index data incrementally.
+// For example, the index with following keys:
+//
+//	null -> 1
+//	"a" -> 2
+//	"ab" -> 3
+//	"b" -> 4
+//
+// Scan(nil, nil, false) yields: [(null, 1), ("a", 2), ("ab", 3), ("b", 4)]
+// Scan(nil, nil, true) yields: [("b", 4), ("ab", 3), ("a", 2), (null, 1)]
+// Scan(["a"], nil, false) yields: [("a", 2), ("ab", 3)]
+// Scan(nil, ["a"], false) yields: [("a", 2), ("ab", 3), ("b", 4)]
+// Scan(nil, ["a"], true) yields: [("ab", 3), ("a", 2), (null, 1)]
+//
+// It is recommended to use the prefixValues to limit the scan range for
+// better performance.
 func (index *Index) Scan(prefixValues []any, startValues []any, reverse bool, tx fkv.Txn) *utils.Iter[*IndexItem] {
 	return utils.NewIter(func(yield func(*IndexItem) bool) error {
 		var buf bytes.Buffer
