@@ -1556,7 +1556,7 @@ func (table *Table) checkAndUpdateLock(leaseExpire int64) (int64, error) {
 		return leaseExpire, err
 	}
 
-	// Set which node has locked this table.
+	// Set the expiration time for the table lock.
 	wtx.Set(key.Bytes(), value)
 
 	err = wtx.Commit()
