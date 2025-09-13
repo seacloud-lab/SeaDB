@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"runtime/debug"
 	"time"
 
@@ -76,7 +75,6 @@ func StatsInit() error {
 		}
 	}
 
-	// We need to populate the stats for existing bases into metabase, since they're not populated in older versions.
 	// We only need to do this if we create metabase for the first time.
 	if needInitStats {
 		err := initStatsAllBases()
@@ -176,11 +174,6 @@ func getArchivedTablesStatsColumns() ([]*sqltypes.Column, []string) {
 	column = &sqltypes.Column{Key: "0003", Name: "rows", Type: "float64"}
 	columns = append(columns, column)
 
-	// last_rows records the number of rows when we update table's column statistics.
-	// It's used to determine when to update column statistics next time.
-	column = &sqltypes.Column{Key: "0004", Name: "last_rows", Type: "float64"}
-	columns = append(columns, column)
-
 	return columns, indexNames
 }
 
@@ -225,7 +218,7 @@ func initStats(kvMetaBase, base *bm.Base) error {
 		if err != nil {
 			return err
 		}
-		sql := fmt.Sprintf("insert into tables_stats (uuid, table_id, table_name, rows, last_rows) values (\"%s\", \"%s\", \"%s\", %d, %d)", base.ID, table.Id, table.Name, rowCount, rowCount)
+		sql := fmt.Sprintf("insert into tables_stats (uuid, table_id, table_name, rows) values (\"%s\", \"%s\", \"%s\", %d)", base.ID, table.Id, table.Name, rowCount)
 		err = executeInsert(kvMetaBase, sql)
 		if err != nil {
 			return err
@@ -288,8 +281,6 @@ func updateStatsBatch() {
 }
 
 // Don't need to update stats when base or table doesn't exist.
-// This can happen when running update rows or delete rows operations on a table that's not archived yet.
-// The execution engine will call UpdateBaseStats() without checking whether the table is archived or not.
 func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 	base, err := bm.GetBase(uuid, false)
 	if err != nil {
@@ -317,6 +308,11 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 		return nil
 	}
 
+	_, err = updateTableStats(kvMetaBase, base.ID, table)
+	if err != nil {
+		return err
+	}
+
 	sql := fmt.Sprintf("select * from bases_stats where uuid=\"%s\"", uuid)
 	rows, err := executeQuery(kvMetaBase, sql)
 	if err != nil {
@@ -324,7 +320,6 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 	}
 
 	// When bases_stats does not exist, we need to insert a statistic for the base.
-	// Ohterwise the storage of the base will be updated when the column statistics are updated.
 	if len(rows) == 0 {
 		storage, err := base.Size()
 		if err != nil {
@@ -335,43 +330,26 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 		if err != nil {
 			return err
 		}
+
+		return nil
 	}
 
-	tableStat, err := updateTableStats(kvMetaBase, base.ID, table)
+	storage, err := base.Size()
 	if err != nil {
 		return err
 	}
-
-	// If the number of rows in a table changes for more than 10%, we'll update column statistics and update storage statistics for the base.
-	if tableStat != nil {
-		if math.Abs(float64(tableStat.Rows-tableStat.LastRows)) <= 0.1*float64(tableStat.LastRows) {
-			return nil
-		}
-
-		sql := fmt.Sprintf("update tables_stats set last_rows=%d where uuid=\"%s\" and table_id=\"%s\"", int(tableStat.Rows), uuid, tableStat.ID)
-		err := executeUpdate(kvMetaBase, sql)
-		if err != nil {
-			err := fmt.Errorf("updateStats: failed to update last_row of tables_stats: %v", err)
-			return err
-		}
-
-		storage, err := base.Size()
-		if err != nil {
-			return err
-		}
-		sql = fmt.Sprintf("update bases_stats set storage=%d where uuid=\"%s\"", int(storage), uuid)
-		err = executeUpdate(kvMetaBase, sql)
-		if err != nil {
-			err := fmt.Errorf("updateStats: failed to update storage of bases_stats: %v", err)
-			return err
-		}
+	sql = fmt.Sprintf("update bases_stats set storage=%d where uuid=\"%s\"", int(storage), uuid)
+	err = executeUpdate(kvMetaBase, sql)
+	if err != nil {
+		err := fmt.Errorf("updateStats: failed to update storage of bases_stats: %v", err)
+		return err
 	}
 
 	return nil
 }
 
 func updateTableStats(kvMetaBase *bm.Base, uuid string, table *bm.Table) (*TableStat, error) {
-	sql := fmt.Sprintf("select last_rows from tables_stats where uuid=\"%s\" and table_id=\"%s\"", uuid, table.Id)
+	sql := fmt.Sprintf("select rows from tables_stats where uuid=\"%s\" and table_id=\"%s\"", uuid, table.Id)
 	rows, err := executeQuery(kvMetaBase, sql)
 	if err != nil {
 		return nil, err
@@ -382,14 +360,12 @@ func updateTableStats(kvMetaBase *bm.Base, uuid string, table *bm.Table) (*Table
 		return nil, err
 	}
 	if len(rows) > 0 {
-		row := rows[0]
-		lastRowCount, _ := row["last_rows"].(float64)
 		sql := fmt.Sprintf("update tables_stats set rows=%d, table_name=\"%s\" where uuid=\"%s\" and table_id=\"%s\"", rowCount, table.Name, uuid, table.Id)
 		err := executeUpdate(kvMetaBase, sql)
 		if err != nil {
 			return nil, err
 		}
-		tableStat := &TableStat{ID: table.Id, Name: table.Name, Rows: float64(rowCount), LastRows: lastRowCount}
+		tableStat := &TableStat{ID: table.Id, Name: table.Name, Rows: float64(rowCount)}
 		return tableStat, nil
 	}
 
@@ -399,7 +375,7 @@ func updateTableStats(kvMetaBase *bm.Base, uuid string, table *bm.Table) (*Table
 		return nil, err
 	}
 
-	tableStat := &TableStat{ID: table.Id, Name: table.Name, Rows: float64(rowCount), LastRows: 0}
+	tableStat := &TableStat{ID: table.Id, Name: table.Name, Rows: float64(rowCount)}
 
 	return tableStat, nil
 }
@@ -412,10 +388,9 @@ type BaseStat struct {
 }
 
 type TableStat struct {
-	ID       string  `json:"id"`
-	Name     string  `json:"name"`
-	Rows     float64 `json:"rows"`
-	LastRows float64 `json:"-"`
+	ID   string  `json:"id"`
+	Name string  `json:"name"`
+	Rows float64 `json:"rows"`
 }
 
 // StatsOneBase returns statistics of a base.

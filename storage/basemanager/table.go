@@ -22,13 +22,20 @@ import (
 )
 
 var (
-	ErrTableNotExist = fmt.Errorf("table not exist")
-	ErrTableExist    = fmt.Errorf("table exist")
+	ErrTableNotExist    = fmt.Errorf("table not exist")
+	ErrTableExist       = fmt.Errorf("table exist")
+	ErrTableLocked      = fmt.Errorf("table is locked")
+	ErrTableLockExpired = fmt.Errorf("table lock is expired")
 	// RecalculateRowCountChannel
 	// To avoid circular references between worker and basemanager package, we use a channel to send task to worker pool.
 	RecalculateRowCountChannel = make(chan *UpdateRowCountTask, 100)
 
 	UpdateStatisticsChannel = make(chan *UpdateStatisticsTask, 100)
+)
+
+const (
+	tableLockUpdateTTL  = 300
+	tableLockExpireTime = 600
 )
 
 type UpdateRowCountTask struct {
@@ -649,7 +656,10 @@ func (table *Table) RowCount() (int64, error) {
 	key.WriteString(table.Id)
 	key.WriteString("row_count")
 
-	value, err := table.Base.kv.GetInt(key.Bytes())
+	value, err := table.Base.kv.Get(key.Bytes())
+	if errors.Is(err, fkv.ErrKeyNotFound) {
+		return 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -675,7 +685,10 @@ func (table *Table) LastRowCount() (int64, error) {
 	key.WriteString(table.Id)
 	key.WriteString("last_row_count")
 
-	value, err := table.Base.kv.GetInt(key.Bytes())
+	value, err := table.Base.kv.Get(key.Bytes())
+	if errors.Is(err, fkv.ErrKeyNotFound) {
+		return 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -877,6 +890,14 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 // Insert inserts a row in table with an operation log.
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
 func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid string, mod fkv.Modifier) error {
+	locked, err := table.isLocked()
+	if err != nil {
+		return err
+	}
+	if locked {
+		return ErrTableLocked
+	}
+
 	if len(inputRows) == 0 {
 		return nil
 	}
@@ -906,16 +927,18 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 		table.updateRowCount(count)
 	}()
 
+	items := make([]*Item, 0, len(rows))
 	var pending int
 	for _, row := range rows {
 		primaryKey, err := table.getPrimaryKey()
 		if err != nil {
 			return fmt.Errorf("failed to get next sequence: %w", err)
 		}
-		err = table.insertRow(primaryKey, row, uid, mod)
+		item, err := table.insertRow(primaryKey, row, uid, mod)
 		if err != nil {
 			return fmt.Errorf("failed to insert row: %w", err)
 		}
+		items = append(items, item)
 		if bw != nil {
 			err = bw.Error()
 			if err != nil {
@@ -937,6 +960,11 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 		}
 	}
 
+	err = table.insertRowsIntoNewIndex(ctx, items, mod)
+	if err != nil {
+		return err
+	}
+
 	if shouldCommit {
 		err := bw.Flush()
 		if err != nil {
@@ -954,24 +982,24 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 	}
 }
 
-func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, mod fkv.Modifier) error {
+func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, mod fkv.Modifier) (*Item, error) {
 	newItem := &Item{key: primaryKey, row: row}
 
 	key := makeRowKey(table.Id, newItem.key)
 
 	val, err := table.marshalRow(newItem.row)
 	if err != nil {
-		return fmt.Errorf("failed to marshal protobuf: %w", err)
+		return nil, fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
 
 	mod.Set(key, val)
 
 	for _, index := range table.Indexes {
 		if err := index.insert(newItem, mod); err != nil {
-			return fmt.Errorf("failed to insert index item: %w", err)
+			return nil, fmt.Errorf("failed to insert index item: %w", err)
 		}
 	}
-	return nil
+	return newItem, nil
 }
 
 func (table *Table) canInsert(row sqltypes.Row) bool {
@@ -987,6 +1015,44 @@ func makeRowKey(tableID string, primaryKey uint64) []byte {
 	return key
 }
 
+func (table *Table) insertRowsIntoNewIndex(ctx context.Context, items []*Item, mod fkv.Modifier) error {
+	// The index may be created during the process of insert rows, so the table should be re-fetched to check for any newly created indexes.
+	t, err := table.Base.getTableByID(table.Id, false, nil)
+	if err != nil {
+		return err
+	}
+
+	var bw *fkv.BatchWriter
+	if x, ok := mod.(*fkv.BatchWriter); ok {
+		bw = x
+	}
+
+	for _, index := range t.Indexes {
+		// Check if the index is newly created and and the items to the newly created index.
+		if _, ok := table.Indexes[index.Id]; ok {
+			continue
+		}
+		for _, item := range items {
+			if err := index.insert(item, mod); err != nil {
+				return fmt.Errorf("failed to insert index item: %w", err)
+			}
+			select {
+			case <-ctx.Done():
+				return context.Canceled
+			default:
+			}
+		}
+		if bw != nil {
+			err = bw.Error()
+			if err != nil {
+				return fmt.Errorf("failed to write rows: %w", err)
+			}
+		}
+	}
+
+	return nil
+}
+
 type UpdatedRow struct {
 	PKey uint64
 	Data sqltypes.Row
@@ -995,6 +1061,14 @@ type UpdatedRow struct {
 // Update with an operation log
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
 func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, tx fkv.Txn, mod fkv.Modifier) error {
+	locked, err := table.isLocked()
+	if err != nil {
+		return err
+	}
+	if locked {
+		return ErrTableLocked
+	}
+
 	if tx == nil {
 		var err error
 		tx, err = table.Base.NewReadTx()
@@ -1031,11 +1105,15 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 			rows[0].Data.Set("0000", row["0000"])
 		}
 	}
+
+	items := make([]*Item, 0, len(rows))
+
 	for _, row := range rows {
-		err := table.updateRow(row.PKey, row.Data, uid, tx, mod)
+		item, err := table.updateRow(row.PKey, row.Data, uid, tx, mod)
 		if err != nil {
 			return fmt.Errorf("failed to update row: %w", err)
 		}
+		items = append(items, item)
 
 		if bw != nil {
 			err = bw.Error()
@@ -1050,6 +1128,11 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 			return context.Canceled
 		default:
 		}
+	}
+
+	err = table.updateRowsInNewIndex(ctx, rows, items, mod)
+	if err != nil {
+		return err
 	}
 
 	if shouldCommit {
@@ -1067,10 +1150,10 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 	}
 }
 
-func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid string, tx fkv.Txn, mod fkv.Modifier) error {
+func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid string, tx fkv.Txn, mod fkv.Modifier) (*Item, error) {
 	row, err := table.readRow(primaryKey, tx)
 	if err != nil {
-		return fmt.Errorf("failed to read row %d from table %s: %w", primaryKey, table.Id, err)
+		return nil, fmt.Errorf("failed to read row %d from table %s: %w", primaryKey, table.Id, err)
 	}
 	item := Item{key: primaryKey, row: row}
 
@@ -1078,7 +1161,7 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 		for _, index := range table.GetIndexContains(key) {
 			err = index.delete(&item, mod)
 			if err != nil {
-				return fmt.Errorf("failed to delete index item: %w", err)
+				return nil, fmt.Errorf("failed to delete index item: %w", err)
 			}
 		}
 	}
@@ -1094,7 +1177,7 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 	rowKey := makeRowKey(table.Id, primaryKey)
 	rowVal, err := table.marshalRow(row)
 	if err != nil {
-		return fmt.Errorf("failed to marshal protobuf: %w", err)
+		return nil, fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
 	mod.Set(rowKey, rowVal)
 
@@ -1102,7 +1185,54 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 		for _, index := range table.GetIndexContains(key) {
 			err = index.insert(&item, mod)
 			if err != nil {
-				return fmt.Errorf("failed to insert index item: %w", err)
+				return nil, fmt.Errorf("failed to insert index item: %w", err)
+			}
+		}
+	}
+
+	return &item, nil
+}
+
+func (table *Table) updateRowsInNewIndex(ctx context.Context, rows []UpdatedRow, items []*Item, mod fkv.Modifier) error {
+	// The index may be created during the process of update rows, so the table should be re-fetched to check for any newly created indexes.
+	t, err := table.Base.getTableByID(table.Id, false, nil)
+	if err != nil {
+		return err
+	}
+
+	var bw *fkv.BatchWriter
+	if x, ok := mod.(*fkv.BatchWriter); ok {
+		bw = x
+	}
+
+	for i, row := range rows {
+		updatedRow := row.Data
+		item := items[i]
+		// Check if the index is newly created and update the items in the newly created index.
+		for key := range updatedRow {
+			for _, index := range t.GetIndexContains(key) {
+				if _, ok := table.Indexes[index.Id]; ok {
+					continue
+				}
+				err = index.delete(item, mod)
+				if err != nil {
+					return fmt.Errorf("failed to delete index item: %w", err)
+				}
+				err = index.insert(item, mod)
+				if err != nil {
+					return fmt.Errorf("failed to insert index item: %w", err)
+				}
+				select {
+				case <-ctx.Done():
+					return context.Canceled
+				default:
+				}
+			}
+		}
+		if bw != nil {
+			err = bw.Error()
+			if err != nil {
+				return fmt.Errorf("failed to write rows: %w", err)
 			}
 		}
 	}
@@ -1114,6 +1244,14 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
 // if record is true, it will create an operation log.
 func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier, recordLogs bool) error {
+	locked, err := table.isLocked()
+	if err != nil {
+		return err
+	}
+	if locked {
+		return ErrTableLocked
+	}
+
 	if txn == nil {
 		var err error
 		txn, err = table.Base.NewReadTx()
@@ -1131,7 +1269,7 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLink
 		mod = bw
 	}
 
-	err := table.delete(ctx, primaryKeys, deleteLinks, txn, mod, recordLogs)
+	err = table.delete(ctx, primaryKeys, deleteLinks, txn, mod, recordLogs)
 	if err != nil {
 		return err
 	}
@@ -1171,10 +1309,14 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	}
 
 	var pending int
+	items := make([]*Item, 0, len(primaryKeys))
 	for _, key := range primaryKeys {
-		err := table.deleteRow(key, deleteLinks, txn, mod)
+		item, err := table.deleteRow(key, deleteLinks, txn, mod)
 		if err != nil {
 			return fmt.Errorf("failed to delete row: %w", err)
+		}
+		if item != nil {
+			items = append(items, item)
 		}
 
 		if bw != nil {
@@ -1199,6 +1341,11 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 		}
 	}
 
+	err := table.deleteRowsFromNewIndex(ctx, items, mod)
+	if err != nil {
+		return err
+	}
+
 	count = len(primaryKeys)
 
 	select {
@@ -1209,10 +1356,12 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	}
 }
 
-func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier) error {
+func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier) (*Item, error) {
 	row, err := table.readRow(primaryKey, txn)
-	if err != nil {
-		return err
+	if errors.Is(err, fkv.ErrKeyNotFound) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
 	}
 
 	newItem := &Item{key: primaryKey, row: row}
@@ -1223,7 +1372,45 @@ func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, 
 
 	for _, index := range table.Indexes {
 		if err := index.delete(newItem, mod); err != nil {
-			return fmt.Errorf("failed to delete index: %w", err)
+			return nil, fmt.Errorf("failed to delete index: %w", err)
+		}
+	}
+
+	return newItem, nil
+}
+
+func (table *Table) deleteRowsFromNewIndex(ctx context.Context, items []*Item, mod fkv.Modifier) error {
+	// The index may be created during the process of delete rows, so the table should be re-fetched to check for any newly created indexes.
+	t, err := table.Base.getTableByID(table.Id, false, nil)
+	if err != nil {
+		return err
+	}
+
+	var bw *fkv.BatchWriter
+	if x, ok := mod.(*fkv.BatchWriter); ok {
+		bw = x
+	}
+
+	for _, index := range t.Indexes {
+		// Check if the index is newly created and remove the items from the newly created index.
+		if _, ok := table.Indexes[index.Id]; ok {
+			continue
+		}
+		for _, item := range items {
+			if err := index.delete(item, mod); err != nil {
+				return fmt.Errorf("failed to delete index item: %w", err)
+			}
+			select {
+			case <-ctx.Done():
+				return context.Canceled
+			default:
+			}
+		}
+		if bw != nil {
+			err = bw.Error()
+			if err != nil {
+				return fmt.Errorf("failed to write rows: %w", err)
+			}
 		}
 	}
 
@@ -1310,4 +1497,114 @@ func (table *Table) ReadRows(pks []uint64, tx fkv.Txn) ([]sqltypes.Row, error) {
 	}
 
 	return rows, nil
+}
+
+func (table *Table) lock() (int64, error) {
+	key := new(bytes.Buffer)
+	key.WriteByte(tableLockKeyFlag)
+	key.WriteString(table.Id)
+
+	locked, err := table.isLocked()
+	if err != nil {
+		return 0, err
+	}
+
+	if locked {
+		return 0, ErrTableLocked
+	}
+
+	leaseExpire := time.Now().Unix() + 600
+	value := make([]byte, 8)
+	binary.LittleEndian.PutUint64(value, uint64(leaseExpire))
+
+	wtx, err := table.Base.kv.NewWTX()
+	if err != nil {
+		return 0, err
+	}
+
+	// Set the expiration time for the table lock.
+	wtx.Set(key.Bytes(), value)
+
+	err = wtx.Commit()
+	if err != nil {
+		return 0, err
+	}
+
+	return leaseExpire, nil
+}
+
+func (table *Table) checkAndUpdateLock(leaseExpire int64) (int64, error) {
+	now := time.Now().Unix()
+	if now > leaseExpire {
+		return leaseExpire, ErrTableLockExpired
+	}
+
+	if now < leaseExpire-tableLockUpdateTTL {
+		return leaseExpire, nil
+	}
+
+	leaseExpire = now + tableLockExpireTime
+	value := make([]byte, 8)
+	binary.LittleEndian.PutUint64(value, uint64(leaseExpire))
+
+	key := new(bytes.Buffer)
+	key.WriteByte(tableLockKeyFlag)
+	key.WriteString(table.Id)
+
+	wtx, err := table.Base.kv.NewWTX()
+	if err != nil {
+		return leaseExpire, err
+	}
+
+	// Set the expiration time for the table lock.
+	wtx.Set(key.Bytes(), value)
+
+	err = wtx.Commit()
+	if err != nil {
+		return leaseExpire, err
+	}
+
+	return leaseExpire, nil
+}
+
+func (table *Table) unlock() error {
+	key := new(bytes.Buffer)
+	key.WriteByte(tableLockKeyFlag)
+	key.WriteString(table.Id)
+
+	wtx, err := table.Base.kv.NewWTX()
+	if err != nil {
+		return err
+	}
+
+	wtx.Delete(key.Bytes())
+
+	err = wtx.Commit()
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (table *Table) isLocked() (bool, error) {
+	key := new(bytes.Buffer)
+	key.WriteByte(tableLockKeyFlag)
+	key.WriteString(table.Id)
+
+	value, err := table.Base.kv.Get(key.Bytes())
+	if errors.Is(err, fkv.ErrKeyNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+
+	now := time.Now().Unix()
+	leaseExpire := int64(binary.LittleEndian.Uint64(value))
+	if now > leaseExpire {
+		table.unlock()
+		return true, nil
+	}
+
+	return true, nil
 }

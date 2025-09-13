@@ -13,6 +13,7 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/fkv"
+	log "github.com/sirupsen/logrus"
 )
 
 // Index contains metadata for a index
@@ -85,7 +86,17 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 		return fmt.Errorf("failed to create index: duplicated index")
 	}
 
-	index, err := table.buildIndex(ctx, columns...)
+	leaseExpire, err := table.lock()
+	if err != nil {
+		return fmt.Errorf("failed to lock table: %w", err)
+	}
+	defer func() {
+		if err := table.unlock(); err != nil {
+			log.Errorf("failed to unlock table: %v", err)
+		}
+	}()
+
+	index, err := table.buildIndex(ctx, leaseExpire, columns...)
 	if err != nil {
 		return fmt.Errorf("failed to build index: %w", err)
 	}
@@ -109,6 +120,15 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 }
 
 func (table *Table) DeleteIndex(indexID string) error {
+	if _, err := table.lock(); err != nil {
+		return fmt.Errorf("failed to lock table: %w", err)
+	}
+	defer func() {
+		if err := table.unlock(); err != nil {
+			log.Errorf("failed to unlock table: %v", err)
+		}
+	}()
+
 	table.Base.updateMDMutex.Lock()
 	defer table.Base.updateMDMutex.Unlock()
 
@@ -128,7 +148,7 @@ func (table *Table) DeleteIndex(indexID string) error {
 	return nil
 }
 
-func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column) (*Index, error) {
+func (table *Table) buildIndex(ctx context.Context, leaseExpire int64, columns ...*sqltypes.Column) (*Index, error) {
 	atomic.AddInt64(&indexAddingCount, 1)
 	defer func() {
 		atomic.AddInt64(&indexAddingCount, -1)
@@ -175,6 +195,10 @@ func (table *Table) buildIndex(ctx context.Context, columns ...*sqltypes.Column)
 		err = bw.Error()
 		if err != nil {
 			return nil, fmt.Errorf("failed to write index: %w", err)
+		}
+		leaseExpire, err = table.checkAndUpdateLock(leaseExpire)
+		if err != nil {
+			return nil, fmt.Errorf("failed to update table lock: %w", err)
 		}
 		select {
 		case <-ctx.Done():
