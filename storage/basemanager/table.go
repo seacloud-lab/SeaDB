@@ -1089,29 +1089,15 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		bw = x
 	}
 
-	var oldRow sqltypes.Row
-	if len(rows) == 1 {
-		oldRow = make(sqltypes.Row, len(rows[0].Data))
-		row, err := table.readRow(rows[0].PKey, tx)
-		if err != nil {
-			return fmt.Errorf("failed to read row %d from table %s: %w", rows[0].PKey, table.Id, err)
-		}
-		for k := range rows[0].Data {
-			// we only record updating columns
-			oldRow[k] = row[k]
-		}
-		// we always set name (key is 0000) for title display.
-		if !rows[0].Data.Exist("0000") {
-			rows[0].Data.Set("0000", row["0000"])
-		}
-	}
-
 	items := make([]*Item, 0, len(rows))
 
 	for _, row := range rows {
 		item, err := table.updateRow(row.PKey, row.Data, uid, tx, mod)
 		if err != nil {
 			return fmt.Errorf("failed to update row: %w", err)
+		}
+		if item == nil {
+			continue
 		}
 		items = append(items, item)
 
@@ -1152,7 +1138,9 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 
 func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid string, tx fkv.Txn, mod fkv.Modifier) (*Item, error) {
 	row, err := table.readRow(primaryKey, tx)
-	if err != nil {
+	if errors.Is(err, fkv.ErrKeyNotFound) {
+		return nil, nil
+	} else if err != nil {
 		return nil, fmt.Errorf("failed to read row %d from table %s: %w", primaryKey, table.Id, err)
 	}
 	item := Item{key: primaryKey, row: row}
