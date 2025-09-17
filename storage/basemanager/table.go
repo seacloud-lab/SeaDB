@@ -1089,25 +1089,6 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		bw = x
 	}
 
-	var oldRow sqltypes.Row
-	if len(rows) == 1 {
-		oldRow = make(sqltypes.Row, len(rows[0].Data))
-		row, err := table.readRow(rows[0].PKey, tx)
-		if errors.Is(err, fkv.ErrKeyNotFound) {
-			return nil
-		} else if err != nil {
-			return fmt.Errorf("failed to read row %d from table %s: %w", rows[0].PKey, table.Id, err)
-		}
-		for k := range rows[0].Data {
-			// we only record updating columns
-			oldRow[k] = row[k]
-		}
-		// we always set name (key is 0000) for title display.
-		if !rows[0].Data.Exist("0000") {
-			rows[0].Data.Set("0000", row["0000"])
-		}
-	}
-
 	items := make([]*Item, 0, len(rows))
 
 	for _, row := range rows {
