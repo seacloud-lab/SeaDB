@@ -286,7 +286,7 @@ func ConvertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (i
 		val = t
 	case sqltypes.KindSlice:
 		val = toSQLSliceOfAny(col.Type, val)
-		if _, ok := val.(*sqltypes.SQLSlice); !ok {
+		if v, ok := val.(*sqltypes.SQLSlice); !ok || v == nil {
 			return val, fmt.Errorf("invalid slice value")
 		}
 	case sqltypes.KindString:
