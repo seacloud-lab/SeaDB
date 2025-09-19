@@ -108,7 +108,7 @@ func (table *Table) buildSingletonHistogramFromIndex(index *Index) (*sqltypes.Hi
 	}
 	defer rtx.Close()
 
-	it := index.Scan(nil, nil, false, rtx)
+	it := index.Scan(nil, false, rtx)
 	for item := range it.Range() {
 		prevValue, currValue = currValue, item.Value[key]
 
@@ -163,7 +163,7 @@ func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum in
 	}
 	defer rtx.Close()
 
-	it := index.Scan(nil, nil, false, rtx)
+	it := index.Scan(nil, false, rtx)
 
 	var rowCount int
 	for range it.Range() {

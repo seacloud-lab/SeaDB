@@ -356,7 +356,7 @@ func (op *SortGroupOp) less(r1, r2 sqltypes.SQLRow) bool {
 			v2 = r2.Get(key.ColumnKey)
 		}
 
-		cmp := sqltypes.CompareAscNL
+		cmp := sqltypes.CompareAscNF
 		if key.Reverse {
 			cmp = sqltypes.CompareDescNL
 		}
@@ -381,7 +381,7 @@ func (op *SortGroupOp) lessByPartialKeys(r1, r2 sqltypes.SQLRow) bool {
 			v2 = r2.Get(key.ColumnKey)
 		}
 
-		cmp := sqltypes.CompareAscNL
+		cmp := sqltypes.CompareAscNF
 		if key.Reverse {
 			cmp = sqltypes.CompareDescNL
 		}

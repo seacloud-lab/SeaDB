@@ -221,7 +221,7 @@ func (op *DedupOp) less(r1, r2 sqltypes.SQLRow) bool {
 			v2 = r2.Get(key.ColumnKey)
 		}
 
-		cmp := sqltypes.CompareAscNL
+		cmp := sqltypes.CompareAscNF
 		if key.Reverse {
 			cmp = sqltypes.CompareDescNL
 		}
@@ -246,7 +246,7 @@ func (op *DedupOp) lessByPartialKeys(r1, r2 sqltypes.SQLRow) bool {
 			v2 = r2.Get(key.ColumnKey)
 		}
 
-		cmp := sqltypes.CompareAscNL
+		cmp := sqltypes.CompareAscNF
 		if key.Reverse {
 			cmp = sqltypes.CompareDescNL
 		}

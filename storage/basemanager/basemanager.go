@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -529,7 +530,7 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 	bw := base.NewBatchWriter()
 
 	for _, table := range tables {
-		if contains(objs.tableIDs, table.Id) {
+		if slices.Contains(objs.tableIDs, table.Id) {
 			prefix := append([]byte{tableKeyFlag}, table.Id...)
 			bw.Delete(prefix)
 			prefix = append([]byte{rowSeqKeyFlag}, table.Id...)
@@ -539,7 +540,7 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 
 		var indexes []string
 		for _, indexID := range table.DeletedIndexes {
-			if !contains(objs.indexIDs, indexID) {
+			if !slices.Contains(objs.indexIDs, indexID) {
 				indexes = append(indexes, indexID)
 			}
 		}
@@ -554,162 +555,6 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 	err = bw.Flush()
 	if err != nil {
 		return fmt.Errorf("failed to commit: %w", err)
-	}
-
-	return nil
-}
-
-func contains(list []string, target string) bool {
-	for _, item := range list {
-		if item == target {
-			return true
-		}
-	}
-	return false
-}
-
-type FixRowInfo struct {
-	CurrentTotalRowCount            int64 `json:"current_total_row_count"`
-	CurrentTotalRowExistsIndexCount int64 `json:"current_total_row_exists_index_count"`
-	CurrentTotalIdIndexCount        int64 `json:"current_total_id_index_count"`
-	WillRemoveDupRowCount           int64 `json:"will_remove_dup_row_count"`
-}
-
-// Remove duplicate rows and rebuild row_id_exists_index and _id index.
-// If justCheck is true, we only calculate FixRowInfo.
-func FixRowsAndIDIndex(ctx context.Context, tb *Table, justCheck bool) (*FixRowInfo, error) {
-	var res = &FixRowInfo{}
-	var err error
-
-	// check and clear old id index
-	res.CurrentTotalIdIndexCount, err = clearAndCheckIdIndex(tb, justCheck)
-	if err != nil {
-		return res, fmt.Errorf("failed to scan id index: %w", err)
-	}
-
-	// the table cache is updated so we reload the table.
-	tb, err = tb.Base.getTableByID(tb.Id, true, nil)
-	if err != nil {
-		return res, fmt.Errorf("failed to reload table %s: %w", tb.Id, err)
-	}
-
-	// process dup row
-	res.CurrentTotalRowCount, res.WillRemoveDupRowCount, err = delDuplicateRows(ctx, tb, justCheck)
-	if err != nil {
-		return nil, fmt.Errorf("process duplicate rows err: %w", err)
-	}
-	if !justCheck {
-		err = rebuildIndex(ctx, tb)
-	}
-	return res, err
-}
-
-type tempRowItem struct {
-	key   uint64
-	mtime time.Time
-}
-
-func clearAndCheckIdIndex(tb *Table, justCheck bool) (int64, error) {
-	oldIdIndex, err := tb.GetIndexMatch(false, "_id")
-	if err != nil {
-		// _id index not exists
-		return 0, nil
-	}
-
-	rtx, err := tb.Base.NewReadTx()
-	if err != nil {
-		return 0, fmt.Errorf("failed to create read tx: %w", err)
-	}
-	defer rtx.Close()
-
-	it := oldIdIndex.Scan(nil, nil, false, rtx)
-
-	var count int64
-	for range it.Range() {
-		count++
-	}
-	if it.Error() != nil {
-		return 0, fmt.Errorf("failed to scan index: %w", it.Error())
-	}
-
-	// delete old _id index
-	if !justCheck {
-		err := tb.DeleteIndex(oldIdIndex.Id)
-		if err != nil {
-			return 0, fmt.Errorf("failed to delete old _id index")
-		}
-	}
-
-	return count, nil
-}
-
-func delDuplicateRows(ctx context.Context, table *Table, justCheck bool) (int64, int64, error) {
-	rtx, err := table.Base.NewReadTx()
-	if err != nil {
-		return 0, 0, err
-	}
-	defer rtx.Close()
-
-	var mp = make(map[string]*tempRowItem)
-	var delKeys = make([]uint64, 0)
-
-	totalRowCount := int64(0)
-
-	it := table.ScanKVRows(false, rtx)
-	for pkey, kvRow := range it.Range() {
-		select {
-		case <-ctx.Done():
-			return 0, 0, ctx.Err()
-		default:
-		}
-		totalRowCount++
-
-		id, _ := kvRow.Get("_id").(string)
-		mtime, _ := kvRow.Get("_mtime").(time.Time)
-		if old, ok := mp[id]; ok {
-			if old.mtime.After(mtime) {
-				// current is newer
-				delKeys = append(delKeys, pkey)
-			} else {
-				delKeys = append(delKeys, old.key)
-				old.key = pkey
-				old.mtime = mtime
-			}
-		} else {
-			mp[id] = &tempRowItem{
-				key:   pkey,
-				mtime: mtime,
-			}
-		}
-	}
-	if it.Error() != nil {
-		return 0, 0, fmt.Errorf("failed to scan rows in table %v: %w", table.Id, it.Error())
-	}
-
-	if justCheck {
-		return totalRowCount, int64(len(delKeys)), nil
-	}
-
-	// we don't delete link-record
-	err = table.Delete(ctx, delKeys, false, nil, nil, false)
-	if err != nil {
-		return 0, 0, fmt.Errorf("failed to delete duplicate rows: %w", err)
-	}
-	return totalRowCount, int64(len(delKeys)), nil
-}
-
-func rebuildIndex(ctx context.Context, tb *Table) error {
-	var err error
-	// rebuild _id index
-	err = tb.CreateIndex(ctx, []string{"_id"})
-	if err != nil {
-		return fmt.Errorf("failed to build _id index: %w", err)
-	}
-
-	// reload table after rebuild index
-	tb, err = tb.Base.getTableByID(tb.Id, false, nil)
-	if err != nil {
-		return fmt.Errorf("failed to reload table %s: %w", tb.Id, err)
 	}
 
 	return nil

@@ -73,7 +73,7 @@ func (op *LoopJoinOp) start() {
 		}
 	}()
 
-	op.cmp = sqltypes.CompareAscNL
+	op.cmp = sqltypes.CompareAscNF
 	op.cal, _ = formula.NewCalculator(op.kvBase, op.kvTable.Name, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
 	defer op.cal.Close()
 
@@ -108,7 +108,7 @@ func (op *LoopJoinOp) scanInners(outerRow *sqltypes.JointRow) error {
 	}
 
 	var pkeys []uint64
-	it := op.kvIndex.Scan([]any{v1}, nil, false, op.tx)
+	it := op.kvIndex.Scan([]any{v1}, false, op.tx)
 	for item := range it.Range() {
 		v3 := item.Value[op.plan.InnerColumnKey]
 		if op.cmp(v3, v1) != 0 {
@@ -145,6 +145,10 @@ func (op *LoopJoinOp) fetchRows(outerRow *sqltypes.JointRow, pkeys []uint64) err
 	}
 
 	for _, innerRow := range innerRows {
+		if innerRow == nil {
+			continue
+		}
+
 		if op.cal != nil {
 			op.cal.Calc(innerRow, nil, formula.FilterMode)
 		}
@@ -238,7 +242,7 @@ func (op *MergeJoinOp) Start() {
 func (op *MergeJoinOp) start() {
 	defer op.close("merge join operator")
 
-	op.cmp = sqltypes.CompareAscNL
+	op.cmp = sqltypes.CompareAscNF
 	if op.plan.Descending {
 		op.cmp = sqltypes.CompareDescNL
 	}

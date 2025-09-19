@@ -30,7 +30,11 @@ type Txn interface {
 	Commit() error
 
 	Get(key []byte) ([]byte, error)
+	// GetValues retrieves multiple values for the given keys.
+	// Unlike Get method, it does not return ErrKeyNotFound for missing keys.
+	// But the corresponding value will be nil.
 	GetValues(keys [][]byte) ([][]byte, error)
+	// Please refer to the fkv.Scan method for details.
 	Scan(prefix []byte, begin []byte, reverse bool) *utils.Iter2[[]byte, []byte]
 
 	// Following methods are used internally, which require fully encoded keys.
@@ -115,11 +119,6 @@ func (rtx *RTX) GetValues(keys [][]byte) ([][]byte, error) {
 	values, err := rtx.getValues(rawKeys)
 	if err != nil {
 		return nil, err
-	}
-	for _, value := range values {
-		if value == nil {
-			return nil, ErrKeyNotFound
-		}
 	}
 	return values, nil
 }
@@ -280,11 +279,6 @@ func (wtx *WTX) GetValues(keys [][]byte) ([][]byte, error) {
 	values, err := wtx.getValues(rawKeys)
 	if err != nil {
 		return nil, err
-	}
-	for _, value := range values {
-		if value == nil {
-			return nil, ErrKeyNotFound
-		}
 	}
 	return values, nil
 }

@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/seafileltd/sea-db/engine/formula/parser"
-	"github.com/seafileltd/sea-db/engine/linkutils"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
@@ -30,7 +29,6 @@ type Calculator struct {
 	// e.g. C = {A} + {B}, where A and B are formula columns, then
 	// queue = [A, B, C]
 	queue         []*parser.FormulaNode
-	rowCache      *linkutils.RowCache
 	filterColumns map[string]interface{}
 }
 
@@ -86,15 +84,6 @@ func NewCalculator(kvBase *bm.Base, tableName string, refColumns []string, filte
 	// Use topological sort to check cyclic dependencies between formulas.
 	cal.topologicalSort(formulas, tableID)
 
-	cal.rowCache, err = linkutils.NewRowCache(kvBase.ID, kvBase)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, node := range formulas {
-		node.Cache = cal.rowCache
-	}
-
 	cal.kvBase = kvBase
 	cal.tableName = tableName
 	cal.tableID = tableID
@@ -107,7 +96,6 @@ func (cal *Calculator) Close() {
 	if cal == nil {
 		return
 	}
-	cal.rowCache.Close()
 }
 
 // createFormulaNodes creates formula nodes for column and its ancestors.

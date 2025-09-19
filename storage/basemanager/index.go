@@ -420,31 +420,20 @@ type IndexItem struct {
 //	"ab" -> 3
 //	"b" -> 4
 //
-// Scan(nil, nil, false) yields: [(null, 1), ("a", 2), ("ab", 3), ("b", 4)]
-// Scan(nil, nil, true) yields: [("b", 4), ("ab", 3), ("a", 2), (null, 1)]
-// Scan(["a"], nil, false) yields: [("a", 2), ("ab", 3)]
-// Scan(nil, ["a"], false) yields: [("a", 2), ("ab", 3), ("b", 4)]
-// Scan(nil, ["a"], true) yields: [("ab", 3), ("a", 2), (null, 1)]
-//
-// It is recommended to use the prefixValues to limit the scan range for
-// better performance.
-func (index *Index) Scan(prefixValues []any, startValues []any, reverse bool, tx fkv.Txn) *utils.Iter[*IndexItem] {
+// Scan(nil, false) yields: [(null, 1), ("a", 2), ("ab", 3), ("b", 4)]
+// Scan(nil, true) yields: [("b", 4), ("ab", 3), ("a", 2), (null, 1)]
+// Scan(["a"], false) yields: [("a", 2), ("ab", 3), ("b", 4)]
+// Scan(["a"], true) yields: [("ab", 3), ("a", 2), (null, 1)]
+func (index *Index) Scan(startValues []any, reverse bool, tx fkv.Txn) *utils.Iter[*IndexItem] {
 	return utils.NewIter(func(yield func(*IndexItem) bool) error {
-		var buf bytes.Buffer
-		buf.WriteByte(indexKeyFlag)
-		buf.WriteString(index.Id)
-		err := encodeIndexValues(&buf, index.columns[:len(prefixValues)], prefixValues, true)
-		if err != nil {
-			return fmt.Errorf("failed to encode index values: %w", err)
-		}
-		prefix := bytes.Clone(buf.Bytes())
+		prefix := append([]byte{indexKeyFlag}, index.Id...)
 
 		var start []byte
 		if len(startValues) > 0 {
-			buf.Reset()
+			var buf bytes.Buffer
 			buf.WriteByte(indexKeyFlag)
 			buf.WriteString(index.Id)
-			err = encodeIndexValues(&buf, index.columns[:len(startValues)], startValues, true)
+			err := encodeIndexValues(&buf, index.columns[:len(startValues)], startValues, true)
 			if err != nil {
 				return fmt.Errorf("failed to encode index values: %w", err)
 			}

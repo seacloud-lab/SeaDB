@@ -779,6 +779,10 @@ func (table *Table) ReadRows(pkeys []uint64, forJoin bool, tx fkv.Txn) ([]*sqlty
 	descriptor := table.rowSchema.Messages().ByName("Row")
 	var rows []*sqltypes.KVRow
 	for i, val := range vals {
+		if val == nil {
+			rows = append(rows, nil)
+			continue
+		}
 		row := sqltypes.NewKVRow(descriptor, pkeys[i], val, forJoin)
 		rows = append(rows, row)
 	}
@@ -1417,50 +1421,6 @@ func (table *Table) deleteRowsFromNewIndex(ctx context.Context, items []*Item, m
 	}
 
 	return nil
-}
-
-func (table *Table) GetRowPKs(ids []string, tx fkv.Txn) ([]uint64, []string, error) {
-	if tx == nil {
-		var err error
-		tx, err = table.Base.NewReadTx()
-		if err != nil {
-			return nil, nil, err
-		}
-		defer tx.Close()
-	}
-
-	index, err := table.GetIndexMatch(true, "_id")
-	if index == nil {
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to find _id index from table %s in base %s : %w", table.Id, table.Base.ID, err)
-		}
-		return nil, nil, fmt.Errorf("failed to find _id index from table %s in base %s", table.Id, table.Base.ID)
-	}
-
-	var (
-		rowPKs    []uint64
-		absentIDs []string
-	)
-	for _, id := range ids {
-		var exist bool
-		it := index.Scan([]any{id}, nil, false, tx)
-		for item := range it.Range() {
-			if item.Value["_id"] != id {
-				break
-			}
-			exist = true
-			rowPKs = append(rowPKs, item.Key)
-			break
-		}
-		if it.Error() != nil {
-			return nil, nil, fmt.Errorf("failed to scan index: %w", it.Error())
-		}
-		if !exist {
-			absentIDs = append(absentIDs, id)
-		}
-	}
-
-	return rowPKs, absentIDs, nil
 }
 
 func (table *Table) lock() (int64, error) {

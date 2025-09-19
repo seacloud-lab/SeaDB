@@ -690,7 +690,7 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 		if !ok {
 			return sqltypes.KindBool, false, nil
 		}
-		if sqltypes.CompareAscNL(lv, rv) >= 0 {
+		if sqltypes.CompareAscNF(lv, rv) >= 0 {
 			return sqltypes.KindBool, true, nil
 		}
 		return sqltypes.KindBool, false, nil
@@ -699,7 +699,7 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 		if !ok {
 			return sqltypes.KindBool, false, nil
 		}
-		if sqltypes.CompareAscNL(lv, rv) > 0 {
+		if sqltypes.CompareAscNF(lv, rv) > 0 {
 			return sqltypes.KindBool, true, nil
 		}
 		return sqltypes.KindBool, false, nil
@@ -708,7 +708,7 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 		if !ok {
 			return sqltypes.KindBool, false, nil
 		}
-		if sqltypes.CompareAscNL(lv, rv) <= 0 {
+		if sqltypes.CompareAscNF(lv, rv) <= 0 {
 			return sqltypes.KindBool, true, nil
 		}
 		return sqltypes.KindBool, false, nil
@@ -717,7 +717,7 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 		if !ok {
 			return sqltypes.KindBool, false, nil
 		}
-		if sqltypes.CompareAscNL(lv, rv) < 0 {
+		if sqltypes.CompareAscNF(lv, rv) < 0 {
 			return sqltypes.KindBool, true, nil
 		}
 		return sqltypes.KindBool, false, nil
@@ -726,7 +726,7 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 		if !ok {
 			return sqltypes.KindBool, true, nil
 		}
-		if sqltypes.CompareAscNL(lv, rv) != 0 {
+		if sqltypes.CompareAscNF(lv, rv) != 0 {
 			return sqltypes.KindBool, true, nil
 		}
 		return sqltypes.KindBool, false, nil
@@ -735,7 +735,7 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 		if !ok {
 			return sqltypes.KindBool, false, nil
 		}
-		if sqltypes.CompareAscNL(lv, rv) == 0 {
+		if sqltypes.CompareAscNF(lv, rv) == 0 {
 			return sqltypes.KindBool, true, nil
 		}
 		return sqltypes.KindBool, false, nil

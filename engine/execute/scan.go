@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"iter"
 	"strings"
 	"sync"
 
@@ -186,7 +185,7 @@ func (op *IndexScanOp) start() {
 	if op.plan.Descending {
 		op.cmp = sqltypes.CompareDescNL
 	} else {
-		op.cmp = sqltypes.CompareAscNL
+		op.cmp = sqltypes.CompareAscNF
 	}
 
 	op.cal, _ = formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
@@ -207,7 +206,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 	// kvIndex for the equal value and outputs the rows.
 	case *plan.EqualQual:
 		for _, value := range x.Values {
-			it := kvIndex.Scan([]any{value}, nil, false, op.tx)
+			it := kvIndex.Scan([]any{value}, false, op.tx)
 			for item := range it.Range() {
 				v := item.Value[op.plan.ColumnKey]
 				if op.cmp(v, value) != 0 {
@@ -248,37 +247,9 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 		if start != nil {
 			startValues = []any{start}
 		}
-		it := kvIndex.Scan(nil, startValues, op.plan.Descending, op.tx)
-		next, stop := iter.Pull(it.Range())
-		defer stop()
 
-		// The RangeQual is required to output rows in the ascending (NULLs
-		// LAST) or descending (NULLs LAST) order. But the index iterator may
-		// cross NULLs at first. So we mannually twist the order.
-		var nullsCrossed bool
-		if !op.plan.Descending && start == nil {
-			for {
-				item, ok := next()
-				if !ok {
-					break
-				}
-				v := item.Value[op.plan.ColumnKey]
-				if sqltypes.IsNull(v) {
-					nullsCrossed = true
-					continue
-				}
-				if end == nil || op.cmp(v, end) <= 0 {
-					pkeys = append(pkeys, item.Key)
-				}
-				break
-			}
-		}
-
-		for {
-			item, ok := next()
-			if !ok {
-				break
-			}
+		it := kvIndex.Scan(startValues, op.plan.Descending, op.tx)
+		for item := range it.Range() {
 			v := item.Value[op.plan.ColumnKey]
 			if end != nil && op.cmp(v, end) > 0 {
 				break
@@ -296,29 +267,6 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 		if it.Error() != nil {
 			return fmt.Errorf("failed to scan index: %w", it.Error())
 		}
-
-		if nullsCrossed && start == nil {
-			it := kvIndex.Scan(nil, nil, op.plan.Descending, op.tx)
-			for item := range it.Range() {
-				v := item.Value[op.plan.ColumnKey]
-				if !sqltypes.IsNull(v) {
-					break
-				}
-				pkeys = append(pkeys, item.Key)
-
-				if len(pkeys) >= vectorizedFetchRows {
-					err := op.fetchRows(pkeys)
-					if err != nil {
-						return err
-					}
-					pkeys = nil
-				}
-			}
-			if it.Error() != nil {
-				return fmt.Errorf("failed to scan index: %w", it.Error())
-			}
-		}
-
 		if len(pkeys) > 0 {
 			err := op.fetchRows(pkeys)
 			if err != nil {
@@ -328,7 +276,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 
 	// LikeQual select rows that match the prefix condition.
 	case *plan.LikeQual:
-		it := kvIndex.Scan([]any{x.Value}, nil, op.plan.Descending, op.tx)
+		it := kvIndex.Scan([]any{x.Value}, op.plan.Descending, op.tx)
 		for item := range it.Range() {
 			v, _ := item.Value[op.plan.ColumnKey].(string)
 			if !strings.HasPrefix(v, x.Value) {
@@ -359,7 +307,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 	case *plan.SliceQual:
 		kvRowPKs := make(map[uint64]struct{})
 		for _, value := range x.Values {
-			it := kvIndex.Scan([]any{value}, nil, op.plan.Descending, op.tx)
+			it := kvIndex.Scan([]any{value}, op.plan.Descending, op.tx)
 			for item := range it.Range() {
 				v := item.Value[op.plan.ColumnKey]
 				if op.cmp(v, value) != 0 {
@@ -401,6 +349,10 @@ func (op *IndexScanOp) fetchRows(pkeys []uint64) error {
 	}
 
 	for _, kvRow := range kvRows {
+		if kvRow == nil {
+			continue
+		}
+
 		row := sqltypes.SQLRow(kvRow)
 
 		if op.cal != nil {
