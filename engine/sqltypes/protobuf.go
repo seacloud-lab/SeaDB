@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/DataDog/zstd"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -161,6 +162,21 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 		offset += n
 		return string(v), offset
 
+	case protoreflect.BytesKind:
+		if tp != protowire.BytesType {
+			return nil, -1
+		}
+		v, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return nil, -1
+		}
+		offset += n
+		decompressed, err := zstd.Decompress(nil, v)
+		if err != nil {
+			return nil, -1
+		}
+		return string(decompressed), offset
+
 	case protoreflect.MessageKind:
 		if tp != protowire.BytesType {
 			return nil, -1
@@ -199,6 +215,13 @@ func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflec
 			return slice
 		}
 		return value.String()
+	case protoreflect.BytesKind:
+		v := value.Bytes()
+		decompressed, err := zstd.Decompress(nil, v)
+		if err != nil {
+			return nil
+		}
+		return string(decompressed)
 	case protoreflect.DoubleKind:
 		return value.Float()
 	case protoreflect.Int64Kind:

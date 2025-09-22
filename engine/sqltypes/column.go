@@ -179,6 +179,20 @@ func (col *Column) NeedToIndex() bool {
 	return NeedToIndex(col.Key, col.Type)
 }
 
+func (col *Column) NeedCompress() bool {
+	if col.Type != "text" {
+		return false
+	}
+	data, ok := col.Data.(map[string]any)
+	if !ok {
+		return false
+	}
+
+	compress, _ := data["compress"].(bool)
+
+	return compress
+}
+
 func NeedToIndex(colKey, colType string) bool {
 	switch colType {
 	case "datetime",
