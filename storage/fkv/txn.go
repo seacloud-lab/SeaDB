@@ -33,6 +33,8 @@ type Txn interface {
 	// GetValues retrieves multiple values for the given keys.
 	// Unlike Get method, it does not return ErrKeyNotFound for missing keys.
 	// But the corresponding value will be nil.
+	// In practice, keys should be less than 100, as transaction may time out.
+	// Also, an error for single key will cause the whole operation to fail.
 	GetValues(keys [][]byte) ([][]byte, error)
 	// Please refer to the fkv.Scan method for details.
 	Scan(prefix []byte, begin []byte, reverse bool) *utils.Iter2[[]byte, []byte]
