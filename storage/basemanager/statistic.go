@@ -32,19 +32,17 @@ func (table *Table) UpdateStatistics(rowCount int64) error {
 	}
 	defer rtx.Close()
 
-	// delete statistics without corresponding indexes
-	it, err := rtx.NewIterator(false)
-	if err != nil {
-		return fmt.Errorf("failed to create iterator: %w", err)
-	}
-	defer it.Close()
-	bw := table.Base.NewBatchWriter()
 	prefix := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
-	for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
-		key := it.Item().KeyCopy(nil)
+	it := rtx.Scan(prefix, nil, false)
+	bw := table.Base.NewBatchWriter()
+	// delete statistics without corresponding indexes
+	for key := range it.Range() {
 		if _, ok := colKeys[string(key[len(prefix):])]; !ok {
 			bw.Delete(key)
 		}
+	}
+	if it.Error() != nil {
+		return fmt.Errorf("failed to scan: %w", it.Error())
 	}
 	if err := bw.Flush(); err != nil {
 		return fmt.Errorf("failed to commit: %w", err)
@@ -99,27 +97,19 @@ func (table *Table) buildHistogram(index *Index, bucketNum int, rowCount int64) 
 }
 
 func (table *Table) buildSingletonHistogramFromIndex(index *Index) (*sqltypes.Histogram, error) {
-	rtx, err := table.Base.NewReadTx()
-	if err != nil {
-		return nil, err
-	}
-	defer rtx.Close()
-	it, err := index.NewIterator(nil, false, rtx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create index iterator: %w", err)
-	}
-	defer it.Close()
-
 	var buckets []sqltypes.Bucket
 	var prevValue, currValue interface{}
 	var nullCount, valueCount, totalCount int
 	key := index.columns[0].Key
 
-	for it.Seek(nil); it.Valid(); it.Next() {
-		item, err := it.Item()
-		if err != nil {
-			return nil, err
-		}
+	rtx, err := table.Base.NewReadTx()
+	if err != nil {
+		return nil, err
+	}
+	defer rtx.Close()
+
+	it := index.Scan(nil, false, rtx)
+	for item := range it.Range() {
 		prevValue, currValue = currValue, item.Value[key]
 
 		totalCount++
@@ -135,6 +125,9 @@ func (table *Table) buildSingletonHistogramFromIndex(index *Index) (*sqltypes.Hi
 			buckets = append(buckets, sqltypes.Bucket{prevValue, valueCount})
 			valueCount = 0
 		}
+	}
+	if it.Error() != nil {
+		return nil, fmt.Errorf("failed to scan index: %w", it.Error())
 	}
 	if valueCount != 0 {
 		buckets = append(buckets, sqltypes.Bucket{prevValue, valueCount})
@@ -158,34 +151,30 @@ func (table *Table) buildSingletonHistogramFromIndex(index *Index) (*sqltypes.Hi
 }
 
 func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum int) (*sqltypes.Histogram, error) {
-	rtx, err := table.Base.NewReadTx()
-	if err != nil {
-		return nil, err
-	}
-	defer rtx.Close()
-	it, err := index.NewIterator(nil, false, rtx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create index iterator: %w", err)
-	}
-	defer it.Close()
-
 	var bucket sqltypes.Bucket
 	var buckets []sqltypes.Bucket
 	var prevValue, currValue interface{}
 	var nullCount, distinctCount, totalCount int
 	key := index.columns[0].Key
 
+	rtx, err := table.Base.NewReadTx()
+	if err != nil {
+		return nil, err
+	}
+	defer rtx.Close()
+
+	it := index.Scan(nil, false, rtx)
+
 	var rowCount int
-	for it.Seek(nil); it.Valid(); it.Next() {
+	for range it.Range() {
 		rowCount++
+	}
+	if it.Error() != nil {
+		return nil, fmt.Errorf("failed to scan index: %w", it.Error())
 	}
 
 	passed, least, size := 0, rowCount/bucketNum, bucketNum-1
-	for it.Seek(nil); it.Valid(); it.Next() {
-		item, err := it.Item()
-		if err != nil {
-			return nil, err
-		}
+	for item := range it.Range() {
 		prevValue, currValue = currValue, item.Value[key]
 
 		totalCount++
@@ -229,6 +218,9 @@ func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum in
 		if size == 0 {
 			break
 		}
+	}
+	if it.Error() != nil {
+		return nil, fmt.Errorf("failed to scan index: %w", it.Error())
 	}
 
 	// Add last bucket

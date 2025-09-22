@@ -61,17 +61,10 @@ func (fkv *FKV) backupData(w io.Writer) error {
 	}
 	defer rtx.Close()
 
-	it, err := fkv.NewIterator(false, rtx)
-	if err != nil {
-		return err
-	}
-	defer it.Close()
+	it := fkv.Scan(nil, nil, false, rtx)
 
 	var buf []byte
-	for it.Seek(nil); it.Valid(); it.Next() {
-		key := it.Item().Key()
-		val, _ := it.Item().ValueCopy(nil)
-
+	for key, val := range it.Range() {
 		buf = buf[:0]
 		buf = protowire.AppendBytes(buf, key)
 		buf = protowire.AppendBytes(buf, val)
@@ -79,6 +72,9 @@ func (fkv *FKV) backupData(w io.Writer) error {
 		if err != nil {
 			return err
 		}
+	}
+	if it.Error() != nil {
+		return fmt.Errorf("failed to scan: %w", it.Error())
 	}
 
 	return nil

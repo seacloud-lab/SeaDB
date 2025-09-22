@@ -925,19 +925,11 @@ func checkWithFormula(base *bm.Base, tableId string, want []string, filter strin
 	}
 	defer rtx.Close()
 
-	it, err := table.NewIterator(false, rtx)
-	if err != nil {
-		return err
-	}
-	defer it.Close()
-
 	var result = make([]string, 0)
-	for it.Seek(0); it.Valid(); it.Next() {
-		item, err := it.Item()
-		if err != nil {
-			return err
-		}
-		row := sqltypes.SQLRow(item.Value)
+
+	it := table.ScanKVRows(false, rtx)
+	for _, kvRow := range it.Range() {
+		row := sqltypes.SQLRow(kvRow)
 
 		cal.Calc(row, nil, formula.FilterMode)
 		kind, value, err := f.Eval(row, nil)
@@ -952,6 +944,9 @@ func checkWithFormula(base *bm.Base, tableId string, want []string, filter strin
 		}
 		str, _ := row.Get("0000").(string)
 		result = append(result, str)
+	}
+	if it.Error() != nil {
+		return fmt.Errorf("failed to scan rows in table %v: %w", table.Id, it.Error())
 	}
 
 	if !reflect.DeepEqual(result, want) {

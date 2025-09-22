@@ -28,7 +28,7 @@ type LoopJoinOp struct {
 	tx              fkv.Txn
 	shouldDiscardTx bool // if the tx is a temp, we should discard the tx after read completely
 	kvTable         *bm.Table
-	it              *bm.IndexIter
+	kvIndex         *bm.Index
 	cal             *formula.Calculator
 	cmp             func(v1, v2 interface{}) int
 	user            *utils.UserInfo
@@ -68,15 +68,12 @@ func (op *LoopJoinOp) start() {
 		return
 	}
 	defer func() {
-		if op.it != nil {
-			op.it.Close()
-		}
 		if op.shouldDiscardTx && op.tx != nil {
 			op.tx.Close()
 		}
 	}()
 
-	op.cmp = sqltypes.CompareAscNL
+	op.cmp = sqltypes.CompareAscNF
 	op.cal, _ = formula.NewCalculator(op.kvBase, op.kvTable.Name, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
 	defer op.cal.Close()
 
@@ -110,23 +107,46 @@ func (op *LoopJoinOp) scanInners(outerRow *sqltypes.JointRow) error {
 		return nil
 	}
 
-	if op.it == nil {
-		return nil
-	}
-
-	for op.it.Seek([]interface{}{v1}); op.it.Valid(); op.it.Next() {
-		item, err := op.it.Item()
-		if err != nil {
-			return fmt.Errorf("failed to get index item: %w", err)
-		}
+	var pkeys []uint64
+	it := op.kvIndex.Scan([]any{v1}, false, op.tx)
+	for item := range it.Range() {
 		v3 := item.Value[op.plan.InnerColumnKey]
 		if op.cmp(v3, v1) != 0 {
 			break
 		}
+		pkeys = append(pkeys, item.Key)
 
-		innerRow, err := op.kvTable.ReadRow(item.Key, true, op.tx)
+		if len(pkeys) >= vectorizedFetchRows {
+			err := op.fetchRows(outerRow, pkeys)
+			if err != nil {
+				return err
+			}
+			pkeys = nil
+		}
+	}
+	if it.Error() != nil {
+		return fmt.Errorf("failed to scan index: %w", it.Error())
+	}
+
+	if len(pkeys) > 0 {
+		err := op.fetchRows(outerRow, pkeys)
 		if err != nil {
-			return fmt.Errorf("failed to read row: %w", err)
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (op *LoopJoinOp) fetchRows(outerRow *sqltypes.JointRow, pkeys []uint64) error {
+	innerRows, err := op.kvTable.ReadRows(pkeys, true, op.tx)
+	if err != nil {
+		return fmt.Errorf("failed to read rows: %w", err)
+	}
+
+	for _, innerRow := range innerRows {
+		if innerRow == nil {
+			continue
 		}
 
 		if op.cal != nil {
@@ -142,7 +162,7 @@ func (op *LoopJoinOp) scanInners(outerRow *sqltypes.JointRow) error {
 		}
 
 		innerRow.Set("_pk", float64(innerRow.PrimaryKey()))
-		row := op.joinRow(outerRow, op.plan.InnerTableID, innerRow)
+		row := op.joinRow(outerRow, innerRow)
 
 		if !op.satisfy(op.plan.MultiTableFilter, row) {
 			continue
@@ -176,21 +196,16 @@ func (op *LoopJoinOp) initIndexIter() error {
 	}
 	op.kvTable = kvTable
 
-	index, err := kvTable.GetIndexMatch(true, op.plan.InnerColumnKey)
-	if err != nil || index == nil {
+	kvIndex, err := kvTable.GetIndexMatch(true, op.plan.InnerColumnKey)
+	if err != nil || kvIndex == nil {
 		return fmt.Errorf("index of column %s on table %s not found: %w", op.plan.InnerColumnKey, op.plan.InnerTableID, err)
 	}
-
-	it, err := index.NewIterator(nil, false, op.tx)
-	if err != nil {
-		return fmt.Errorf("failed to create index interator of column %s on table %s: %w", op.plan.InnerColumnKey, op.plan.InnerTableID, err)
-	}
-	op.it = it
+	op.kvIndex = kvIndex
 
 	return nil
 }
 
-func (op *LoopJoinOp) joinRow(outerRow *sqltypes.JointRow, innerTable string, innerRow sqltypes.SQLRow) *sqltypes.JointRow {
+func (op *LoopJoinOp) joinRow(outerRow *sqltypes.JointRow, innerRow sqltypes.SQLRow) *sqltypes.JointRow {
 	row := outerRow.Clone()
 	row.AddChild(op.plan.InnerJoinIndex, innerRow)
 	return row
@@ -227,7 +242,7 @@ func (op *MergeJoinOp) Start() {
 func (op *MergeJoinOp) start() {
 	defer op.close("merge join operator")
 
-	op.cmp = sqltypes.CompareAscNL
+	op.cmp = sqltypes.CompareAscNF
 	if op.plan.Descending {
 		op.cmp = sqltypes.CompareDescNL
 	}

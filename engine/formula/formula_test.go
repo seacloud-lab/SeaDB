@@ -137,19 +137,9 @@ func calAndCompareRows(formula parser.ExprNode, base *bm.Base, table *bm.Table, 
 	}
 	defer rtx.Close()
 
-	it, err := table.NewIterator(false, rtx)
-	if err != nil {
-		return err
-	}
-	defer it.Close()
-
-	var row sqltypes.SQLRow
-	for it.Seek(0); it.Valid(); it.Next() {
-		item, err := it.Item()
-		if err != nil {
-			return err
-		}
-		row = sqltypes.SQLRow(item.Value)
+	it := table.ScanKVRows(false, rtx)
+	for _, kvRow := range it.Range() {
+		row := sqltypes.SQLRow(kvRow)
 		kind, value, err := formula.Eval(row, nil)
 		if err != nil {
 			for _, e := range result {
@@ -163,6 +153,9 @@ func calAndCompareRows(formula parser.ExprNode, base *bm.Base, table *bm.Table, 
 		if err != nil {
 			return err
 		}
+	}
+	if it.Error() != nil {
+		return it.Error()
 	}
 
 	return nil

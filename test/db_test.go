@@ -386,14 +386,14 @@ func Example_fields_17() {
 func Example_fields_18() {
 	run("SELECT sum FROM tb_name ORDER BY sum LIMIT 2;")
 	// Unordered output:
+	// null
 	// 1
-	// 2
 }
 
 func Example_fields_19() {
 	run("SELECT sum FROM tb_name ORDER BY sum LIMIT 1 OFFSET 2;")
 	// Unordered output:
-	// 3
+	// 2
 }
 
 func Example_fields_23() {
@@ -593,14 +593,14 @@ func Example_fields_int_13() {
 func Example_fields_int_14() {
 	run("SELECT sum_int FROM tb_name ORDER BY sum_int LIMIT 2;")
 	// Unordered output:
+	// null
 	// 1
-	// 2
 }
 
 func Example_fields_int_15() {
 	run("SELECT sum_int FROM tb_name ORDER BY sum_int LIMIT 1 OFFSET 2;")
 	// Unordered output:
-	// 3
+	// 2
 }
 
 func Example_fields_int_16() {
@@ -627,9 +627,9 @@ func Example_table_scan_offset_where() {
 func Example_index_scan_offset() {
 	run("SELECT sum FROM tb_name ORDER BY sum LIMIT 3 OFFSET 2;")
 	// Unordered output:
+	// 2
 	// 3
 	// 3
-	// 4
 }
 
 func Example_index_scan_offset_where() {
@@ -1738,12 +1738,12 @@ func Example_having_int_5() {
 func Example_order_by_1() {
 	run("SELECT sum FROM tb_name ORDER BY sum;")
 	// Output:
+	// null
 	// 1
 	// 2
 	// 3
 	// 3
 	// 4
-	// null
 }
 
 func Example_order_by_2() {
@@ -1760,12 +1760,12 @@ func Example_order_by_2() {
 func Example_order_by_3() {
 	run("SELECT sum FROM tb_name ORDER BY sum ASC;")
 	// Output:
+	// null
 	// 1
 	// 2
 	// 3
 	// 3
 	// 4
-	// null
 }
 
 func Example_order_by_4() {
@@ -1802,18 +1802,18 @@ func Example_order_by_7() {
 func Example_order_by_8() {
 	run("SELECT id FROM tb_name ORDER BY id LIMIT 4 OFFSET 4;")
 	// Output:
+	// "444"
 	// "555"
-	// null
 }
 
 func Example_order_by_9() {
 	run("SELECT MAX(name), sum FROM tb_name GROUP BY sum ORDER BY MAX(name);")
 	// Output:
+	// null | null
 	// "a" | 1
 	// "c" | 4
 	// "d" | 2
 	// "e" | 3
-	// null | null
 }
 
 func Example_order_by_10() {
@@ -1850,12 +1850,12 @@ func Example_order_by_11() {
 func Example_order_by_12() {
 	run("SELECT multiple, name FROM tb_name ORDER BY multiple, name")
 	// Output:
+	// null | null
+	// null | "e"
 	// ["376384"] | "b"
 	// ["376384","462663"] | "a"
 	// ["462663"] | "c"
 	// ["462663"] | "d"
-	// null | "e"
-	// null | null
 }
 
 func Example_order_by_13() {
@@ -1865,30 +1865,30 @@ func Example_order_by_13() {
 	// ["462663"] | "d"
 	// ["376384","462663"] | "a"
 	// ["376384"] | "b"
-	// null | "e"
 	// null | null
+	// null | "e"
 }
 
 func Example_order_by_14() {
 	run("SELECT multiple, name FROM tb_name ORDER BY multiple, name DESC")
 	// Output:
+	// null | "e"
+	// null | null
 	// ["376384"] | "b"
 	// ["376384","462663"] | "a"
 	// ["462663"] | "d"
 	// ["462663"] | "c"
-	// null | "e"
-	// null | null
 }
 
 func Example_order_by_int_1() {
 	run("SELECT sum_int FROM tb_name ORDER BY sum_int;")
 	// Output:
+	// null
 	// 1
 	// 2
 	// 3
 	// 3
 	// 4
-	// null
 }
 
 func Example_order_by_int_2() {
@@ -1905,12 +1905,12 @@ func Example_order_by_int_2() {
 func Example_order_by_int_3() {
 	run("SELECT sum_int FROM tb_name ORDER BY sum_int ASC;")
 	// Output:
+	// null
 	// 1
 	// 2
 	// 3
 	// 3
 	// 4
-	// null
 }
 
 func Example_order_by_int_4() {
@@ -1927,11 +1927,11 @@ func Example_order_by_int_4() {
 func Example_order_by_int_5() {
 	run("SELECT MAX(name), sum_int FROM tb_name GROUP BY sum_int ORDER BY MAX(name);")
 	// Output:
+	// null | null
 	// "a" | 1
 	// "c" | 4
 	// "d" | 2
 	// "e" | 3
-	// null | null
 }
 
 func Example_order_by_int_6() {
@@ -2027,9 +2027,9 @@ func Example_m_select() {
 func Example_group_by_m_select() {
 	runLarge("SELECT `multi` FROM explain_table_1 GROUP BY `multi` ORDER BY `multi` LIMIT 3;")
 	// Output:
+	// null
 	// ["foo"]
 	// ["bar"]
-	// ["baz"]
 }
 
 func Example_m_select2() {
@@ -2041,10 +2041,10 @@ func Example_m_select2() {
 func Example_group_by_m_select2() {
 	runLarge("SELECT `multi` FROM explain_table_1  GROUP BY `multi` ORDER BY `multi` LIMIT 4;")
 	// Output:
+	// null
 	// ["foo"]
 	// ["bar"]
 	// ["baz"]
-	// null
 }
 
 func Example_name_m_select() {
@@ -2070,10 +2070,10 @@ func Example_group_by_name_m_select() {
 func Example_group_by_m_select_count() {
 	runLarge("SELECT `multi`,COUNT(*) FROM explain_table_1 GROUP BY `multi` ORDER BY `multi`;")
 	// Output:
+	// null | 309
 	// ["foo"] | 125
 	// ["bar"] | 130
 	// ["baz"] | 121
-	// null | 309
 }
 
 func Example_group_by_m_select_max() {

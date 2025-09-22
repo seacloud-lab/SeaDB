@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/seafileltd/sea-db/engine/linkutils"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
@@ -127,9 +126,6 @@ type FormulaNode struct {
 	// on https://en.wikipedia.org/wiki/Topological_sorting
 	TempMark bool
 	PermMark bool
-	// Cache stores the rows referenced by formula.
-	// All formula nodes in the same Calculator share the same row cache.
-	Cache *linkutils.RowCache
 }
 
 // Translator is the interface that wraps the Translate method, which converts

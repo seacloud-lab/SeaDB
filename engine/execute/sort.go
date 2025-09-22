@@ -194,7 +194,7 @@ func (op *SortOp) less(r1, r2 sqltypes.SQLRow) bool {
 		}
 
 		if key.SortMap == nil {
-			cmp := sqltypes.CompareAscNL
+			cmp := sqltypes.CompareAscNF
 			if key.Reverse {
 				cmp = sqltypes.CompareDescNL
 			}
@@ -208,9 +208,9 @@ func (op *SortOp) less(r1, r2 sqltypes.SQLRow) bool {
 		if n1 && n2 {
 			continue
 		} else if n1 {
-			return false
+			return !key.Reverse
 		} else if n2 {
-			return true
+			return key.Reverse
 		}
 
 		switch x := v1.(type) {
@@ -271,7 +271,7 @@ func (op *SortOp) lessByPartialKeys(r1, r2 sqltypes.SQLRow) bool {
 			v2 = r2.Get(key.ColumnKey)
 		}
 
-		cmp := sqltypes.CompareAscNL
+		cmp := sqltypes.CompareAscNF
 		if key.Reverse {
 			cmp = sqltypes.CompareDescNL
 		}

@@ -16,6 +16,8 @@ import (
 
 const (
 	chanBufSize = 10
+
+	vectorizedFetchRows int = 50
 )
 
 var backgroundSortBufferDirGCCloser *z.Closer
