@@ -149,6 +149,7 @@ func (op *LoopJoinOp) fetchRows(outerRow *sqltypes.JointRow, pkeys []uint64) err
 			continue
 		}
 
+		innerRow.Set("_pk", float64(innerRow.PrimaryKey()))
 		if op.cal != nil {
 			op.cal.Calc(innerRow, nil, formula.FilterMode)
 		}
@@ -161,7 +162,6 @@ func (op *LoopJoinOp) fetchRows(outerRow *sqltypes.JointRow, pkeys []uint64) err
 			op.cal.Calc(innerRow, nil, formula.CalculateMode)
 		}
 
-		innerRow.Set("_pk", float64(innerRow.PrimaryKey()))
 		row := op.joinRow(outerRow, innerRow)
 
 		if !op.satisfy(op.plan.MultiTableFilter, row) {

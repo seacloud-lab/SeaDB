@@ -84,6 +84,7 @@ func (op *TableScanOp) start() {
 		}
 
 		row := sqltypes.SQLRow(kvRow)
+		row.Set("_pk", float64(row.PrimaryKey()))
 
 		if cal != nil {
 			cal.Calc(row, nil, formula.FilterMode)
@@ -95,8 +96,6 @@ func (op *TableScanOp) start() {
 		if cal != nil {
 			cal.Calc(row, nil, formula.CalculateMode)
 		}
-
-		row.Set("_pk", float64(row.PrimaryKey()))
 
 		jointRow := sqltypes.NewJointRow()
 		jointRow.AddChild(op.plan.JoinIndex, row)
@@ -354,6 +353,7 @@ func (op *IndexScanOp) fetchRows(pkeys []uint64) error {
 		}
 
 		row := sqltypes.SQLRow(kvRow)
+		row.Set("_pk", float64(row.PrimaryKey()))
 
 		if op.cal != nil {
 			op.cal.Calc(row, nil, formula.FilterMode)
@@ -365,8 +365,6 @@ func (op *IndexScanOp) fetchRows(pkeys []uint64) error {
 		if op.cal != nil {
 			op.cal.Calc(row, nil, formula.CalculateMode)
 		}
-
-		row.Set("_pk", float64(row.PrimaryKey()))
 
 		jointRow := sqltypes.NewJointRow()
 		jointRow.AddChild(op.plan.JoinIndex, row)
