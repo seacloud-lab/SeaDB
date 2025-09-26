@@ -1416,17 +1416,8 @@ func (table *Table) lock() (int64, error) {
 	key.WriteByte(tableLockKeyFlag)
 	key.WriteString(table.Id)
 
-	// check if table is locked and unlock expired lock.
-	locked, err := table.isLocked()
-	if err != nil {
-		return 0, err
-	}
-
-	if locked {
-		return 0, ErrTableLocked
-	}
-
-	leaseExpire := time.Now().Unix() + 600
+	now := time.Now().Unix()
+	leaseExpire := now + 600
 	value := make([]byte, 8)
 	binary.LittleEndian.PutUint64(value, uint64(leaseExpire))
 
@@ -1436,10 +1427,13 @@ func (table *Table) lock() (int64, error) {
 	}
 	defer wtx.Close()
 
-	// By getting the table’s lock key again within a write transaction, FoundationDB can detect conflicts upon commit when concurrent updates occur.
-	_, err = wtx.Get(key.Bytes())
+	// By getting the table’s lock key within a write transaction, FoundationDB can detect conflicts upon commit when concurrent updates occur.
+	lockValue, err := wtx.Get(key.Bytes())
 	if err == nil {
-		return 0, ErrTableLocked
+		lockExpire := int64(binary.LittleEndian.Uint64(lockValue))
+		if now <= lockExpire {
+			return 0, ErrTableLocked
+		}
 	} else if err != nil && !errors.Is(err, fkv.ErrKeyNotFound) {
 		return 0, err
 	}
