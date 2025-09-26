@@ -1416,6 +1416,7 @@ func (table *Table) lock() (int64, error) {
 	key.WriteByte(tableLockKeyFlag)
 	key.WriteString(table.Id)
 
+	// check if table is locked and unlock expired lock.
 	locked, err := table.isLocked()
 	if err != nil {
 		return 0, err
@@ -1431,6 +1432,14 @@ func (table *Table) lock() (int64, error) {
 
 	wtx, err := table.Base.kv.NewWTX()
 	if err != nil {
+		return 0, err
+	}
+
+	// By getting the table’s lock key again within a write transaction, FoundationDB can detect conflicts upon commit when concurrent updates occur.
+	_, err = wtx.Get(key.Bytes())
+	if err == nil {
+		return 0, ErrTableLocked
+	} else if err != nil && !errors.Is(err, fkv.ErrKeyNotFound) {
 		return 0, err
 	}
 
