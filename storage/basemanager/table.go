@@ -1417,7 +1417,7 @@ func (table *Table) lock() (int64, error) {
 	key.WriteString(table.Id)
 
 	now := time.Now().Unix()
-	leaseExpire := now + 600
+	leaseExpire := now + tableLockExpireTime
 	value := make([]byte, 8)
 	binary.LittleEndian.PutUint64(value, uint64(leaseExpire))
 
