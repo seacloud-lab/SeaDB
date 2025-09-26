@@ -12,13 +12,14 @@ import (
 )
 
 var columns = map[string]*sqltypes.Column{
-	"text":     {Name: "text", Type: "text"},
-	"float64":  {Name: "float64", Type: "float64"},
-	"bool":     {Name: "bool", Type: "bool"},
-	"datetime": {Name: "datetime", Type: "datetime"},
-	"single":   {Name: "single", Type: "single-select"},
-	"multiple": {Name: "multiple", Type: "multiple-select"},
-	"int64":    {Name: "int64", Type: "int64"},
+	"text":          {Name: "text", Type: "text"},
+	"float64":       {Name: "float64", Type: "float64"},
+	"bool":          {Name: "bool", Type: "bool"},
+	"datetime":      {Name: "datetime", Type: "datetime"},
+	"single":        {Name: "single", Type: "single-select"},
+	"multiple":      {Name: "multiple", Type: "multiple-select"},
+	"int64":         {Name: "int64", Type: "int64"},
+	"compress_text": {Name: "compress_text", Type: "text"},
 }
 
 func TestRowSchema(t *testing.T) {
@@ -49,7 +50,11 @@ func testRowSchema(baseID string) error {
 	}
 
 	for _, column := range columns {
-		_, err := table.CreateColumn(column.Name, column.Type, nil)
+		columnData := map[string]any{}
+		if column.Name == "compress_text" {
+			columnData["compressed"] = true
+		}
+		_, err := table.CreateColumn(column.Name, column.Type, columnData)
 		if err != nil {
 			return fmt.Errorf("failed to create column: %w", err)
 		}
@@ -170,6 +175,10 @@ func compareRow(columns []*sqltypes.Column, row1, row2 sqltypes.Row) error {
 			if v1 != v2 {
 				return fmt.Errorf("failed to check column: %v", column.Name)
 			}
+		case "compress_text":
+			if v1 != v2 {
+				return fmt.Errorf("failed to check column: %v", column.Name)
+			}
 		case "datetime":
 			t1, _ := v1.(time.Time)
 			t2, _ := v2.(time.Time)
@@ -207,6 +216,7 @@ func buildTestRowData1(columnsByName map[string]*sqltypes.Column) (sqltypes.Row,
 	}
 	row[columnsByName["multiple"].Key] = value
 	row[columnsByName["int64"].Key] = int64(1111)
+	row[columnsByName["compress_text"].Key] = "test compress text"
 
 	return row, nil
 }
@@ -248,7 +258,7 @@ func testUpdateColumn(baseID string) error {
 
 	// add text, float64, bool column.
 	for _, column := range columns {
-		if column.Name == "datetime" || column.Name == "single" || column.Name == "multiple" {
+		if column.Name == "datetime" || column.Name == "single" || column.Name == "multiple" || column.Name == "compress_text" {
 			continue
 		}
 		_, err := table.CreateColumn(column.Name, column.Type, nil)
@@ -277,7 +287,11 @@ func testUpdateColumn(baseID string) error {
 		if column.Name == "text" || column.Name == "float64" || column.Name == "int64" || column.Name == "bool" {
 			continue
 		}
-		_, err := table.CreateColumn(column.Name, column.Type, nil)
+		columnData := map[string]any{}
+		if column.Name == "compress_text" {
+			columnData["compressed"] = true
+		}
+		_, err := table.CreateColumn(column.Name, column.Type, columnData)
 		if err != nil {
 			return fmt.Errorf("failed to create column %s: %w", column.Name, err)
 		}
@@ -410,6 +424,7 @@ func buildTestRowData4(columnsByName map[string]*sqltypes.Column) (sqltypes.Row,
 	}
 	row[columnsByName["multiple"].Key] = value
 	row[columnsByName["int64"].Key] = int64(2222)
+	row[columnsByName["compress_text"].Key] = "test compress text"
 
 	return row, nil
 }
