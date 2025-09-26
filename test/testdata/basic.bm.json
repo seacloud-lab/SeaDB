@@ -341,7 +341,7 @@
                     "resizable": true,
                     "draggable": true,
                     "data": {
-                        "compress": true,
+                        "compressed": true,
                         "enable_fill_default_value": false,
                         "default_value": ""
                     },

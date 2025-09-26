@@ -52,7 +52,7 @@ func testRowSchema(baseID string) error {
 	for _, column := range columns {
 		columnData := map[string]any{}
 		if column.Name == "compress_text" {
-			columnData["compress"] = true
+			columnData["compressed"] = true
 		}
 		_, err := table.CreateColumn(column.Name, column.Type, columnData)
 		if err != nil {
@@ -289,7 +289,7 @@ func testUpdateColumn(baseID string) error {
 		}
 		columnData := map[string]any{}
 		if column.Name == "compress_text" {
-			columnData["compress"] = true
+			columnData["compressed"] = true
 		}
 		_, err := table.CreateColumn(column.Name, column.Type, columnData)
 		if err != nil {

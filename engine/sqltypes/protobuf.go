@@ -171,11 +171,7 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 			return nil, -1
 		}
 		offset += n
-		decompressed, err := zstd.Decompress(nil, v)
-		if err != nil {
-			return nil, -1
-		}
-		return string(decompressed), offset
+		return v, offset
 
 	case protoreflect.MessageKind:
 		if tp != protowire.BytesType {
@@ -188,19 +184,41 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 		offset += n
 
 		msg := fd.Message()
-		if msg == nil || msg.FullName() != "google.protobuf.Timestamp" {
+
+		if msg == nil {
 			return nil, -1
 		}
+
+		v := unmarshalMessage(chunk, msg)
+		if v == nil {
+			return nil, -1
+		}
+		return v, offset
+	default:
+		return nil, -1
+	}
+}
+
+func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor) any {
+	switch msg.FullName() {
+	case "schema.Compressed":
+		v := UnmarshalValue(chunk, msg, protoreflect.Name("text"))
+		b, _ := v.([]byte)
+		decompressed, err := zstd.Decompress(nil, b)
+		if err != nil {
+			return nil
+		}
+		return string(decompressed)
+	case "google.protobuf.Timestamp":
 		v := UnmarshalValue(chunk, msg, protoreflect.Name("seconds"))
 		sec, _ := v.(int64)
 		v = UnmarshalValue(chunk, msg, protoreflect.Name("nanos"))
 		nsec, _ := v.(int32)
 
-		return time.Unix(sec, int64(nsec)).Local(), offset
-
-	default:
-		return nil, -1
+		return time.Unix(sec, int64(nsec)).Local()
 	}
+
+	return nil
 }
 
 func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflect.Value) any {
@@ -215,13 +233,6 @@ func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflec
 			return slice
 		}
 		return value.String()
-	case protoreflect.BytesKind:
-		v := value.Bytes()
-		decompressed, err := zstd.Decompress(nil, v)
-		if err != nil {
-			return nil
-		}
-		return string(decompressed)
 	case protoreflect.DoubleKind:
 		return value.Float()
 	case protoreflect.Int64Kind:
@@ -230,8 +241,25 @@ func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflec
 		return value.Bool()
 	case protoreflect.MessageKind:
 		message := value.Message()
-		seconds := message.Get(message.Descriptor().Fields().ByName("seconds")).Int()
-		nanos := message.Get(message.Descriptor().Fields().ByName("nanos")).Int()
+		return pbMessageToRowValue(message)
+	}
+
+	return nil
+}
+
+func pbMessageToRowValue(message protoreflect.Message) any {
+	descriptor := message.Descriptor()
+	switch descriptor.FullName() {
+	case "schema.Compressed":
+		v := message.Get(descriptor.Fields().ByName("text")).Bytes()
+		decompressed, err := zstd.Decompress(nil, v)
+		if err != nil {
+			return nil
+		}
+		return string(decompressed)
+	case "google.protobuf.Timestamp":
+		seconds := message.Get(descriptor.Fields().ByName("seconds")).Int()
+		nanos := message.Get(descriptor.Fields().ByName("nanos")).Int()
 		return time.Unix(seconds, nanos).Local()
 	}
 

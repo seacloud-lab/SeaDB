@@ -188,7 +188,7 @@ func (col *Column) NeedCompress() bool {
 		return false
 	}
 
-	compress, _ := data["compress"].(bool)
+	compress, _ := data["compressed"].(bool)
 
 	return compress
 }

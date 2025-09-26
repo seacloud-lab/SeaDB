@@ -30,6 +30,17 @@ func (table *Table) NewRowSchema() error {
 	descProto := &descriptorpb.DescriptorProto{
 		Name: proto.String("Row"),
 	}
+	compressedProto := &descriptorpb.DescriptorProto{
+		Name: proto.String("Compressed"),
+		Field: []*descriptorpb.FieldDescriptorProto{
+			{
+				Name:   proto.String("text"),
+				Number: proto.Int32(1),
+				Label:  descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+				Type:   descriptorpb.FieldDescriptorProto_TYPE_BYTES.Enum(),
+			},
+		},
+	}
 
 	fileDescProto := &descriptorpb.FileDescriptorProto{
 		Name:       proto.String("schema.proto"),
@@ -37,6 +48,7 @@ func (table *Table) NewRowSchema() error {
 		Dependency: []string{"google/protobuf/timestamp.proto"},
 		MessageType: []*descriptorpb.DescriptorProto{
 			descProto,
+			compressedProto,
 		},
 		Syntax: proto.String("proto3"),
 	}
@@ -111,7 +123,12 @@ func (table *Table) marshalRow(row sqltypes.Row) ([]byte, error) {
 			continue
 		}
 
-		pbValue, err := rowValueToPbValue(column.Kind, column.NeedCompress(), rowMessage, field, value)
+		var compressedDesc protoreflect.MessageDescriptor
+		if column.NeedCompress() {
+			compressedDesc = schema.Messages().ByName("Compressed")
+		}
+
+		pbValue, err := rowValueToPbValue(column.Kind, rowMessage, compressedDesc, field, value)
 		if err != nil {
 			return nil, err
 		}
@@ -158,18 +175,20 @@ func (table *Table) unmarshalRow(data []byte) (sqltypes.Row, error) {
 	return row, nil
 }
 
-func rowValueToPbValue(kind sqltypes.Kind, needCompress bool, rowMessage *dynamicpb.Message, field protoreflect.FieldDescriptor, value any) (protoreflect.Value, error) {
+func rowValueToPbValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, compressedDesc protoreflect.MessageDescriptor, field protoreflect.FieldDescriptor, value any) (protoreflect.Value, error) {
 	var pbValue protoreflect.Value
 
 	switch kind {
 	case sqltypes.KindString:
 		v, _ := value.(string)
-		if needCompress {
+		if compressedDesc != nil {
+			compressedMessage := dynamicpb.NewMessage(compressedDesc)
 			compressed, err := zstd.CompressLevel(nil, []byte(v), 3)
 			if err != nil {
 				return pbValue, err
 			}
-			return protoreflect.ValueOfBytes(compressed), nil
+			compressedMessage.Set(compressedDesc.Fields().ByName("text"), protoreflect.ValueOfBytes(compressed))
+			return protoreflect.ValueOfMessage(compressedMessage), nil
 		}
 		return protoreflect.ValueOfString(v), nil
 	case sqltypes.KindFloat:
@@ -196,7 +215,7 @@ func rowValueToPbValue(kind sqltypes.Kind, needCompress bool, rowMessage *dynami
 		}
 
 		for _, e := range slice.Elements {
-			pbe, err := rowValueToPbValue(slice.ElmtKind, needCompress, rowMessage, field, e)
+			pbe, err := rowValueToPbValue(slice.ElmtKind, rowMessage, nil, field, e)
 			if err != nil {
 				return pbValue, err
 			}
@@ -225,12 +244,12 @@ func (schema *RowSchema) addColumn(column *sqltypes.Column) error {
 
 	var newField *descriptorpb.FieldDescriptorProto
 	if column.NeedCompress() {
-		// After compression, the text column becomes binary data, so it needs to be stored as bytes.
+		fieldTypeName = proto.String("Compressed")
 		newField = &descriptorpb.FieldDescriptorProto{
 			Name:     proto.String("_" + column.Key),
 			Number:   proto.Int32(int32(schema.NextFieldNumber)),
 			Label:    fieldLabel.Enum(),
-			Type:     descriptorpb.FieldDescriptorProto_TYPE_BYTES.Enum(),
+			Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
 			TypeName: fieldTypeName,
 		}
 		cloned.MessageType[0].Field = append(cloned.MessageType[0].Field, newField)
