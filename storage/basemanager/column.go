@@ -146,18 +146,20 @@ func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData
 		return ErrColumnNotExist
 	}
 
-	columnData, ok := column.Data.(map[string]any)
-	if !ok {
-		columnData = make(map[string]any)
-	}
-	for key, value := range updatedColumnData {
-		columnData[key] = value
+	if updatedColumnData != nil {
+		columnData, ok := column.Data.(map[string]any)
+		if !ok {
+			columnData = make(map[string]any)
+		}
+		for key, value := range updatedColumnData {
+			columnData[key] = value
+		}
+		column.Data = columnData
 	}
 
 	if columnName != "" {
 		column.Name = columnName
 	}
-	column.Data = columnData
 
 	err = t.SaveMetadata(false)
 	if err != nil {
