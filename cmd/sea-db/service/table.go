@@ -116,7 +116,7 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 type UpdateTableRequest struct {
 	TableId   string `json:"table_id"`
-	TableName string `json:"table_name"`
+	TableName string `json:"new_table_name"`
 }
 
 type UpdateTableResponse struct {

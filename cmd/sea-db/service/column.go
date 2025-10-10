@@ -191,9 +191,10 @@ func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 type UpdateColumnRequest struct {
-	TableId    string `json:"table_id"`
-	ColumnKey  string `json:"column_key"`
-	ColumnName string `json:"column_name"`
+	TableId    string         `json:"table_id"`
+	ColumnKey  string         `json:"column_key"`
+	ColumnName string         `json:"new_column_name"`
+	ColumnData map[string]any `json:"update_column_data"`
 }
 
 type UpdateColumnResponse struct {
@@ -257,7 +258,7 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	err = table.UpdateColumn(req.ColumnKey, req.ColumnName)
+	err = table.UpdateColumn(req.ColumnKey, req.ColumnName, req.ColumnData)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrColumnExist) {
 			return &appError{
@@ -458,10 +459,11 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 type UpdateColumnOptionRequest struct {
-	TableId    string `json:"table_id"`
-	ColumnKey  string `json:"column_key"`
-	OptionId   string `json:"option_id"`
-	OptionName string `json:"option_name"`
+	TableId    string         `json:"table_id"`
+	ColumnKey  string         `json:"column_key"`
+	OptionId   string         `json:"option_id"`
+	OptionName string         `json:"new_option_name"`
+	OptionData map[string]any `json:"update_option_data"`
 }
 
 type UpdateColumnOptionResponse struct {
@@ -525,7 +527,7 @@ func updateColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	err = table.UpdateColumnOption(req.ColumnKey, req.OptionId, req.OptionName)
+	err = table.UpdateColumnOption(req.ColumnKey, req.OptionId, req.OptionName, req.OptionData)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrColumnNotExist) {
 			return &appError{

@@ -126,7 +126,7 @@ func (table *Table) DeleteColumn(columnKey string) error {
 }
 
 // UpdateColumn updates an existing column's name in table.
-func (table *Table) UpdateColumn(columnKey, columnName string) error {
+func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData map[string]any) error {
 	table.Base.updateMDMutex.Lock()
 	defer table.Base.updateMDMutex.Unlock()
 
@@ -135,8 +135,10 @@ func (table *Table) UpdateColumn(columnKey, columnName string) error {
 		return err
 	}
 
-	if _, ok := t.ColumnsByName[columnName]; ok {
-		return ErrColumnExist
+	if columnName != "" {
+		if _, ok := t.ColumnsByName[columnName]; ok {
+			return ErrColumnExist
+		}
 	}
 
 	column, ok := t.ColumnsByKey[columnKey]
@@ -144,7 +146,18 @@ func (table *Table) UpdateColumn(columnKey, columnName string) error {
 		return ErrColumnNotExist
 	}
 
-	column.Name = columnName
+	columnData, ok := column.Data.(map[string]any)
+	if !ok {
+		columnData = make(map[string]any)
+	}
+	for key, value := range updatedColumnData {
+		columnData[key] = value
+	}
+
+	if columnName != "" {
+		column.Name = columnName
+	}
+	column.Data = columnData
 
 	err = t.SaveMetadata(false)
 	if err != nil {
@@ -267,7 +280,7 @@ func (table *Table) DeleteColumnOption(columnKey, optionId string) error {
 	return nil
 }
 
-func (table *Table) UpdateColumnOption(columnKey, optionId, optionName string) error {
+func (table *Table) UpdateColumnOption(columnKey, optionId, optionName string, optionData map[string]any) error {
 	table.Base.updateMDMutex.Lock()
 	defer table.Base.updateMDMutex.Unlock()
 
@@ -290,10 +303,12 @@ func (table *Table) UpdateColumnOption(columnKey, optionId, optionName string) e
 		return ErrOptionNotExist
 	}
 	options, _ := columnData["options"].([]any)
-	for _, option := range options {
-		if optMap, ok := option.(map[string]any); ok {
-			if name, _ := optMap["name"].(string); name == optionName {
-				return ErrOptionExist
+	if optionName != "" {
+		for _, option := range options {
+			if optMap, ok := option.(map[string]any); ok {
+				if name, _ := optMap["name"].(string); name == optionName {
+					return ErrOptionExist
+				}
 			}
 		}
 	}
@@ -303,7 +318,15 @@ func (table *Table) UpdateColumnOption(columnKey, optionId, optionName string) e
 		if optMap, ok := option.(map[string]any); ok {
 			if id, _ := optMap["id"].(string); id == optionId {
 				found = true
-				optMap["name"] = optionName
+				if optionName != "" {
+					optMap["name"] = optionName
+				}
+				for key, value := range optionData {
+					if key == "name" || key == "id" {
+						continue
+					}
+					optMap[key] = value
+				}
 				break
 			}
 		}
