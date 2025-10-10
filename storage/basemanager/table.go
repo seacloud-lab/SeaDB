@@ -245,6 +245,39 @@ func DeleteTable(baseID, tableId string) error {
 	return nil
 }
 
+// UpdateTable updates an existing table's name in base.
+func UpdateTable(baseID, tableId, tableName string) error {
+	base, err := GetBase(baseID, false)
+	if err != nil {
+		return err
+	}
+	defer base.Close()
+
+	_, err = base.GetTableByName(tableName, true, nil)
+	if err == nil {
+		return ErrTableExist
+	} else if err != ErrTableNotExist {
+		return err
+	}
+
+	base.updateMDMutex.Lock()
+	defer base.updateMDMutex.Unlock()
+
+	table, err := base.GetTableByID(tableId, true, nil)
+	if err != nil {
+		return err
+	}
+
+	table.Name = tableName
+
+	err = table.SaveMetadata(false)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
 // NewTable creates a new in-memory table object. It doesn't save the table metadata on-disk or add it to table cache of the base.
 // You have to call SaveMetadata() to save this new table.
 func (base *Base) NewTable(tableID, tableName string, dtableFormatVersion int) (*Table, error) {
