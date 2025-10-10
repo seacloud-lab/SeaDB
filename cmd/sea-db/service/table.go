@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,6 +47,13 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	tableId, err := basemanager.CreateTable(uuid, req.TableName)
 	if err != nil {
+		if errors.Is(err, basemanager.ErrTableExist) {
+			return &appError{
+				Error:   err,
+				Message: "table already exists",
+				Code:    http.StatusBadRequest,
+			}
+		}
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
@@ -93,6 +101,61 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	err = basemanager.DeleteTable(uuid, req.TableId)
 	if err != nil {
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	res.Success = true
+	rsp.Write(encodeJSON(res))
+
+	return nil
+}
+
+type UpdateTableRequest struct {
+	TableId   string `json:"table_id"`
+	TableName string `json:"new_table_name"`
+}
+
+type UpdateTableResponse struct {
+	Success bool `json:"success"`
+}
+
+func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	uuid := mux.Vars(r)["dtable-uuid"]
+	jwtToken := utils.GetAuthorizationToken(r.Header)
+	_, err := tokenVerifier.Verify(jwtToken, uuid)
+	if err != nil {
+		return &appError{
+			Message: "invalid token",
+			Code:    http.StatusForbidden,
+		}
+	}
+
+	req := UpdateTableRequest{}
+	res := UpdateTableResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	err = json.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	err = basemanager.UpdateTable(uuid, req.TableId, req.TableName)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrTableExist) {
+			return &appError{
+				Error:   err,
+				Message: "table name already exists",
+				Code:    http.StatusBadRequest,
+			}
+		}
 		return &appError{
 			Error:   err,
 			Message: "internal server error",

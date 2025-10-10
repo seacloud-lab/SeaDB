@@ -11,6 +11,9 @@ import (
 var (
 	ErrColumnTypeNotSupported = fmt.Errorf("column type not supported")
 	ErrColumnExist            = fmt.Errorf("column exist")
+	ErrColumnNotExist         = fmt.Errorf("column not exist")
+	ErrOptionExist            = fmt.Errorf("option exist")
+	ErrOptionNotExist         = fmt.Errorf("option not exist")
 )
 
 // CreateColumn creates a new column named columnname in table.
@@ -122,6 +125,50 @@ func (table *Table) DeleteColumn(columnKey string) error {
 	return nil
 }
 
+// UpdateColumn updates an existing column's name in table.
+func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData map[string]any) error {
+	table.Base.updateMDMutex.Lock()
+	defer table.Base.updateMDMutex.Unlock()
+
+	t, err := table.Base.getTableByID(table.Id, true, nil)
+	if err != nil {
+		return err
+	}
+
+	if columnName != "" {
+		if _, ok := t.ColumnsByName[columnName]; ok {
+			return ErrColumnExist
+		}
+	}
+
+	column, ok := t.ColumnsByKey[columnKey]
+	if !ok {
+		return ErrColumnNotExist
+	}
+
+	if updatedColumnData != nil {
+		columnData, ok := column.Data.(map[string]any)
+		if !ok {
+			columnData = make(map[string]any)
+		}
+		for key, value := range updatedColumnData {
+			columnData[key] = value
+		}
+		column.Data = columnData
+	}
+
+	if columnName != "" {
+		column.Name = columnName
+	}
+
+	err = t.SaveMetadata(false)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
 func (table *Table) CreateColumnOption(columnKey, optionName string, optionData map[string]any) (string, error) {
 	table.Base.updateMDMutex.Lock()
 	defer table.Base.updateMDMutex.Unlock()
@@ -133,7 +180,7 @@ func (table *Table) CreateColumnOption(columnKey, optionName string, optionData 
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
-		return "", fmt.Errorf("no such column %s", columnKey)
+		return "", ErrColumnNotExist
 	}
 
 	if column.Type != "single-select" && column.Type != "multiple-select" {
@@ -196,7 +243,7 @@ func (table *Table) DeleteColumnOption(columnKey, optionId string) error {
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
-		return fmt.Errorf("no such column %s", columnKey)
+		return nil
 	}
 
 	if column.Type != "single-select" && column.Type != "multiple-select" {
@@ -226,6 +273,70 @@ func (table *Table) DeleteColumnOption(columnKey, optionId string) error {
 
 	options = append(options[:i], options[i+1:]...)
 	columnData["options"] = options
+
+	err = t.SaveMetadata(false)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (table *Table) UpdateColumnOption(columnKey, optionId, optionName string, optionData map[string]any) error {
+	table.Base.updateMDMutex.Lock()
+	defer table.Base.updateMDMutex.Unlock()
+
+	t, err := table.Base.getTableByID(table.Id, true, nil)
+	if err != nil {
+		return err
+	}
+
+	column, ok := t.ColumnsByKey[columnKey]
+	if !ok {
+		return ErrColumnNotExist
+	}
+
+	if column.Type != "single-select" && column.Type != "multiple-select" {
+		return fmt.Errorf("column is neither single-select nor multiple-select")
+	}
+
+	columnData, ok := column.Data.(map[string]any)
+	if !ok {
+		return ErrOptionNotExist
+	}
+	options, _ := columnData["options"].([]any)
+	if optionName != "" {
+		for _, option := range options {
+			if optMap, ok := option.(map[string]any); ok {
+				if name, _ := optMap["name"].(string); name == optionName {
+					return ErrOptionExist
+				}
+			}
+		}
+	}
+
+	found := false
+	for _, option := range options {
+		if optMap, ok := option.(map[string]any); ok {
+			if id, _ := optMap["id"].(string); id == optionId {
+				found = true
+				if optionName != "" {
+					optMap["name"] = optionName
+				}
+				for key, value := range optionData {
+					if key == "name" || key == "id" {
+						continue
+					}
+					optMap[key] = value
+				}
+				break
+			}
+		}
+	}
+
+	if !found {
+		return ErrOptionNotExist
+	}
 
 	err = t.SaveMetadata(false)
 	if err != nil {
