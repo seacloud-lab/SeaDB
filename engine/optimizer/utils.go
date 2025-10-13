@@ -553,7 +553,7 @@ func getSortKeysFromGroup(qc *queryContext, group *ast.GroupByClause) (keys []pl
 				col := tb.ColumnsByKey[expr.Key]
 				if col != nil {
 					realType, _ := col.RealColumnTypeAndData()
-					singleGroup = realType == "multiple-select" || realType == "collaborator"
+					singleGroup = realType == "multiple-select" || realType == "collaborator" || realType == "list"
 				}
 			}
 

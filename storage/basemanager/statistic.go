@@ -64,9 +64,9 @@ func (table *Table) buildHistogram(index *Index, bucketNum int, rowCount int64) 
 	var err error
 	var ht *sqltypes.Histogram
 	col := index.columns[0]
-	if sqltypes.HistogramType(col.Type) == "singleton" {
+	if col.HistogramType() == "singleton" {
 		ht, err = table.buildSingletonHistogramFromIndex(index)
-	} else if sqltypes.HistogramType(col.Type) == "equi-height" {
+	} else if col.HistogramType() == "equi-height" {
 		ht, err = table.buildEquiHeightHistogramFromIndex(index, bucketNum)
 	} else {
 		return nil, nil

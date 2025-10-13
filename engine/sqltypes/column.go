@@ -233,6 +233,9 @@ func NeedToIndex(colKey, colType string) bool {
 }
 
 func (col *Column) HistogramType() string {
+	if col.Type == "list" && col.ListType() == KindString {
+		return "singleton"
+	}
 	return HistogramType(col.Type)
 }
 

@@ -277,11 +277,11 @@ func (index *Index) updateExpanded(item *Item, values []interface{}, mod fkv.Mod
 		if col.Kind != sqltypes.KindSlice || item.row[col.Key] == nil {
 			return index.updateExpanded(item, append(values, item.row[col.Key]), mod, im)
 		}
-		list, _ := item.row[col.Key].([]interface{})
-		if len(list) == 0 {
+		list, _ := item.row[col.Key].(*sqltypes.SQLSlice)
+		if list == nil || len(list.Elements) == 0 {
 			return index.updateExpanded(item, append(values, nil), mod, im)
 		}
-		for _, val := range list {
+		for _, val := range list.Elements {
 			if err := index.updateExpanded(item, append(values, val), mod, im); err != nil {
 				return err
 			}
