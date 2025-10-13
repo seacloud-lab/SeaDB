@@ -193,6 +193,32 @@ func (col *Column) NeedCompress() bool {
 	return compress
 }
 
+func (col *Column) ListType() Kind {
+	if col.Type != "list" {
+		return col.Kind
+	}
+	data, ok := col.Data.(map[string]any)
+	if !ok {
+		return KindString
+	}
+
+	listType, _ := data["list_type"].(string)
+	switch listType {
+	case "text":
+		return KindString
+	case "float64":
+		return KindFloat
+	case "int64":
+		return KindInt
+	case "datetime":
+		return KindTime
+	case "bool":
+		return KindBool
+	default:
+		return KindString
+	}
+}
+
 func NeedToIndex(colKey, colType string) bool {
 	switch colType {
 	case "datetime",
@@ -271,6 +297,9 @@ func (column *Column) FillColumnKind() {
 
 	if column.ElmtKind == KindDefault && column.Kind != KindSlice {
 		column.ElmtKind = column.Kind
+	}
+	if column.Type == "list" {
+		column.ElmtKind = column.ListType()
 	}
 }
 
@@ -449,6 +478,8 @@ func SeaTableTypeToKind(t string) Kind {
 		columnKind = KindOther
 	case "department-single-select":
 		columnKind = KindFloat
+	case "list":
+		columnKind = KindSlice
 	}
 
 	return columnKind

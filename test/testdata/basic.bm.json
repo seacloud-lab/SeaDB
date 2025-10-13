@@ -121,7 +121,30 @@
                     "Zv0s": "https://www.baidu.com",
                     "qY13": "111111@qq.com",
                     "4nvt": 6000,
-                    "V451": "444"
+                    "V451": "444",
+                    "a001": [
+                        "111",
+                        "222"
+                    ],
+                    "a002": [
+                        111.1,
+                        222.2,
+                        345.678,
+                        555
+                    ],
+                    "a003": [
+                        111,
+                        222,
+                        333
+                    ],
+                    "a004": [
+                        "2023-12-07 17:46:34",
+                        "2025-10-07 11:00:01"
+                    ],
+                    "a005": [
+                        true,
+                        false 
+                    ]
                 },
                 {
                     "0011": "U5_7bzC6QSaSCdVA_x95WQ",
@@ -148,7 +171,22 @@
                     },
                     "Zv0s": "https://www.baidu.com",
                     "qY13": "222222@qq.com",
-                    "V451": "555"
+                    "V451": "555",
+                    "a001": [
+                        "333"
+                    ],
+                    "a002": [
+                        333.0
+                    ],
+                    "a003": [
+                        333
+                    ],
+                    "a004": [
+                        "2025-08-07 10:01:11"
+                    ],
+                    "a005": [
+                        true
+                    ]
                 },
                 {
                     "0011": "RWuo2QFaSZeudFV-M2Sx_g",
@@ -200,7 +238,18 @@
                             "url": "https://cloud.seatable.cn/workspace/103607/asset/cc9466ee-6286-4244-a01d-ea76851577b4/files/2021-05/%E5%B4%A9%E6%BA%83%E6%8A%A5%E5%91%8A.txt"
                         }
                     ],
-                    "V451": "111"
+                    "V451": "111",
+                    "a002": [
+                        111.1,
+                        222.2
+                    ],
+                    "a003": [
+                        111,
+                        222
+                    ],
+                    "a005": [
+                        true
+                    ]
                 },
                 {
                     "0011": "awV3uGiDSHKFPVLi8PMIcA",
@@ -235,7 +284,13 @@
                     "Zv0s": "https://www.google.com",
                     "qY13": "12345678@qq.com",
                     "4nvt": 3600,
-                    "V451": "222"
+                    "V451": "222",
+                    "a001": [
+                        "111"
+                    ],
+                    "a005": [
+                        false
+                    ]
                 },
                 {
                     "0011": "WT6Ze2UtS1Wh-_UJ7QIHHg",
@@ -624,6 +679,66 @@
                     },
                     "permission_type": "",
                     "permitted_users": []
+                },
+                {
+                    "key": "a001",
+                    "type": "list",
+                    "name": "list_text",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "list_type": "text"
+                    }
+                },
+                {
+                    "key": "a002",
+                    "type": "list",
+                    "name": "list_float",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "list_type": "float64"
+                    }
+                },
+                {
+                    "key": "a003",
+                    "type": "list",
+                    "name": "list_int",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "list_type": "int64"
+                    }
+                },
+                {
+                    "key": "a004",
+                    "type": "list",
+                    "name": "list_time",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "list_type": "datetime"
+                    }
+                },
+                {
+                    "key": "a005",
+                    "type": "list",
+                    "name": "list_bool",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "list_type": "bool"
+                    }
                 }
             ],
             "views": [

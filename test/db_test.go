@@ -1015,9 +1015,20 @@ func Example_where_65() {
 func Example_where_66() {
 	run("SELECT * FROM tb_name as t1 where t1.sum = 3 OR sum = 2;")
 	// Unordered output:
-	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null
-	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null
-	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
+	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null | ["333"] | [333] | [333] | ["2025-08-07T10:01:11Z"] | [true]
+	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null | ["111"] | null | null | null | [false]
+}
+
+func Example_where_67() {
+	run("SELECT list_int,list_float,list_bool,list_time,list_text FROM tb_name;")
+	// Unordered output:
+	// [111,222,333] | [111.1,222.2,345.678,555] | [true,false] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | ["111","222"]
+	// [333] | [333] | [true] | ["2025-08-07T10:01:11Z"] | ["333"]
+	// [111,222] | [111.1,222.2] | [true] | null | null
+	// null | null | [false] | null | ["111"]
+	// null | null | null | null | null
+	// null | null | null | null | null
 }
 
 func Example_where_int_1() {
@@ -1159,9 +1170,9 @@ func Example_where_int_11() {
 func Example_where_int_12() {
 	run("SELECT * FROM tb_name as t1 where t1.sum_int = 3 OR sum_int = 2;")
 	// Unordered output:
-	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null
-	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null
-	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
+	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null | ["333"] | [333] | [333] | ["2025-08-07T10:01:11Z"] | [true]
+	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null | ["111"] | null | null | null | [false]
 }
 
 func Example_where_int_float_12() {
@@ -1185,6 +1196,189 @@ func Example_where_int_float_13() {
 	// 2
 	// 3
 	// 3
+}
+
+func Example_where_list_text_1() {
+	run("SELECT id, list_text FROM tb_name WHERE list_text = ['111', '222'];")
+	// Unordered output:
+	// "444" | ["111","222"]
+}
+
+func Example_where_list_float_1() {
+	run("SELECT id, list_float FROM tb_name WHERE list_float = [111.1, 222.2];")
+	// Unordered output:
+	// "111" | [111.1,222.2]
+}
+
+func Example_where_list_int_1() {
+	run("SELECT id, list_int FROM tb_name WHERE list_int = [111, 222];")
+	// Unordered output:
+	// "111" | [111,222]
+}
+
+func Example_where_list_time_1() {
+	run("SELECT id, list_time FROM tb_name WHERE list_time = ['2023-12-07 17:46:34', '2025-10-07 11:00:01'];")
+	// Unordered output:
+	// "444" | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"]
+}
+
+func Example_where_list_bool_1() {
+	run("SELECT id, list_bool FROM tb_name WHERE list_bool = [true, false];")
+	// Unordered output:
+	// "444" | [true,false]
+}
+
+func Example_where_list_text_2() {
+	run("SELECT id, list_text FROM tb_name WHERE list_text != ['111', '222'];")
+	// Unordered output:
+	// "555" | ["333"]
+	// "111" | null
+	// "222" | ["111"]
+	// "333" | null
+	// null | null
+}
+
+func Example_where_list_3() {
+	run("SELECT id, list_text FROM tb_name WHERE list_text > ['111', '222'];")
+	// Unordered output:
+	// "555" | ["333"]
+}
+
+func Example_where_list_4() {
+	run("SELECT id, list_text FROM tb_name WHERE list_text < ['111', '222'];")
+	// Unordered output:
+	// "222" | ["111"]
+}
+
+func Example_where_list_5() {
+	run("SELECT id, list_text FROM tb_name WHERE list_text >= ['111', '222'];")
+	// Unordered output:
+	// "444" | ["111","222"]
+	// "555" | ["333"]
+}
+
+func Example_where_list_6() {
+	run("SELECT id, list_text FROM tb_name WHERE list_text <= ['111', '222'];")
+	// Unordered output:
+	// "444" | ["111","222"]
+	// "222" | ["111"]
+}
+
+func Example_where_list_text_7() {
+	run("SELECT id, list_text FROM tb_name WHERE list_text IS NULL;")
+	// Unordered output:
+	// "111" | null
+	// "333" | null
+	// null | null
+}
+
+func Example_where_list_float_7() {
+	run("SELECT id, list_float FROM tb_name WHERE list_float IS NULL;")
+	// Unordered output:
+	// "222" | null
+	// "333" | null
+	// null | null
+}
+
+func Example_where_list_int_7() {
+	run("SELECT id, list_int FROM tb_name WHERE list_int IS NULL;")
+	// Unordered output:
+	// "222" | null
+	// "333" | null
+	// null | null
+}
+
+func Example_where_list_time_7() {
+	run("SELECT id, list_time FROM tb_name WHERE list_time IS NULL;")
+	// Unordered output:
+	// "111" | null
+	// "222" | null
+	// "333" | null
+	// null | null
+}
+
+func Example_where_list_bool_7() {
+	run("SELECT id, list_bool FROM tb_name WHERE list_bool IS NULL;")
+	// Unordered output:
+	// "333" | null
+	// null | null
+}
+
+func Example_where_list_8() {
+	run("SELECT id, list_text FROM tb_name WHERE list_text IS NOT NULL;")
+	// Unordered output:
+	// "444" | ["111","222"]
+	// "555" | ["333"]
+	// "222" | ["111"]
+}
+
+func Example_where_list_text_9() {
+	run("SELECT id, list_text FROM tb_name WHERE list_text HAS ANY OF ('111','222');")
+	// Unordered output:
+	// "444" | ["111","222"]
+	// "222" | ["111"]
+}
+
+func Example_where_list_float_9() {
+	run("SELECT id, list_float FROM tb_name WHERE list_float HAS ANY OF (111.1,222.2);")
+	// Unordered output:
+	// "444" | [111.1,222.2,345.678,555]
+	// "111" | [111.1,222.2]
+}
+
+func Example_where_list_int_9() {
+	run("SELECT id, list_int FROM tb_name WHERE list_int HAS ANY OF (111,222);")
+	// Unordered output:
+	// "444" | [111,222,333]
+	// "111" | [111,222]
+}
+
+func Example_where_list_time_9() {
+	run("SELECT id, list_time FROM tb_name WHERE list_time HAS ANY OF ('2023-12-07 17:46:34','2025-10-07 11:00:01');")
+	// Unordered output:
+	// "444" | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"]
+}
+
+func Example_where_list_bool_9() {
+	run("SELECT id, list_bool FROM tb_name WHERE list_bool HAS ANY OF (true,false);")
+	// Unordered output:
+	// "444" | [true,false]
+	// "555" | [true]
+	// "111" | [true]
+	// "222" | [false]
+}
+
+func Example_where_list_10() {
+	run("SELECT id, list_text FROM tb_name WHERE list_text HAS ALL OF ('111','222');")
+	// Unordered output:
+	// "444" | ["111","222"]
+}
+
+func Example_where_list_11() {
+	run("SELECT id, list_text FROM tb_name WHERE list_text HAS NONE OF ('333','444');")
+	// Unordered output:
+	// "444" | ["111","222"]
+	// "111" | null
+	// "222" | ["111"]
+	// "333" | null
+	// null | null
+}
+
+func Example_where_list_12() {
+	run("SELECT id, list_text FROM tb_name WHERE list_text IS EXACTLY ('111');")
+	// Unordered output:
+	// "222" | ["111"]
+}
+
+func Example_where_list_13() {
+	run("SELECT id, list_int FROM tb_name WHERE list_int IS EXACTLY (222, 111);")
+	// Unordered output:
+}
+
+func Example_where_list_14() {
+	run("SELECT id, list_int FROM tb_name WHERE list_int IS EXACTLY (111, 222);")
+	// Unordered output:
+	// "111" | [111,222]
 }
 
 func Example_distinct_1() {

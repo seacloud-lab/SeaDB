@@ -1,8 +1,6 @@
 %{
 package parser
 import (
-    "fmt"
-
     "github.com/seafileltd/sea-db/engine/parser/ast"
     "github.com/seafileltd/sea-db/engine/sqltypes"
 )
@@ -50,7 +48,7 @@ node ast.Node
     identifier "identifier"
     quotedIdentifier "quotedIdentifier"
     has "HAS"
-    any "ANY"
+    anyKwd "ANY"
     all "ALL"
     none "NONE"
     of  "OF"
@@ -196,7 +194,11 @@ node ast.Node
     ColumnList
     ValueList
     ValueGroup
+    List
     StringList
+    FloatList
+    IntList
+    BoolList
 
 %type <node>
     StatementList
@@ -271,15 +273,17 @@ Start:
 StatementList:
     Statement
     {
-        if p != nil {
-            p.Result = []ast.Node{$1}
+        myLex, ok := yylex.(*SQLLexer)
+        if ok && myLex.p != nil{
+            myLex.p.Result = []ast.Node{$1}
         }
     }
 |   StatementList ';' Statement
     {
         if $3 != nil {
-            if p != nil {
-                p.Result = append(p.Result, $3)
+            myLex, ok := yylex.(*SQLLexer)
+            if ok && myLex.p != nil{
+                myLex.p.Result = append(myLex.p.Result, $3)
             }
         }
     }
@@ -390,7 +394,7 @@ SetClause:
             }
         $$ = set
     }
-|   Identifier "=" '(' StringList ')'
+|   Identifier "=" '(' List ')'
     {
         columns := []string{$1}
         values := []*ast.ValueExpr{$4.(*ast.ValueExpr)}
@@ -407,7 +411,7 @@ SetClause:
         set.Values = append(set.Values, $5.(*ast.ValueExpr))
         $$ = set
     }
-|   SetClause ',' Identifier "=" '(' StringList ')'
+|   SetClause ',' Identifier "=" '(' List ')'
     {
         set := $1.(*ast.SetClause)
         set.Columns = append(set.Columns, $3)
@@ -475,7 +479,7 @@ ValueList:
        value := &ast.ValueExpr{K: sqltypes.KindFloat, V:-$2.(int64)}
        $$ = &ast.ValueList{Values: []*ast.ValueExpr{value}}
     }
-|   '(' StringList ')'
+|   '(' List ')'
     {
         $$ = &ast.ValueList{Values: []*ast.ValueExpr{$2.(*ast.ValueExpr)}}
     }
@@ -499,25 +503,129 @@ ValueList:
         list.Values = append(list.Values, value)
         $$ = list
     }
-|   ValueList ',' '(' StringList ')'
+|   ValueList ',' '(' List ')'
     {
         list:=$1.(*ast.ValueList)
         list.Values = append(list.Values, $4.(*ast.ValueExpr))
         $$ = list
     }
 
+List:
+    StringList
+|   FloatList
+|   IntList
+|   BoolList
+
 StringList:
     stringLit
     {
-        v := []string{$1}
-        $$ = &ast.ValueExpr{K: sqltypes.KindSlice, V: v}
+        v := []any{$1}
+        slice := sqltypes.NewSQLSlice(sqltypes.KindString)
+        slice.Elements = v
+        $$ = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
     }
 |   StringList ',' stringLit
     {
         v := $1.(*ast.ValueExpr)
-        list := v.V.([]string)
-        list = append(list, $3)
-        v.V = list
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, $3)
+        v.V = slice
+        $$ = v
+    }
+
+FloatList:
+    floatLit
+    {
+        v := []any{$1.(float64)}
+        slice := sqltypes.NewSQLSlice(sqltypes.KindFloat)
+        slice.Elements = v
+        $$ = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
+    }
+|   '-' floatLit
+    {
+        v := []any{-$2.(float64)}
+        slice := sqltypes.NewSQLSlice(sqltypes.KindFloat)
+        slice.Elements = v
+        $$ = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
+    }
+|   FloatList ',' floatLit
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, $3.(float64))
+        v.V = slice
+        $$ = v
+    }
+|   FloatList ',' '-' floatLit
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, -$4.(float64))
+        v.V = slice
+        $$ = v
+    }
+
+IntList:
+    intLit
+    {
+        v := []any{$1.(int64)}
+        slice := sqltypes.NewSQLSlice(sqltypes.KindInt)
+        slice.Elements = v
+        $$ = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
+    }
+|   '-' intLit
+    {
+        v := []any{-$2.(int64)}
+        slice := sqltypes.NewSQLSlice(sqltypes.KindInt)
+        slice.Elements = v
+        $$ = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
+    }
+|   IntList ',' intLit
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, $3.(int64))
+        v.V = slice
+        $$ = v
+    }
+|   IntList ',' '-' intLit
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, -$4.(int64))
+        v.V = slice
+        $$ = v
+    }
+
+BoolList:
+    trueKwd
+    {
+        v := []any{true}
+        slice := sqltypes.NewSQLSlice(sqltypes.KindBool)
+        slice.Elements = v
+        $$ = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
+    }
+|   falseKwd
+    {
+        v := []any{false}
+        slice := sqltypes.NewSQLSlice(sqltypes.KindBool)
+        slice.Elements = v
+        $$ = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
+    }
+|   BoolList ',' trueKwd
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, true)
+        v.V = slice
+        $$ = v
+    }
+|   BoolList ',' falseKwd
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, false)
+        v.V = slice
         $$ = v
     }
 
@@ -859,8 +967,8 @@ BasicExpression:
     {
         escape := $4
         if len(escape) > 1 {
-            err=fmt.Errorf("invalid escape arguments")
-            return err
+            yylex.Error("invalid escape arguments")
+            return -1
         } else if len(escape) == 0 {
             escape = "\\"
         }
@@ -876,8 +984,8 @@ BasicExpression:
     {
         escape := $4
         if len(escape) > 1 {
-            err=fmt.Errorf("invalid escape arguments")
-            return err
+            yylex.Error("invalid escape arguments")
+            return -1
         } else if len(escape) == 0 {
             escape = "\\"
         }
@@ -933,6 +1041,10 @@ BasicExpression:
     {
         expr := $2.(ast.ExprNode)
         $$ = &ast.ParenthesesExpr{Expr: expr}
+    }
+|   '[' List ']'
+    {
+        $$ = $2.(ast.ExprNode)
     }
 |   AggFuncExpr
 |   MathFuncExpr

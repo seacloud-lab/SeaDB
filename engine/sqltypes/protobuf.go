@@ -71,8 +71,33 @@ func unmarshalList(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 		return nil, 0
 	}
 
+	var slice *SQLSlice
 	var offset int
-	slice := NewSQLSlice(KindString)
+
+	switch fd.Kind() {
+	case protoreflect.DoubleKind, protoreflect.Int64Kind, protoreflect.BoolKind:
+		if fd.Kind() == protoreflect.DoubleKind {
+			slice = NewSQLSlice(KindFloat)
+		} else if fd.Kind() == protoreflect.Int64Kind {
+			slice = NewSQLSlice(KindInt)
+		} else if fd.Kind() == protoreflect.BoolKind {
+			slice = NewSQLSlice(KindBool)
+		}
+		v, n := unmarshalScalar(data, fd)
+		if n < 0 {
+			return nil, -1
+		}
+		elements, ok := v.([]any)
+		if ok {
+			slice.Elements = elements
+		}
+		return slice, n
+	case protoreflect.MessageKind:
+		slice = NewSQLSlice(KindTime)
+	default:
+		slice = NewSQLSlice(KindString)
+	}
+
 	for len(data) > 0 {
 		v, n := unmarshalScalar(data, fd)
 		if n < 0 {
@@ -108,48 +133,122 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 
 	switch fd.Kind() {
 	case protoreflect.BoolKind:
-		if tp != protowire.VarintType {
+		if tp == protowire.VarintType {
+			v, n := protowire.ConsumeVarint(data)
+			if n < 0 {
+				return nil, -1
+			}
+			offset += n
+			return protowire.DecodeBool(v), offset
+		} else if tp == protowire.BytesType {
+			b, n := protowire.ConsumeBytes(data)
+			if n < 0 {
+				return nil, -1
+			}
+			offset += n
+			var out []any
+			for len(b) > 0 {
+				v, n := protowire.ConsumeVarint(b)
+				if n < 0 {
+					return nil, -1
+				}
+				b = b[n:]
+				out = append(out, protowire.DecodeBool(v))
+			}
+			return out, offset
+		} else {
 			return nil, -1
 		}
-		v, n := protowire.ConsumeVarint(data)
-		if n < 0 {
-			return nil, -1
-		}
-		offset += n
-		return protowire.DecodeBool(v), offset
 
 	case protoreflect.Int32Kind:
 		if tp != protowire.VarintType {
 			return nil, -1
 		}
-		v, n := protowire.ConsumeVarint(data)
-		if n < 0 {
+		if tp == protowire.VarintType {
+			v, n := protowire.ConsumeVarint(data)
+			if n < 0 {
+				return nil, -1
+			}
+			offset += n
+			return int32(int64(v)), offset
+		} else if tp == protowire.BytesType {
+			b, n := protowire.ConsumeBytes(data)
+			if n < 0 {
+				return nil, -1
+			}
+			offset += n
+			var out []any
+			for len(b) > 0 {
+				v, n := protowire.ConsumeVarint(b)
+				if n < 0 {
+					return nil, -1
+				}
+				b = b[n:]
+				out = append(out, int32(int64(v)))
+			}
+			return out, offset
+		} else {
 			return nil, -1
 		}
-		offset += n
-		return int32(int64(v)), offset
 
 	case protoreflect.Int64Kind:
-		if tp != protowire.VarintType {
+		if tp == protowire.VarintType {
+			v, n := protowire.ConsumeVarint(data)
+			if n < 0 {
+				return nil, -1
+			}
+			offset += n
+			return int64(v), offset
+		} else if tp == protowire.BytesType {
+			b, n := protowire.ConsumeBytes(data)
+			if n < 0 {
+				return nil, -1
+			}
+			offset += n
+			var out []any
+			for len(b) > 0 {
+				v, n := protowire.ConsumeVarint(b)
+				if n < 0 {
+					return nil, -1
+				}
+				b = b[n:]
+				out = append(out, int64(v))
+			}
+			return out, offset
+		} else {
 			return nil, -1
 		}
-		v, n := protowire.ConsumeVarint(data)
-		if n < 0 {
-			return nil, -1
-		}
-		offset += n
-		return int64(v), offset
 
 	case protoreflect.DoubleKind:
-		if tp != protowire.Fixed64Type {
+		if tp == protowire.Fixed64Type {
+			v, n := protowire.ConsumeFixed64(data)
+			if n < 0 {
+				return nil, -1
+			}
+			offset += n
+			return math.Float64frombits(v), offset
+		} else if tp == protowire.BytesType {
+			b, n := protowire.ConsumeBytes(data)
+			if n < 0 {
+				return nil, -1
+			}
+			if len(b)%8 != 0 {
+				return nil, -1
+			}
+			offset += n
+			var out []any
+			for len(b) > 0 {
+				v, n := protowire.ConsumeFixed64(b)
+				if n < 0 {
+					return nil, -1
+				}
+				b = b[n:]
+				out = append(out, math.Float64frombits(v))
+			}
+			return out, offset
+		} else {
 			return nil, -1
 		}
-		v, n := protowire.ConsumeFixed64(data)
-		if n < 0 {
-			return nil, -1
-		}
-		offset += n
-		return math.Float64frombits(v), offset
 
 	case protoreflect.StringKind:
 		if tp != protowire.BytesType {
@@ -234,12 +333,45 @@ func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflec
 		}
 		return value.String()
 	case protoreflect.DoubleKind:
+		if fieldDesc.IsList() {
+			slice := NewSQLSlice(KindFloat)
+			list := value.List()
+			for i := 0; i < list.Len(); i++ {
+				slice.Elements = append(slice.Elements, list.Get(i).Float())
+			}
+			return slice
+		}
 		return value.Float()
 	case protoreflect.Int64Kind:
+		if fieldDesc.IsList() {
+			slice := NewSQLSlice(KindInt)
+			list := value.List()
+			for i := 0; i < list.Len(); i++ {
+				slice.Elements = append(slice.Elements, list.Get(i).Int())
+			}
+			return slice
+		}
 		return value.Int()
 	case protoreflect.BoolKind:
+		if fieldDesc.IsList() {
+			slice := NewSQLSlice(KindBool)
+			list := value.List()
+			for i := 0; i < list.Len(); i++ {
+				slice.Elements = append(slice.Elements, list.Get(i).Bool())
+			}
+			return slice
+		}
 		return value.Bool()
 	case protoreflect.MessageKind:
+		if fieldDesc.IsList() {
+			slice := NewSQLSlice(KindTime)
+			list := value.List()
+			for i := 0; i < list.Len(); i++ {
+				element := pbMessageToRowValue(list.Get(i).Message())
+				slice.Elements = append(slice.Elements, element)
+			}
+			return slice
+		}
 		message := value.Message()
 		return pbMessageToRowValue(message)
 	}

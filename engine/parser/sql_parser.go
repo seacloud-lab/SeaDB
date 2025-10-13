@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -17,6 +18,9 @@ type SQLLexer struct {
 	// buf is a reusable buffer to hold the token value temporarily,
 	// to avoid repetitive memory allocation.
 	buf bytes.Buffer
+
+	p   *SQLParser
+	err error
 }
 
 // SQLParser holds the root nodes parsed from (possibly multiple) statements.
@@ -230,7 +234,7 @@ var tokenMap = map[string]int{
 	"TRUE":     trueKwd,
 	"FALSE":    falseKwd,
 	"HAS":      has,
-	"ANY":      any,
+	"ANY":      anyKwd,
 	"ALL":      all,
 	"NONE":     none,
 	"OF":       of,
@@ -302,30 +306,28 @@ func Parse(stmt string) (ast.Node, error) {
 func ParseMulti(stmt string) ([]ast.Node, error) {
 	// Go doesn't provide official library for lexer. We have to implement it.
 	lex := lexer.New(stmt, scan)
-	myLex := &SQLLexer{lex, bytes.Buffer{}}
+	myLex := &SQLLexer{lex, bytes.Buffer{}, NewSQLParser(), nil}
 	// The lexer and the parser works in an async manner.
 	// The scan() function emits tokens into a channel, which is read by the parser code (yyParse()).
 	// The parser get the next token by calling SQLLexer.Lex().
 	myLex.Start()
 	defer myLex.Stop()
-	p := NewSQLParser()
 
 	// The generated yyParse() function is modified to add a second argument.
 	// p is used to hold the parse results (see parse.y code).
-	err := yyParse(myLex, p)
-	if err != nil {
-		return nil, err
+	if yyParse(myLex) != 0 {
+		return nil, myLex.err
 	}
 
 	// filter nil node
-	result := make([]ast.Node, 0, len(p.Result))
-	for _, node := range p.Result {
+	result := make([]ast.Node, 0, len(myLex.p.Result))
+	for _, node := range myLex.p.Result {
 		if node != nil {
 			result = append(result, node)
 		}
 	}
 
-	return result, err
+	return result, myLex.err
 }
 
 // scan is called by the lexer for each rune read from the input.
@@ -825,6 +827,7 @@ func (l *SQLLexer) Lex(lval *yySymType) int {
 }
 
 func (l *SQLLexer) Error(s string) {
+	l.err = errors.New(s)
 }
 
 func toInt(str string) (int64, error) {

@@ -113,6 +113,14 @@ func (s *SQLSlice) Has(v interface{}) (bool, error) {
 			}
 		}
 		return false, nil
+	case int64:
+		for _, e := range s.Elements {
+			v1, _ := e.(int64)
+			if v1 == v2 {
+				return true, nil
+			}
+		}
+		return false, nil
 	case bool:
 		for _, e := range s.Elements {
 			v1, _ := e.(bool)

@@ -255,56 +255,12 @@ func ConvertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (i
 		return nil, nil
 	}
 
-	switch col.Kind {
-	case sqltypes.KindFloat:
-		v, ok := val.(int64)
-		if ok {
-			val = float64(v)
-		}
-		if _, ok := val.(float64); !ok {
-			return val, fmt.Errorf("invalid float64 value")
-		}
-	case sqltypes.KindInt:
-		v, ok := val.(float64)
-		if ok {
-			val = int64(v)
-		}
-		if _, ok := val.(int64); !ok {
-			return val, fmt.Errorf("invalid int64 value")
-		}
-	case sqltypes.KindTime:
-		if _, ok := val.(time.Time); ok {
-			break
-		}
-		s, ok := val.(string)
-		if !ok {
-			return val, fmt.Errorf("invalid time value")
-		}
-		t, err := utils.ParseTime(s)
-		if err != nil {
-			return val, fmt.Errorf("invalid time value")
-		}
-		val = t
-	case sqltypes.KindSlice:
-		val = toSQLSliceOfAny(col.Type, val)
-		if v, ok := val.(*sqltypes.SQLSlice); !ok || v == nil {
-			return val, fmt.Errorf("invalid slice value")
-		}
-	case sqltypes.KindString:
-		s, ok := val.(string)
-		if !ok {
-			return val, fmt.Errorf("invalid text value")
-		}
-		if len(s) > MaxTextValueLimit {
-			val = s[:MaxTextValueLimit]
-		}
-	case sqltypes.KindBool:
-		if _, ok := val.(bool); !ok {
-			return val, fmt.Errorf("invalid bool value")
-		}
+	var err error
+	val, err = convertValue(col.Type, col.Kind, col.ElmtKind, val)
+	if err != nil {
+		return val, err
 	}
 
-	var err error
 	switch col.Type {
 	case "single-select":
 		if !convertOptions {
@@ -340,11 +296,77 @@ func ConvertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (i
 	return val, nil
 }
 
+func convertValue(columnType string, columnKind, elmtKind sqltypes.Kind, val any) (any, error) {
+	switch columnKind {
+	case sqltypes.KindFloat:
+		v, ok := val.(int64)
+		if ok {
+			val = float64(v)
+		}
+		if _, ok := val.(float64); !ok {
+			return val, fmt.Errorf("invalid float64 value")
+		}
+	case sqltypes.KindInt:
+		v, ok := val.(float64)
+		if ok {
+			val = int64(v)
+		}
+		if _, ok := val.(int64); !ok {
+			return val, fmt.Errorf("invalid int64 value")
+		}
+	case sqltypes.KindTime:
+		if _, ok := val.(time.Time); ok {
+			break
+		}
+		s, ok := val.(string)
+		if !ok {
+			return val, fmt.Errorf("invalid time value")
+		}
+		t, err := utils.ParseTime(s)
+		if err != nil {
+			return val, fmt.Errorf("invalid time value")
+		}
+		val = t
+	case sqltypes.KindSlice:
+		val = toSQLSliceOfAny(columnType, elmtKind, val)
+		if v, ok := val.(*sqltypes.SQLSlice); !ok || v == nil {
+			return val, fmt.Errorf("invalid slice value")
+		}
+	case sqltypes.KindString:
+		s, ok := val.(string)
+		if !ok {
+			return val, fmt.Errorf("invalid text value")
+		}
+		if len(s) > MaxTextValueLimit {
+			val = s[:MaxTextValueLimit]
+		}
+	case sqltypes.KindBool:
+		if _, ok := val.(bool); !ok {
+			return val, fmt.Errorf("invalid bool value")
+		}
+	}
+
+	return val, nil
+}
+
 // Values of KindSlice columns from the importing task will be
 // []interface{} type. We will convert the type from []interface{} to
 // []string for string slice values.
-func toSQLSliceOfAny(columnType string, v any) *sqltypes.SQLSlice {
+func toSQLSliceOfAny(columnType string, elmtKind sqltypes.Kind, v any) *sqltypes.SQLSlice {
 	switch x := v.(type) {
+	case *sqltypes.SQLSlice:
+		if columnType == "multiple-select" {
+			if x.ElmtKind != sqltypes.KindString {
+				return nil
+			}
+			sort.Slice(x.Elements, func(i, j int) bool {
+				v1, _ := x.Elements[i].(string)
+				v2, _ := x.Elements[j].(string)
+				return v1 < v2
+			})
+			return x
+		}
+		return x
 	case []any:
 		if columnType == "multiple-select" {
 			sort.Slice(x, func(i, j int) bool {
@@ -352,15 +374,97 @@ func toSQLSliceOfAny(columnType string, v any) *sqltypes.SQLSlice {
 				v2, _ := x[j].(string)
 				return v1 < v2
 			})
+			slice := sqltypes.NewSQLSlice(sqltypes.KindString)
+			slice.Elements = x
+			return slice
+		} else if columnType == "list" {
+			switch elmtKind {
+			case sqltypes.KindString:
+				slice := sqltypes.NewSQLSlice(sqltypes.KindString)
+				for _, e := range x {
+					cv, err := convertValue("text", sqltypes.KindString, sqltypes.KindString, e)
+					if err != nil {
+						return nil
+					}
+					slice.Elements = append(slice.Elements, cv)
+				}
+				return slice
+			case sqltypes.KindFloat:
+				slice := sqltypes.NewSQLSlice(sqltypes.KindFloat)
+				for _, e := range x {
+					cv, err := convertValue("float64", sqltypes.KindFloat, sqltypes.KindFloat, e)
+					if err != nil {
+						return nil
+					}
+					slice.Elements = append(slice.Elements, cv)
+				}
+				return slice
+			case sqltypes.KindInt:
+				slice := sqltypes.NewSQLSlice(sqltypes.KindInt)
+				for _, e := range x {
+					cv, err := convertValue("int64", sqltypes.KindInt, sqltypes.KindInt, e)
+					if err != nil {
+						return nil
+					}
+					slice.Elements = append(slice.Elements, cv)
+				}
+				return slice
+			case sqltypes.KindTime:
+				slice := sqltypes.NewSQLSlice(sqltypes.KindTime)
+				for _, e := range x {
+					cv, err := convertValue("datetime", sqltypes.KindTime, sqltypes.KindTime, e)
+					if err != nil {
+						return nil
+					}
+					slice.Elements = append(slice.Elements, cv)
+				}
+				return slice
+			case sqltypes.KindBool:
+				slice := sqltypes.NewSQLSlice(sqltypes.KindBool)
+				for _, e := range x {
+					cv, err := convertValue("bool", sqltypes.KindBool, sqltypes.KindBool, e)
+					if err != nil {
+						return nil
+					}
+					slice.Elements = append(slice.Elements, cv)
+				}
+				return slice
+			}
+			return nil
+		} else {
+			slice := sqltypes.NewSQLSlice(sqltypes.KindString)
+			slice.Elements = x
+			return slice
 		}
-		slice := sqltypes.NewSQLSlice(sqltypes.KindString)
-		slice.Elements = x
-		return slice
 	case []string:
 		if columnType == "multiple-select" {
 			sort.Strings(x)
 		}
 		slice := sqltypes.NewSQLSlice(sqltypes.KindString)
+		for _, e := range x {
+			slice.Elements = append(slice.Elements, e)
+		}
+		return slice
+	case []float64:
+		slice := sqltypes.NewSQLSlice(sqltypes.KindFloat)
+		for _, e := range x {
+			slice.Elements = append(slice.Elements, e)
+		}
+		return slice
+	case []int64:
+		slice := sqltypes.NewSQLSlice(sqltypes.KindInt)
+		for _, e := range x {
+			slice.Elements = append(slice.Elements, e)
+		}
+		return slice
+	case []time.Time:
+		slice := sqltypes.NewSQLSlice(sqltypes.KindTime)
+		for _, e := range x {
+			slice.Elements = append(slice.Elements, e)
+		}
+		return slice
+	case []bool:
+		slice := sqltypes.NewSQLSlice(sqltypes.KindBool)
 		for _, e := range x {
 			slice.Elements = append(slice.Elements, e)
 		}

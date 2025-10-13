@@ -285,6 +285,9 @@ func (insert *InsertClause) Check(tableCols map[string]*sqltypes.Column, columns
 			if column.Type == "multiple-select" && kind == sqltypes.KindSlice {
 				continue
 			}
+			if column.Type == "list" && kind == sqltypes.KindSlice {
+				continue
+			}
 			if column.Kind == sqltypes.KindTime && kind == sqltypes.KindString {
 				continue
 			}
@@ -340,6 +343,9 @@ func (set *SetClause) Check(tableCols map[string]*sqltypes.Column) error {
 			continue
 		}
 		if column.Type == "multiple-select" && kind == sqltypes.KindSlice {
+			continue
+		}
+		if column.Type == "list" && kind == sqltypes.KindSlice {
 			continue
 		}
 		if column.Kind == sqltypes.KindTime && kind == sqltypes.KindString {
@@ -409,7 +415,14 @@ func (expr *ValueExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}, er
 }
 
 func (expr *ValueExpr) Check(refs map[string]*TableNameRef, tableCols map[string]sqltypes.Columns, alias map[string]AliasInfo) (sqltypes.Kind, sqltypes.Kind, error) {
-	return expr.K, expr.K, nil
+	elmtKind := expr.K
+	if expr.K == sqltypes.KindSlice {
+		slice, ok := expr.V.(*sqltypes.SQLSlice)
+		if ok {
+			elmtKind = slice.ElmtKind
+		}
+	}
+	return expr.K, elmtKind, nil
 }
 
 func (expr *ValueExpr) Walk(walker parser.Walker) {
@@ -777,30 +790,44 @@ func isKindsMatch(lk, rk sqltypes.Kind, lv, rv interface{}) (interface{}, interf
 		return lv, rv, false
 	}
 
-	if lk == sqltypes.KindSlice {
-		slice, ok := lv.(*sqltypes.SQLSlice)
-		if !ok {
-			return lv, rv, false
+	if lk != rk {
+		if lk == sqltypes.KindSlice {
+			slice, ok := lv.(*sqltypes.SQLSlice)
+			if !ok {
+				return lv, rv, false
+			}
+			elmtKind, v := slice.DisplayValue()
+			if v == nil {
+				return lv, rv, false
+			}
+			lv = v
+			lk = elmtKind
 		}
-		elmtKind, v := slice.DisplayValue()
-		if v == nil {
-			return lv, rv, false
-		}
-		lv = v
-		lk = elmtKind
-	}
 
-	if rk == sqltypes.KindSlice {
-		slice, ok := rv.(*sqltypes.SQLSlice)
+		if rk == sqltypes.KindSlice {
+			slice, ok := rv.(*sqltypes.SQLSlice)
+			if !ok {
+				return lv, rv, false
+			}
+			elmtKind, v := slice.DisplayValue()
+			if v == nil {
+				return lv, rv, false
+			}
+			rv = v
+			rk = elmtKind
+		}
+	} else if lk == sqltypes.KindSlice {
+		l, ok := lv.(*sqltypes.SQLSlice)
 		if !ok {
 			return lv, rv, false
 		}
-		elmtKind, v := slice.DisplayValue()
-		if v == nil {
+		r, ok := rv.(*sqltypes.SQLSlice)
+		if !ok {
 			return lv, rv, false
 		}
-		rv = v
-		rk = elmtKind
+		if l.ElmtKind != r.ElmtKind {
+			return lv, rv, false
+		}
 	}
 
 	if lk != rk {
@@ -866,6 +893,46 @@ func (expr *BinaryOpExpr) Check(refs map[string]*TableNameRef, tableCols map[str
 			return sqltypes.KindError, sqltypes.KindError, err
 		}
 		expr.R = &ValueExpr{K: sqltypes.KindTime, V: t}
+	} else if k1 == sqltypes.KindSlice && k2 == sqltypes.KindSlice {
+		if e1 == sqltypes.KindString && e2 == sqltypes.KindTime {
+			vL, ok := expr.L.(*ValueExpr)
+			if !ok {
+				err = fmt.Errorf("type mismatch: %v", expr.Text())
+				return sqltypes.KindError, sqltypes.KindError, err
+			}
+			slice, _ := vL.V.(*sqltypes.SQLSlice)
+			elements := []any{}
+			for _, e := range slice.Elements {
+				v, _ := e.(string)
+				t, err := utils.ParseTime(v)
+				if err != nil {
+					err := fmt.Errorf("failed to parse time string %v: %v", v, err)
+					return sqltypes.KindError, sqltypes.KindError, err
+				}
+				elements = append(elements, t)
+			}
+			slice.ElmtKind = sqltypes.KindTime
+			slice.Elements = elements
+		} else if e1 == sqltypes.KindTime && e2 == sqltypes.KindString {
+			vR, ok := expr.R.(*ValueExpr)
+			if !ok {
+				err = fmt.Errorf("type mismatch: %v", expr.Text())
+				return sqltypes.KindError, sqltypes.KindError, err
+			}
+			slice, _ := vR.V.(*sqltypes.SQLSlice)
+			elements := []any{}
+			for _, e := range slice.Elements {
+				v, _ := e.(string)
+				t, err := utils.ParseTime(v)
+				if err != nil {
+					err := fmt.Errorf("failed to parse time string %v: %v", v, err)
+					return sqltypes.KindError, sqltypes.KindError, err
+				}
+				elements = append(elements, t)
+			}
+			slice.ElmtKind = sqltypes.KindTime
+			slice.Elements = elements
+		}
 	}
 
 	// column type is single select or multiple select.
@@ -2885,6 +2952,7 @@ type ExtendedSliceExpr struct {
 	Expr      ExprNode
 	List      *ExprList
 	Condition string
+	needSort  bool
 }
 
 func (expr *ExtendedSliceExpr) text(slice string, list []string) string {
@@ -2964,9 +3032,11 @@ func (expr *ExtendedSliceExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interfa
 		if len(list) != len(sqlSlice.Elements) {
 			return sqltypes.KindBool, false, nil
 		}
-		err := sortSlice(sqlSlice)
-		if err != nil {
-			return sqltypes.KindBool, false, nil
+		if expr.needSort {
+			err := sortSlice(sqlSlice)
+			if err != nil {
+				return sqltypes.KindBool, false, nil
+			}
 		}
 
 		for i, e := range list {
@@ -3098,26 +3168,13 @@ func (expr *ExtendedSliceExpr) Check(refs map[string]*TableNameRef, tableCols ma
 		}
 	}
 
-	switch elmKind2 {
-	case sqltypes.KindString:
+	if column, ok := expr.Expr.(*ColumnNameExpr); ok && column.Type == "multiple-select" {
+		expr.needSort = true
+	}
+
+	if elmKind2 == sqltypes.KindString && expr.needSort {
 		sort.Slice(expr.List.List, func(i, j int) bool {
 			return lessString(expr.List.List[i], expr.List.List[j])
-		})
-	case sqltypes.KindFloat:
-		sort.Slice(expr.List.List, func(i, j int) bool {
-			return lessFloat(expr.List.List[i], expr.List.List[j])
-		})
-	case sqltypes.KindInt:
-		sort.Slice(expr.List.List, func(i, j int) bool {
-			return lessInt(expr.List.List[i], expr.List.List[j])
-		})
-	case sqltypes.KindBool:
-		sort.Slice(expr.List.List, func(i, j int) bool {
-			return lessBool(expr.List.List[i], expr.List.List[j])
-		})
-	case sqltypes.KindTime:
-		sort.Slice(expr.List.List, func(i, j int) bool {
-			return lessTime(expr.List.List[i], expr.List.List[j])
 		})
 	}
 
@@ -3134,58 +3191,6 @@ func lessString(expr1, expr2 ExprNode) bool {
 	s1, _ := v1.V.(string)
 	s2, _ := v2.V.(string)
 	return s1 < s2
-}
-
-func lessFloat(expr1, expr2 ExprNode) bool {
-	v1, _ := expr1.(*ValueExpr)
-	v2, _ := expr2.(*ValueExpr)
-	if v1 == nil || v2 == nil {
-		return false
-	}
-
-	f1, _ := v1.V.(float64)
-	f2, _ := v2.V.(float64)
-	return f1 < f2
-}
-
-func lessInt(expr1, expr2 ExprNode) bool {
-	v1, _ := expr1.(*ValueExpr)
-	v2, _ := expr2.(*ValueExpr)
-	if v1 == nil || v2 == nil {
-		return false
-	}
-
-	f1, _ := v1.V.(int64)
-	f2, _ := v2.V.(int64)
-	return f1 < f2
-}
-
-func lessBool(expr1, expr2 ExprNode) bool {
-	v1, _ := expr1.(*ValueExpr)
-	v2, _ := expr2.(*ValueExpr)
-	if v1 == nil || v2 == nil {
-		return false
-	}
-
-	b1, _ := v1.V.(bool)
-	b2, _ := v2.V.(bool)
-	if !b1 && b2 {
-		return true
-	}
-
-	return false
-}
-
-func lessTime(expr1, expr2 ExprNode) bool {
-	v1, _ := expr1.(*ValueExpr)
-	v2, _ := expr2.(*ValueExpr)
-	if v1 == nil || v2 == nil {
-		return false
-	}
-
-	t1, _ := sqltypes.GetRealTime(v1.V)
-	t2, _ := sqltypes.GetRealTime(v2.V)
-	return t1.Unix() < t2.Unix()
 }
 
 func (expr *ExtendedSliceExpr) Walk(walker parser.Walker) {

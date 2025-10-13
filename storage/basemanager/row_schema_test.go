@@ -20,6 +20,11 @@ var columns = map[string]*sqltypes.Column{
 	"multiple":      {Name: "multiple", Type: "multiple-select"},
 	"int64":         {Name: "int64", Type: "int64"},
 	"compress_text": {Name: "compress_text", Type: "text"},
+	"list_text":     {Name: "list_text", Type: "list"},
+	"list_float":    {Name: "list_float", Type: "list"},
+	"list_int":      {Name: "list_int", Type: "list"},
+	"list_time":     {Name: "list_time", Type: "list"},
+	"list_bool":     {Name: "list_bool", Type: "list"},
 }
 
 func TestRowSchema(t *testing.T) {
@@ -53,6 +58,19 @@ func testRowSchema(baseID string) error {
 		columnData := map[string]any{}
 		if column.Name == "compress_text" {
 			columnData["compressed"] = true
+		} else if column.Type == "list" {
+			switch column.Name {
+			case "list_text":
+				columnData["list_type"] = "text"
+			case "list_float":
+				columnData["list_type"] = "float64"
+			case "list_int":
+				columnData["list_type"] = "int64"
+			case "list_time":
+				columnData["list_type"] = "datetime"
+			case "list_bool":
+				columnData["list_type"] = "bool"
+			}
 		}
 		_, err := table.CreateColumn(column.Name, column.Type, columnData)
 		if err != nil {
@@ -218,6 +236,36 @@ func buildTestRowData1(columnsByName map[string]*sqltypes.Column) (sqltypes.Row,
 	row[columnsByName["int64"].Key] = int64(1111)
 	row[columnsByName["compress_text"].Key] = "test compress text"
 
+	value, err = ConvertValue(columnsByName["list_text"], []string{"111", "222"}, false)
+	if err != nil {
+		return nil, err
+	}
+	row[columnsByName["list_text"].Key] = value
+
+	value, err = ConvertValue(columnsByName["list_float"], []float64{111.1, 222.2}, false)
+	if err != nil {
+		return nil, err
+	}
+	row[columnsByName["list_float"].Key] = value
+
+	value, err = ConvertValue(columnsByName["list_int"], []int64{111, 222}, false)
+	if err != nil {
+		return nil, err
+	}
+	row[columnsByName["list_int"].Key] = value
+
+	value, err = ConvertValue(columnsByName["list_time"], []time.Time{time.Now()}, false)
+	if err != nil {
+		return nil, err
+	}
+	row[columnsByName["list_time"].Key] = value
+
+	value, err = ConvertValue(columnsByName["list_bool"], []bool{true, false}, false)
+	if err != nil {
+		return nil, err
+	}
+	row[columnsByName["list_bool"].Key] = value
+
 	return row, nil
 }
 
@@ -258,7 +306,7 @@ func testUpdateColumn(baseID string) error {
 
 	// add text, float64, bool column.
 	for _, column := range columns {
-		if column.Name == "datetime" || column.Name == "single" || column.Name == "multiple" || column.Name == "compress_text" {
+		if column.Name == "datetime" || column.Name == "single" || column.Name == "multiple" || column.Name == "compress_text" || column.Type == "list" {
 			continue
 		}
 		_, err := table.CreateColumn(column.Name, column.Type, nil)
@@ -290,6 +338,19 @@ func testUpdateColumn(baseID string) error {
 		columnData := map[string]any{}
 		if column.Name == "compress_text" {
 			columnData["compressed"] = true
+		} else if column.Type == "list" {
+			switch column.Name {
+			case "list_text":
+				columnData["list_type"] = "text"
+			case "list_float":
+				columnData["list_type"] = "float64"
+			case "list_int":
+				columnData["list_type"] = "int64"
+			case "list_time":
+				columnData["list_type"] = "datetime"
+			case "list_bool":
+				columnData["list_type"] = "bool"
+			}
 		}
 		_, err := table.CreateColumn(column.Name, column.Type, columnData)
 		if err != nil {
@@ -425,6 +486,36 @@ func buildTestRowData4(columnsByName map[string]*sqltypes.Column) (sqltypes.Row,
 	row[columnsByName["multiple"].Key] = value
 	row[columnsByName["int64"].Key] = int64(2222)
 	row[columnsByName["compress_text"].Key] = "test compress text"
+
+	value, err = ConvertValue(columnsByName["list_text"], []string{"111", "222"}, false)
+	if err != nil {
+		return nil, err
+	}
+	row[columnsByName["list_text"].Key] = value
+
+	value, err = ConvertValue(columnsByName["list_float"], []float64{111.1, 222.2}, false)
+	if err != nil {
+		return nil, err
+	}
+	row[columnsByName["list_float"].Key] = value
+
+	value, err = ConvertValue(columnsByName["list_int"], []int64{111, 222}, false)
+	if err != nil {
+		return nil, err
+	}
+	row[columnsByName["list_int"].Key] = value
+
+	value, err = ConvertValue(columnsByName["list_time"], []time.Time{time.Now()}, false)
+	if err != nil {
+		return nil, err
+	}
+	row[columnsByName["list_time"].Key] = value
+
+	value, err = ConvertValue(columnsByName["list_bool"], []bool{true, false}, false)
+	if err != nil {
+		return nil, err
+	}
+	row[columnsByName["list_bool"].Key] = value
 
 	return row, nil
 }
