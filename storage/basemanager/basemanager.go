@@ -1,6 +1,7 @@
 package basemanager
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -430,10 +431,6 @@ func CleanupBase(base *Base) error {
 		if err := base.deleteByPrefix(prefix); err != nil {
 			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
 		}
-		prefix = append([]byte{rowSchemaFlag}, tableID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
 		prefix = append([]byte{rowCountKeyFlag}, tableID...)
 		if err := base.deleteByPrefix(prefix); err != nil {
 			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
@@ -535,6 +532,18 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 			bw.Delete(prefix)
 			prefix = append([]byte{rowSeqKeyFlag}, table.Id...)
 			bw.Delete(prefix)
+
+			key := new(bytes.Buffer)
+			key.WriteByte(rowSchemaFlag)
+			key.WriteString(table.Id)
+			key.WriteString("schema_next_field_number")
+			bw.Delete(key.Bytes())
+
+			key = new(bytes.Buffer)
+			key.WriteByte(rowSchemaFlag)
+			key.WriteString(table.Id)
+			key.WriteString("schema_descriptor")
+			bw.Delete(key.Bytes())
 			continue
 		}
 
