@@ -1136,6 +1136,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 			return fmt.Errorf("failed to update row: %w", err)
 		}
 		if item == nil {
+			items = append(items, item)
 			continue
 		}
 		items = append(items, item)
@@ -1235,6 +1236,9 @@ func (table *Table) updateRowsInNewIndex(ctx context.Context, rows []UpdatedRow,
 	for i, row := range rows {
 		updatedRow := row.Data
 		item := items[i]
+		if item == nil {
+			continue
+		}
 		// Check if the index is newly created and update the items in the newly created index.
 		for key := range updatedRow {
 			for _, index := range t.GetIndexContains(key) {
