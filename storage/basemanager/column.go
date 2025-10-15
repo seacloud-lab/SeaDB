@@ -180,7 +180,9 @@ func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData
 	}
 
 	if columnName != "" {
+		delete(t.ColumnsByName, column.Name)
 		column.Name = columnName
+		t.ColumnsByName[column.Name] = column
 	}
 
 	err = t.SaveMetadata(false)
