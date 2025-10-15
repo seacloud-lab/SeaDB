@@ -544,7 +544,7 @@ func initializeTable(base *Base, table *Table, tx fkv.Txn) error {
 
 	err = table.loadRowSchema(tx)
 	if err != nil {
-		return fmt.Errorf("failed to load row schema: %w", err)
+		return fmt.Errorf("failed to load table %s row schema: %w", table.Id, err)
 	}
 
 	return nil
@@ -914,7 +914,7 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 			return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 		}
 		err = initializeTable(base, &table, tx)
-		if err != nil {
+		if err != nil && !errors.Is(err, fkv.ErrKeyNotFound) {
 			return nil, err
 		}
 		tables = append(tables, &table)
@@ -1136,6 +1136,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 			return fmt.Errorf("failed to update row: %w", err)
 		}
 		if item == nil {
+			items = append(items, item)
 			continue
 		}
 		items = append(items, item)
@@ -1235,6 +1236,9 @@ func (table *Table) updateRowsInNewIndex(ctx context.Context, rows []UpdatedRow,
 	for i, row := range rows {
 		updatedRow := row.Data
 		item := items[i]
+		if item == nil {
+			continue
+		}
 		// Check if the index is newly created and update the items in the newly created index.
 		for key := range updatedRow {
 			for _, index := range t.GetIndexContains(key) {
