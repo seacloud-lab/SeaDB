@@ -6,6 +6,7 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/utils"
+	log "github.com/sirupsen/logrus"
 )
 
 var (
@@ -24,13 +25,20 @@ func (table *Table) CreateColumn(columnName, columnType string, columnData map[s
 		return "", ErrColumnTypeNotSupported
 	}
 
-	table.Base.updateMDMutex.Lock()
-	defer table.Base.updateMDMutex.Unlock()
-
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
+
+	_, err = t.lock()
+	if err != nil {
+		return "", fmt.Errorf("failed to lock table: %w", err)
+	}
+	defer func() {
+		if err := t.unlock(); err != nil {
+			log.Errorf("failed to unlock table: %v", err)
+		}
+	}()
 
 	if _, ok := t.ColumnsByName[columnName]; ok {
 		return "", ErrColumnExist
@@ -86,9 +94,6 @@ func verifyColumnType(columnType string) bool {
 
 // DeleteColumn deletes an existing column in table.
 func (table *Table) DeleteColumn(columnKey string) error {
-	table.Base.updateMDMutex.Lock()
-	defer table.Base.updateMDMutex.Unlock()
-
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
@@ -96,6 +101,16 @@ func (table *Table) DeleteColumn(columnKey string) error {
 		}
 		return err
 	}
+
+	_, err = t.lock()
+	if err != nil {
+		return fmt.Errorf("failed to lock table: %w", err)
+	}
+	defer func() {
+		if err := t.unlock(); err != nil {
+			log.Errorf("failed to unlock table: %v", err)
+		}
+	}()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
@@ -127,9 +142,6 @@ func (table *Table) DeleteColumn(columnKey string) error {
 
 // UpdateColumn updates an existing column's name in table.
 func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData map[string]any) error {
-	table.Base.updateMDMutex.Lock()
-	defer table.Base.updateMDMutex.Unlock()
-
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return err
@@ -140,6 +152,16 @@ func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData
 			return ErrColumnExist
 		}
 	}
+
+	_, err = t.lock()
+	if err != nil {
+		return fmt.Errorf("failed to lock table: %w", err)
+	}
+	defer func() {
+		if err := t.unlock(); err != nil {
+			log.Errorf("failed to unlock table: %v", err)
+		}
+	}()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
@@ -170,13 +192,20 @@ func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData
 }
 
 func (table *Table) CreateColumnOption(columnKey, optionName string, optionData map[string]any) (string, error) {
-	table.Base.updateMDMutex.Lock()
-	defer table.Base.updateMDMutex.Unlock()
-
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return "", err
 	}
+
+	_, err = t.lock()
+	if err != nil {
+		return "", fmt.Errorf("failed to lock table: %w", err)
+	}
+	defer func() {
+		if err := t.unlock(); err != nil {
+			log.Errorf("failed to unlock table: %v", err)
+		}
+	}()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
@@ -233,13 +262,20 @@ func (table *Table) CreateColumnOption(columnKey, optionName string, optionData 
 }
 
 func (table *Table) DeleteColumnOption(columnKey, optionId string) error {
-	table.Base.updateMDMutex.Lock()
-	defer table.Base.updateMDMutex.Unlock()
-
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return err
 	}
+
+	_, err = t.lock()
+	if err != nil {
+		return fmt.Errorf("failed to lock table: %w", err)
+	}
+	defer func() {
+		if err := t.unlock(); err != nil {
+			log.Errorf("failed to unlock table: %v", err)
+		}
+	}()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
@@ -283,13 +319,20 @@ func (table *Table) DeleteColumnOption(columnKey, optionId string) error {
 }
 
 func (table *Table) UpdateColumnOption(columnKey, optionId, optionName string, optionData map[string]any) error {
-	table.Base.updateMDMutex.Lock()
-	defer table.Base.updateMDMutex.Unlock()
-
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return err
 	}
+
+	_, err = t.lock()
+	if err != nil {
+		return fmt.Errorf("failed to lock table: %w", err)
+	}
+	defer func() {
+		if err := t.unlock(); err != nil {
+			log.Errorf("failed to unlock table: %v", err)
+		}
+	}()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
