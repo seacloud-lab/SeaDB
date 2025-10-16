@@ -1471,6 +1471,8 @@ func (table *Table) lock() (int64, error) {
 		if now <= lockExpire {
 			return 0, ErrTableLocked
 		}
+	} else if fkv.IsTxConflict(err) {
+		return 0, ErrTableLocked
 	} else if err != nil && !errors.Is(err, fkv.ErrKeyNotFound) {
 		return 0, err
 	}
