@@ -177,11 +177,9 @@ func (builder *IndexBuilder) Handle(ctx context.Context, obj worker_pool.Task) e
 	for {
 		err = builder.buildIndex(ctx, task)
 		if errors.Is(err, bm.ErrTableLocked) {
-			select {
-			case <-ticker.C:
-				ticker.Reset(waitIndexBuildTTL)
-				continue
-			}
+			<-ticker.C
+			ticker.Reset(waitIndexBuildTTL)
+			continue
 		}
 		break
 	}
