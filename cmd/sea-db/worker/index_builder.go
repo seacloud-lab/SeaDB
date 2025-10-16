@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -22,6 +23,8 @@ var (
 	IndexTaskRunning IndexTaskStatus = "running"
 	IndexTaskSuccess IndexTaskStatus = "success"
 	IndexTaskFailure IndexTaskStatus = "failure"
+
+	waitIndexBuildTTL = 5 * time.Second
 )
 
 // IndexTask represents a task to build the index.
@@ -167,7 +170,21 @@ func (builder *IndexBuilder) Handle(ctx context.Context, obj worker_pool.Task) e
 	builder.tasks[task.ID] = task.update(IndexTaskRunning)
 	builder.mutex.Unlock()
 
-	err := builder.buildIndex(ctx, task)
+	ticker := time.NewTicker(waitIndexBuildTTL)
+	var err error
+
+	// When creating indexes concurrently, since only one index creation task can be in progress for the same table, other tasks must wait for the previous one to complete.
+	for {
+		err = builder.buildIndex(ctx, task)
+		if errors.Is(err, bm.ErrTableLocked) {
+			select {
+			case <-ticker.C:
+				ticker.Reset(waitIndexBuildTTL)
+				continue
+			}
+		}
+		break
+	}
 
 	builder.mutex.Lock()
 	if err != nil {
