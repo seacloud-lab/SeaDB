@@ -1471,8 +1471,6 @@ func (table *Table) lock() (int64, error) {
 		if now <= lockExpire {
 			return 0, ErrTableLocked
 		}
-	} else if fkv.IsTxConflict(err) {
-		return 0, ErrTableLocked
 	} else if err != nil && !errors.Is(err, fkv.ErrKeyNotFound) {
 		return 0, err
 	}
@@ -1481,7 +1479,9 @@ func (table *Table) lock() (int64, error) {
 	wtx.Set(key.Bytes(), value)
 
 	err = wtx.Commit()
-	if err != nil {
+	if fkv.IsTxConflict(err) {
+		return 0, ErrTableLocked
+	} else if err != nil {
 		return 0, err
 	}
 
