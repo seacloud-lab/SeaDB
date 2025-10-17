@@ -18,6 +18,10 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+var (
+	ErrIndexDuplicated = fmt.Errorf("duplicated index")
+)
+
 // Index contains metadata for a index
 type Index struct {
 	Id string `json:"id"`
@@ -85,7 +89,7 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 
 	// In order not to create duplicated indexe when the kind of columns changes, there is no need to check kinds when creating an index.
 	if index, _ := table.GetIndexMatch(false, toColumnKeys(columns)...); index != nil {
-		return fmt.Errorf("failed to create index: duplicated index")
+		return ErrIndexDuplicated
 	}
 
 	leaseExpire, err := table.lock()

@@ -734,6 +734,7 @@ type IndexTask struct {
 type AddIndexRequest struct {
 	TableID string   `json:"table_id"`
 	Columns []string `json:"columns"`
+	Sync    bool     `json:"sync"`
 }
 
 type AddIndexResponse struct {
@@ -765,7 +766,7 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	taskID, err := addIndex(uuid, jwtToken, req.TableID, req.Columns)
+	taskID, err := addIndex(r.Context(), uuid, jwtToken, req.TableID, req.Columns, req.Sync)
 	if err != nil {
 		switch {
 		case errors.Is(err, basemanager.ErrBaseNotExist):
@@ -780,6 +781,11 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 				Message: "table not found in big data storage",
 			}
 		case errors.Is(err, worker.ErrTaskAlreadyRunning):
+			return &appError{
+				Code:    http.StatusBadRequest,
+				Message: err.Error(),
+			}
+		case errors.Is(err, basemanager.ErrIndexDuplicated):
 			return &appError{
 				Code:    http.StatusBadRequest,
 				Message: err.Error(),
@@ -799,18 +805,26 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-func addIndex(uuid, token, tableID string, columnNames []string) (string, error) {
+func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []string, isSync bool) (string, error) {
 	kvBase, err := basemanager.GetBase(uuid, false)
 	if err != nil {
 		return "", fmt.Errorf("failed to get kv base %s: %w", uuid, err)
 	}
 	defer kvBase.Close()
 
-	_, err = kvBase.GetTableByID(tableID, false, nil)
+	table, err := kvBase.GetTableByID(tableID, false, nil)
 	if errors.Is(err, basemanager.ErrTableNotExist) {
 		return "", fmt.Errorf("the table id %q is not exist: %w", tableID, err)
 	} else if err != nil {
 		return "", fmt.Errorf("failed to get table %s from kv base %s: %w", tableID, uuid, err)
+	}
+
+	if isSync {
+		err := table.CreateIndex(ctx, columnNames)
+		if err != nil {
+			return "", fmt.Errorf("failed to create index: %w", err)
+		}
+		return "", nil
 	}
 
 	task := worker.NewIndexTask(token, uuid, tableID, columnNames)
