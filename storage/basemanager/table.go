@@ -1479,7 +1479,9 @@ func (table *Table) lock() (int64, error) {
 	wtx.Set(key.Bytes(), value)
 
 	err = wtx.Commit()
-	if err != nil {
+	if fkv.IsTxConflict(err) {
+		return 0, ErrTableLocked
+	} else if err != nil {
 		return 0, err
 	}
 
