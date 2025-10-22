@@ -404,6 +404,16 @@ SetClause:
             }
         $$ = set
     }
+|   Identifier "=" '[' List ']'
+    {
+        columns := []string{$1}
+        values := []*ast.ValueExpr{$4.(*ast.ValueExpr)}
+        set := &ast.SetClause{
+            Columns: columns,
+            Values: values,
+            }
+        $$ = set
+    }
 |   SetClause ',' Identifier "=" Literal
     {
         set := $1.(*ast.SetClause)
@@ -412,6 +422,13 @@ SetClause:
         $$ = set
     }
 |   SetClause ',' Identifier "=" '(' List ')'
+    {
+        set := $1.(*ast.SetClause)
+        set.Columns = append(set.Columns, $3)
+        set.Values = append(set.Values, $6.(*ast.ValueExpr))
+        $$ = set
+    }
+|   SetClause ',' Identifier "=" '[' List ']'
     {
         set := $1.(*ast.SetClause)
         set.Columns = append(set.Columns, $3)
@@ -483,6 +500,10 @@ ValueList:
     {
         $$ = &ast.ValueList{Values: []*ast.ValueExpr{$2.(*ast.ValueExpr)}}
     }
+|   '[' List ']'
+    {
+        $$ = &ast.ValueList{Values: []*ast.ValueExpr{$2.(*ast.ValueExpr)}}
+    }
 |   ValueList ',' Literal
     {
         list:=$1.(*ast.ValueList)
@@ -504,6 +525,12 @@ ValueList:
         $$ = list
     }
 |   ValueList ',' '(' List ')'
+    {
+        list:=$1.(*ast.ValueList)
+        list.Values = append(list.Values, $4.(*ast.ValueExpr))
+        $$ = list
+    }
+|   ValueList ',' '[' List ']'
     {
         list:=$1.(*ast.ValueList)
         list.Values = append(list.Values, $4.(*ast.ValueExpr))

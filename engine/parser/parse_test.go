@@ -82,6 +82,7 @@ func TestParse(t *testing.T) {
 		{"insert into table (col1, col2) values (1.0, (111.1, 222.2))", nil},
 		{"insert into table (col1, col2) values (1, (111, 222))", nil},
 		{"insert into table (col1, col2) values (true, (true, false))", nil},
+		{"insert into table (col1, col2) values (1, [111, 222])", nil},
 		{"update table set col1='aaa'", nil},
 		{"update table set col1='aaa', col2=100 where a = b", nil},
 		{"update table set col1=('aaa','bbb'), col2=1 where a = b", nil},
@@ -90,6 +91,7 @@ func TestParse(t *testing.T) {
 		{"update table set col1=(1.0,2.0), col2=1 where a = b", nil},
 		{"update table set col1=(1,2), col2=1 where a = b", nil},
 		{"update table set col1=(true,false), col2=1 where a = b", nil},
+		{"update table set col1=[1,2] where a = b", nil},
 	}
 
 	for _, v := range table {

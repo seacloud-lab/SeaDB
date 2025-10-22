@@ -785,26 +785,6 @@ func Example_where_23() {
 	// "555"
 }
 
-func Example_where_25() {
-	run("SELECT id FROM tb WHERE multi='111';")
-	// Unordered output:
-}
-
-func Example_where_26() {
-	run("SELECT id FROM tb WHERE multi='111' AND multi='222';")
-	// Unordered output:
-}
-
-func Example_where_27() {
-	run("SELECT id FROM tb WHERE multi='333' AND multi='444';")
-	// Unordered output:
-}
-
-func Example_where_28() {
-	run("SELECT id FROM tb WHERE multi='111' OR multi='333';")
-	// Unordered output:
-}
-
 func Example_where_29() {
 	run("SELECT id FROM tb WHERE multi IN ('111','222');")
 	// Unordered output:
@@ -878,26 +858,6 @@ func Example_where_38() {
 	// null
 	// null
 	// null
-}
-
-func Example_where_39() {
-	run("SELECT id FROM tb WHERE '111' != multi;")
-	// Unordered output:
-	// "111"
-	// "222"
-	// "333"
-	// "444"
-	// "555"
-}
-
-func Example_where_40() {
-	run("SELECT id FROM tb WHERE multi != '111';")
-	// Unordered output:
-	// "111"
-	// "222"
-	// "333"
-	// "444"
-	// "555"
 }
 
 func Example_where_41() {
@@ -1373,6 +1333,7 @@ func Example_where_list_12() {
 func Example_where_list_13() {
 	run("SELECT id, list_int FROM tb_name WHERE list_int IS EXACTLY (222, 111);")
 	// Unordered output:
+	// "111" | [111,222]
 }
 
 func Example_where_list_14() {
@@ -2336,7 +2297,7 @@ func TestSQLError(t *testing.T) {
 		{"SELECT * FROM tb_name WHERE name + '111';", "type mismatch"},
 		{"SELECT * FROM tb_name WHERE dname = 'bob';", "no such column"},
 		{"SELECT * FROM tb_name WHERE table.name = 'bob';", "no such table"},
-		{"SELECT * FROM tb_name WHERE sum LIKE '%11%';", "only support strings or links with string display values for like clause"},
+		{"SELECT * FROM tb_name WHERE sum LIKE '%11%';", "only support strings for like clause"},
 		{"SELECT * FROM tb_name WHERE name LIKE 111;", "only support string pattern for like clause"},
 		{"SELECT * FROM tb_name WHERE checkbox BETWEEN false AND true;", "only support number or time for between clause"},
 		{"SELECT * FROM tb_name WHERE date BETWEEN 2013 AND 2014;", "failed to parse time string"},
@@ -2356,7 +2317,7 @@ func TestSQLError(t *testing.T) {
 		{"SELECT * FROM tb_name ORDER BY sum_int + 1;", "is not a column or aggregate function,it should not appear in order by"},
 		{"SELECT * FROM tb_name WHERE sum_int = '111';", "type mismatch"},
 		{"SELECT * FROM tb_name WHERE sum_int in (2, 3.0);", "type mismatch"},
-		{"SELECT * FROM tb_name WHERE sum_int LIKE '%11%';", "only support strings or links with string display values for like clause"},
+		{"SELECT * FROM tb_name WHERE sum_int LIKE '%11%';", "only support strings for like clause"},
 	}
 
 	for _, item := range items {

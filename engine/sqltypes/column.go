@@ -176,7 +176,7 @@ func (column *Column) CanInsert(allowCompositeColumn bool) bool {
 }
 
 func (col *Column) NeedToIndex() bool {
-	return NeedToIndex(col.Key, col.Type)
+	return NeedToIndex(col.Key, col.Type, col.ElmtKind)
 }
 
 func (col *Column) NeedCompress() bool {
@@ -219,7 +219,7 @@ func (col *Column) ListType() Kind {
 	}
 }
 
-func NeedToIndex(colKey, colType string) bool {
+func NeedToIndex(colKey, colType string, elmtKind Kind) bool {
 	switch colType {
 	case "datetime",
 		"text",
@@ -228,25 +228,24 @@ func NeedToIndex(colKey, colType string) bool {
 		"single-select",
 		"multiple-select":
 		return true
+	case "list":
+		if elmtKind == KindString {
+			return true
+		}
 	}
 	return false
 }
 
 func (col *Column) HistogramType() string {
-	if col.Type == "list" && col.ListType() == KindString {
+	switch col.Type {
+	case "list":
+		if col.ElmtKind == KindString {
+			return "singleton"
+		}
+	case "multiple-select":
 		return "singleton"
 	}
-	return HistogramType(col.Type)
-}
-
-func HistogramType(colType string) string {
-	switch colType {
-	case "multiple-select",
-		"collaborator":
-		return "singleton"
-	default:
-		return "equi-height"
-	}
+	return "equi-height"
 }
 
 func (column *Column) Copy() *Column {
@@ -294,15 +293,14 @@ func (column *Column) FillColumnKind() {
 		if ok {
 			column.Kind = ResultTypeToKind(resultType)
 		}
+	} else if column.Type == "list" {
+		column.ElmtKind = column.ListType()
 	} else {
 		column.Kind = SeaTableTypeToKind(column.Type)
 	}
 
 	if column.ElmtKind == KindDefault && column.Kind != KindSlice {
 		column.ElmtKind = column.Kind
-	}
-	if column.Type == "list" {
-		column.ElmtKind = column.ListType()
 	}
 }
 

@@ -81,6 +81,9 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 		if columns[i], ok = table.ColumnsByName[name]; !ok {
 			return fmt.Errorf("failed to create index: undefined column: %q", name)
 		}
+		if columns[i].Kind == sqltypes.KindSlice && columns[i].ElmtKind != sqltypes.KindString {
+			return fmt.Errorf("only list with string element type support index creation")
+		}
 	}
 
 	// In order not to create duplicated indexe when the kind of columns changes, there is no need to check kinds when creating an index.
