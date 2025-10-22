@@ -139,6 +139,8 @@ func resolveBinaryExpr(expr *ast.BinaryOpExpr, conds map[string]*columnConds) bo
 				cond.hasALL = true
 				cond.allValues = append(cond.allValues, str)
 			}
+		case "list":
+			return false
 		default:
 			cond.hasEqual = true
 			cond.eqKind = value.K
@@ -553,7 +555,7 @@ func getSortKeysFromGroup(qc *queryContext, group *ast.GroupByClause) (keys []pl
 				col := tb.ColumnsByKey[expr.Key]
 				if col != nil {
 					realType, _ := col.RealColumnTypeAndData()
-					singleGroup = realType == "multiple-select" || realType == "collaborator"
+					singleGroup = realType == "multiple-select" || realType == "collaborator" || realType == "list"
 				}
 			}
 

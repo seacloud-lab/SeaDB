@@ -176,7 +176,7 @@ func (column *Column) CanInsert(allowCompositeColumn bool) bool {
 }
 
 func (col *Column) NeedToIndex() bool {
-	return NeedToIndex(col.Key, col.Type)
+	return NeedToIndex(col.Key, col.Type, col.ElmtKind)
 }
 
 func (col *Column) NeedCompress() bool {
@@ -193,7 +193,33 @@ func (col *Column) NeedCompress() bool {
 	return compress
 }
 
-func NeedToIndex(colKey, colType string) bool {
+func (col *Column) ListType() Kind {
+	if col.Type != "list" {
+		return col.Kind
+	}
+	data, ok := col.Data.(map[string]any)
+	if !ok {
+		return KindString
+	}
+
+	listType, _ := data["list_type"].(string)
+	switch listType {
+	case "text":
+		return KindString
+	case "float64":
+		return KindFloat
+	case "int64":
+		return KindInt
+	case "datetime":
+		return KindTime
+	case "bool":
+		return KindBool
+	default:
+		return KindString
+	}
+}
+
+func NeedToIndex(colKey, colType string, elmtKind Kind) bool {
 	switch colType {
 	case "datetime",
 		"text",
@@ -202,22 +228,24 @@ func NeedToIndex(colKey, colType string) bool {
 		"single-select",
 		"multiple-select":
 		return true
+	case "list":
+		if elmtKind == KindString {
+			return true
+		}
 	}
 	return false
 }
 
 func (col *Column) HistogramType() string {
-	return HistogramType(col.Type)
-}
-
-func HistogramType(colType string) string {
-	switch colType {
-	case "multiple-select",
-		"collaborator":
+	switch col.Type {
+	case "list":
+		if col.ElmtKind == KindString {
+			return "singleton"
+		}
+	case "multiple-select":
 		return "singleton"
-	default:
-		return "equi-height"
 	}
+	return "equi-height"
 }
 
 func (column *Column) Copy() *Column {
@@ -265,6 +293,8 @@ func (column *Column) FillColumnKind() {
 		if ok {
 			column.Kind = ResultTypeToKind(resultType)
 		}
+	} else if column.Type == "list" {
+		column.ElmtKind = column.ListType()
 	} else {
 		column.Kind = SeaTableTypeToKind(column.Type)
 	}
@@ -449,6 +479,8 @@ func SeaTableTypeToKind(t string) Kind {
 		columnKind = KindOther
 	case "department-single-select":
 		columnKind = KindFloat
+	case "list":
+		columnKind = KindSlice
 	}
 
 	return columnKind

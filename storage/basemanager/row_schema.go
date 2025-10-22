@@ -210,8 +210,10 @@ func rowValueToPbValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, compre
 		if !ok {
 			return protoreflect.ValueOfList(list), nil
 		}
-		if slice.ElmtKind != sqltypes.KindString {
-			return pbValue, fmt.Errorf("elment kind must be string")
+		if slice.ElmtKind != sqltypes.KindString && slice.ElmtKind != sqltypes.KindFloat &&
+			slice.ElmtKind != sqltypes.KindInt && slice.ElmtKind != sqltypes.KindTime &&
+			slice.ElmtKind != sqltypes.KindBool {
+			return pbValue, fmt.Errorf("unsupported elment kind %v", slice.ElmtKind)
 		}
 
 		for _, e := range slice.Elements {
@@ -229,40 +231,30 @@ func rowValueToPbValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, compre
 }
 
 func (schema *RowSchema) addColumn(column *sqltypes.Column) error {
-	fieldLabel, fieldType := getFieldLabelAndType(column.Kind)
+	fieldLabel, fieldType := getFieldLabelAndType(column)
 	if fieldType == nil {
 		return fmt.Errorf("unsupproted column kind: %v", column.Kind)
 	}
 
 	var fieldTypeName *string
-	if column.Kind == sqltypes.KindTime {
+	if column.Kind == sqltypes.KindTime || column.ElmtKind == sqltypes.KindTime {
 		fieldTypeName = proto.String("google.protobuf.Timestamp")
+	}
+	if column.NeedCompress() {
+		fieldTypeName = proto.String("Compressed")
 	}
 
 	fileDescProto := protodesc.ToFileDescriptorProto(schema)
 	cloned := proto.Clone(fileDescProto).(*descriptorpb.FileDescriptorProto)
 
-	var newField *descriptorpb.FieldDescriptorProto
-	if column.NeedCompress() {
-		fieldTypeName = proto.String("Compressed")
-		newField = &descriptorpb.FieldDescriptorProto{
-			Name:     proto.String("_" + column.Key),
-			Number:   proto.Int32(int32(schema.NextFieldNumber)),
-			Label:    fieldLabel.Enum(),
-			Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
-			TypeName: fieldTypeName,
-		}
-		cloned.MessageType[0].Field = append(cloned.MessageType[0].Field, newField)
-	} else {
-		newField = &descriptorpb.FieldDescriptorProto{
-			Name:     proto.String("_" + column.Key),
-			Number:   proto.Int32(int32(schema.NextFieldNumber)),
-			Label:    fieldLabel.Enum(),
-			Type:     fieldType,
-			TypeName: fieldTypeName,
-		}
-		cloned.MessageType[0].Field = append(cloned.MessageType[0].Field, newField)
+	newField := &descriptorpb.FieldDescriptorProto{
+		Name:     proto.String("_" + column.Key),
+		Number:   proto.Int32(int32(schema.NextFieldNumber)),
+		Label:    fieldLabel.Enum(),
+		Type:     fieldType,
+		TypeName: fieldTypeName,
 	}
+	cloned.MessageType[0].Field = append(cloned.MessageType[0].Field, newField)
 
 	if fieldLabel == descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL {
 		// By default, in Protocol Buffers, each field has a default value. If a field is set to its default value, it will not be serialized.
@@ -287,8 +279,11 @@ func (schema *RowSchema) addColumn(column *sqltypes.Column) error {
 	return nil
 }
 
-func getFieldLabelAndType(kind sqltypes.Kind) (descriptorpb.FieldDescriptorProto_Label, *descriptorpb.FieldDescriptorProto_Type) {
-	switch kind {
+func getFieldLabelAndType(column *sqltypes.Column) (descriptorpb.FieldDescriptorProto_Label, *descriptorpb.FieldDescriptorProto_Type) {
+	if column.NeedCompress() {
+		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum()
+	}
+	switch column.Kind {
 	case sqltypes.KindString:
 		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()
 	case sqltypes.KindFloat:
@@ -300,7 +295,22 @@ func getFieldLabelAndType(kind sqltypes.Kind) (descriptorpb.FieldDescriptorProto
 	case sqltypes.KindTime:
 		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum()
 	case sqltypes.KindSlice:
-		return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()
+		if column.Type != "list" {
+			return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()
+		} else {
+			switch column.ElmtKind {
+			case sqltypes.KindString:
+				return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()
+			case sqltypes.KindFloat:
+				return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_DOUBLE.Enum()
+			case sqltypes.KindInt:
+				return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_INT64.Enum()
+			case sqltypes.KindTime:
+				return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum()
+			case sqltypes.KindBool:
+				return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_BOOL.Enum()
+			}
+		}
 	}
 
 	return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, nil

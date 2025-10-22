@@ -110,7 +110,7 @@ func TestFilter(t *testing.T) {
 
 	for _, v := range table {
 		lex := lexer.New(v.in, scan)
-		myLex := &SQLLexer{lex, bytes.Buffer{}}
+		myLex := &SQLLexer{lex, bytes.Buffer{}, nil, nil}
 		myLex.Start()
 		lval := new(yySymType)
 		out := myLex.Lex(lval)

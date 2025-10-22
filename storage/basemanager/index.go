@@ -85,6 +85,9 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 		if columns[i], ok = table.ColumnsByName[name]; !ok {
 			return fmt.Errorf("failed to create index: undefined column: %q", name)
 		}
+		if columns[i].Kind == sqltypes.KindSlice && columns[i].ElmtKind != sqltypes.KindString {
+			return fmt.Errorf("only list with string element type support index creation")
+		}
 	}
 
 	// In order not to create duplicated indexe when the kind of columns changes, there is no need to check kinds when creating an index.
@@ -281,11 +284,11 @@ func (index *Index) updateExpanded(item *Item, values []interface{}, mod fkv.Mod
 		if col.Kind != sqltypes.KindSlice || item.row[col.Key] == nil {
 			return index.updateExpanded(item, append(values, item.row[col.Key]), mod, im)
 		}
-		list, _ := item.row[col.Key].([]interface{})
-		if len(list) == 0 {
+		list, _ := item.row[col.Key].(*sqltypes.SQLSlice)
+		if list == nil || len(list.Elements) == 0 {
 			return index.updateExpanded(item, append(values, nil), mod, im)
 		}
-		for _, val := range list {
+		for _, val := range list.Elements {
 			if err := index.updateExpanded(item, append(values, val), mod, im); err != nil {
 				return err
 			}
