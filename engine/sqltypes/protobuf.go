@@ -112,6 +112,8 @@ func unmarshalList(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 	return slice, offset
 }
 
+// Since repeated fields of a primitive type (any scalar type that is not string or bytes) are packed by default,
+// when unmarshal list elements, the packed data requires additional decoding.
 func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 	if len(data) == 0 {
 		return nil, 0
