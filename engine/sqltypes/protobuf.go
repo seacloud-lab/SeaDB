@@ -274,30 +274,11 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 			}
 			offset += n
 			return protowire.DecodeBool(v), offset
-		} else if tp == protowire.BytesType {
-			b, n := protowire.ConsumeBytes(data)
-			if n < 0 {
-				return nil, -1
-			}
-			offset += n
-			var out []any
-			for len(b) > 0 {
-				v, n := protowire.ConsumeVarint(b)
-				if n < 0 {
-					return nil, -1
-				}
-				b = b[n:]
-				out = append(out, protowire.DecodeBool(v))
-			}
-			return out, offset
 		} else {
 			return nil, -1
 		}
 
 	case protoreflect.Int32Kind:
-		if tp != protowire.VarintType {
-			return nil, -1
-		}
 		if tp == protowire.VarintType {
 			v, n := protowire.ConsumeVarint(data)
 			if n < 0 {
@@ -305,22 +286,6 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 			}
 			offset += n
 			return int32(int64(v)), offset
-		} else if tp == protowire.BytesType {
-			b, n := protowire.ConsumeBytes(data)
-			if n < 0 {
-				return nil, -1
-			}
-			offset += n
-			var out []any
-			for len(b) > 0 {
-				v, n := protowire.ConsumeVarint(b)
-				if n < 0 {
-					return nil, -1
-				}
-				b = b[n:]
-				out = append(out, int32(int64(v)))
-			}
-			return out, offset
 		} else {
 			return nil, -1
 		}
@@ -333,22 +298,6 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 			}
 			offset += n
 			return int64(v), offset
-		} else if tp == protowire.BytesType {
-			b, n := protowire.ConsumeBytes(data)
-			if n < 0 {
-				return nil, -1
-			}
-			offset += n
-			var out []any
-			for len(b) > 0 {
-				v, n := protowire.ConsumeVarint(b)
-				if n < 0 {
-					return nil, -1
-				}
-				b = b[n:]
-				out = append(out, int64(v))
-			}
-			return out, offset
 		} else {
 			return nil, -1
 		}
@@ -361,25 +310,6 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 			}
 			offset += n
 			return math.Float64frombits(v), offset
-		} else if tp == protowire.BytesType {
-			b, n := protowire.ConsumeBytes(data)
-			if n < 0 {
-				return nil, -1
-			}
-			if len(b)%8 != 0 {
-				return nil, -1
-			}
-			offset += n
-			var out []any
-			for len(b) > 0 {
-				v, n := protowire.ConsumeFixed64(b)
-				if n < 0 {
-					return nil, -1
-				}
-				b = b[n:]
-				out = append(out, math.Float64frombits(v))
-			}
-			return out, offset
 		} else {
 			return nil, -1
 		}
