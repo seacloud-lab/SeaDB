@@ -83,7 +83,7 @@ func unmarshalList(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 		} else if fd.Kind() == protoreflect.BoolKind {
 			slice = NewSQLSlice(KindBool)
 		}
-		v, n := unmarshalScalar(data, fd)
+		v, n := unmarshalPackedScalar(data, fd)
 		if n < 0 {
 			return nil, -1
 		}
@@ -110,6 +110,140 @@ func unmarshalList(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 		slice.Elements = append(slice.Elements, v)
 	}
 	return slice, offset
+}
+
+func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
+	if len(data) == 0 {
+		return nil, 0
+	}
+
+	var offset int
+	tag, tp, n := protowire.ConsumeTag(data)
+	if n < 0 {
+		return nil, -1
+	} else if tag > protowire.MaxValidNumber {
+		return nil, -1
+	}
+	data = data[n:]
+	offset += n
+
+	if tag != fd.Number() {
+		return nil, 0
+	}
+
+	if tp != protowire.BytesType {
+		return nil, -1
+	}
+
+	switch fd.Kind() {
+	case protoreflect.BoolKind:
+		b, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return nil, -1
+		}
+		offset += n
+		var out []any
+		for len(b) > 0 {
+			v, n := protowire.ConsumeVarint(b)
+			if n < 0 {
+				return nil, -1
+			}
+			b = b[n:]
+			out = append(out, protowire.DecodeBool(v))
+		}
+		return out, offset
+
+	case protoreflect.Int32Kind:
+		b, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return nil, -1
+		}
+		offset += n
+		var out []any
+		for len(b) > 0 {
+			v, n := protowire.ConsumeVarint(b)
+			if n < 0 {
+				return nil, -1
+			}
+			b = b[n:]
+			out = append(out, int32(int64(v)))
+		}
+		return out, offset
+
+	case protoreflect.Int64Kind:
+		b, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return nil, -1
+		}
+		offset += n
+		var out []any
+		for len(b) > 0 {
+			v, n := protowire.ConsumeVarint(b)
+			if n < 0 {
+				return nil, -1
+			}
+			b = b[n:]
+			out = append(out, int64(v))
+		}
+		return out, offset
+
+	case protoreflect.DoubleKind:
+		b, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return nil, -1
+		}
+		if len(b)%8 != 0 {
+			return nil, -1
+		}
+		offset += n
+		var out []any
+		for len(b) > 0 {
+			v, n := protowire.ConsumeFixed64(b)
+			if n < 0 {
+				return nil, -1
+			}
+			b = b[n:]
+			out = append(out, math.Float64frombits(v))
+		}
+		return out, offset
+
+	case protoreflect.StringKind:
+		v, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return nil, -1
+		}
+		offset += n
+		return string(v), offset
+
+	case protoreflect.BytesKind:
+		v, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return nil, -1
+		}
+		offset += n
+		return v, offset
+
+	case protoreflect.MessageKind:
+		chunk, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return nil, -1
+		}
+		offset += n
+
+		msg := fd.Message()
+
+		if msg == nil {
+			return nil, -1
+		}
+
+		v := unmarshalMessage(chunk, msg)
+		if v == nil {
+			return nil, -1
+		}
+		return v, offset
+	default:
+		return nil, -1
+	}
 }
 
 func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {

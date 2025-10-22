@@ -139,6 +139,8 @@ func resolveBinaryExpr(expr *ast.BinaryOpExpr, conds map[string]*columnConds) bo
 				cond.hasALL = true
 				cond.allValues = append(cond.allValues, str)
 			}
+		case "list":
+			return false
 		default:
 			cond.hasEqual = true
 			cond.eqKind = value.K

@@ -456,14 +456,6 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, baseID string,
 		)
 		switch {
 		case cond.hasEqual:
-			kind := index.ColumnKinds[0]
-			if kind != sqltypes.KindTime &&
-				kind != sqltypes.KindFloat &&
-				kind != sqltypes.KindInt &&
-				kind != sqltypes.KindString &&
-				kind != sqltypes.KindBool {
-				continue
-			}
 			selectivity = getValueSelectivity(cond.eqValue, ht)
 			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
 			qual = plans.NewEqualQual(cond.eqKind, cond.eqValue)
