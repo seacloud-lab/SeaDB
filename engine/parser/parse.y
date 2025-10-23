@@ -541,6 +541,27 @@ List:
     StringList
 |   FloatList
 |   IntList
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        elements := slice.Elements
+        isFloatList := false
+        for _, e := range elements {
+            if _, ok := e.(float64); ok {
+                isFloatList = true
+                break
+            }
+        }
+        if isFloatList {
+            slice.ElmtKind = sqltypes.KindFloat
+            for i, e := range elements {
+                if v1, ok := e.(int64); ok {
+                    slice.Elements[i] = float64(v1)
+                }
+            }
+        }
+        $$ = v
+    }
 |   BoolList
 
 StringList:
@@ -591,6 +612,22 @@ FloatList:
         v.V = slice
         $$ = v
     }
+|   FloatList ',' intLit
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, float64($3.(int64)))
+        v.V = slice
+        $$ = v
+    }
+|   FloatList ',' '-' intLit
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, -float64($4.(int64)))
+        v.V = slice
+        $$ = v
+    }
 
 IntList:
     intLit
@@ -620,6 +657,22 @@ IntList:
         v := $1.(*ast.ValueExpr)
         slice := v.V.(*sqltypes.SQLSlice)
         slice.Elements = append(slice.Elements, -$4.(int64))
+        v.V = slice
+        $$ = v
+    }
+|   IntList ',' floatLit
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, $3.(float64))
+        v.V = slice
+        $$ = v
+    }
+|   IntList ',' '-' floatLit
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, -$4.(float64))
         v.V = slice
         $$ = v
     }
