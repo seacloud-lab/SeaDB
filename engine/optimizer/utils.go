@@ -134,12 +134,7 @@ func resolveBinaryExpr(expr *ast.BinaryOpExpr, conds map[string]*columnConds) bo
 	switch op {
 	case ast.EQ:
 		switch cname.Type {
-		case "file", "image", "multiple-select", "collaborator":
-			if str, ok := value.V.(string); ok {
-				cond.hasALL = true
-				cond.allValues = append(cond.allValues, str)
-			}
-		case "list":
+		case "file", "image", "multiple-select", "collaborator", "list":
 			return false
 		default:
 			cond.hasEqual = true
