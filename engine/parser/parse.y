@@ -196,8 +196,7 @@ node ast.Node
     ValueGroup
     List
     StringList
-    FloatList
-    IntList
+    NumberList
     BoolList
 
 %type <node>
@@ -539,8 +538,7 @@ ValueList:
 
 List:
     StringList
-|   FloatList
-|   IntList
+|   NumberList
     {
         v := $1.(*ast.ValueExpr)
         slice := v.V.(*sqltypes.SQLSlice)
@@ -581,7 +579,7 @@ StringList:
         $$ = v
     }
 
-FloatList:
+NumberList:
     floatLit
     {
         v := []any{$1.(float64)}
@@ -596,41 +594,7 @@ FloatList:
         slice.Elements = v
         $$ = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
     }
-|   FloatList ',' floatLit
-    {
-        v := $1.(*ast.ValueExpr)
-        slice := v.V.(*sqltypes.SQLSlice)
-        slice.Elements = append(slice.Elements, $3.(float64))
-        v.V = slice
-        $$ = v
-    }
-|   FloatList ',' '-' floatLit
-    {
-        v := $1.(*ast.ValueExpr)
-        slice := v.V.(*sqltypes.SQLSlice)
-        slice.Elements = append(slice.Elements, -$4.(float64))
-        v.V = slice
-        $$ = v
-    }
-|   FloatList ',' intLit
-    {
-        v := $1.(*ast.ValueExpr)
-        slice := v.V.(*sqltypes.SQLSlice)
-        slice.Elements = append(slice.Elements, float64($3.(int64)))
-        v.V = slice
-        $$ = v
-    }
-|   FloatList ',' '-' intLit
-    {
-        v := $1.(*ast.ValueExpr)
-        slice := v.V.(*sqltypes.SQLSlice)
-        slice.Elements = append(slice.Elements, -float64($4.(int64)))
-        v.V = slice
-        $$ = v
-    }
-
-IntList:
-    intLit
+|   intLit
     {
         v := []any{$1.(int64)}
         slice := sqltypes.NewSQLSlice(sqltypes.KindInt)
@@ -644,23 +608,7 @@ IntList:
         slice.Elements = v
         $$ = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
     }
-|   IntList ',' intLit
-    {
-        v := $1.(*ast.ValueExpr)
-        slice := v.V.(*sqltypes.SQLSlice)
-        slice.Elements = append(slice.Elements, $3.(int64))
-        v.V = slice
-        $$ = v
-    }
-|   IntList ',' '-' intLit
-    {
-        v := $1.(*ast.ValueExpr)
-        slice := v.V.(*sqltypes.SQLSlice)
-        slice.Elements = append(slice.Elements, -$4.(int64))
-        v.V = slice
-        $$ = v
-    }
-|   IntList ',' floatLit
+|   NumberList ',' floatLit
     {
         v := $1.(*ast.ValueExpr)
         slice := v.V.(*sqltypes.SQLSlice)
@@ -668,11 +616,27 @@ IntList:
         v.V = slice
         $$ = v
     }
-|   IntList ',' '-' floatLit
+|   NumberList ',' '-' floatLit
     {
         v := $1.(*ast.ValueExpr)
         slice := v.V.(*sqltypes.SQLSlice)
         slice.Elements = append(slice.Elements, -$4.(float64))
+        v.V = slice
+        $$ = v
+    }
+|   NumberList ',' intLit
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, $3.(int64))
+        v.V = slice
+        $$ = v
+    }
+|   NumberList ',' '-' intLit
+    {
+        v := $1.(*ast.ValueExpr)
+        slice := v.V.(*sqltypes.SQLSlice)
+        slice.Elements = append(slice.Elements, -$4.(int64))
         v.V = slice
         $$ = v
     }
