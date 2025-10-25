@@ -76,15 +76,15 @@ type Table struct {
 	// ids of deleted indexes
 	DeletedIndexes []string `json:"deleted_indexes"` // only accessed within basemanager
 
-	// a channel for requesting the next primary key.
-	pkCh chan *pkRequest
-
-	// pkCloser closes and waits the gen primary key goroutine.
-	pkCloser *z.Closer
-
 	Base *Base `json:"-"`
 
 	rowSchema *RowSchema
+}
+
+type PKCache struct {
+	tableId  string
+	pkCh     chan *pkRequest
+	pkCloser *z.Closer
 }
 
 type pkRequest struct {
@@ -96,12 +96,21 @@ type pkResponse struct {
 	err error
 }
 
-func (table *Table) genPrimaryKey() {
+func newPKCache(tableId string) *PKCache {
+	pkCache := new(PKCache)
+	pkCache.tableId = tableId
+	pkCache.pkCh = make(chan *pkRequest, 10)
+	pkCache.pkCloser = z.NewCloser(1)
+
+	return pkCache
+}
+
+func (base *Base) genPrimaryKey(pkCache *PKCache) {
 	defer func() {
 		if err := recover(); err != nil {
 			log.Errorf("gen primary key crashed: %v\n%s", err, debug.Stack())
 		}
-		table.pkCloser.Done()
+		pkCache.pkCloser.Done()
 	}()
 
 	var seq *fkv.Sequence
@@ -109,7 +118,7 @@ func (table *Table) genPrimaryKey() {
 
 	for {
 		select {
-		case req, ok := <-table.pkCh:
+		case req, ok := <-pkCache.pkCh:
 			if !ok {
 				return
 			}
@@ -117,8 +126,8 @@ func (table *Table) genPrimaryKey() {
 				continue
 			}
 			if seq == nil {
-				key := append([]byte{rowSeqKeyFlag}, []byte(table.Id)...)
-				seq, err = table.Base.kv.NewSequence(key)
+				key := append([]byte{rowSeqKeyFlag}, []byte(pkCache.tableId)...)
+				seq, err = base.kv.NewSequence(key)
 				if err != nil {
 					rsp := &pkResponse{0, err}
 					req.res <- rsp
@@ -128,7 +137,7 @@ func (table *Table) genPrimaryKey() {
 			pk, err := seq.Next()
 			rsp := &pkResponse{pk, err}
 			req.res <- rsp
-		case <-table.pkCloser.HasBeenClosed():
+		case <-pkCache.pkCloser.HasBeenClosed():
 			if seq != nil {
 				seq.Release()
 			}
@@ -138,13 +147,13 @@ func (table *Table) genPrimaryKey() {
 }
 
 // getPrimaryKey() returns the next primary key for this table.
-func (table *Table) getPrimaryKey() (uint64, error) {
+func (pkCache *PKCache) getPrimaryKey() (uint64, error) {
 	res := make(chan *pkResponse)
 
 	req := &pkRequest{res}
 	select {
-	case table.pkCh <- req:
-	case <-table.pkCloser.HasBeenClosed():
+	case pkCache.pkCh <- req:
+	case <-pkCache.pkCloser.HasBeenClosed():
 		return 0, context.Canceled
 	}
 
@@ -171,9 +180,6 @@ func CreateTable(baseID, tableName string) (string, error) {
 		return "", err
 	}
 
-	base.updateMDMutex.Lock()
-	defer base.updateMDMutex.Unlock()
-
 	tableIds, err := getExistTableIds(base)
 	if err != nil {
 		return "", err
@@ -185,6 +191,9 @@ func CreateTable(baseID, tableName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+
+	base.meta.Lock()
+	defer base.meta.Unlock()
 
 	err = table.NewRowSchema()
 	if err != nil {
@@ -223,9 +232,6 @@ func DeleteTable(baseID, tableId string) error {
 	}
 	defer base.Close()
 
-	base.updateMDMutex.Lock()
-	defer base.updateMDMutex.Unlock()
-
 	table, err := base.GetTableByID(tableId, true, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
@@ -233,6 +239,9 @@ func DeleteTable(baseID, tableId string) error {
 		}
 		return err
 	}
+
+	base.meta.Lock()
+	defer base.meta.Unlock()
 
 	table.IsDeleted = true
 	table.DeletedTime = time.Now()
@@ -260,13 +269,13 @@ func UpdateTable(baseID, tableId, tableName string) error {
 		return err
 	}
 
-	base.updateMDMutex.Lock()
-	defer base.updateMDMutex.Unlock()
-
 	table, err := base.GetTableByID(tableId, true, nil)
 	if err != nil {
 		return err
 	}
+
+	base.meta.Lock()
+	defer base.meta.Unlock()
 
 	table.Name = tableName
 
@@ -329,18 +338,6 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
 
-	table.Base.tableCacheMutex.Lock()
-	if oldTable, ok := table.Base.tableCacheByName[table.Name]; ok {
-		table.pkCh = oldTable.pkCh
-		table.pkCloser = oldTable.pkCloser
-	} else {
-		table.pkCh = make(chan *pkRequest, 10)
-		table.pkCloser = z.NewCloser(1)
-		go table.genPrimaryKey()
-	}
-	table.Base.tableCacheByName[table.Name] = table
-	table.Base.tableCacheByID[table.Id] = table
-	table.Base.tableCacheMutex.Unlock()
 	return nil
 }
 
@@ -360,27 +357,25 @@ func (base *Base) GetTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 // getTableByName is the internal function for GetTableByName.
 // It doesn't check whether the table is marked as deleted.
 func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Table, error) {
-	if skipCache {
-		return base.readTableByName(name, tx)
-	}
-
-	base.tableCacheMutex.Lock()
-	defer base.tableCacheMutex.Unlock()
-
 	table, ok := base.tableCacheByName[name]
 	if ok {
 		return table, nil
 	}
+
 	table, err := base.readTableByName(name, tx)
 	if err != nil {
 		return nil, err
 	}
 
-	table.pkCh = make(chan *pkRequest, 10)
-	table.pkCloser = z.NewCloser(1)
-	go table.genPrimaryKey()
-	base.tableCacheByName[name] = table
-	base.tableCacheByID[table.Id] = table
+	tableId := table.Id
+	base.meta.pkCacheMutex.Lock()
+	pkCache := base.meta.pkCacheById[tableId]
+	if pkCache == nil {
+		pkCache = newPKCache(tableId)
+		base.meta.pkCacheById[tableId] = pkCache
+		go base.genPrimaryKey(pkCache)
+	}
+	base.meta.pkCacheMutex.Unlock()
 
 	return table, nil
 }
@@ -434,29 +429,27 @@ func (base *Base) GetTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 // getTableByID is the internal function for GetTableByID.
 // It doesn't check whether the table is marked as deleted.
 func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, error) {
-	if skipCache {
-		return base.readTableByID(id, tx)
-	}
-
-	base.tableCacheMutex.Lock()
-	defer base.tableCacheMutex.Unlock()
-
 	table, ok := base.tableCacheByID[id]
 	if ok {
 		return table, nil
 	}
+
 	table, err := base.readTableByID(id, tx)
 	if err != nil {
 		return nil, err
 	}
 
-	table.pkCh = make(chan *pkRequest, 10)
-	table.pkCloser = z.NewCloser(1)
-	go table.genPrimaryKey()
-	base.tableCacheByID[id] = table
-	base.tableCacheByName[table.Name] = table
+	base.meta.pkCacheMutex.Lock()
+	pkCache := base.meta.pkCacheById[id]
+	if pkCache == nil {
+		pkCache = newPKCache(id)
+		base.meta.pkCacheById[id] = pkCache
+		go base.genPrimaryKey(pkCache)
+	}
+	base.meta.pkCacheMutex.Unlock()
 
 	return table, nil
+
 }
 
 func (base *Base) readTableByID(id string, tx fkv.Txn) (*Table, error) {
@@ -966,10 +959,15 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 		table.updateRowCount(count)
 	}()
 
+	meta := table.Base.meta
+	meta.pkCacheMutex.Lock()
+	pkCache := meta.pkCacheById[table.Id]
+	meta.pkCacheMutex.Unlock()
+
 	items := make([]*Item, 0, len(rows))
 	var pending int
 	for _, row := range rows {
-		primaryKey, err := table.getPrimaryKey()
+		primaryKey, err := pkCache.getPrimaryKey()
 		if err != nil {
 			return fmt.Errorf("failed to get next sequence: %w", err)
 		}

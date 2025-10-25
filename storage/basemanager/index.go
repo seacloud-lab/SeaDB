@@ -110,9 +110,6 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 		return fmt.Errorf("failed to build index: %w", err)
 	}
 
-	table.Base.updateMDMutex.Lock()
-	defer table.Base.updateMDMutex.Unlock()
-
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
@@ -137,9 +134,6 @@ func (table *Table) DeleteIndex(indexID string) error {
 			log.Errorf("failed to unlock table: %v", err)
 		}
 	}()
-
-	table.Base.updateMDMutex.Lock()
-	defer table.Base.updateMDMutex.Unlock()
 
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {

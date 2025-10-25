@@ -46,13 +46,8 @@ var (
 
 	BackupQueue = make(chan BackupTask, 100)
 
-	baseCache      = make(map[string]*Base)
-	baseCacheMutex sync.Mutex
-
-	// This is a design to improve concurrency and avoid all stores sharing a lock
-	// if there is a goroutine that is opening/closing the same base, this map will contain a channel
-	// to notify other goroutine the operation was finished.
-	baseReady = make(map[string]chan struct{})
+	baseMetaMgr   = make(map[string]*BaseMeta)
+	baseMetaMutex sync.Mutex
 
 	backgroundBackupCloser *z.Closer
 
@@ -60,6 +55,8 @@ var (
 	isCleaningBase atomic.Bool
 
 	indexAddingCount int64
+
+	openedBaseCount int64
 
 	// record backup base task status for create backup API.
 	backupTaskRecords     = make(map[string]*backupTaskStatus)
@@ -90,11 +87,13 @@ func Shutdown() {
 		backgroundBackupCloser.SignalAndWait()
 	}
 
-	// we need to ensure that there are no goroutines trying to acquire base at this time
-	// and all bases have been closed.
-	for _, base := range baseCache {
-		base.HardClose()
+	baseMetaMutex.Lock()
+	for _, meta := range baseMetaMgr {
+		for _, pkCache := range meta.pkCacheById {
+			pkCache.pkCloser.SignalAndWait()
+		}
 	}
+	baseMetaMutex.Unlock()
 }
 
 type BaseValue struct {
@@ -108,6 +107,18 @@ type TableValue struct {
 	Name    string             `json:"name"`
 	Columns []*sqltypes.Column `json:"columns"`
 	Rows    []sqltypes.Row     `json:"rows"`
+}
+
+type BaseMeta struct {
+	// this mutex is used to allow only one goroutine to update base metadata (tables, columns, index, etc.)
+	// Any goroutines that want to update base metadata need to acquire this mutex first.
+	sync.Mutex
+
+	// pkCacheByID caches a pkCache in memory by tableId.
+	pkCacheById  map[string]*PKCache
+	pkCacheMutex sync.Mutex
+
+	// TODO: DMLLog
 }
 
 // Base is a database object for a given dtable.
@@ -127,17 +138,8 @@ type Base struct {
 	// If you need to modify it, you need to obtain an independent copy through function GetTableByID
 	// and then replace it with the cache
 	tableCacheByID map[string]*Table
-	// The tableCacheMutex is to sync up the read and write access to the table cache (table structure in memory).
-	// The reason why two locks (tableCacheMutex and UpdateMDMutex) are required is that when updating base metadata,
-	// it may involve the addition and deletion of table and index data, which will be time-consuming,
-	// and updating the table metadata in memory is very fast.
-	// tableCacheMutex allows one goroutine to read the table cache while updating the base metadata, improving concurrency
-	tableCacheMutex sync.Mutex
 
-	// updateMDMutex is used to allow only one goroutine to update base metadata (tables, columns, index, etc.)
-	// Any goroutines that want to update base metadata need to acquire this mutex first.
-	// The update procedure may then also acquire tableCacheMutex to update tables in cache.
-	updateMDMutex sync.Mutex
+	meta *BaseMeta
 }
 
 // GetBase returns a new Base object.
@@ -146,7 +148,7 @@ type Base struct {
 // ErrBaseNotExist will be returned.
 // Base must be closed to flush all pending updates.
 func GetBase(dtable_uuid string, create bool) (*Base, error) {
-	base, _, err := getBase(dtable_uuid, create)
+	base, err := getBase(dtable_uuid, create)
 	if errors.Is(err, fkv.ErrBaseNotFound) {
 		return nil, ErrBaseNotExist
 	} else if err != nil {
@@ -155,93 +157,47 @@ func GetBase(dtable_uuid string, create bool) (*Base, error) {
 	return base, nil
 }
 
-// GetCachedBase is similar to GetBase, it opens the base only when the base is
-// cached.
-func GetCachedBase(baseID string) (*Base, bool) {
-	baseCacheMutex.Lock()
-	defer baseCacheMutex.Unlock()
+// getBase gets a base from key-value directly.
+func getBase(uuid string, create bool) (*Base, error) {
+	log.Debugf("[%v] opening kv Base %v", utils.GoID(), uuid)
 
-	base, ok := baseCache[baseID]
+	var err error
+	base := &Base{ID: uuid}
+	base.tableCacheByName = make(map[string]*Table)
+	base.tableCacheByID = make(map[string]*Table)
+
+	base.kv, err = fkv.Open(uuid, create)
+	if err != nil {
+		if errors.Is(err, fkv.ErrBaseNotFound) {
+			return nil, ErrBaseNotExist
+		}
+		return nil, fmt.Errorf("failed to open base %v: %w", uuid, err)
+	}
+
+	log.Debugf("[%v] opened kv Base %v", utils.GoID(), uuid)
+
+	atomic.AddInt64(&openedBaseCount, 1)
+
+	baseMetaMutex.Lock()
+	defer baseMetaMutex.Unlock()
+
+	meta, ok := baseMetaMgr[uuid]
 	if !ok {
-		return nil, false
+		meta = new(BaseMeta)
+		meta.pkCacheById = make(map[string]*PKCache)
+		baseMetaMgr[uuid] = meta
 	}
+	base.meta = meta
 
-	log.Debugf("[%v] get kv Base %v from cache", utils.GoID(), baseID)
-
-	return base, true
-}
-
-// getBase should be invoked by GetBase(). It prevents concurrent calls of
-// fkv.Open(). An opened base will be returned, as well as a boolean value
-// which indicates whether the base is retrieved from baseCache.
-func getBase(uuid string, create bool) (*Base, bool, error) {
-	for {
-		baseCacheMutex.Lock()
-
-		if base, ok := baseCache[uuid]; ok {
-			baseCacheMutex.Unlock()
-			log.Debugf("[%v] get kv Base %v from cache", utils.GoID(), uuid)
-			return base, true, nil
-		}
-
-		if ready, ok := baseReady[uuid]; ok {
-			baseCacheMutex.Unlock()
-			log.Debugf("[%v] wait kv Base %v to be ready", utils.GoID(), uuid)
-			// another goroutine is opening/closing this base, waiting...
-			<-ready
-			continue
-		}
-
-		ready := make(chan struct{})
-		baseReady[uuid] = ready
-		baseCacheMutex.Unlock()
-
-		log.Debugf("[%v] opening kv Base %v", utils.GoID(), uuid)
-
-		var err error
-		base := &Base{ID: uuid}
-		base.tableCacheByName = make(map[string]*Table)
-		base.tableCacheByID = make(map[string]*Table)
-
-		base.kv, err = fkv.Open(uuid, create)
-		if err != nil {
-			baseCacheMutex.Lock()
-			close(ready) // wakes all goroutines waiting on the channel
-			delete(baseReady, uuid)
-			baseCacheMutex.Unlock()
-
-			if errors.Is(err, fkv.ErrBaseNotFound) {
-				return nil, false, ErrBaseNotExist
-			}
-			return nil, false, fmt.Errorf("failed to open base %v: %w", uuid, err)
-		}
-
-		log.Debugf("[%v] opened kv Base %v", utils.GoID(), uuid)
-
-		baseCacheMutex.Lock()
-		close(ready) // wakes all goroutines waiting on the channel
-		baseCache[uuid] = base
-		delete(baseReady, uuid)
-		baseCacheMutex.Unlock()
-		return base, false, nil
-	}
+	return base, nil
 }
 
 func (base *Base) Close() {
-	// do noting
-}
-
-func (base *Base) HardClose() {
-	baseCacheMutex.Lock()
-	defer baseCacheMutex.Unlock()
-
 	log.Debugf("[%v] closing bm base %v", utils.GoID(), base.ID)
 
-	for _, table := range base.tableCacheByName {
-		table.pkCloser.SignalAndWait()
-	}
 	base.kv.Close()
-	delete(baseCache, base.ID)
+
+	atomic.AddInt64(&openedBaseCount, -1)
 
 	log.Debugf("[%v] closed bm base %v", utils.GoID(), base.ID)
 }
@@ -497,8 +453,7 @@ func GetBaseList() ([]string, error) {
 }
 
 func GetOpenedBaseCount() int {
-	count := len(baseCache)
-	return count
+	return int(openedBaseCount)
 }
 
 func GetIndexAddingCount() int64 {
@@ -621,9 +576,6 @@ func (base *Base) deleteByPrefix(prefix []byte) error {
 }
 
 func (base *Base) removeTrashObjects(objs *TrashObjects) error {
-	base.updateMDMutex.Lock()
-	defer base.updateMDMutex.Unlock()
-
 	tables, err := base.GetTables(nil)
 	if err != nil {
 		return fmt.Errorf("failed to get tables: %w", err)
