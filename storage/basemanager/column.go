@@ -6,7 +6,6 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/utils"
-	log "github.com/sirupsen/logrus"
 )
 
 var (
@@ -30,15 +29,9 @@ func (table *Table) CreateColumn(columnName, columnType string, columnData map[s
 		return "", fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
 
-	_, err = t.lock()
-	if err != nil {
-		return "", fmt.Errorf("failed to lock table: %w", err)
-	}
-	defer func() {
-		if err := t.unlock(); err != nil {
-			log.Errorf("failed to unlock table: %v", err)
-		}
-	}()
+	meta := t.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
 
 	if _, ok := t.ColumnsByName[columnName]; ok {
 		return "", ErrColumnExist
@@ -102,15 +95,9 @@ func (table *Table) DeleteColumn(columnKey string) error {
 		return err
 	}
 
-	_, err = t.lock()
-	if err != nil {
-		return fmt.Errorf("failed to lock table: %w", err)
-	}
-	defer func() {
-		if err := t.unlock(); err != nil {
-			log.Errorf("failed to unlock table: %v", err)
-		}
-	}()
+	meta := t.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
@@ -153,15 +140,9 @@ func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData
 		}
 	}
 
-	_, err = t.lock()
-	if err != nil {
-		return fmt.Errorf("failed to lock table: %w", err)
-	}
-	defer func() {
-		if err := t.unlock(); err != nil {
-			log.Errorf("failed to unlock table: %v", err)
-		}
-	}()
+	meta := t.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
@@ -199,15 +180,9 @@ func (table *Table) CreateColumnOption(columnKey, optionName string, optionData 
 		return "", err
 	}
 
-	_, err = t.lock()
-	if err != nil {
-		return "", fmt.Errorf("failed to lock table: %w", err)
-	}
-	defer func() {
-		if err := t.unlock(); err != nil {
-			log.Errorf("failed to unlock table: %v", err)
-		}
-	}()
+	meta := t.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
@@ -269,15 +244,9 @@ func (table *Table) DeleteColumnOption(columnKey, optionId string) error {
 		return err
 	}
 
-	_, err = t.lock()
-	if err != nil {
-		return fmt.Errorf("failed to lock table: %w", err)
-	}
-	defer func() {
-		if err := t.unlock(); err != nil {
-			log.Errorf("failed to unlock table: %v", err)
-		}
-	}()
+	meta := t.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
@@ -326,15 +295,9 @@ func (table *Table) UpdateColumnOption(columnKey, optionId, optionName string, o
 		return err
 	}
 
-	_, err = t.lock()
-	if err != nil {
-		return fmt.Errorf("failed to lock table: %w", err)
-	}
-	defer func() {
-		if err := t.unlock(); err != nil {
-			log.Errorf("failed to unlock table: %v", err)
-		}
-	}()
+	meta := t.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {

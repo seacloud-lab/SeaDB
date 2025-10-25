@@ -192,15 +192,8 @@ func CreateTable(baseID, tableName string) (string, error) {
 		return "", err
 	}
 
-	_, err = table.lock()
-	if err != nil {
-		return "", fmt.Errorf("failed to lock table: %w", err)
-	}
-	defer func() {
-		if err := table.unlock(); err != nil {
-			log.Errorf("failed to unlock table: %v", err)
-		}
-	}()
+	base.meta.Lock()
+	defer base.meta.Unlock()
 
 	err = table.NewRowSchema()
 	if err != nil {
@@ -247,15 +240,8 @@ func DeleteTable(baseID, tableId string) error {
 		return err
 	}
 
-	_, err = table.lock()
-	if err != nil {
-		return fmt.Errorf("failed to lock table: %w", err)
-	}
-	defer func() {
-		if err := table.unlock(); err != nil {
-			log.Errorf("failed to unlock table: %v", err)
-		}
-	}()
+	base.meta.Lock()
+	defer base.meta.Unlock()
 
 	table.IsDeleted = true
 	table.DeletedTime = time.Now()
@@ -288,15 +274,8 @@ func UpdateTable(baseID, tableId, tableName string) error {
 		return err
 	}
 
-	_, err = table.lock()
-	if err != nil {
-		return fmt.Errorf("failed to lock table: %w", err)
-	}
-	defer func() {
-		if err := table.unlock(); err != nil {
-			log.Errorf("failed to unlock table: %v", err)
-		}
-	}()
+	base.meta.Lock()
+	defer base.meta.Unlock()
 
 	table.Name = tableName
 
@@ -389,23 +368,14 @@ func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 	}
 
 	tableId := table.Id
-	pkCacheMutex.Lock()
-	pkCacheMap := pkCacheById[base.ID]
-	if pkCacheMap == nil {
-		pkCacheMap = make(map[string]*PKCache)
-		pkCache := newPKCache(tableId)
-		pkCacheMap[tableId] = pkCache
-		pkCacheById[base.ID] = pkCacheMap
+	base.meta.pkCacheMutex.Lock()
+	pkCache := base.meta.pkCacheById[tableId]
+	if pkCache == nil {
+		pkCache = newPKCache(tableId)
+		base.meta.pkCacheById[tableId] = pkCache
 		go base.genPrimaryKey(pkCache)
-	} else {
-		pkCache := pkCacheMap[tableId]
-		if pkCache == nil {
-			pkCache = newPKCache(tableId)
-			pkCacheMap[tableId] = pkCache
-			go base.genPrimaryKey(pkCache)
-		}
 	}
-	pkCacheMutex.Unlock()
+	base.meta.pkCacheMutex.Unlock()
 
 	return table, nil
 }
@@ -469,23 +439,14 @@ func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 		return nil, err
 	}
 
-	pkCacheMutex.Lock()
-	pkCacheMap := pkCacheById[base.ID]
-	if pkCacheMap == nil {
-		pkCacheMap = make(map[string]*PKCache)
-		pkCache := newPKCache(id)
-		pkCacheMap[id] = pkCache
-		pkCacheById[base.ID] = pkCacheMap
+	base.meta.pkCacheMutex.Lock()
+	pkCache := base.meta.pkCacheById[id]
+	if pkCache == nil {
+		pkCache = newPKCache(id)
+		base.meta.pkCacheById[id] = pkCache
 		go base.genPrimaryKey(pkCache)
-	} else {
-		pkCache := pkCacheMap[id]
-		if pkCache == nil {
-			pkCache = newPKCache(id)
-			pkCacheMap[id] = pkCache
-			go base.genPrimaryKey(pkCache)
-		}
 	}
-	pkCacheMutex.Unlock()
+	base.meta.pkCacheMutex.Unlock()
 
 	return table, nil
 
@@ -998,10 +959,10 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 		table.updateRowCount(count)
 	}()
 
-	pkCacheMutex.Lock()
-	pkCacheMap := pkCacheById[table.Base.ID]
-	pkCache := pkCacheMap[table.Id]
-	pkCacheMutex.Unlock()
+	meta := table.Base.meta
+	meta.pkCacheMutex.Lock()
+	pkCache := meta.pkCacheById[table.Id]
+	meta.pkCacheMutex.Unlock()
 
 	items := make([]*Item, 0, len(rows))
 	var pending int

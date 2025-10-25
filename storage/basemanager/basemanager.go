@@ -46,9 +46,8 @@ var (
 
 	BackupQueue = make(chan BackupTask, 100)
 
-	// pkCacheByID caches a pkCache map in memory by baseId.
-	pkCacheById  = make(map[string]map[string]*PKCache)
-	pkCacheMutex sync.Mutex
+	baseMetaMgr   = make(map[string]*BaseMeta)
+	baseMetaMutex sync.Mutex
 
 	backgroundBackupCloser *z.Closer
 
@@ -88,13 +87,13 @@ func Shutdown() {
 		backgroundBackupCloser.SignalAndWait()
 	}
 
-	pkCacheMutex.Lock()
-	for _, pkCacheMap := range pkCacheById {
-		for _, pkCache := range pkCacheMap {
+	baseMetaMutex.Lock()
+	for _, meta := range baseMetaMgr {
+		for _, pkCache := range meta.pkCacheById {
 			pkCache.pkCloser.SignalAndWait()
 		}
 	}
-	pkCacheMutex.Unlock()
+	baseMetaMutex.Unlock()
 }
 
 type BaseValue struct {
@@ -108,6 +107,18 @@ type TableValue struct {
 	Name    string             `json:"name"`
 	Columns []*sqltypes.Column `json:"columns"`
 	Rows    []sqltypes.Row     `json:"rows"`
+}
+
+type BaseMeta struct {
+	// this mutex is used to allow only one goroutine to update base metadata (tables, columns, index, etc.)
+	// Any goroutines that want to update base metadata need to acquire this mutex first.
+	sync.Mutex
+
+	// pkCacheByID caches a pkCache in memory by tableId.
+	pkCacheById  map[string]*PKCache
+	pkCacheMutex sync.Mutex
+
+	// TODO: DMLLog
 }
 
 // Base is a database object for a given dtable.
@@ -127,6 +138,8 @@ type Base struct {
 	// If you need to modify it, you need to obtain an independent copy through function GetTableByID
 	// and then replace it with the cache
 	tableCacheByID map[string]*Table
+
+	meta *BaseMeta
 }
 
 // GetBase returns a new Base object.
@@ -164,6 +177,17 @@ func getBase(uuid string, create bool) (*Base, error) {
 	log.Debugf("[%v] opened kv Base %v", utils.GoID(), uuid)
 
 	atomic.AddInt64(&openedBaseCount, 1)
+
+	baseMetaMutex.Lock()
+	defer baseMetaMutex.Unlock()
+
+	meta, ok := baseMetaMgr[uuid]
+	if !ok {
+		meta = new(BaseMeta)
+		meta.pkCacheById = make(map[string]*PKCache)
+		baseMetaMgr[uuid] = meta
+	}
+	base.meta = meta
 
 	return base, nil
 }
