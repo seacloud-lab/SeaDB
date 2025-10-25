@@ -39,9 +39,8 @@ type UpdateRowCountTask struct {
 }
 
 type UpdateStatisticsTask struct {
-	BaseId   string
-	TableId  string
-	RowCount int64
+	BaseId  string
+	TableId string
 }
 
 // Table is used for accessing data in a table.
@@ -680,7 +679,7 @@ func (table *Table) checkAndUpdateStatistics() error {
 
 	if lastRows == 0 {
 		go func() {
-			UpdateStatisticsChannel <- &UpdateStatisticsTask{BaseId: table.Base.ID, TableId: table.Id, RowCount: currentRows}
+			UpdateStatisticsChannel <- &UpdateStatisticsTask{BaseId: table.Base.ID, TableId: table.Id}
 		}()
 		return nil
 	}
@@ -688,7 +687,7 @@ func (table *Table) checkAndUpdateStatistics() error {
 	changes := math.Abs(float64(currentRows-int64(lastRows))) / float64(lastRows)
 	if changes >= StatisticRefreshThreshold {
 		go func() {
-			UpdateStatisticsChannel <- &UpdateStatisticsTask{BaseId: table.Base.ID, TableId: table.Id, RowCount: currentRows}
+			UpdateStatisticsChannel <- &UpdateStatisticsTask{BaseId: table.Base.ID, TableId: table.Id}
 		}()
 		return nil
 	}

@@ -385,55 +385,44 @@ func resolveSliceExpr(expr *ast.ExtendedSliceExpr, conds map[string]*columnConds
 	conds[cname.Key] = cond
 }
 
-func getValueSelectivity(value interface{}, ht *sqltypes.Histogram) float64 {
-	if ht.Type == "equi-height" {
-		var (
-			previousFreq float64
-			selectivity  float64
-		)
-		for _, b := range ht.Buckets {
-			if sqltypes.Compare(value, b[sqltypes.BucketLower]) >= 0 &&
-				sqltypes.Compare(value, b[sqltypes.BucketUpper]) <= 0 {
-				selectivity = b[sqltypes.BucketEFreq].(float64) - previousFreq
-				selectivity = selectivity / b[sqltypes.BucketDist].(float64)
-				break
-			}
-			previousFreq = b[sqltypes.BucketEFreq].(float64)
-		}
-		selectivity = selectivity * (1 - ht.NullValues)
-		return selectivity
-	} else {
-		var selectivity float64
-		val, _ := value.(string)
-		for _, b := range ht.Buckets {
-			if str, _ := b[sqltypes.BucketValue].(string); str == val {
-				selectivity = b[sqltypes.BucketSFreq].(float64)
-				break
-			}
-		}
-		selectivity = selectivity * (1 - ht.NullValues)
-		return selectivity
+func getValueSelectivity(value interface{}, stats *sqltypes.ColumnStats) float64 {
+	if value == nil {
+		return stats.NullFreq
 	}
-}
 
-func getPrefixSelectivity(prefix string, ht *sqltypes.Histogram) float64 {
 	var (
 		previousFreq float64
 		selectivity  float64
 	)
-	for _, b := range ht.Buckets {
-		lo, _ := b[sqltypes.BucketLower].(string)
-		up, _ := b[sqltypes.BucketUpper].(string)
-		freq := b[sqltypes.BucketEFreq].(float64)
+	for i, bucket := range stats.Buckets {
+		if sqltypes.CompareAscNF(value, bucket.End) <= 0 || i == len(stats.Buckets)-1 {
+			selectivity = (bucket.Freq - previousFreq) / float64(bucket.Dist)
+			break
+		}
+		previousFreq = bucket.Freq
+	}
 
-		if len(lo) > len(prefix) {
-			lo = lo[:len(prefix)]
+	selectivity = selectivity * (1 - stats.NullFreq)
+	return selectivity
+}
+
+func getPrefixSelectivity(prefix string, stats *sqltypes.ColumnStats) float64 {
+	var (
+		previousFreq float64
+		selectivity  float64
+	)
+	for _, bucket := range stats.Buckets {
+		begin, _ := bucket.Begin.(string)
+		end, _ := bucket.End.(string)
+
+		if len(begin) > len(prefix) {
+			begin = begin[:len(prefix)]
 		}
-		if len(up) > len(prefix) {
-			up = up[:len(prefix)]
+		if len(end) > len(prefix) {
+			end = end[:len(prefix)]
 		}
-		cmpLo := sqltypes.Compare(lo, prefix)
-		cmpUp := sqltypes.Compare(up, prefix)
+		cmpBegin := sqltypes.Compare(begin, prefix)
+		cmpEnd := sqltypes.Compare(end, prefix)
 
 		// The prefix string may has three relations to the bucket range.
 		// 1. prefix string contains the bucket range
@@ -441,80 +430,75 @@ func getPrefixSelectivity(prefix string, ht *sqltypes.Histogram) float64 {
 		// 3. prefix string lays in the bucket range
 		// When they partly overlaps (case 2 and 3), we assume that the prefix
 		// string covers about 1/3 of bucket range.
-		if cmpLo == 0 && cmpUp == 0 {
-			selectivity += freq - previousFreq
-		} else if cmpLo == 0 || cmpUp == 0 {
-			selectivity += (freq - previousFreq) / 3
-		} else if cmpLo < 0 && cmpUp > 0 {
-			selectivity += (freq - previousFreq) / 3
+		if cmpBegin == 0 && cmpEnd == 0 {
+			selectivity += bucket.Freq - previousFreq
+		} else if cmpBegin == 0 || cmpEnd == 0 {
+			selectivity += (bucket.Freq - previousFreq) / 3
+		} else if cmpBegin < 0 && cmpEnd > 0 {
+			selectivity += (bucket.Freq - previousFreq) / 3
 		}
 
-		previousFreq = freq
+		previousFreq = bucket.Freq
 	}
-	selectivity = selectivity * (1 - ht.NullValues)
+
+	selectivity = selectivity * (1 - stats.NullFreq)
 	return selectivity
 }
 
-func getRangeSelectivity(lo, up interface{}, ht *sqltypes.Histogram) float64 {
+func getRangeSelectivity(lo, up interface{}, stats *sqltypes.ColumnStats) float64 {
 	var (
-		i      int
-		loFreq float64
-		upFreq float64
+		i           int
+		loFreq      float64
+		upFreq      float64
+		selectivity float64
 	)
 	if lo != nil {
-		for ; i < len(ht.Buckets); i++ {
-			if sqltypes.Compare(lo, ht.Buckets[i][sqltypes.BucketUpper]) < 0 {
+		for ; i < len(stats.Buckets); i++ {
+			if sqltypes.CompareAscNF(lo, stats.Buckets[i].End) < 0 {
 				break
 			}
-			loFreq = ht.Buckets[i][sqltypes.BucketEFreq].(float64)
+			loFreq = stats.Buckets[i].Freq
 		}
+	} else {
+		selectivity += stats.NullFreq
 	}
 	if up != nil {
 		// Edge case: when the up value is below the minimum bucket, upFreq
 		// should be zero.
 		upFreq = 0
-		for ; i < len(ht.Buckets); i++ {
-			if sqltypes.Compare(up, ht.Buckets[i][sqltypes.BucketLower]) < 0 {
+		for ; i < len(stats.Buckets); i++ {
+			if sqltypes.CompareAscNF(up, stats.Buckets[i].Begin) < 0 {
 				break
 			}
-			upFreq = ht.Buckets[i][sqltypes.BucketEFreq].(float64)
+			upFreq = stats.Buckets[i].Freq
 		}
 	} else {
 		// When the upper bound is not specified, upFreq defaults to 1.
 		upFreq = 1
 	}
-	selectivity := upFreq - loFreq
-	selectivity = selectivity * (1 - ht.NullValues)
+	selectivity += (upFreq - loFreq) * (1 - stats.NullFreq)
+
 	return selectivity
 }
 
 func getCardinality(qc *queryContext, baseID, tableID, columnKey string) (float64, bool) {
-	return getCardinalityFromKVBase(qc, baseID, tableID, columnKey)
-}
-
-func getCardinalityFromKVBase(qc *queryContext, baseID, tableID, columnKey string) (float64, bool) {
-	ht, ok := getStats(qc, baseID, tableID, columnKey)
+	stats, ok := getColumnStats(qc, baseID, tableID, columnKey)
 	if !ok {
 		return 0, false
 	}
 
-	var cardinality float64
-	if ht.Type == "equi-height" {
-		for _, bucket := range ht.Buckets {
-			cardinality += bucket[sqltypes.BucketDist].(float64)
-		}
-	} else {
-		cardinality = float64(len(ht.Buckets))
+	var cardinality int64
+	for _, bucket := range stats.Buckets {
+		cardinality += bucket.Dist
 	}
-
-	return cardinality, true
+	return float64(cardinality), true
 }
 
 func getCartesianProduct(qc *queryContext, keys []plans.SortKey) float64 {
 	var result float64 = 1
 
 	for _, key := range keys {
-		cardinality, _ := getCardinalityFromKVBase(qc, key.BaseID, key.TableID, key.ColumnKey)
+		cardinality, _ := getCardinality(qc, key.BaseID, key.TableID, key.ColumnKey)
 		if cardinality == 0 {
 			result *= 1 / DEFAULT_SEL
 		} else {

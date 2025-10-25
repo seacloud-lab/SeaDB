@@ -38,6 +38,7 @@ type Txn interface {
 	GetValues(keys [][]byte) ([][]byte, error)
 	// Please refer to the fkv.Scan method for details.
 	Scan(prefix []byte, begin []byte, reverse bool) *utils.Iter2[[]byte, []byte]
+	EstimateSize(prefix []byte) (int64, error)
 
 	// Following methods are used internally, which require fully encoded keys.
 	// To avoid confusion, they only accept fdb.KeyConvertible types.
@@ -151,6 +152,28 @@ retry:
 	return values, nil
 }
 
+func (rtx *RTX) EstimateSize(prefix []byte) (int64, error) {
+	rtx.renew(false)
+	var retries int
+
+retry:
+	key := rtx.fkv.makeDataKey(prefix)
+	r, err := fdb.PrefixRange(key)
+	if err != nil {
+		return 0, fmt.Errorf("failed to create prefix range: %w", err)
+	}
+	size, err := rtx.rawSs.GetEstimatedRangeSizeBytes(r).Get()
+	if IsTxTooOld(err) && retries < txMaxRetries {
+		rtx.renew(true)
+		retries++
+		goto retry
+	} else if err != nil {
+		return 0, fmt.Errorf("failed to get fdb size: %w", err)
+	}
+
+	return size, nil
+}
+
 func (rtx *RTX) getRange(begin, end fdb.KeyConvertible, reverse bool, limit int) ([]fdb.KeyValue, error) {
 	rtx.renew(false)
 	var retries int
@@ -186,27 +209,6 @@ retry:
 	}
 
 	return keys, nil
-}
-
-func (rtx *RTX) getEstimatedRangeSizeBytes(prefix fdb.KeyConvertible) (int64, error) {
-	rtx.renew(false)
-	var retries int
-
-retry:
-	r, err := fdb.PrefixRange(prefix.FDBKey())
-	if err != nil {
-		return 0, fmt.Errorf("failed to create prefix range: %w", err)
-	}
-	size, err := rtx.rawSs.GetEstimatedRangeSizeBytes(r).Get()
-	if IsTxTooOld(err) && retries < txMaxRetries {
-		rtx.renew(true)
-		retries++
-		goto retry
-	} else if err != nil {
-		return 0, fmt.Errorf("failed to get fdb size: %w", err)
-	}
-
-	return size, nil
 }
 
 func (rtx *RTX) Scan(prefix []byte, begin []byte, reverse bool) *utils.Iter2[[]byte, []byte] {
@@ -300,6 +302,19 @@ func (wtx *WTX) getValues(keys []fdb.KeyConvertible) ([][]byte, error) {
 		values = append(values, val)
 	}
 	return values, nil
+}
+
+func (wtx *WTX) EstimateSize(prefix []byte) (int64, error) {
+	key := wtx.fkv.makeDataKey(prefix)
+	r, err := fdb.PrefixRange(key)
+	if err != nil {
+		return 0, fmt.Errorf("failed to create prefix range: %w", err)
+	}
+	size, err := wtx.rawTx.GetEstimatedRangeSizeBytes(r).Get()
+	if err != nil {
+		return 0, fmt.Errorf("failed to get fdb size: %w", err)
+	}
+	return size, nil
 }
 
 func (wtx *WTX) getRange(begin, end fdb.KeyConvertible, reverse bool, limit int) ([]fdb.KeyValue, error) {

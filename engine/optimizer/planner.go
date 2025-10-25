@@ -425,7 +425,7 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, baseID string,
 	}
 
 	tableKey := TableKey(baseID, table.Id)
-	stats := planner.tableStats[tableKey]
+	tableStats := planner.tableStats[tableKey]
 	predicates := mixPredicates(ts.predicates)
 	outputRows := ts.tableRows * ts.predicateSelectivity
 
@@ -443,7 +443,7 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, baseID string,
 		if err != nil || index == nil {
 			continue
 		}
-		ht, ok := getStats(planner.qc, baseID, table.Id, key)
+		colStats, ok := getColumnStats(planner.qc, baseID, table.Id, key)
 		if !ok {
 			continue
 		}
@@ -456,46 +456,46 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, baseID string,
 		)
 		switch {
 		case cond.hasEqual:
-			selectivity = getValueSelectivity(cond.eqValue, ht)
-			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
+			selectivity = getValueSelectivity(cond.eqValue, colStats)
+			overallCost = RandKVCost * float64(tableStats.RowCount) * selectivity
 			qual = plans.NewEqualQual(cond.eqKind, cond.eqValue)
 
 		case cond.hasEXACTLY || cond.hasALL:
 			var values []string
 			for _, value := range cond.exactlyValues {
-				s := getValueSelectivity(value, ht)
+				s := getValueSelectivity(value, colStats)
 				if len(values) == 0 || s < selectivity {
 					values = []string{value}
 					selectivity = s
 				}
 			}
 			for _, value := range cond.allValues {
-				s := getValueSelectivity(value, ht)
+				s := getValueSelectivity(value, colStats)
 				if len(values) == 0 || s < selectivity {
 					values = []string{value}
 					selectivity = s
 				}
 			}
-			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
+			overallCost = RandKVCost * float64(tableStats.RowCount) * selectivity
 			qual = plans.NewSliceQual(values...)
 
 		case cond.hasIN:
 			for _, value := range cond.inValues {
-				selectivity += getValueSelectivity(value, ht)
+				selectivity += getValueSelectivity(value, colStats)
 			}
-			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
+			overallCost = RandKVCost * float64(tableStats.RowCount) * selectivity
 			qual = plans.NewEqualQual(cond.inKind, cond.inValues...)
 
 		case cond.hasANY:
 			for _, value := range cond.anyValues {
-				selectivity += getValueSelectivity(value, ht)
+				selectivity += getValueSelectivity(value, colStats)
 			}
-			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
+			overallCost = RandKVCost * float64(tableStats.RowCount) * selectivity
 			qual = plans.NewSliceQual(cond.anyValues...)
 
 		case cond.hasLIKE:
-			selectivity = getPrefixSelectivity(cond.likeValue, ht)
-			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
+			selectivity = getPrefixSelectivity(cond.likeValue, colStats)
+			overallCost = RandKVCost * float64(tableStats.RowCount) * selectivity
 			planKey = TableKey(baseID, table.Id, key)
 			qual = plans.NewLikeQual(cond.likeValue)
 
@@ -508,8 +508,8 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, baseID string,
 				continue
 			}
 
-			selectivity = getRangeSelectivity(cond.loValue, cond.upValue, ht)
-			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
+			selectivity = getRangeSelectivity(cond.loValue, cond.upValue, colStats)
+			overallCost = RandKVCost * float64(tableStats.RowCount) * selectivity
 			planKey = TableKey(baseID, table.Id, key)
 			qual = plans.NewRangeQual(cond.rangeKind, cond.loValue, cond.upValue, cond.lowerInc, cond.upperInc)
 		}

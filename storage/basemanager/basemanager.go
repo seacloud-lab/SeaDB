@@ -37,6 +37,7 @@ const (
 	rowSchemaFlag    byte = '\x05'
 	rowCountKeyFlag  byte = '\x06'
 	tableLockKeyFlag byte = '\x07'
+	statsKeyFlag     byte = '\x08'
 )
 
 var (
