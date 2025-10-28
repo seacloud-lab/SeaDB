@@ -51,6 +51,8 @@ var (
 
 	backgroundBackupCloser *z.Closer
 
+	cleanupDMLLogCloser *z.Closer
+
 	isBackingUp    bool
 	isCleaningBase atomic.Bool
 
@@ -75,6 +77,9 @@ func Init(testing bool) error {
 		go backgroundBackup()
 		go cleanBackupTask()
 	}
+
+	cleanupDMLLogCloser = z.NewCloser(1)
+	go cleanupDMLLog()
 
 	return nil
 }
@@ -118,7 +123,44 @@ type BaseMeta struct {
 	pkCacheById  map[string]*PKCache
 	pkCacheMutex sync.Mutex
 
-	// TODO: DMLLog
+	dmlLogByTableId map[string]*DMLLog
+	dmlLogMutex     sync.Mutex
+}
+
+func (meta *BaseMeta) GetDMLLog(tableId string) *DMLLog {
+	meta.dmlLogMutex.Lock()
+	defer meta.dmlLogMutex.Unlock()
+
+	dmlLog := meta.dmlLogByTableId[tableId]
+	if dmlLog == nil {
+		dmlLog = newDMLLog()
+		meta.dmlLogByTableId[tableId] = dmlLog
+	}
+
+	return dmlLog
+}
+
+func (meta *BaseMeta) CleanupDMLLog() {
+	var dmlLogList []*DMLLog
+	meta.dmlLogMutex.Lock()
+	for _, dmlLog := range meta.dmlLogByTableId {
+		dmlLogList = append(dmlLogList, dmlLog)
+	}
+	meta.dmlLogMutex.Unlock()
+
+	now := time.Now().Unix()
+	for _, dmlLog := range dmlLogList {
+		dmlLog.Lock()
+		for indexId, task := range dmlLog.taskById {
+			if !task.done {
+				continue
+			}
+			if now > task.expireTime {
+				delete(dmlLog.taskById, indexId)
+			}
+		}
+		dmlLog.Unlock()
+	}
 }
 
 // Base is a database object for a given dtable.
@@ -185,6 +227,7 @@ func getBase(uuid string, create bool) (*Base, error) {
 	if !ok {
 		meta = new(BaseMeta)
 		meta.pkCacheById = make(map[string]*PKCache)
+		meta.dmlLogByTableId = make(map[string]*DMLLog)
 		baseMetaMgr[uuid] = meta
 	}
 	base.meta = meta
@@ -652,18 +695,6 @@ func SetBase(uuid string, jsonData []byte) error {
 		if err != nil {
 			return fmt.Errorf("failed to add columns: %w", err)
 		}
-		for _, col := range table.Columns {
-			if col.NeedToIndex() {
-				if index, _ := table.GetIndexMatch(true, col.Key); index == nil {
-					now := time.Now().Unix()
-					index, err = table.buildIndex(context.Background(), now, col)
-					if err != nil {
-						return fmt.Errorf("failed to add index for column %s: %w", col.Key, err)
-					}
-					table.Indexes[index.Id] = index
-				}
-			}
-		}
 
 		err = table.SaveMetadata(true)
 		if err != nil {
@@ -677,6 +708,17 @@ func SetBase(uuid string, jsonData []byte) error {
 		_, err = table.Insert(context.Background(), rows, uuid, nil)
 		if err != nil {
 			return fmt.Errorf("failed to insert rows: %w", err)
+		}
+
+		for _, col := range table.Columns {
+			if col.NeedToIndex() {
+				if index, _ := table.GetIndexMatch(true, col.Key); index == nil {
+					err = table.CreateIndex(context.Background(), []string{col.Name})
+					if err != nil {
+						return fmt.Errorf("failed to add index for column %s: %w", col.Key, err)
+					}
+				}
+			}
 		}
 	}
 
