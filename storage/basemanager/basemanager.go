@@ -674,7 +674,7 @@ func SetBase(uuid string, jsonData []byte) error {
 		if err != nil {
 			return fmt.Errorf("failed to convert rows: %w", err)
 		}
-		err = table.Insert(context.Background(), rows, uuid, nil)
+		_, err = table.Insert(context.Background(), rows, uuid, nil)
 		if err != nil {
 			return fmt.Errorf("failed to insert rows: %w", err)
 		}

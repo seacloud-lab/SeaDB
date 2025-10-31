@@ -23,7 +23,8 @@ type InsertRowsRequest struct {
 }
 
 type InsertRowsResponse struct {
-	RowCount int `json:"inserted_row_count"`
+	PrimaryKeys []uint64 `json:"pks"`
+	RowCount    int      `json:"inserted_row_count"`
 }
 
 func insertRowsCB(w http.ResponseWriter, r *http.Request) *appError {
@@ -45,27 +46,28 @@ func insertRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	count, appErr := insertRows(r.Context(), user.UserName, uuid, req.TableId, req.TableName, jwtToken, req.Rows, applyDefault)
+	pks, count, appErr := insertRows(r.Context(), user.UserName, uuid, req.TableId, req.TableName, jwtToken, req.Rows, applyDefault)
 	if appErr != nil {
 		return appErr
 	}
 
+	rsp.PrimaryKeys = pks
 	rsp.RowCount = count
 	w.Write(encodeJSON(rsp))
 	return nil
 }
 
-func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken string, rows []sqltypes.Row, applyDefault bool) (int, *appError) {
+func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken string, rows []sqltypes.Row, applyDefault bool) ([]uint64, int, *appError) {
 	kvBase, err := basemanager.GetBase(uuid, false)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrBaseNotExist) {
-			return 0, &appError{
+			return nil, 0, &appError{
 				Error:   err,
 				Message: "base not found in big data storage",
 				Code:    http.StatusNotFound,
 			}
 		}
-		return 0, &appError{
+		return nil, 0, &appError{
 			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
@@ -74,25 +76,25 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 	defer kvBase.Close()
 	kvTable, appErr := getTableByIdOrName(kvBase, tableId, tableName)
 	if appErr != nil {
-		return 0, appErr
+		return nil, 0, appErr
 	}
 	rows, err = checkInsertingRows(kvTable, rows, applyDefault)
 	if err != nil {
-		return 0, &appError{
+		return nil, 0, &appError{
 			Message: err.Error(),
 			Code:    http.StatusBadRequest,
 		}
 	}
-	err = kvTable.Insert(ctx, rows, uid, nil)
+	pks, err := kvTable.Insert(ctx, rows, uid, nil)
 	if err != nil {
-		return 0, &appError{
+		return nil, 0, &appError{
 			Error:   fmt.Errorf("failed to insert rows to base %s: %w", uuid, err),
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
 		}
 	}
 
-	return len(rows), nil
+	return pks, len(rows), nil
 }
 
 func checkInsertingRows(table *basemanager.Table, rows []sqltypes.Row, applyDefault bool) ([]sqltypes.Row, error) {

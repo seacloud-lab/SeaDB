@@ -249,12 +249,17 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 	if err != nil {
 		return err
 	}
+
+	wantPKs := []string{
+		"[4,5]",
+		"[6,7]",
+	}
 	for i, c := range testInsertCases {
 		requestBody, err := json.Marshal(c)
 		if err != nil {
 			return fmt.Errorf("test insert case[%d] error: %w", i, err)
 		}
-		wantBody := fmt.Sprintf(`{"inserted_row_count":%d}`, len(c.Rows))
+		wantBody := fmt.Sprintf(`{"inserted_row_count":%d, "pks":%s}`, len(c.Rows), wantPKs[i])
 		apitest.New("insertRowsCB-POST-test").
 			Handler(handler).
 			Post(url).

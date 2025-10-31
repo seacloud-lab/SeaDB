@@ -921,17 +921,17 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 
 // Insert inserts a row in table with an operation log.
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid string, mod fkv.Modifier) error {
+func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid string, mod fkv.Modifier) ([]uint64, error) {
 	locked, err := table.isLocked()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if locked {
-		return ErrTableLocked
+		return nil, ErrTableLocked
 	}
 
 	if len(inputRows) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var shouldCommit bool
@@ -945,15 +945,6 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 		bw = x
 	}
 
-	rows := make([]sqltypes.Row, 0, len(inputRows))
-	for _, row := range inputRows {
-		// we ignore already exists rows
-		if !table.canInsert(row) {
-			continue
-		}
-		rows = append(rows, row)
-	}
-
 	var count int
 	defer func() {
 		table.updateRowCount(count)
@@ -964,22 +955,24 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 	pkCache := meta.pkCacheById[table.Id]
 	meta.pkCacheMutex.Unlock()
 
-	items := make([]*Item, 0, len(rows))
+	pks := make([]uint64, 0, len(inputRows))
+	items := make([]*Item, 0, len(inputRows))
 	var pending int
-	for _, row := range rows {
+	for _, row := range inputRows {
 		primaryKey, err := pkCache.getPrimaryKey()
 		if err != nil {
-			return fmt.Errorf("failed to get next sequence: %w", err)
+			return nil, fmt.Errorf("failed to get next sequence: %w", err)
 		}
+		pks = append(pks, primaryKey)
 		item, err := table.insertRow(primaryKey, row, uid, mod)
 		if err != nil {
-			return fmt.Errorf("failed to insert row: %w", err)
+			return nil, fmt.Errorf("failed to insert row: %w", err)
 		}
 		items = append(items, item)
 		if bw != nil {
 			err = bw.Error()
 			if err != nil {
-				return fmt.Errorf("failed to write rows: %w", err)
+				return nil, fmt.Errorf("failed to write rows: %w", err)
 			}
 
 			pending++
@@ -992,31 +985,26 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 		}
 		select {
 		case <-ctx.Done():
-			return context.Canceled
+			return nil, context.Canceled
 		default:
 		}
 	}
 
 	err = table.insertRowsIntoNewIndex(ctx, items, mod)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if shouldCommit {
 		err := bw.Flush()
 		if err != nil {
-			return fmt.Errorf("failed to commit rows: %w", err)
+			return nil, fmt.Errorf("failed to commit rows: %w", err)
 		}
 	}
 
-	count = len(rows)
+	count = len(inputRows)
 
-	select {
-	case <-ctx.Done():
-		return context.Canceled
-	default:
-		return nil
-	}
+	return pks, nil
 }
 
 func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, mod fkv.Modifier) (*Item, error) {
@@ -1037,10 +1025,6 @@ func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, m
 		}
 	}
 	return newItem, nil
-}
-
-func (table *Table) canInsert(row sqltypes.Row) bool {
-	return true
 }
 
 func makeRowKey(tableID string, primaryKey uint64) []byte {
