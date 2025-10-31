@@ -86,7 +86,7 @@ func (p *updateStatisticsPool) handleUpdateStatistics(ctx context.Context, obj w
 		return fmt.Errorf("failed to get table %s in base %s: %w", task.TableId, task.BaseId, err)
 	}
 
-	err = table.UpdateStats()
+	err = table.UpdateStats(false)
 	if err != nil {
 		return fmt.Errorf("failed to update table statistics for table %s in base %s: %w", task.TableId, task.BaseId, err)
 	}

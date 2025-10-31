@@ -19,11 +19,12 @@ var SQLConfig option.SQLConfig
 
 func Init(config option.SQLConfig) {
 	SQLConfig = config
-	CpuOpCost = 0.05
-	HashOpCost = 0.002
-	RandKVCost = 3.0
-	BufferFileCost = 2.2
-	SeqKVCost = 1.0
+	SeqGetCost = 1.0
+	RandGetCost = 60.0
+	SeqIOCost = 1.5
+	RandIOCost = 4.0
+	BufferCost = 0.2
+	HashGroupCost = 0.002
 }
 
 type Flags struct {

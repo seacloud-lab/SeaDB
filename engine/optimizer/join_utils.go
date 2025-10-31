@@ -214,24 +214,34 @@ func costHash(rows float64) float64 {
 	if rows <= 0 {
 		return 0
 	}
-	return rows * HashOpCost
+	return rows * HashGroupCost
 }
 
 func costBuffering(rows float64) float64 {
 	if rows < 100000 {
 		return 0
 	}
-	return BufferFileCost * float64(rows)
+	return BufferCost * float64(rows)
 }
 
-func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, cond *JoinCondition, tableStats map[string]*plan.TableStats) float64 {
+func costTableScan(stats *plan.TableStats) float64 {
+	return float64(stats.RowCount) * (SeqGetCost + stats.SizePerRow/100*SeqIOCost)
+}
+
+func costIndexScan(indexID string, stats *plan.TableStats, selectivity float64) float64 {
+	return float64(stats.RowCount) * selectivity * (SeqGetCost + stats.SizePerItem[indexID]/100*SeqIOCost + RandGetCost + stats.SizePerRow/100*RandIOCost)
+}
+
+func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, indexID string, cond *JoinCondition, tableStats map[string]*plan.TableStats) float64 {
 	var (
 		cardinality      float64
 		joinsPerOuterRow float64
-	)
 
-	outerTableRowCount := float64(tableStats[TableKey(cond.Base1ID, cond.Table1ID)].RowCount)
-	innerTableRowCount := float64(tableStats[TableKey(cond.Base2ID, cond.Table2ID)].RowCount)
+		outerTableRowCount    = float64(tableStats[TableKey(cond.Base1ID, cond.Table1ID)].RowCount)
+		innerTableRowCount    = float64(tableStats[TableKey(cond.Base2ID, cond.Table2ID)].RowCount)
+		innerTableSizePerRow  = tableStats[TableKey(cond.Base2ID, cond.Table2ID)].SizePerRow
+		innerIndexSizePerItem = tableStats[TableKey(cond.Base2ID, cond.Table2ID)].SizePerItem[indexID]
+	)
 
 	cardinality1, ok1 := getCardinality(qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
 	cardinality2, ok2 := getCardinality(qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
@@ -260,7 +270,7 @@ func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, cond *JoinConditi
 		totalJoins = min(totalJoins, innerTableRowCount)
 	}
 
-	overallCost := outerPlan.Cost.OverallCost + RandKVCost*totalJoins
+	overallCost := outerPlan.Cost.OverallCost + totalJoins*(RandGetCost+innerIndexSizePerItem/100*RandIOCost+RandGetCost+innerTableSizePerRow/100*RandIOCost)
 
 	return overallCost
 }

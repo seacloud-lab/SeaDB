@@ -7,13 +7,19 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/big"
-	"reflect"
+	"slices"
 	"sync/atomic"
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
+)
+
+const (
+	IndexMatchExact IndexMatchMode = iota
+	IndexMatchPrefix
+	IndexMatchContains
 )
 
 var (
@@ -34,40 +40,28 @@ type Index struct {
 	IsDeleted bool `json:"is_deleted"` // only accessed within basemanager
 }
 
-// GetIndexMatch returns the index which matches the columnKeys, it
-// returns nil if not found
-func (table *Table) GetIndexMatch(checkKinds bool, columnKeys ...string) (*Index, error) {
-	kinds := make([]sqltypes.Kind, len(columnKeys))
-	for i, key := range columnKeys {
-		if column, ok := table.ColumnsByKey[key]; ok {
-			kinds[i] = column.Kind
-		} else {
-			return nil, fmt.Errorf("base %s table %s GetIndexMatch error: undefined column %v", table.Base.ID, table.Id, key)
-		}
-	}
-	for _, index := range table.Indexes {
-		if checkKinds {
-			if reflect.DeepEqual(index.ColumnKeys, columnKeys) && reflect.DeepEqual(index.ColumnKinds, kinds) {
-				return index, nil
-			}
-		} else {
-			if reflect.DeepEqual(index.ColumnKeys, columnKeys) {
-				return index, nil
-			}
-		}
-	}
-	return nil, nil
-}
+type IndexMatchMode int
 
-// GetIndexContains returns a list of index which include columnKey
-// in their indexed columns
-func (table *Table) GetIndexContains(columnKey string) []*Index {
+func (table *Table) GetIndexes(mode IndexMatchMode, columnKeys ...string) []*Index {
 	var indexes []*Index
 	for _, index := range table.Indexes {
-		for _, key := range index.ColumnKeys {
-			if key == columnKey {
+		switch mode {
+		case IndexMatchExact:
+			if slices.Compare(index.ColumnKeys, columnKeys) == 0 {
 				indexes = append(indexes, index)
-				break
+			}
+		case IndexMatchPrefix:
+			n := min(len(index.ColumnKeys), len(columnKeys))
+			keys := index.ColumnKeys[:n]
+			if slices.Compare(keys, columnKeys) == 0 {
+				indexes = append(indexes, index)
+			}
+		case IndexMatchContains:
+			for _, key := range columnKeys {
+				if slices.Contains(index.ColumnKeys, key) {
+					indexes = append(indexes, index)
+					break
+				}
 			}
 		}
 	}
@@ -89,7 +83,7 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 	}
 
 	// In order not to create duplicated indexe when the kind of columns changes, there is no need to check kinds when creating an index.
-	if index, _ := table.GetIndexMatch(false, toColumnKeys(columns)...); index != nil {
+	if len(table.GetIndexes(IndexMatchExact, toColumnKeys(columns)...)) > 0 {
 		return ErrIndexDuplicated
 	}
 
@@ -302,6 +296,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 	if err != nil {
 		return fmt.Errorf("failed to save metadata: %w", err)
 	}
+	t.UpdateStats(true)
 
 	return nil
 }
@@ -443,7 +438,11 @@ func encodeIndexValues(buf *bytes.Buffer, columns []*sqltypes.Column, values []i
 		case sqltypes.KindString, sqltypes.KindSlice:
 			if x, ok := values[i].(string); ok {
 				buf.WriteByte('\x01')
-				encodeStringValue(buf, x, forSeek)
+				if i == len(columns)-1 {
+					encodeStringValue(buf, x, forSeek)
+				} else {
+					encodeStringValue(buf, x, false)
+				}
 			} else {
 				buf.WriteByte('\x00')
 			}

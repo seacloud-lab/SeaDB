@@ -198,9 +198,9 @@ func CreateTable(baseID, tableName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	table.UpdateStats(true)
 
 	return tableId, nil
-
 }
 
 func getExistTableIds(base *Base) (map[string]struct{}, error) {
@@ -860,15 +860,15 @@ func (table *Table) readRow(key uint64, tx fkv.Txn) (sqltypes.Row, error) {
 	return row, nil
 }
 
-func (table *Table) ScanKVRows(forJoin bool, tx fkv.Txn) *utils.Iter2[uint64, *sqltypes.KVRow] {
-	return utils.NewIter2(func(yield func(uint64, *sqltypes.KVRow) bool) error {
+func (table *Table) ScanKVRows(forJoin bool, tx fkv.Txn) *utils.Iter[*sqltypes.KVRow] {
+	return utils.NewIter(func(yield func(*sqltypes.KVRow) bool) error {
 		descriptor := table.rowSchema.Messages().ByName("Row")
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
 		it := tx.Scan(prefix, nil, false)
 		for key, val := range it.Range() {
 			pkey := binary.BigEndian.Uint64(key[5:])
 			kvRow := sqltypes.NewKVRow(descriptor, pkey, val, forJoin)
-			if !yield(pkey, kvRow) {
+			if !yield(kvRow) {
 				return nil
 			}
 		}
@@ -1138,7 +1138,7 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 	item := Item{key: primaryKey, row: row}
 
 	for key := range updatedRow {
-		for _, index := range table.GetIndexContains(key) {
+		for _, index := range table.GetIndexes(IndexMatchContains, key) {
 			err = index.delete(&item, mod)
 			if err != nil {
 				return nil, fmt.Errorf("failed to delete index item: %w", err)
@@ -1162,7 +1162,7 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 	mod.Set(rowKey, rowVal)
 
 	for key := range updatedRow {
-		for _, index := range table.GetIndexContains(key) {
+		for _, index := range table.GetIndexes(IndexMatchContains, key) {
 			err = index.insert(&item, mod)
 			if err != nil {
 				return nil, fmt.Errorf("failed to insert index item: %w", err)

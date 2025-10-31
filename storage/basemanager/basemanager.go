@@ -689,7 +689,7 @@ func SetBase(uuid string, jsonData []byte) error {
 
 		for _, col := range table.Columns {
 			if col.NeedToIndex() {
-				if index, _ := table.GetIndexMatch(true, col.Key); index == nil {
+				if len(table.GetIndexes(IndexMatchExact, col.Key)) == 0 {
 					err = table.CreateIndex(context.Background(), []string{col.Name})
 					if err != nil {
 						return fmt.Errorf("failed to add index for column %s: %w", col.Key, err)

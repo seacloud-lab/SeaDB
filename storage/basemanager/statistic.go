@@ -19,7 +19,7 @@ const (
 	SampleRowCount int = 30000
 )
 
-func (table *Table) UpdateStats() error {
+func (table *Table) UpdateStats(skipRows bool) error {
 	rtx, err := table.Base.NewReadTx()
 	if err != nil {
 		return fmt.Errorf("failed to start read tx: %w", err)
@@ -30,10 +30,13 @@ func (table *Table) UpdateStats() error {
 	if err != nil {
 		return fmt.Errorf("failed to get sample rows: %w", err)
 	}
-
 	err = table.updateTableStats(rtx, count)
 	if err != nil {
 		return fmt.Errorf("failed to update table stats: %w", err)
+	}
+
+	if skipRows {
+		return nil
 	}
 
 	err = table.updateColumnStats(rtx, count, rows)
@@ -44,24 +47,24 @@ func (table *Table) UpdateStats() error {
 	return nil
 }
 
-func (table *Table) getSampleRows(tx fkv.Txn, size int) (int64, []*Item, error) {
+func (table *Table) getSampleRows(tx fkv.Txn, size int) (int64, []*sqltypes.KVRow, error) {
 	var (
 		count int64
-		rows  []*Item
+		rows  []*sqltypes.KVRow
 	)
 
-	it := table.scanRowItems(tx)
-	for item := range it.Range() {
+	it := table.ScanKVRows(false, tx)
+	for row := range it.Range() {
 		count++
 
 		if len(rows) < size {
-			rows = append(rows, item)
+			rows = append(rows, row)
 			continue
 		}
 
 		i := rand.IntN(int(count))
 		if i < len(rows) {
-			rows[i] = item
+			rows[i] = row
 		}
 	}
 	if it.Error() != nil {
@@ -108,7 +111,7 @@ func (table *Table) updateTableStats(tx fkv.Txn, count int64) error {
 	return nil
 }
 
-func (table *Table) updateColumnStats(tx fkv.Txn, count int64, rows []*Item) error {
+func (table *Table) updateColumnStats(tx fkv.Txn, count int64, rows []*sqltypes.KVRow) error {
 	it := tx.Scan(table.makeColumnStatsKey(""), nil, false)
 	for key := range it.Range() {
 		colKey := table.parseColumnStatsKey(key)
@@ -126,6 +129,11 @@ func (table *Table) updateColumnStats(tx fkv.Txn, count int64, rows []*Item) err
 	}
 
 	for _, col := range table.Columns {
+		if col.Kind == sqltypes.KindSlice ||
+			col.Kind == sqltypes.KindOther {
+			continue
+		}
+
 		var stats sqltypes.ColumnStats
 		stats.CreatedAt = time.Now().Unix()
 		stats.RowCount = count
@@ -147,15 +155,15 @@ func (table *Table) updateColumnStats(tx fkv.Txn, count int64, rows []*Item) err
 	return nil
 }
 
-func (table *Table) generateHistogram(count int64, rows []*Item, key string) (float64, []sqltypes.Bucket) {
+func (table *Table) generateHistogram(count int64, rows []*sqltypes.KVRow, key string) (float64, []sqltypes.Bucket) {
 	values := make([]any, len(rows))
 	if key == "_pk" {
-		for i, item := range rows {
-			values[i] = int64(item.key)
+		for i, row := range rows {
+			values[i] = int64(row.PKey)
 		}
 	} else {
-		for i, item := range rows {
-			values[i] = item.row.Get(key)
+		for i, row := range rows {
+			values[i] = row.Get(key)
 		}
 	}
 
@@ -183,7 +191,7 @@ func (table *Table) generateHistogram(count int64, rows []*Item, key string) (fl
 	nullFreq := float64(nullCount) / float64(count)
 
 	var (
-		size    = (len(uniques) + 99) / 100
+		size    = max((len(uniques)+99)/100, 1)
 		passed  int64
 		buckets []sqltypes.Bucket
 	)
@@ -228,5 +236,29 @@ func (table *Table) GetColumnStats(colKey string) (*sqltypes.ColumnStats, error)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal: %w", err)
 	}
+
+	if col := table.ColumnsByKey[colKey]; col != nil {
+		switch col.Kind {
+		case sqltypes.KindInt:
+			for i, bucket := range stats.Buckets {
+				if n, ok := bucket.Begin.(float64); ok {
+					stats.Buckets[i].Begin = int64(n)
+				}
+				if n, ok := bucket.End.(float64); ok {
+					stats.Buckets[i].End = int64(n)
+				}
+			}
+		case sqltypes.KindTime:
+			for i, bucket := range stats.Buckets {
+				if s, ok := bucket.Begin.(string); ok {
+					stats.Buckets[i].Begin, _ = time.Parse(time.RFC3339, s)
+				}
+				if s, ok := bucket.End.(string); ok {
+					stats.Buckets[i].End, _ = time.Parse(time.RFC3339, s)
+				}
+			}
+		}
+	}
+
 	return &stats, nil
 }
