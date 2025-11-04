@@ -352,14 +352,25 @@ func (base *Base) GetTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 // getTableByName is the internal function for GetTableByName.
 // It doesn't check whether the table is marked as deleted.
 func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Table, error) {
-	table, ok := base.tableCacheByName[name]
-	if ok {
-		return table, nil
-	}
+	var table *Table
+	var err error
 
-	table, err := base.readTableByName(name, tx)
-	if err != nil {
-		return nil, err
+	if skipCache {
+		table, err = base.readTableByName(name, tx)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		var ok bool
+		table, ok = base.tableCacheByName[name]
+		if ok {
+			return table, nil
+		}
+
+		table, err = base.readTableByName(name, tx)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	tableId := table.Id
@@ -371,6 +382,9 @@ func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 		go base.genPrimaryKey(pkCache)
 	}
 	base.meta.pkCacheMutex.Unlock()
+
+	base.tableCacheByName[name] = table
+	base.tableCacheByID[tableId] = table
 
 	return table, nil
 }
@@ -424,14 +438,25 @@ func (base *Base) GetTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 // getTableByID is the internal function for GetTableByID.
 // It doesn't check whether the table is marked as deleted.
 func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, error) {
-	table, ok := base.tableCacheByID[id]
-	if ok {
-		return table, nil
-	}
+	var table *Table
+	var err error
 
-	table, err := base.readTableByID(id, tx)
-	if err != nil {
-		return nil, err
+	if skipCache {
+		table, err = base.readTableByID(id, tx)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		var ok bool
+		table, ok = base.tableCacheByID[id]
+		if ok {
+			return table, nil
+		}
+
+		table, err = base.readTableByID(id, tx)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	base.meta.pkCacheMutex.Lock()
@@ -442,6 +467,9 @@ func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 		go base.genPrimaryKey(pkCache)
 	}
 	base.meta.pkCacheMutex.Unlock()
+
+	base.tableCacheByName[table.Name] = table
+	base.tableCacheByID[id] = table
 
 	return table, nil
 
@@ -943,8 +971,6 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 	meta.pkCacheMutex.Unlock()
 
 	dmlLog := meta.GetDMLLog(table.Id)
-	dmlLog.RLock()
-	defer dmlLog.RUnlock()
 
 	pks := make([]uint64, 0, len(inputRows))
 	items := make([]*Item, 0, len(inputRows))
@@ -955,7 +981,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 			return nil, fmt.Errorf("failed to get next sequence: %w", err)
 		}
 		pks = append(pks, primaryKey)
-		item, err := table.insertRow(primaryKey, row, uid, mod, dmlLog)
+		item, err := table.insertRow(primaryKey, row, uid, mod)
 		if err != nil {
 			return nil, fmt.Errorf("failed to insert row: %w", err)
 		}
@@ -996,7 +1022,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 	return pks, nil
 }
 
-func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, mod fkv.Modifier, dmlLog *DMLLog) (*Item, error) {
+func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, mod fkv.Modifier) (*Item, error) {
 	newItem := &Item{key: primaryKey, row: row}
 
 	key := makeRowKey(table.Id, newItem.key)
@@ -1010,18 +1036,6 @@ func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, m
 
 	for _, index := range table.Indexes {
 		if err := index.insert(newItem, mod); err != nil {
-			return nil, fmt.Errorf("failed to insert index item: %w", err)
-		}
-	}
-
-	for indexId, task := range dmlLog.taskById {
-		if !task.done {
-			continue
-		}
-		if _, ok := table.Indexes[indexId]; ok {
-			continue
-		}
-		if err := task.index.insert(newItem, mod); err != nil {
 			return nil, fmt.Errorf("failed to insert index item: %w", err)
 		}
 	}
@@ -1068,13 +1082,11 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
-	dmlLog.RLock()
-	defer dmlLog.RUnlock()
 
 	items := make([]*Item, 0, len(rows))
 
 	for _, row := range rows {
-		item, err := table.updateRow(row.PKey, row.Data, uid, tx, mod, dmlLog)
+		item, err := table.updateRow(row.PKey, row.Data, uid, tx, mod)
 		if err != nil {
 			return fmt.Errorf("failed to update row: %w", err)
 		}
@@ -1117,7 +1129,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 	}
 }
 
-func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid string, tx fkv.Txn, mod fkv.Modifier, dmlLog *DMLLog) (*Item, error) {
+func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid string, tx fkv.Txn, mod fkv.Modifier) (*Item, error) {
 	row, err := table.readRow(primaryKey, tx)
 	if errors.Is(err, fkv.ErrKeyNotFound) {
 		return nil, nil
@@ -1128,16 +1140,6 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 
 	for key := range updatedRow {
 		for _, index := range table.GetIndexContains(key) {
-			err = index.delete(&item, mod)
-			if err != nil {
-				return nil, fmt.Errorf("failed to delete index item: %w", err)
-			}
-		}
-
-		for _, index := range dmlLog.GetIndexContains(key) {
-			if _, ok := table.Indexes[index.Id]; ok {
-				continue
-			}
 			err = index.delete(&item, mod)
 			if err != nil {
 				return nil, fmt.Errorf("failed to delete index item: %w", err)
@@ -1162,16 +1164,6 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 
 	for key := range updatedRow {
 		for _, index := range table.GetIndexContains(key) {
-			err = index.insert(&item, mod)
-			if err != nil {
-				return nil, fmt.Errorf("failed to insert index item: %w", err)
-			}
-		}
-
-		for _, index := range dmlLog.GetIndexContains(key) {
-			if _, ok := table.Indexes[index.Id]; ok {
-				continue
-			}
 			err = index.insert(&item, mod)
 			if err != nil {
 				return nil, fmt.Errorf("failed to insert index item: %w", err)
@@ -1203,12 +1195,7 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLink
 		mod = bw
 	}
 
-	meta := table.Base.meta
-	dmlLog := meta.GetDMLLog(table.Id)
-	dmlLog.RLock()
-	defer dmlLog.RUnlock()
-
-	err := table.delete(ctx, primaryKeys, deleteLinks, txn, mod, dmlLog, recordLogs)
+	err := table.delete(ctx, primaryKeys, deleteLinks, txn, mod, recordLogs)
 	if err != nil {
 		return err
 	}
@@ -1223,7 +1210,7 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	return nil
 }
 
-func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier, dmlLog *DMLLog, record bool) error {
+func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier, record bool) error {
 	var count int
 	defer func() {
 		tableCount, err := table.RowCount()
@@ -1242,6 +1229,9 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 		}
 	}()
 
+	meta := table.Base.meta
+	dmlLog := meta.GetDMLLog(table.Id)
+
 	var bw *fkv.BatchWriter
 	if x, ok := mod.(*fkv.BatchWriter); ok {
 		bw = x
@@ -1250,7 +1240,7 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	var pending int
 	items := make([]*Item, 0, len(primaryKeys))
 	for _, key := range primaryKeys {
-		item, err := table.deleteRow(key, deleteLinks, txn, mod, dmlLog)
+		item, err := table.deleteRow(key, deleteLinks, txn, mod)
 		if err != nil {
 			return fmt.Errorf("failed to delete row: %w", err)
 		}
@@ -1293,7 +1283,7 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	}
 }
 
-func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier, dmlLog *DMLLog) (*Item, error) {
+func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier) (*Item, error) {
 	row, err := table.readRow(primaryKey, txn)
 	if errors.Is(err, fkv.ErrKeyNotFound) {
 		return nil, nil
@@ -1309,18 +1299,6 @@ func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, 
 
 	for _, index := range table.Indexes {
 		if err := index.delete(newItem, mod); err != nil {
-			return nil, fmt.Errorf("failed to delete index: %w", err)
-		}
-	}
-
-	for indexId, task := range dmlLog.taskById {
-		if !task.done {
-			continue
-		}
-		if _, ok := table.Indexes[indexId]; ok {
-			continue
-		}
-		if err := task.index.delete(newItem, mod); err != nil {
 			return nil, fmt.Errorf("failed to delete index: %w", err)
 		}
 	}

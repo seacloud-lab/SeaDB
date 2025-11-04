@@ -51,8 +51,6 @@ var (
 
 	backgroundBackupCloser *z.Closer
 
-	cleanupDMLLogCloser *z.Closer
-
 	isBackingUp    bool
 	isCleaningBase atomic.Bool
 
@@ -77,9 +75,6 @@ func Init(testing bool) error {
 		go backgroundBackup()
 		go cleanBackupTask()
 	}
-
-	cleanupDMLLogCloser = z.NewCloser(1)
-	go cleanupDMLLog()
 
 	return nil
 }
@@ -140,29 +135,6 @@ func (meta *BaseMeta) GetDMLLog(tableId string) *DMLLog {
 	return dmlLog
 }
 
-func (meta *BaseMeta) CleanupDMLLog() {
-	var dmlLogList []*DMLLog
-	meta.dmlLogMutex.Lock()
-	for _, dmlLog := range meta.dmlLogByTableId {
-		dmlLogList = append(dmlLogList, dmlLog)
-	}
-	meta.dmlLogMutex.Unlock()
-
-	now := time.Now().Unix()
-	for _, dmlLog := range dmlLogList {
-		dmlLog.Lock()
-		for indexId, task := range dmlLog.taskById {
-			if !task.done {
-				continue
-			}
-			if now > task.expireTime {
-				delete(dmlLog.taskById, indexId)
-			}
-		}
-		dmlLog.Unlock()
-	}
-}
-
 // Base is a database object for a given dtable.
 type Base struct {
 	kv *fkv.FKV
@@ -182,6 +154,10 @@ type Base struct {
 	tableCacheByID map[string]*Table
 
 	meta *BaseMeta
+}
+
+func (base *Base) GetDMLLog(tableId string) *DMLLog {
+	return base.meta.GetDMLLog(tableId)
 }
 
 // GetBase returns a new Base object.

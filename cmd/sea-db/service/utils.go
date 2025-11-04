@@ -8,7 +8,7 @@ import (
 	"github.com/seafileltd/sea-db/storage/basemanager"
 )
 
-func getTableByIdOrName(base *basemanager.Base, tableId, tableName string) (*basemanager.Table, *appError) {
+func getTableByIdOrName(base *basemanager.Base, tableId, tableName string, skipCache bool) (*basemanager.Table, *appError) {
 	if tableId == "" && tableName == "" {
 		return nil, &appError{
 			Message: "require table_id or table_name",
@@ -16,7 +16,7 @@ func getTableByIdOrName(base *basemanager.Base, tableId, tableName string) (*bas
 		}
 	}
 	if tableId != "" {
-		table, err := base.GetTableByID(tableId, false, nil)
+		table, err := base.GetTableByID(tableId, skipCache, nil)
 		if err == nil {
 			return table, nil
 		}
@@ -29,7 +29,7 @@ func getTableByIdOrName(base *basemanager.Base, tableId, tableName string) (*bas
 		}
 	}
 	if tableName != "" {
-		table, err := base.GetTableByName(tableName, false, nil)
+		table, err := base.GetTableByName(tableName, skipCache, nil)
 		if err == nil {
 			return table, nil
 		}

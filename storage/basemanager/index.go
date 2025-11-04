@@ -117,9 +117,6 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 
 	err = table.finishBuildIndex(ctx, index, dmlLog)
 	if err != nil {
-		dmlLog.Lock()
-		delete(dmlLog.taskById, index.Id)
-		dmlLog.Unlock()
 		return fmt.Errorf("failed to finish index: %w", err)
 	}
 
@@ -180,7 +177,7 @@ func (table *Table) prepareBuildIndex(dmlLog *DMLLog, columns ...*sqltypes.Colum
 		index.ColumnKinds[i] = col.Kind
 	}
 
-	dmlLog.taskById[index.Id] = newIndexTask(&index)
+	dmlLog.taskById[index.Id] = newIndexTask()
 
 	return &index, rtx, nil
 }
@@ -220,8 +217,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 	dmlLog.Lock()
 	task := dmlLog.taskById[index.Id]
 	defer func() {
-		task.done = true
-		task.expireTime = time.Now().Unix() + dmlTaskExpireTime
+		delete(dmlLog.taskById, index.Id)
 		dmlLog.Unlock()
 	}()
 
