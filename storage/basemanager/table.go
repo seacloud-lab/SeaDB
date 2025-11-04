@@ -33,11 +33,6 @@ var (
 	UpdateStatisticsChannel = make(chan *UpdateStatisticsTask, 100)
 )
 
-const (
-	tableLockUpdateTTL  = 300
-	tableLockExpireTime = 600
-)
-
 type UpdateRowCountTask struct {
 	BaseId  string
 	TableId string
@@ -357,14 +352,25 @@ func (base *Base) GetTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 // getTableByName is the internal function for GetTableByName.
 // It doesn't check whether the table is marked as deleted.
 func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Table, error) {
-	table, ok := base.tableCacheByName[name]
-	if ok {
-		return table, nil
-	}
+	var table *Table
+	var err error
 
-	table, err := base.readTableByName(name, tx)
-	if err != nil {
-		return nil, err
+	if skipCache {
+		table, err = base.readTableByName(name, tx)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		var ok bool
+		table, ok = base.tableCacheByName[name]
+		if ok {
+			return table, nil
+		}
+
+		table, err = base.readTableByName(name, tx)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	tableId := table.Id
@@ -376,6 +382,9 @@ func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 		go base.genPrimaryKey(pkCache)
 	}
 	base.meta.pkCacheMutex.Unlock()
+
+	base.tableCacheByName[name] = table
+	base.tableCacheByID[tableId] = table
 
 	return table, nil
 }
@@ -429,14 +438,25 @@ func (base *Base) GetTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 // getTableByID is the internal function for GetTableByID.
 // It doesn't check whether the table is marked as deleted.
 func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, error) {
-	table, ok := base.tableCacheByID[id]
-	if ok {
-		return table, nil
-	}
+	var table *Table
+	var err error
 
-	table, err := base.readTableByID(id, tx)
-	if err != nil {
-		return nil, err
+	if skipCache {
+		table, err = base.readTableByID(id, tx)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		var ok bool
+		table, ok = base.tableCacheByID[id]
+		if ok {
+			return table, nil
+		}
+
+		table, err = base.readTableByID(id, tx)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	base.meta.pkCacheMutex.Lock()
@@ -447,6 +467,9 @@ func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 		go base.genPrimaryKey(pkCache)
 	}
 	base.meta.pkCacheMutex.Unlock()
+
+	base.tableCacheByName[table.Name] = table
+	base.tableCacheByID[id] = table
 
 	return table, nil
 
@@ -922,14 +945,6 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 // Insert inserts a row in table with an operation log.
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
 func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid string, mod fkv.Modifier) ([]uint64, error) {
-	locked, err := table.isLocked()
-	if err != nil {
-		return nil, err
-	}
-	if locked {
-		return nil, ErrTableLocked
-	}
-
 	if len(inputRows) == 0 {
 		return nil, nil
 	}
@@ -954,6 +969,8 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 	meta.pkCacheMutex.Lock()
 	pkCache := meta.pkCacheById[table.Id]
 	meta.pkCacheMutex.Unlock()
+
+	dmlLog := meta.GetDMLLog(table.Id)
 
 	pks := make([]uint64, 0, len(inputRows))
 	items := make([]*Item, 0, len(inputRows))
@@ -990,10 +1007,8 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 		}
 	}
 
-	err = table.insertRowsIntoNewIndex(ctx, items, mod)
-	if err != nil {
-		return nil, err
-	}
+	op := newOperation(opTypeInsert, items)
+	dmlLog.Record(op)
 
 	if shouldCommit {
 		err := bw.Flush()
@@ -1024,6 +1039,7 @@ func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, m
 			return nil, fmt.Errorf("failed to insert index item: %w", err)
 		}
 	}
+
 	return newItem, nil
 }
 
@@ -1036,44 +1052,6 @@ func makeRowKey(tableID string, primaryKey uint64) []byte {
 	return key
 }
 
-func (table *Table) insertRowsIntoNewIndex(ctx context.Context, items []*Item, mod fkv.Modifier) error {
-	// The index may be created during the process of insert rows, so the table should be re-fetched to check for any newly created indexes.
-	t, err := table.Base.getTableByID(table.Id, false, nil)
-	if err != nil {
-		return err
-	}
-
-	var bw *fkv.BatchWriter
-	if x, ok := mod.(*fkv.BatchWriter); ok {
-		bw = x
-	}
-
-	for _, index := range t.Indexes {
-		// Check if the index is newly created and and the items to the newly created index.
-		if _, ok := table.Indexes[index.Id]; ok {
-			continue
-		}
-		for _, item := range items {
-			if err := index.insert(item, mod); err != nil {
-				return fmt.Errorf("failed to insert index item: %w", err)
-			}
-			select {
-			case <-ctx.Done():
-				return context.Canceled
-			default:
-			}
-		}
-		if bw != nil {
-			err = bw.Error()
-			if err != nil {
-				return fmt.Errorf("failed to write rows: %w", err)
-			}
-		}
-	}
-
-	return nil
-}
-
 type UpdatedRow struct {
 	PKey uint64
 	Data sqltypes.Row
@@ -1082,14 +1060,6 @@ type UpdatedRow struct {
 // Update with an operation log
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
 func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, tx fkv.Txn, mod fkv.Modifier) error {
-	locked, err := table.isLocked()
-	if err != nil {
-		return err
-	}
-	if locked {
-		return ErrTableLocked
-	}
-
 	if tx == nil {
 		var err error
 		tx, err = table.Base.NewReadTx()
@@ -1109,6 +1079,9 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 	if x, ok := mod.(*fkv.BatchWriter); ok {
 		bw = x
 	}
+
+	meta := table.Base.meta
+	dmlLog := meta.GetDMLLog(table.Id)
 
 	items := make([]*Item, 0, len(rows))
 
@@ -1138,10 +1111,8 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		}
 	}
 
-	err = table.updateRowsInNewIndex(ctx, rows, items, mod)
-	if err != nil {
-		return err
-	}
+	op := newOperation(opTypeUpdate, items)
+	dmlLog.Record(op)
 
 	if shouldCommit {
 		err := bw.Flush()
@@ -1203,68 +1174,10 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 	return &item, nil
 }
 
-func (table *Table) updateRowsInNewIndex(ctx context.Context, rows []UpdatedRow, items []*Item, mod fkv.Modifier) error {
-	// The index may be created during the process of update rows, so the table should be re-fetched to check for any newly created indexes.
-	t, err := table.Base.getTableByID(table.Id, false, nil)
-	if err != nil {
-		return err
-	}
-
-	var bw *fkv.BatchWriter
-	if x, ok := mod.(*fkv.BatchWriter); ok {
-		bw = x
-	}
-
-	for i, row := range rows {
-		updatedRow := row.Data
-		item := items[i]
-		if item == nil {
-			continue
-		}
-		// Check if the index is newly created and update the items in the newly created index.
-		for key := range updatedRow {
-			for _, index := range t.GetIndexContains(key) {
-				if _, ok := table.Indexes[index.Id]; ok {
-					continue
-				}
-				err = index.delete(item, mod)
-				if err != nil {
-					return fmt.Errorf("failed to delete index item: %w", err)
-				}
-				err = index.insert(item, mod)
-				if err != nil {
-					return fmt.Errorf("failed to insert index item: %w", err)
-				}
-				select {
-				case <-ctx.Done():
-					return context.Canceled
-				default:
-				}
-			}
-		}
-		if bw != nil {
-			err = bw.Error()
-			if err != nil {
-				return fmt.Errorf("failed to write rows: %w", err)
-			}
-		}
-	}
-
-	return nil
-}
-
 // Delete
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
 // if record is true, it will create an operation log.
 func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier, recordLogs bool) error {
-	locked, err := table.isLocked()
-	if err != nil {
-		return err
-	}
-	if locked {
-		return ErrTableLocked
-	}
-
 	if txn == nil {
 		var err error
 		txn, err = table.Base.NewReadTx()
@@ -1282,7 +1195,7 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLink
 		mod = bw
 	}
 
-	err = table.delete(ctx, primaryKeys, deleteLinks, txn, mod, recordLogs)
+	err := table.delete(ctx, primaryKeys, deleteLinks, txn, mod, recordLogs)
 	if err != nil {
 		return err
 	}
@@ -1315,6 +1228,9 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 			log.Infof("recalculate base %s table %s row count, current count is: %d, delete count is %d", table.Base.ID, table.Id, tableCount, count)
 		}
 	}()
+
+	meta := table.Base.meta
+	dmlLog := meta.GetDMLLog(table.Id)
 
 	var bw *fkv.BatchWriter
 	if x, ok := mod.(*fkv.BatchWriter); ok {
@@ -1354,10 +1270,8 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 		}
 	}
 
-	err := table.deleteRowsFromNewIndex(ctx, items, mod)
-	if err != nil {
-		return err
-	}
+	op := newOperation(opTypeDelete, items)
+	dmlLog.Record(op)
 
 	count = len(primaryKeys)
 
@@ -1392,43 +1306,11 @@ func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, 
 	return newItem, nil
 }
 
-func (table *Table) deleteRowsFromNewIndex(ctx context.Context, items []*Item, mod fkv.Modifier) error {
-	// The index may be created during the process of delete rows, so the table should be re-fetched to check for any newly created indexes.
-	t, err := table.Base.getTableByID(table.Id, false, nil)
-	if err != nil {
-		return err
-	}
-
-	var bw *fkv.BatchWriter
-	if x, ok := mod.(*fkv.BatchWriter); ok {
-		bw = x
-	}
-
-	for _, index := range t.Indexes {
-		// Check if the index is newly created and remove the items from the newly created index.
-		if _, ok := table.Indexes[index.Id]; ok {
-			continue
-		}
-		for _, item := range items {
-			if err := index.delete(item, mod); err != nil {
-				return fmt.Errorf("failed to delete index item: %w", err)
-			}
-			select {
-			case <-ctx.Done():
-				return context.Canceled
-			default:
-			}
-		}
-		if bw != nil {
-			err = bw.Error()
-			if err != nil {
-				return fmt.Errorf("failed to write rows: %w", err)
-			}
-		}
-	}
-
-	return nil
-}
+/*
+const (
+	tableLockUpdateTTL  = 300
+	tableLockExpireTime = 600
+)
 
 func (table *Table) lock() (int64, error) {
 	key := new(bytes.Buffer)
@@ -1547,3 +1429,4 @@ func (table *Table) isLocked() (bool, error) {
 
 	return true, nil
 }
+*/

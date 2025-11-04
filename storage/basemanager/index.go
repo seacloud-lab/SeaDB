@@ -14,8 +14,6 @@ import (
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
-
-	log "github.com/sirupsen/logrus"
 )
 
 var (
@@ -95,20 +93,195 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 		return ErrIndexDuplicated
 	}
 
-	leaseExpire, err := table.lock()
-	if err != nil {
-		return fmt.Errorf("failed to lock table: %w", err)
-	}
+	atomic.AddInt64(&indexAddingCount, 1)
 	defer func() {
-		if err := table.unlock(); err != nil {
-			log.Errorf("failed to unlock table: %v", err)
-		}
+		atomic.AddInt64(&indexAddingCount, -1)
 	}()
 
-	index, err := table.buildIndex(ctx, leaseExpire, columns...)
+	meta := table.Base.meta
+	dmlLog := meta.GetDMLLog(table.Id)
+
+	index, rtx, err := table.prepareBuildIndex(dmlLog, columns...)
 	if err != nil {
+		return fmt.Errorf("failed to prepare index: %w", err)
+	}
+	defer rtx.Close()
+
+	err = table.buildIndex(ctx, index, rtx)
+	if err != nil {
+		dmlLog.Lock()
+		delete(dmlLog.taskById, index.Id)
+		dmlLog.Unlock()
 		return fmt.Errorf("failed to build index: %w", err)
 	}
+
+	err = table.finishBuildIndex(ctx, index, dmlLog)
+	if err != nil {
+		return fmt.Errorf("failed to finish index: %w", err)
+	}
+
+	return nil
+}
+
+func (table *Table) DeleteIndex(indexID string) error {
+	meta := table.Base.meta
+	dmlLog := meta.GetDMLLog(table.Id)
+	dmlLog.Lock()
+	delete(dmlLog.taskById, indexID)
+	dmlLog.Unlock()
+
+	meta.Lock()
+	defer meta.Unlock()
+
+	t, err := table.Base.getTableByID(table.Id, true, nil)
+	if err != nil {
+		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
+	}
+
+	if _, ok := t.Indexes[indexID]; !ok {
+		return nil
+	}
+
+	delete(t.Indexes, indexID)
+	t.DeletedIndexes = append(table.DeletedIndexes, indexID)
+
+	err = t.SaveMetadata(false)
+	if err != nil {
+		return fmt.Errorf("failed to save metadata: %w", err)
+	}
+
+	return nil
+}
+
+func (table *Table) prepareBuildIndex(dmlLog *DMLLog, columns ...*sqltypes.Column) (*Index, fkv.Txn, error) {
+	// Acquire the write lock of the DMLLog, this operation will block until no DML operations are being executed.
+	dmlLog.Lock()
+	defer dmlLog.Unlock()
+
+	rtx, err := table.Base.NewReadTx()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	id, err := generateIndexId(rtx, dmlLog.taskById)
+	if err != nil {
+		rtx.Close()
+		return nil, nil, fmt.Errorf("failed to generate index id: %w", err)
+	}
+
+	index := Index{Id: id, columns: columns}
+	index.ColumnKeys = make([]string, len(columns))
+	index.ColumnKinds = make([]sqltypes.Kind, len(columns))
+	for i, col := range columns {
+		index.ColumnKeys[i] = col.Key
+		index.ColumnKinds[i] = col.Kind
+	}
+
+	dmlLog.taskById[index.Id] = newIndexTask()
+
+	return &index, rtx, nil
+}
+
+func (table *Table) buildIndex(ctx context.Context, index *Index, rtx fkv.Txn) error {
+	bw := table.Base.NewBatchWriter()
+
+	it := table.scanRowItems(rtx)
+	for item := range it.Range() {
+		err := index.insert(item, bw)
+		if err != nil {
+			return fmt.Errorf("failed to update index: %w", err)
+		}
+		err = bw.Error()
+		if err != nil {
+			return fmt.Errorf("failed to write index: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return context.Canceled
+		default:
+		}
+	}
+	if it.Error() != nil {
+		return fmt.Errorf("failed to range row items for table %v: %w", table.Id, it.Error())
+	}
+
+	if err := bw.Flush(); err != nil {
+		return fmt.Errorf("failed to commit WriteTx : %w", err)
+	}
+
+	return nil
+}
+
+func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *DMLLog) error {
+	// Acquire the write lock of the DMLLog, this operation will block until no DML operations are being executed.
+	dmlLog.Lock()
+	task := dmlLog.taskById[index.Id]
+	defer func() {
+		delete(dmlLog.taskById, index.Id)
+		dmlLog.Unlock()
+	}()
+
+	bw := table.Base.NewBatchWriter()
+
+	// Since the write lock of DMLLog has been acquired, there are no DML operations in progress at this moment,
+	// and all accesses to ops are valid.
+	for _, op := range task.ops.items {
+		switch op.OpType {
+		case opTypeInsert:
+			for _, item := range op.Items {
+				if err := index.insert(item, bw); err != nil {
+					return fmt.Errorf("failed to insert index item: %w", err)
+				}
+				select {
+				case <-ctx.Done():
+					return context.Canceled
+				default:
+				}
+			}
+		case opTypeDelete:
+			for _, item := range op.Items {
+				if err := index.delete(item, bw); err != nil {
+					return fmt.Errorf("failed to delete index item: %w", err)
+				}
+				select {
+				case <-ctx.Done():
+					return context.Canceled
+				default:
+				}
+			}
+		case opTypeUpdate:
+			for _, item := range op.Items {
+				if item == nil {
+					continue
+				}
+				err := index.delete(item, bw)
+				if err != nil {
+					return fmt.Errorf("failed to delete index item: %w", err)
+				}
+				err = index.insert(item, bw)
+				if err != nil {
+					return fmt.Errorf("failed to insert index item: %w", err)
+				}
+				select {
+				case <-ctx.Done():
+					return context.Canceled
+				default:
+				}
+			}
+		}
+		err := bw.Error()
+		if err != nil {
+			return fmt.Errorf("failed to write index: %w", err)
+		}
+	}
+
+	if err := bw.Flush(); err != nil {
+		return fmt.Errorf("failed to commit WriteTx : %w", err)
+	}
+
+	meta := table.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
 
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
@@ -125,99 +298,18 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 	return nil
 }
 
-func (table *Table) DeleteIndex(indexID string) error {
-	if _, err := table.lock(); err != nil {
-		return fmt.Errorf("failed to lock table: %w", err)
-	}
-	defer func() {
-		if err := table.unlock(); err != nil {
-			log.Errorf("failed to unlock table: %v", err)
-		}
-	}()
-
-	t, err := table.Base.getTableByID(table.Id, true, nil)
-	if err != nil {
-		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
-	}
-
-	delete(t.Indexes, indexID)
-	t.DeletedIndexes = append(table.DeletedIndexes, indexID)
-
-	err = t.SaveMetadata(false)
-	if err != nil {
-		return fmt.Errorf("failed to save metadata: %w", err)
-	}
-
-	return nil
-}
-
-func (table *Table) buildIndex(ctx context.Context, leaseExpire int64, columns ...*sqltypes.Column) (*Index, error) {
-	atomic.AddInt64(&indexAddingCount, 1)
-	defer func() {
-		atomic.AddInt64(&indexAddingCount, -1)
-	}()
-	rtx, err := table.Base.NewReadTx()
-	if err != nil {
-		return nil, err
-	}
-	defer rtx.Close()
-
-	id, err := generateIndexId(rtx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate index id: %w", err)
-	}
-
-	bw := table.Base.NewBatchWriter()
-
-	index := Index{Id: id, columns: columns}
-	index.ColumnKeys = make([]string, len(columns))
-	index.ColumnKinds = make([]sqltypes.Kind, len(columns))
-	for i, col := range columns {
-		index.ColumnKeys[i] = col.Key
-		index.ColumnKinds[i] = col.Kind
-	}
-	if table.Id == "" {
-		return &index, nil
-	}
-
-	it := table.scanRowItems(rtx)
-	for item := range it.Range() {
-		err = index.insert(item, bw)
-		if err != nil {
-			return nil, fmt.Errorf("failed to update index: %w", err)
-		}
-		err = bw.Error()
-		if err != nil {
-			return nil, fmt.Errorf("failed to write index: %w", err)
-		}
-		leaseExpire, err = table.checkAndUpdateLock(leaseExpire)
-		if err != nil {
-			return nil, fmt.Errorf("failed to update table lock: %w", err)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, context.Canceled
-		default:
-		}
-	}
-	if it.Error() != nil {
-		return nil, fmt.Errorf("failed to range row items for table %v: %w", table.Id, it.Error())
-	}
-
-	if err := bw.Flush(); err != nil {
-		return nil, fmt.Errorf("failed to commit WriteTx : %w", err)
-	}
-
-	return &index, nil
-}
-
-func generateIndexId(tx fkv.Txn) (string, error) {
+// generateIndexId additionally checks whether there is a record in taskById to avoid conflicts with other index IDs that are currently being created.
+func generateIndexId(tx fkv.Txn, taskById map[string]*IndexTask) (string, error) {
 	for i := 0; i < 20; i++ {
 		num, err := rand.Int(rand.Reader, big.NewInt(14776336)) // 62 ** 4
 		if err != nil {
 			return "", fmt.Errorf("failed to get randoms: %w", err)
 		}
 		indexId := fmt.Sprintf("%04s", num.Text(62))
+		if _, ok := taskById[indexId]; ok {
+			continue
+		}
+
 		prefix := append([]byte{indexKeyFlag}, []byte(indexId)...)
 
 		var exist bool

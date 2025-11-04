@@ -74,7 +74,16 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 		}
 	}
 	defer kvBase.Close()
-	kvTable, appErr := getTableByIdOrName(kvBase, tableId, tableName)
+
+	tableId, appErr := getTableId(kvBase, tableId, tableName)
+	if appErr != nil {
+		return nil, 0, appErr
+	}
+	dmlLog := kvBase.GetDMLLog(tableId)
+	dmlLog.RLock()
+	defer dmlLog.RUnlock()
+
+	kvTable, appErr := getTableByIdOrName(kvBase, tableId, tableName, true)
 	if appErr != nil {
 		return nil, 0, appErr
 	}
@@ -95,6 +104,36 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 	}
 
 	return pks, len(rows), nil
+}
+
+func getTableId(base *basemanager.Base, tableId, tableName string) (string, *appError) {
+	if tableId == "" && tableName == "" {
+		return "", &appError{
+			Message: "require table_id or table_name",
+			Code:    http.StatusBadRequest,
+		}
+	}
+
+	if tableId != "" {
+		return tableId, nil
+	}
+
+	table, err := base.GetTableByName(tableName, false, nil)
+	if err == nil {
+		return table.Id, nil
+	}
+	if !errors.Is(err, basemanager.ErrTableNotExist) {
+		return "", &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	return "", &appError{
+		Message: fmt.Sprintf("table name [%s] or id [%s] not exists in KV base %s", tableName, tableId, base.ID),
+		Code:    http.StatusNotFound,
+	}
 }
 
 func checkInsertingRows(table *basemanager.Table, rows []sqltypes.Row, applyDefault bool) ([]sqltypes.Row, error) {
@@ -223,7 +262,15 @@ func updateRows(ctx context.Context, token, uid, uuid, tableId, tableName string
 	}
 	defer kvBase.Close()
 
-	bmTable, appErr := getTableByIdOrName(kvBase, tableId, tableName)
+	tableId, appErr := getTableId(kvBase, tableId, tableName)
+	if appErr != nil {
+		return appErr
+	}
+	dmlLog := kvBase.GetDMLLog(tableId)
+	dmlLog.RLock()
+	defer dmlLog.RUnlock()
+
+	bmTable, appErr := getTableByIdOrName(kvBase, tableId, tableName, true)
 	if appErr != nil {
 		return appErr
 	}
@@ -363,7 +410,15 @@ func deleteRows(ctx context.Context, token, uuid, tableId, tableName string, row
 	}
 	defer bmBase.Close()
 
-	bmTable, appErr := getTableByIdOrName(bmBase, tableId, tableName)
+	tableId, appErr := getTableId(bmBase, tableId, tableName)
+	if appErr != nil {
+		return 0, appErr
+	}
+	dmlLog := bmBase.GetDMLLog(tableId)
+	dmlLog.RLock()
+	defer dmlLog.RUnlock()
+
+	bmTable, appErr := getTableByIdOrName(bmBase, tableId, tableName, true)
 	if appErr != nil {
 		return 0, appErr
 	}

@@ -49,7 +49,11 @@ func (op *InsertOp) Start() {
 		mod = wtx
 	}
 
-	table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
+	dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
+	dmlLog.RLock()
+	defer dmlLog.RUnlock()
+
+	table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
 	if err != nil {
 		op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		return
@@ -113,6 +117,10 @@ func (op *UpdateOp) Start() {
 	default:
 	}
 
+	dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
+	dmlLog.RLock()
+	defer dmlLog.RUnlock()
+
 	if len(bmRows) > 0 {
 		// When op.tx is nil, a write transaction (WTX) is opened automatically.
 		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
@@ -128,7 +136,7 @@ func (op *UpdateOp) Start() {
 			mod = wtx
 		}
 
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
 		if err != nil {
 			op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 			return
@@ -190,6 +198,10 @@ func (op *DeleteOp) Start() {
 	default:
 	}
 
+	dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
+	dmlLog.RLock()
+	defer dmlLog.RUnlock()
+
 	if len(keys) > 0 {
 		// When op.tx is nil, a write transaction (WTX) is opened automatically.
 		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
@@ -205,7 +217,7 @@ func (op *DeleteOp) Start() {
 			mod = wtx
 		}
 
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
 		if err != nil {
 			op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 			return
