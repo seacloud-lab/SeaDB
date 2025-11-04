@@ -672,19 +672,16 @@ func (table *Table) checkAndUpdateStatistics() error {
 	if err != nil {
 		return err
 	}
-	lastRows, err := table.LastRowCount()
-	if err != nil {
-		return err
-	}
+	stats, _ := table.GetColumnStats("_pk")
 
-	if lastRows == 0 {
+	if stats == nil || stats.RowCount == 0 {
 		go func() {
 			UpdateStatisticsChannel <- &UpdateStatisticsTask{BaseId: table.Base.ID, TableId: table.Id}
 		}()
 		return nil
 	}
 
-	changes := math.Abs(float64(currentRows-int64(lastRows))) / float64(lastRows)
+	changes := math.Abs(float64(currentRows-int64(stats.RowCount))) / float64(stats.RowCount)
 	if changes >= StatisticRefreshThreshold {
 		go func() {
 			UpdateStatisticsChannel <- &UpdateStatisticsTask{BaseId: table.Base.ID, TableId: table.Id}
@@ -700,35 +697,6 @@ func (table *Table) RowCount() (int64, error) {
 	key.WriteByte(rowCountKeyFlag)
 	key.WriteString(table.Id)
 	key.WriteString("row_count")
-
-	value, err := table.Base.kv.Get(key.Bytes())
-	if errors.Is(err, fkv.ErrKeyNotFound) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	if len(value) == 0 {
-		return 0, nil
-	}
-
-	return int64(binary.LittleEndian.Uint64(value)), nil
-}
-
-func (table *Table) updateLastRowCount(rowCount int) {
-	key := new(bytes.Buffer)
-	key.WriteByte(rowCountKeyFlag)
-	key.WriteString(table.Id)
-	key.WriteString("last_row_count")
-
-	table.updateRowCountWithKey(key.Bytes(), rowCount)
-}
-
-func (table *Table) LastRowCount() (int64, error) {
-	key := new(bytes.Buffer)
-	key.WriteByte(rowCountKeyFlag)
-	key.WriteString(table.Id)
-	key.WriteString("last_row_count")
 
 	value, err := table.Base.kv.Get(key.Bytes())
 	if errors.Is(err, fkv.ErrKeyNotFound) {

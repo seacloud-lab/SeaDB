@@ -436,6 +436,8 @@ func (planner *SelectPlanner) searchConditionalPlans(ts *TableSet, table *bm.Tab
 	}
 }
 
+// matchConditionalPlans tries to match the conditions on the index columns.
+// For multi-column indexes, it may match part of the columns.
 func (planner *SelectPlanner) matchConditionalPlans(ts *TableSet, table *bm.Table, index *bm.Index, depth int, conds map[string]*columnConds, quals []plans.Qualifier, selectivities float64) {
 	planner.buildConditionalPlans(ts, table, index, depth, conds, quals, selectivities)
 
@@ -443,6 +445,8 @@ func (planner *SelectPlanner) matchConditionalPlans(ts *TableSet, table *bm.Tabl
 		return
 	}
 
+	// Try to match the next column only when the current column has an
+	// equality condition.
 	columnKey := index.ColumnKeys[depth]
 	cond, ok := conds[columnKey]
 	stats, _ := table.GetColumnStats(columnKey)

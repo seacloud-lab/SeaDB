@@ -19,7 +19,9 @@ const (
 	SampleRowCount int = 30000
 )
 
-func (table *Table) UpdateStats(skipRows bool) error {
+// UpdateStats updates the table and column statistics.
+// If skipColumnStats is true, only table statistics will be updated.
+func (table *Table) UpdateStats(skipColumnStats bool) error {
 	rtx, err := table.Base.NewReadTx()
 	if err != nil {
 		return fmt.Errorf("failed to start read tx: %w", err)
@@ -35,7 +37,7 @@ func (table *Table) UpdateStats(skipRows bool) error {
 		return fmt.Errorf("failed to update table stats: %w", err)
 	}
 
-	if skipRows {
+	if skipColumnStats {
 		return nil
 	}
 

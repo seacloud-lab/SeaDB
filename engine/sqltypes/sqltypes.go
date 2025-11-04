@@ -551,8 +551,11 @@ type ColumnStats struct {
 }
 
 type Bucket struct {
-	Begin any     `json:"begin"`
-	End   any     `json:"end"`
-	Freq  float64 `json:"freq"`
-	Dist  int64   `json:"dist"`
+	Begin any `json:"begin"`
+	End   any `json:"end"`
+	// Freq is the cumulative frequency of the end value in the bucket.
+	// Note: null values are not counted in the frequency.
+	Freq float64 `json:"freq"`
+	// Dist is the number of distinct values in the bucket.
+	Dist int64 `json:"dist"`
 }

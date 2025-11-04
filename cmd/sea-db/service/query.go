@@ -765,6 +765,7 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 			Message: "the \"columns\" parameter should not be empty",
 		}
 	}
+	// Duplicate column names are not allowed.
 	cols := make(map[string]struct{})
 	for _, col := range req.Columns {
 		if _, ok := cols[col]; ok {
