@@ -377,9 +377,10 @@ func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 type DelColumnOptionRequest struct {
-	TableId   string `json:"table_id"`
-	ColumnKey string `json:"column_key"`
-	OptionId  string `json:"option_id"`
+	TableId   string   `json:"table_id"`
+	ColumnKey string   `json:"column_key"`
+	OptionId  string   `json:"option_id"`
+	OptionIds []string `json:"option_ids"`
 }
 
 type DelColumnOptionResponse struct {
@@ -443,7 +444,25 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	err = table.DeleteColumnOption(req.ColumnKey, req.OptionId)
+	optionIds := make(map[string]struct{})
+	if req.OptionId != "" {
+		optionIds[req.OptionId] = struct{}{}
+	}
+	for _, optionId := range req.OptionIds {
+		if optionId != "" {
+			optionIds[optionId] = struct{}{}
+		}
+	}
+
+	if len(optionIds) == 0 {
+		return &appError{
+			Error:   err,
+			Message: "no option id",
+			Code:    http.StatusBadRequest,
+		}
+	}
+
+	err = table.DeleteColumnOption(req.ColumnKey, optionIds)
 	if err != nil {
 		return &appError{
 			Error:   err,
