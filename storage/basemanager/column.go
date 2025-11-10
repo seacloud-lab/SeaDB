@@ -24,14 +24,14 @@ func (table *Table) CreateColumn(columnName, columnType string, columnData map[s
 		return "", ErrColumnTypeNotSupported
 	}
 
+	meta := t.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
-
-	meta := t.Base.meta
-	meta.Lock()
-	defer meta.Unlock()
 
 	if _, ok := t.ColumnsByName[columnName]; ok {
 		return "", ErrColumnExist
@@ -87,6 +87,10 @@ func verifyColumnType(columnType string) bool {
 
 // DeleteColumn deletes an existing column in table.
 func (table *Table) DeleteColumn(columnKey string) error {
+	meta := t.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
@@ -94,10 +98,6 @@ func (table *Table) DeleteColumn(columnKey string) error {
 		}
 		return err
 	}
-
-	meta := t.Base.meta
-	meta.Lock()
-	defer meta.Unlock()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
@@ -129,6 +129,10 @@ func (table *Table) DeleteColumn(columnKey string) error {
 
 // UpdateColumn updates an existing column's name in table.
 func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData map[string]any) error {
+	meta := t.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return err
@@ -139,10 +143,6 @@ func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData
 			return ErrColumnExist
 		}
 	}
-
-	meta := t.Base.meta
-	meta.Lock()
-	defer meta.Unlock()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
@@ -175,14 +175,14 @@ func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData
 }
 
 func (table *Table) CreateColumnOption(columnKey, optionName string, optionData map[string]any) (string, error) {
+	meta := t.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return "", err
 	}
-
-	meta := t.Base.meta
-	meta.Lock()
-	defer meta.Unlock()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
@@ -239,14 +239,14 @@ func (table *Table) CreateColumnOption(columnKey, optionName string, optionData 
 }
 
 func (table *Table) DeleteColumnOption(columnKey, optionId string) error {
+	meta := t.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return err
 	}
-
-	meta := t.Base.meta
-	meta.Lock()
-	defer meta.Unlock()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
@@ -290,14 +290,14 @@ func (table *Table) DeleteColumnOption(columnKey, optionId string) error {
 }
 
 func (table *Table) UpdateColumnOption(columnKey, optionId, optionName string, optionData map[string]any) error {
+	meta := t.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return err
 	}
-
-	meta := t.Base.meta
-	meta.Lock()
-	defer meta.Unlock()
 
 	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
