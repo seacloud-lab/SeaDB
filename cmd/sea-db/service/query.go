@@ -918,14 +918,9 @@ func deleteIndex(uuid, tableID string, indexID string) error {
 }
 
 type MetricsInfo struct {
-	NumberOfRequest        int   `json:"request_count"`
-	SizeOfDtableCache      int64 `json:"dtable_cache_size"`
-	BaseCountInDtableCache int   `json:"dtable_cache_base_count"`
-	BaseCountInKeyValue    int   `json:"key_value_cache_base_count"`
-	NumberOfOlapRequest    int64 `json:"olap_request_count"`
-	NumberOfIndexAdding    int64 `json:"index_adding_count"`
-	IsBackingUp            bool  `json:"is_backing_up"`
-	IsCleaningBase         bool  `json:"is_cleaning_base"`
+	NumberOfRequest     int   `json:"request_count"`
+	NumberOfIndexAdding int64 `json:"index_adding_count"`
+	IsCleaningBase      bool  `json:"is_cleaning_base"`
 }
 
 func metricsCB(rsp http.ResponseWriter, r *http.Request) *appError {
@@ -939,10 +934,7 @@ func metricsCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	metricsResp := new(MetricsInfo)
 	metricsResp.NumberOfRequest = len(reqInfoData.Data)
-	metricsResp.BaseCountInKeyValue = basemanager.GetOpenedBaseCount()
-	metricsResp.NumberOfOlapRequest = olapReqCount
 	metricsResp.NumberOfIndexAdding = basemanager.GetIndexAddingCount()
-	metricsResp.IsBackingUp = basemanager.IsBackingUp()
 	metricsResp.IsCleaningBase = basemanager.IsCleaningBase()
 
 	rsp.Write(encodeJSON(metricsResp))
