@@ -104,6 +104,16 @@ func (table *Table) DeleteColumn(columnKey string) error {
 		return nil
 	}
 
+	// When a column is deleted, the indexes related to that column are also removed.
+	index, err := t.GetIndexMatch(true, columnKey)
+	if err != nil {
+		return err
+	}
+	if index != nil {
+		delete(t.Indexes, index.Id)
+		t.DeletedIndexes = append(t.DeletedIndexes, index.Id)
+	}
+
 	columns := t.Columns
 	for i, col := range columns {
 		if col.Key == columnKey {
@@ -111,6 +121,7 @@ func (table *Table) DeleteColumn(columnKey string) error {
 			break
 		}
 	}
+
 	delete(t.ColumnsByKey, columnKey)
 	delete(t.ColumnsByName, column.Name)
 

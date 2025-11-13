@@ -125,11 +125,6 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 
 func (table *Table) DeleteIndex(indexID string) error {
 	meta := table.Base.meta
-	dmlLog := meta.GetDMLLog(table.Id)
-	dmlLog.Lock()
-	delete(dmlLog.taskById, indexID)
-	dmlLog.Unlock()
-
 	meta.Lock()
 	defer meta.Unlock()
 
@@ -143,7 +138,7 @@ func (table *Table) DeleteIndex(indexID string) error {
 	}
 
 	delete(t.Indexes, indexID)
-	t.DeletedIndexes = append(table.DeletedIndexes, indexID)
+	t.DeletedIndexes = append(t.DeletedIndexes, indexID)
 
 	err = t.SaveMetadata(false)
 	if err != nil {
@@ -288,7 +283,20 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
 
-	t.Indexes[index.Id] = index
+	// If a column is deleted during index creation, record the index in the list of deleted indexes.
+	isDeleted := false
+	for _, columnKey := range index.ColumnKeys {
+		if _, ok := t.ColumnsByKey[columnKey]; !ok {
+			isDeleted = true
+			break
+		}
+	}
+
+	if isDeleted {
+		t.DeletedIndexes = append(t.DeletedIndexes, index.Id)
+	} else {
+		t.Indexes[index.Id] = index
+	}
 
 	err = t.SaveMetadata(false)
 	if err != nil {
