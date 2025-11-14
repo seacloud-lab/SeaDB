@@ -21,7 +21,6 @@ var (
 
 	reqInfoData     = ReqInfoData{Data: make(map[string]*utils.ReqInfo)}
 	tokenVerifier   *utils.TokenVerifier
-	olapReqCount    int64
 	enableStdLogOut bool
 )
 
