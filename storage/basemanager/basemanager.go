@@ -514,6 +514,14 @@ func CleanupBase(base *Base) error {
 		if err := base.deleteByPrefix(prefix); err != nil {
 			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
 		}
+		prefix = append([]byte{statsKeyFlag, '\x01'}, tableID...)
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
+		prefix = append([]byte{statsKeyFlag, '\x02'}, tableID...)
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
 	}
 	for _, indexID := range objs.indexIDs {
 		prefix := append([]byte{indexKeyFlag}, indexID...)

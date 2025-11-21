@@ -131,8 +131,7 @@ func (table *Table) updateColumnStats(tx fkv.Txn, count int64, rows []*sqltypes.
 	}
 
 	for _, col := range table.Columns {
-		if col.Kind == sqltypes.KindSlice ||
-			col.Kind == sqltypes.KindOther {
+		if col.Kind == sqltypes.KindOther {
 			continue
 		}
 
@@ -141,7 +140,7 @@ func (table *Table) updateColumnStats(tx fkv.Txn, count int64, rows []*sqltypes.
 		stats.RowCount = count
 
 		if count > 0 {
-			stats.NullFreq, stats.Buckets = table.generateHistogram(count, rows, col.Key)
+			stats.NullFreq, stats.Buckets = table.generateHistogram(col, rows)
 		}
 
 		data, err := json.Marshal(stats)
@@ -157,15 +156,26 @@ func (table *Table) updateColumnStats(tx fkv.Txn, count int64, rows []*sqltypes.
 	return nil
 }
 
-func (table *Table) generateHistogram(count int64, rows []*sqltypes.KVRow, key string) (float64, []sqltypes.Bucket) {
-	values := make([]any, len(rows))
-	if key == "_pk" {
+func (table *Table) generateHistogram(col *sqltypes.Column, rows []*sqltypes.KVRow) (float64, []sqltypes.Bucket) {
+	var values []any
+	if col.Key == "_pk" {
+		values = make([]any, len(rows))
 		for i, row := range rows {
 			values[i] = int64(row.PKey)
 		}
+	} else if col.Kind == sqltypes.KindSlice {
+		for _, row := range rows {
+			slice, _ := row.Get(col.Key).(*sqltypes.SQLSlice)
+			if slice != nil {
+				values = append(values, slice.Elements...)
+			} else {
+				values = append(values, nil)
+			}
+		}
 	} else {
+		values = make([]any, len(rows))
 		for i, row := range rows {
-			values[i] = row.Get(key)
+			values[i] = row.Get(col.Key)
 		}
 	}
 
@@ -190,7 +200,7 @@ func (table *Table) generateHistogram(count int64, rows []*sqltypes.KVRow, key s
 			uniques[len(uniques)-1].count++
 		}
 	}
-	nullFreq := float64(nullCount) / float64(count)
+	nullFreq := float64(nullCount) / float64(len(values))
 
 	var (
 		size    = max((len(uniques)+99)/100, 1)
@@ -205,7 +215,7 @@ func (table *Table) generateHistogram(count int64, rows []*sqltypes.KVRow, key s
 		var bucket sqltypes.Bucket
 		bucket.Begin = chunk[0].value
 		bucket.End = chunk[len(chunk)-1].value
-		bucket.Freq = float64(passed) / float64(len(rows)-int(nullCount))
+		bucket.Freq = float64(passed) / float64(int64(len(values))-nullCount)
 		bucket.Dist = int64(len(chunk))
 		buckets = append(buckets, bucket)
 	}
