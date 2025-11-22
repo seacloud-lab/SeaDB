@@ -928,7 +928,7 @@ func checkWithFormula(base *bm.Base, tableId string, want []string, filter strin
 	var result = make([]string, 0)
 
 	it := table.ScanKVRows(false, rtx)
-	for _, kvRow := range it.Range() {
+	for kvRow := range it.Range() {
 		row := sqltypes.SQLRow(kvRow)
 
 		cal.Calc(row, nil, formula.FilterMode)

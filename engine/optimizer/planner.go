@@ -12,11 +12,12 @@ import (
 )
 
 var (
-	SeqKVCost      float64
-	RandKVCost     float64
-	CpuOpCost      float64
-	HashOpCost     float64
-	BufferFileCost float64
+	SeqGetCost    float64
+	RandGetCost   float64
+	SeqIOCost     float64
+	RandIOCost    float64
+	BufferCost    float64
+	HashGroupCost float64
 
 	ErrExecCostExceeded = errors.New("execution cost exceeded")
 )
@@ -183,17 +184,28 @@ func (planner *SelectPlanner) attachStatistics() error {
 			return err
 		}
 		for _, table := range tables {
-			stats := new(plans.TableStats)
-			planner.tableStats[TableKey(kvBase.ID, table.Id)] = stats
-
-			stats.BaseID = kvBase.ID
-			stats.TableID = table.Id
-			stats.Name = table.Name
+			if table.IsDeleted {
+				continue
+			}
 			rowCount, err := table.RowCount()
 			if err != nil {
 				return err
 			}
-			stats.RowCount += rowCount
+			stats, _ := table.GetTableStats()
+
+			var tableStats plans.TableStats
+			tableStats.BaseID = kvBase.ID
+			tableStats.TableID = table.Id
+			tableStats.Name = table.Name
+			tableStats.RowCount = rowCount
+			tableStats.SizePerItem = make(map[string]float64)
+			if stats != nil && stats.RowCount > 0 {
+				tableStats.SizePerRow = float64(stats.TableSize) / float64(stats.RowCount)
+				for indexID, indexSize := range stats.IndexSize {
+					tableStats.SizePerItem[indexID] = float64(indexSize) / float64(stats.RowCount)
+				}
+			}
+			planner.tableStats[TableKey(kvBase.ID, table.Id)] = &tableStats
 		}
 	}
 
@@ -335,49 +347,45 @@ func (planner *SelectPlanner) searchPrimitivePlans() {
 }
 
 func (planner *SelectPlanner) buildTableScanPlans(ts *TableSet) {
-	baseID := ts.tableElems[0].baseID
-	tableID := ts.tableElems[0].tableID
-	tableKey := TableKey(baseID, tableID)
-	stats := planner.tableStats[tableKey]
-	predicates := mixPredicates(ts.predicates)
-
-	joinIndex := planner.qc.tableJoinIndex[tableKey]
-
-	outputRows := ts.tableRows * ts.predicateSelectivity
-	overallCost := SeqKVCost * float64(stats.RowCount)
+	var (
+		baseID     = ts.tableElems[0].baseID
+		tableID    = ts.tableElems[0].tableID
+		tableKey   = TableKey(baseID, tableID)
+		stats      = planner.tableStats[tableKey]
+		joinIndex  = planner.qc.tableJoinIndex[tableKey]
+		predicates = mixPredicates(ts.predicates)
+	)
 
 	plan := plans.NewTableScanPlan(joinIndex, baseID, tableID, stats.Name, predicates)
 	plan.Cost.StartUpCost = 0
-	plan.Cost.OverallCost = overallCost
-	plan.Cost.OutputRows = outputRows
+	plan.Cost.OverallCost = costTableScan(stats)
+	plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
 
 	ts.plans.SetSPlan("", plan)
 	ts.plans.SetOPlan("", plan)
 }
 
 func (planner *SelectPlanner) buildIndexScanPlans(ts *TableSet) {
-	element := ts.tableElems[0]
-	baseID := element.baseID
-	tableID := element.tableID
+	var (
+		baseID     = ts.tableElems[0].baseID
+		tableID    = ts.tableElems[0].tableID
+		tableKey   = TableKey(baseID, tableID)
+		stats      = planner.tableStats[tableKey]
+		joinIndex  = planner.qc.tableJoinIndex[tableKey]
+		predicates = mixPredicates(ts.predicates)
+	)
+
 	kvBase, ok := planner.qc.bases.KV[baseID]
 	if !ok {
 		return
 	}
-
-	tableKey := TableKey(baseID, tableID)
-	stats := planner.tableStats[tableKey]
 	table, err := kvBase.GetTableByID(tableID, false, planner.qc.txById[kvBase.ID])
 	if err != nil {
 		return
 	}
 
 	for _, columnKey := range planner.interestingOrders[tableKey] {
-		index, err := table.GetIndexMatch(true, columnKey)
-		if err != nil || index == nil {
-			continue
-		}
 		column := table.ColumnsByKey[columnKey]
-
 		// The index of KindSlice column or single-select column doesn't
 		// produce a useful order.
 		if column.Kind == sqltypes.KindSlice ||
@@ -385,24 +393,23 @@ func (planner *SelectPlanner) buildIndexScanPlans(ts *TableSet) {
 			continue
 		}
 
-		qual := plans.NewRangeQual(column.Kind, nil, nil, false, false)
-		outputRows := ts.tableRows * ts.predicateSelectivity
-		overallCost := RandKVCost * float64(stats.RowCount)
+		for _, index := range table.GetIndexes(bm.IndexMatchPrefix, columnKey) {
+			quals := []plans.Qualifier{plans.NewRangeQual(column.Kind, nil, nil, false, false)}
 
-		joinIndex := planner.qc.tableJoinIndex[tableKey]
-		plan := plans.NewIndexScanPlan(joinIndex, baseID, table.Id, table.Name, column.Key, column.Name, index.Id, qual, mixPredicates(ts.predicates), 1)
-		plan.Cost.StartUpCost = 0
-		plan.Cost.OverallCost = overallCost
-		plan.Cost.OutputRows = outputRows
+			plan := plans.NewIndexScanPlan(joinIndex, baseID, table.Id, table.Name, index.Id, []string{column.Key}, []string{column.Name}, quals, predicates)
+			plan.Cost.StartUpCost = 0
+			plan.Cost.OverallCost = costIndexScan(index.Id, stats, 1)
+			plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
 
-		ts.plans.SetSPlan(TableKey(baseID, tableID, columnKey), plan)
-		ts.plans.SetOPlan(TableKey(baseID, tableID, columnKey), plan)
+			ts.plans.SetSPlan(TableKey(baseID, tableID, columnKey), plan)
+			ts.plans.SetOPlan(TableKey(baseID, tableID, columnKey), plan)
+		}
 	}
 
-	planner.buildConditionalPlans(ts, baseID, table)
+	planner.searchConditionalPlans(ts, table)
 }
 
-func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, baseID string, table *bm.Table) {
+func (planner *SelectPlanner) searchConditionalPlans(ts *TableSet, table *bm.Table) {
 	conds := make(map[string]*columnConds)
 	// In some cases, the where condition is directly the column name, such as "WHERE A"
 	// A would be parsed as ast.ColumnNameExpr
@@ -424,105 +431,129 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, baseID string,
 		}
 	}
 
-	tableKey := TableKey(baseID, table.Id)
-	stats := planner.tableStats[tableKey]
-	predicates := mixPredicates(ts.predicates)
-	outputRows := ts.tableRows * ts.predicateSelectivity
+	for _, index := range table.Indexes {
+		planner.matchConditionalPlans(ts, table, index, 0, conds, nil, 1)
+	}
+}
 
-	joinIndex := planner.qc.tableJoinIndex[tableKey]
+// matchConditionalPlans tries to match the conditions on the index columns.
+// For multi-column indexes, it may match part of the columns.
+func (planner *SelectPlanner) matchConditionalPlans(ts *TableSet, table *bm.Table, index *bm.Index, depth int, conds map[string]*columnConds, quals []plans.Qualifier, selectivities float64) {
+	planner.buildConditionalPlans(ts, table, index, depth, conds, quals, selectivities)
 
-	// If there are multiple conditions, one with smallest selectivity will be
-	// chosen.
-	// Precedence:
-	//  1. =, has all of，is exactly
-	//  2. in, has any of
-	//  3. like, range
-	for key, cond := range conds {
-		name := table.ColumnsByKey[key].Name
-		index, err := table.GetIndexMatch(true, key)
-		if err != nil || index == nil {
-			continue
+	if len(index.ColumnKeys) == depth+1 {
+		return
+	}
+
+	// Try to match the next column only when the current column has an
+	// equality condition.
+	columnKey := index.ColumnKeys[depth]
+	cond, ok := conds[columnKey]
+	stats, _ := table.GetColumnStats(columnKey)
+	if ok && cond.hasEqual && stats != nil {
+		quals = append(quals, plans.NewEqualQual(cond.eqKind, cond.eqValue))
+		selectivities = selectivities * getValueSelectivity(cond.eqValue, stats)
+
+		planner.matchConditionalPlans(ts, table, index, depth+1, conds, quals, selectivities)
+	}
+}
+
+func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, table *bm.Table, index *bm.Index, depth int, conds map[string]*columnConds, quals []plans.Qualifier, selectivities float64) {
+	var (
+		baseID      = ts.tableElems[0].baseID
+		tableKey    = TableKey(baseID, table.Id)
+		columnKey   = index.ColumnKeys[depth]
+		tableStats  = planner.tableStats[tableKey]
+		predicates  = mixPredicates(ts.predicates)
+		joinIndex   = planner.qc.tableJoinIndex[tableKey]
+		selectivity float64
+		planKey     string
+	)
+
+	cond, ok := conds[columnKey]
+	if !ok {
+		return
+	}
+	columnStats, _ := table.GetColumnStats(columnKey)
+	if columnStats == nil {
+		return
+	}
+
+	switch {
+	case cond.hasEqual:
+		selectivities = selectivities * getValueSelectivity(cond.eqValue, columnStats)
+		quals = append(quals, plans.NewEqualQual(cond.eqKind, cond.eqValue))
+
+	case cond.hasEXACTLY || cond.hasALL:
+		var values []string
+		for _, value := range cond.exactlyValues {
+			s := getValueSelectivity(value, columnStats)
+			if len(values) == 0 || s < selectivity {
+				values = []string{value}
+				selectivity = s
+			}
 		}
-		ht, ok := getStats(planner.qc, baseID, table.Id, key)
-		if !ok {
-			continue
+		for _, value := range cond.allValues {
+			s := getValueSelectivity(value, columnStats)
+			if len(values) == 0 || s < selectivity {
+				values = []string{value}
+				selectivity = s
+			}
+		}
+		selectivities = selectivities * selectivity
+		quals = append(quals, plans.NewSliceQual(values...))
+
+	case cond.hasIN:
+		for _, value := range cond.inValues {
+			selectivity += getValueSelectivity(value, columnStats)
+		}
+		selectivities = selectivities * selectivity
+		quals = append(quals, plans.NewEqualQual(cond.inKind, cond.inValues...))
+
+	case cond.hasANY:
+		for _, value := range cond.anyValues {
+			selectivity += getValueSelectivity(value, columnStats)
+		}
+		selectivities = selectivities * selectivity
+		quals = append(quals, plans.NewSliceQual(cond.anyValues...))
+
+	case cond.hasLIKE:
+		selectivities = selectivities * getPrefixSelectivity(cond.likeValue, columnStats)
+		quals = append(quals, plans.NewLikeQual(cond.likeValue))
+		if depth == 0 {
+			planKey = TableKey(baseID, table.Id, columnKey)
 		}
 
-		var (
-			selectivity float64
-			overallCost float64
-			planKey     string
-			qual        plans.Qualifier
-		)
-		switch {
-		case cond.hasEqual:
-			selectivity = getValueSelectivity(cond.eqValue, ht)
-			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
-			qual = plans.NewEqualQual(cond.eqKind, cond.eqValue)
-
-		case cond.hasEXACTLY || cond.hasALL:
-			var values []string
-			for _, value := range cond.exactlyValues {
-				s := getValueSelectivity(value, ht)
-				if len(values) == 0 || s < selectivity {
-					values = []string{value}
-					selectivity = s
-				}
-			}
-			for _, value := range cond.allValues {
-				s := getValueSelectivity(value, ht)
-				if len(values) == 0 || s < selectivity {
-					values = []string{value}
-					selectivity = s
-				}
-			}
-			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
-			qual = plans.NewSliceQual(values...)
-
-		case cond.hasIN:
-			for _, value := range cond.inValues {
-				selectivity += getValueSelectivity(value, ht)
-			}
-			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
-			qual = plans.NewEqualQual(cond.inKind, cond.inValues...)
-
-		case cond.hasANY:
-			for _, value := range cond.anyValues {
-				selectivity += getValueSelectivity(value, ht)
-			}
-			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
-			qual = plans.NewSliceQual(cond.anyValues...)
-
-		case cond.hasLIKE:
-			selectivity = getPrefixSelectivity(cond.likeValue, ht)
-			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
-			planKey = TableKey(baseID, table.Id, key)
-			qual = plans.NewLikeQual(cond.likeValue)
-
-		case cond.hasLower || cond.hasUpper:
-			kind := index.ColumnKinds[0]
-			if kind != sqltypes.KindTime &&
-				kind != sqltypes.KindFloat &&
-				kind != sqltypes.KindInt &&
-				kind != sqltypes.KindString {
-				continue
-			}
-
-			selectivity = getRangeSelectivity(cond.loValue, cond.upValue, ht)
-			overallCost = RandKVCost * float64(stats.RowCount) * selectivity
-			planKey = TableKey(baseID, table.Id, key)
-			qual = plans.NewRangeQual(cond.rangeKind, cond.loValue, cond.upValue, cond.lowerInc, cond.upperInc)
+	case cond.hasLower || cond.hasUpper:
+		kind := index.ColumnKinds[0]
+		if kind != sqltypes.KindTime &&
+			kind != sqltypes.KindFloat &&
+			kind != sqltypes.KindInt &&
+			kind != sqltypes.KindString {
+			return
 		}
 
-		if ts.plans.GetOPlan(planKey) == nil || overallCost < ts.plans.GetOPlan(planKey).Cost.OverallCost {
-			plan := plans.NewIndexScanPlan(joinIndex, baseID, table.Id, table.Name, key, name, index.Id, qual, predicates, selectivity)
-			plan.Cost.StartUpCost = 0
-			plan.Cost.OverallCost = overallCost
-			plan.Cost.OutputRows = outputRows
-
-			ts.plans.SetSPlan(planKey, plan)
-			ts.plans.SetOPlan(planKey, plan)
+		selectivities = selectivities * getRangeSelectivity(cond.loValue, cond.upValue, columnStats)
+		quals = append(quals, plans.NewRangeQual(cond.rangeKind, cond.loValue, cond.upValue, cond.lowerInc, cond.upperInc))
+		if depth == 0 {
+			planKey = TableKey(baseID, table.Id, columnKey)
 		}
+	}
+
+	overallCost := costIndexScan(index.Id, tableStats, selectivities)
+	if ts.plans.GetOPlan(planKey) == nil || overallCost < ts.plans.GetOPlan(planKey).Cost.OverallCost {
+		var names []string
+		for _, colKey := range index.ColumnKeys {
+			names = append(names, table.ColumnsByKey[colKey].Name)
+		}
+
+		plan := plans.NewIndexScanPlan(joinIndex, baseID, table.Id, table.Name, index.Id, index.ColumnKeys, names, quals, predicates)
+		plan.Cost.StartUpCost = 0
+		plan.Cost.OverallCost = overallCost
+		plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
+
+		ts.plans.SetSPlan(planKey, plan)
+		ts.plans.SetOPlan(planKey, plan)
 	}
 }
 
@@ -561,25 +592,26 @@ func (planner *SelectPlanner) searchLoopJoinPlans(ts *TableSet) {
 				continue
 			}
 
-			if !checkJoinColumn(planner.qc, condition.Base2ID, condition.Table2ID, condition.Column2Key) {
+			indexID := checkJoinColumn(planner.qc, condition.Base2ID, condition.Table2ID, condition.Column2Key)
+			if indexID == "" {
 				continue
 			}
-			planner.buildLoopJoinPlans(ts, outerTable, innerTable, &condition)
+			planner.buildLoopJoinPlans(ts, outerTable, innerTable, indexID, &condition)
 		}
 	}
 }
 
-func (planner *SelectPlanner) buildLoopJoinPlans(ts, outerTable, innerTable *TableSet, cond *JoinCondition) {
+func (planner *SelectPlanner) buildLoopJoinPlans(ts, outerTable, innerTable *TableSet, indexID string, cond *JoinCondition) {
 	outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
 	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
 
 	// Presorting is not required for loop joins. So we only consider the
 	// minimum overall-cost plans.
 	for _, item := range outerTable.plans.OItems() {
-		overallCost := costLoopJoins(planner.qc, item.Plan, cond, planner.tableStats)
+		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, cond, planner.tableStats)
 
 		plan := plans.NewLoopJoinPlan(
-			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(innerTable.predicates), mixPredicates(ts.predicates),
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, mixPredicates(innerTable.predicates), mixPredicates(ts.predicates),
 		).AddChild(item.Plan)
 		plan.Cost.StartUpCost = item.Plan.Cost.StartUpCost
 		plan.Cost.OverallCost = overallCost
@@ -1011,7 +1043,8 @@ func (planner *SelectPlanner) setDescendings(node *plans.PlanNode) {
 	case *plans.LoopJoinOp:
 		planner.setDescendings(node.Children[0])
 	case *plans.IndexScanOp:
-		switch x.IndexQual.(type) {
+		i := len(x.IndexQuals) - 1
+		switch x.IndexQuals[i].(type) {
 		case *plans.RangeQual:
 			x.Descending = true
 		case *plans.LikeQual:

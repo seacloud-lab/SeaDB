@@ -536,27 +536,26 @@ func SizeOf(a interface{}) int {
 // linked row ids.
 type Links map[string][]string
 
-const (
-	// a singleton type bucket has following elements at corresponding index
-	BucketValue BucketIndex = 0 // the value for the bucket
-	BucketSFreq BucketIndex = 1 // the cumulative frequency for the value
-
-	// a equi-height type bucket has following elements at corresponding index
-	BucketLower BucketIndex = 0 // the lower inclusive value for the bucket
-	BucketUpper BucketIndex = 1 // the upper inclusive value for the bucket
-	BucketEFreq BucketIndex = 2 // the cumulative frequency for the value
-	BucketDist  BucketIndex = 3 // the number of distinct values in the range from the bucket lower value to its upper value
-)
-
-type Histogram struct {
-	Buckets      []Bucket  `json:"buckets"`
-	NullValues   float64   `json:"null-values"`
-	LastUpdated  time.Time `json:"last-updated"`
-	SamplingRate float64   `json:"sampling-rate"`
-	Type         string    `json:"histogram-type"`
-	LastRowCount int       `json:"row_count"`
+type TableStats struct {
+	CreatedAt int64            `json:"created_at"`
+	RowCount  int64            `json:"row_count"`
+	TableSize int64            `json:"table_size"`
+	IndexSize map[string]int64 `json:"index_size"`
 }
 
-type Bucket []interface{}
+type ColumnStats struct {
+	CreatedAt int64    `json:"created_at"`
+	RowCount  int64    `json:"row_count"`
+	NullFreq  float64  `json:"null_freq"`
+	Buckets   []Bucket `json:"buckets"`
+}
 
-type BucketIndex int
+type Bucket struct {
+	Begin any `json:"begin"`
+	End   any `json:"end"`
+	// Freq is the cumulative frequency of the end value in the bucket.
+	// Note: null values are not counted in the frequency.
+	Freq float64 `json:"freq"`
+	// Dist is the number of distinct values in the bucket.
+	Dist int64 `json:"dist"`
+}

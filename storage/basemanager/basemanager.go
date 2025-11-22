@@ -37,6 +37,7 @@ const (
 	rowSchemaFlag    byte = '\x05'
 	rowCountKeyFlag  byte = '\x06'
 	tableLockKeyFlag byte = '\x07'
+	statsKeyFlag     byte = '\x08'
 )
 
 var (
@@ -513,6 +514,14 @@ func CleanupBase(base *Base) error {
 		if err := base.deleteByPrefix(prefix); err != nil {
 			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
 		}
+		prefix = append([]byte{statsKeyFlag, '\x01'}, tableID...)
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
+		prefix = append([]byte{statsKeyFlag, '\x02'}, tableID...)
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
 	}
 	for _, indexID := range objs.indexIDs {
 		prefix := append([]byte{indexKeyFlag}, indexID...)
@@ -688,7 +697,7 @@ func SetBase(uuid string, jsonData []byte) error {
 
 		for _, col := range table.Columns {
 			if col.NeedToIndex() {
-				if index, _ := table.GetIndexMatch(true, col.Key); index == nil {
+				if len(table.GetIndexes(IndexMatchExact, col.Key)) == 0 {
 					err = table.CreateIndex(context.Background(), []string{col.Name})
 					if err != nil {
 						return fmt.Errorf("failed to add index for column %s: %w", col.Key, err)

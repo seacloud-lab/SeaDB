@@ -196,11 +196,11 @@ func (op *LoopJoinOp) initIndexIter() error {
 	}
 	op.kvTable = kvTable
 
-	kvIndex, err := kvTable.GetIndexMatch(true, op.plan.InnerColumnKey)
-	if err != nil || kvIndex == nil {
-		return fmt.Errorf("index of column %s on table %s not found: %w", op.plan.InnerColumnKey, op.plan.InnerTableID, err)
+	index, ok := kvTable.Indexes[op.plan.IndexID]
+	if !ok {
+		return fmt.Errorf("index %v not found", op.plan.IndexID)
 	}
-	op.kvIndex = kvIndex
+	op.kvIndex = index
 
 	return nil
 }

@@ -163,8 +163,8 @@ func selectByBinaryOpExpr(qc *queryContext, expr *ast.BinaryOpExpr) float64 {
 func selectByIsNullExpr(qc *queryContext, expr *ast.IsNullExpr) float64 {
 	var selectivity float64
 	if cname, ok := expr.Expr.(*ast.ColumnNameExpr); ok {
-		if ht, _ := getStats(qc, cname.BaseID, cname.TableID, cname.Key); ht != nil {
-			selectivity = ht.NullValues
+		if stats, _ := getColumnStats(qc, cname.BaseID, cname.TableID, cname.Key); stats != nil {
+			selectivity = stats.NullFreq
 		} else {
 			selectivity = DEFAULT_SEL
 		}
@@ -224,7 +224,7 @@ func selectByPatternLikeExpr(qc *queryContext, expr *ast.PatternLikeExpr) float6
 	if !ok {
 		return DEFAULT_MATCH_SEL
 	}
-	ht, ok := getStats(qc, cname.BaseID, cname.TableID, cname.Key)
+	stats, ok := getColumnStats(qc, cname.BaseID, cname.TableID, cname.Key)
 	if !ok {
 		return DEFAULT_MATCH_SEL
 	}
@@ -240,7 +240,7 @@ func selectByPatternLikeExpr(qc *queryContext, expr *ast.PatternLikeExpr) float6
 	if len(str) == 0 || strings.Count(str, "%") != 0 {
 		return DEFAULT_MATCH_SEL
 	}
-	freq := getPrefixSelectivity(str, ht)
+	freq := getPrefixSelectivity(str, stats)
 	if expr.Not {
 		freq = 1 - freq
 	}
@@ -290,22 +290,22 @@ func selectByBetweenExpr(qc *queryContext, expr *ast.BetweenExpr) float64 {
 }
 
 func selectByEqual(qc *queryContext, cname *ast.ColumnNameExpr, value interface{}) float64 {
-	ht, ok := getStats(qc, cname.BaseID, cname.TableID, cname.Key)
+	stats, ok := getColumnStats(qc, cname.BaseID, cname.TableID, cname.Key)
 	if !ok {
 		return DEFAULT_SEL
 	}
-	return getValueSelectivity(value, ht)
+	return getValueSelectivity(value, stats)
 }
 
 func selectByRange(qc *queryContext, cname *ast.ColumnNameExpr, lower, upper interface{}) float64 {
-	ht, ok := getStats(qc, cname.BaseID, cname.TableID, cname.Key)
-	if !ok || ht.Type != "equi-height" {
+	stats, ok := getColumnStats(qc, cname.BaseID, cname.TableID, cname.Key)
+	if !ok {
 		return DEFAULT_RANGE_SEL
 	}
-	return getRangeSelectivity(lower, upper, ht)
+	return getRangeSelectivity(lower, upper, stats)
 }
 
-func getStats(qc *queryContext, baseID, tableID, columnKey string) (*sqltypes.Histogram, bool) {
+func getColumnStats(qc *queryContext, baseID, tableID, columnKey string) (*sqltypes.ColumnStats, bool) {
 	kvBase := qc.bases.KV[baseID]
 	if kvBase == nil {
 		return nil, false
@@ -314,7 +314,7 @@ func getStats(qc *queryContext, baseID, tableID, columnKey string) (*sqltypes.Hi
 	if kvTable == nil {
 		return nil, false
 	}
-	ht, _ := kvTable.GetStats(columnKey, nil)
+	ht, _ := kvTable.GetColumnStats(columnKey)
 	if ht == nil || len(ht.Buckets) == 0 {
 		return ht, false
 	}

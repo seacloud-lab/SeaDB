@@ -122,83 +122,78 @@ func (op *TableScanOp) explain(buf *bytes.Buffer) {
 }
 
 type IndexScanOp struct {
-	BaseID     string
-	TableID    string
-	TableName  string
-	JoinIndex  int
-	ColumnKey  string
-	ColumnName string
-	IndexID    string
-	IndexQual  Qualifier
-	Descending bool
-	Filter     ast.ExprNode
+	BaseID      string
+	TableID     string
+	TableName   string
+	IndexID     string
+	Descending  bool
+	ColumnKeys  []string
+	ColumnNames []string
+	IndexQuals  []Qualifier
+	Filter      ast.ExprNode
+	JoinIndex   int
 
 	// SelectList is empty unless current operator is the root operator of a
 	// JOIN tree.
 	SelectList []*ast.SelectField
 }
 
-func NewIndexScanPlan(joinIndex int, baseID, tableID, tableName, columnKey, columnName, indexID string, indexQual Qualifier, filter ast.ExprNode, condSelectivity float64) *PlanNode {
+func NewIndexScanPlan(joinIndex int, baseID, tableID, tableName, indexID string, columnKeys, columnNames []string, indexQuals []Qualifier, filter ast.ExprNode) *PlanNode {
 	op := new(IndexScanOp)
 	op.BaseID = baseID
 	op.TableID = tableID
 	op.TableName = tableName
 	op.JoinIndex = joinIndex
-	op.ColumnKey = columnKey
-	op.ColumnName = columnName
+	op.ColumnKeys = columnKeys
+	op.ColumnNames = columnNames
 	op.IndexID = indexID
-	op.IndexQual = indexQual
+	op.IndexQuals = indexQuals
 	op.Filter = filter
 	return newPlanNode(op)
 }
 
 func (op *IndexScanOp) explain(buf *bytes.Buffer) {
-	switch x := op.IndexQual.(type) {
-	case *EqualQual:
-		fmt.Fprintf(buf, "Index Scan on %s using %s = %v",
-			op.TableName, op.ColumnName, x.Values,
-		)
-	case *RangeQual:
-		var loInc, upInc string
-		if x.LowerInc {
-			loInc = "="
+	fmt.Fprintf(buf, "Index Scan on %v with ", op.TableName)
+
+	for i, qual := range op.IndexQuals {
+		if i > 0 {
+			buf.WriteString(" and ")
 		}
-		if x.UpperInc {
-			upInc = "="
+		switch x := qual.(type) {
+		case *EqualQual:
+			fmt.Fprintf(buf, "%s = %v", op.ColumnNames[i], x.Values)
+		case *RangeQual:
+			var loInc, upInc string
+			if x.LowerInc {
+				loInc = "="
+			}
+			if x.UpperInc {
+				upInc = "="
+			}
+			if x.Lower == nil && x.Upper == nil {
+				fmt.Fprintf(buf, "%s", op.ColumnNames[i])
+			} else if x.Lower != nil && x.Upper == nil {
+				fmt.Fprintf(buf, "%s >%s %v", op.ColumnNames[i], loInc, x.Lower)
+			} else if x.Lower == nil && x.Upper != nil {
+				fmt.Fprintf(buf, "%s <%s %v", op.ColumnNames[i], upInc, x.Upper)
+			} else {
+				fmt.Fprintf(buf, "%v <%s %s <%s %v", x.Lower, loInc, op.ColumnNames[i], upInc, x.Upper)
+			}
+		case *LikeQual:
+			fmt.Fprintf(buf, "%s like %s%%", op.ColumnNames[i], x.Value)
+		case *SliceQual:
+			fmt.Fprintf(buf, "%s = %v", op.ColumnNames[i], x.Values)
 		}
-		if x.Lower == nil && x.Upper == nil {
-			fmt.Fprintf(buf, "Index Scan on %s using %s",
-				op.TableName, op.ColumnName,
-			)
-		} else if x.Lower != nil && x.Upper == nil {
-			fmt.Fprintf(buf, "Index Scan on %s using %s >%s %v",
-				op.TableName, op.ColumnName, loInc, x.Lower,
-			)
-		} else if x.Lower == nil && x.Upper != nil {
-			fmt.Fprintf(buf, "Index Scan on %s using %s <%s %v",
-				op.TableName, op.ColumnName, upInc, x.Upper,
-			)
-		} else {
-			fmt.Fprintf(buf, "Index Scan on %s using %v <%s %s <%s %v",
-				op.TableName, x.Lower, loInc, op.ColumnName, upInc, x.Upper,
-			)
-		}
-	case *LikeQual:
-		fmt.Fprintf(buf, "Index Scan on %s using %s like %s%%",
-			op.TableName, op.ColumnName, x.Value,
-		)
-	case *SliceQual:
-		fmt.Fprintf(buf, "Index Scan on %s using %s = %v",
-			op.TableName, op.ColumnName, x.Values,
-		)
 	}
 }
 
 type TableStats struct {
-	BaseID   string
-	TableID  string
-	Name     string
-	RowCount int64
+	BaseID      string
+	TableID     string
+	Name        string
+	RowCount    int64
+	SizePerRow  float64
+	SizePerItem map[string]float64
 }
 
 type LoopJoinOp struct {
@@ -214,6 +209,7 @@ type LoopJoinOp struct {
 	InnerJoinIndex  int
 	InnerColumnKey  string
 	InnerColumnName string
+	IndexID         string
 
 	// Filter conditions are spilt to two groups in JoinLoopOp:
 	//  1. inner table filter, which contains filters of inner table.
@@ -228,7 +224,7 @@ type LoopJoinOp struct {
 	SelectList []*ast.SelectField
 }
 
-func NewLoopJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTableID, outerTableName, outerColumnKey, outerColumnName, innerBaseID, innerTableID, innerTableName, innerColumnKey, innerColumnName string, innerTableFilter, multiTableFilter ast.ExprNode) *PlanNode {
+func NewLoopJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTableID, outerTableName, outerColumnKey, outerColumnName, innerBaseID, innerTableID, innerTableName, innerColumnKey, innerColumnName, indexID string, innerTableFilter, multiTableFilter ast.ExprNode) *PlanNode {
 	op := new(LoopJoinOp)
 	op.OuterBaseID = outerBaseID
 	op.OuterTableID = outerTableID
@@ -242,17 +238,19 @@ func NewLoopJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTable
 	op.InnerJoinIndex = innerJoinIndex
 	op.InnerColumnKey = innerColumnKey
 	op.InnerColumnName = innerColumnName
+	op.IndexID = indexID
 	op.InnerTableFilter = innerTableFilter
 	op.MultiTableFilter = multiTableFilter
 	return newPlanNode(op)
 }
 
 func (op *LoopJoinOp) explain(buf *bytes.Buffer) {
-	fmt.Fprintf(buf, "Loop Join on %s.%s = %s.%s",
+	fmt.Fprintf(buf, "Loop Join on %s.%s = %s.%s with index %v",
 		op.OuterTableName,
 		op.OuterColumnName,
 		op.InnerTableName,
 		op.InnerColumnName,
+		op.IndexID,
 	)
 }
 

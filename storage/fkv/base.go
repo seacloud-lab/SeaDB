@@ -180,8 +180,7 @@ func (fkv *FKV) Size() (int64, error) {
 	}
 	defer rtx.Close()
 
-	prefix := fkv.makeDataKey(nil)
-	size, err := rtx.getEstimatedRangeSizeBytes(fdb.Key(prefix))
+	size, err := rtx.EstimateSize(nil)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get estimated range size: %w", err)
 	}

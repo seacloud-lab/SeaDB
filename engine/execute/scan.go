@@ -77,7 +77,7 @@ func (op *TableScanOp) start() {
 	}
 
 	it := kvTable.ScanKVRows(true, op.tx)
-	for _, kvRow := range it.Range() {
+	for kvRow := range it.Range() {
 		if skippedCount < op.plan.Offset {
 			skippedCount++
 			continue
@@ -198,17 +198,31 @@ func (op *IndexScanOp) start() {
 }
 
 func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
-	var pkeys []uint64
+	var (
+		pkeys        []uint64
+		prefixValues []any
+	)
 
-	switch x := op.plan.IndexQual.(type) {
+	for i := 0; i < len(op.plan.IndexQuals)-1; i++ {
+		qual, ok := op.plan.IndexQuals[i].(*plan.EqualQual)
+		if !ok {
+			return fmt.Errorf("invalid index qual")
+		} else if len(qual.Values) != 1 {
+			return fmt.Errorf("invalid index qual")
+		}
+		prefixValues = append(prefixValues, qual.Values[0])
+	}
+
+	i := len(op.plan.IndexQuals) - 1
+	switch x := op.plan.IndexQuals[i].(type) {
 	// EuqalQual is the most simple case, which looks up the dcIndex and
 	// kvIndex for the equal value and outputs the rows.
 	case *plan.EqualQual:
 		for _, value := range x.Values {
-			it := kvIndex.Scan([]any{value}, false, op.tx)
+			startValues := append(prefixValues, value)
+			it := kvIndex.Scan(startValues, false, op.tx)
 			for item := range it.Range() {
-				v := item.Value[op.plan.ColumnKey]
-				if op.cmp(v, value) != 0 {
+				if op.compareValues(item, startValues) != 0 {
 					break
 				}
 				pkeys = append(pkeys, item.Key)
@@ -242,14 +256,18 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 			start, end = x.Upper, x.Lower
 		}
 
-		var startValues []any
+		startValues := prefixValues
 		if start != nil {
-			startValues = []any{start}
+			startValues = append(startValues, start)
 		}
 
 		it := kvIndex.Scan(startValues, op.plan.Descending, op.tx)
 		for item := range it.Range() {
-			v := item.Value[op.plan.ColumnKey]
+			if op.compareValues(item, prefixValues) != 0 {
+				break
+			}
+			i := len(op.plan.ColumnKeys) - 1
+			v := item.Value[op.plan.ColumnKeys[i]]
 			if end != nil && op.cmp(v, end) > 0 {
 				break
 			}
@@ -275,9 +293,14 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 
 	// LikeQual select rows that match the prefix condition.
 	case *plan.LikeQual:
-		it := kvIndex.Scan([]any{x.Value}, op.plan.Descending, op.tx)
+		startValues := append(prefixValues, x.Value)
+		it := kvIndex.Scan(startValues, op.plan.Descending, op.tx)
 		for item := range it.Range() {
-			v, _ := item.Value[op.plan.ColumnKey].(string)
+			if op.compareValues(item, prefixValues) != 0 {
+				break
+			}
+			i := len(op.plan.ColumnKeys) - 1
+			v, _ := item.Value[op.plan.ColumnKeys[i]].(string)
 			if !strings.HasPrefix(v, x.Value) {
 				break
 			}
@@ -308,7 +331,11 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 		for _, value := range x.Values {
 			it := kvIndex.Scan([]any{value}, op.plan.Descending, op.tx)
 			for item := range it.Range() {
-				v := item.Value[op.plan.ColumnKey]
+				if op.compareValues(item, prefixValues) != 0 {
+					break
+				}
+				i := len(op.plan.ColumnKeys) - 1
+				v := item.Value[op.plan.ColumnKeys[i]]
 				if op.cmp(v, value) != 0 {
 					break
 				}
@@ -339,6 +366,17 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 	}
 
 	return nil
+}
+
+func (op *IndexScanOp) compareValues(item *bm.IndexItem, values []any) int {
+	for i, value := range values {
+		key := op.plan.ColumnKeys[i]
+		c := op.cmp(item.Value[key], value)
+		if c != 0 {
+			return c
+		}
+	}
+	return 0
 }
 
 func (op *IndexScanOp) fetchRows(pkeys []uint64) error {

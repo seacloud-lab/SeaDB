@@ -2,9 +2,9 @@ package basemanager
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"reflect"
+	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
@@ -15,269 +15,262 @@ const (
 	// StatisticRefreshThreshold the threshold of (changes of row count) /
 	// (previous row count), before the statistic being refreshed.
 	StatisticRefreshThreshold float64 = 0.1
+
+	SampleRowCount int = 30000
 )
 
-func (table *Table) UpdateStatistics(rowCount int64) error {
-	colKeys := make(map[string]struct{})
-	for _, index := range table.Indexes {
-		// only single column indexes should be used to create statistics
-		if len(index.ColumnKeys) == 1 {
-			colKeys[index.ColumnKeys[0]] = struct{}{}
-		}
-	}
-
+// UpdateStats updates the table and column statistics.
+// If skipColumnStats is true, only table statistics will be updated.
+func (table *Table) UpdateStats(skipColumnStats bool) error {
 	rtx, err := table.Base.NewReadTx()
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to start read tx: %w", err)
 	}
 	defer rtx.Close()
 
-	prefix := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
-	it := rtx.Scan(prefix, nil, false)
-	bw := table.Base.NewBatchWriter()
-	// delete statistics without corresponding indexes
-	for key := range it.Range() {
-		if _, ok := colKeys[string(key[len(prefix):])]; !ok {
-			bw.Delete(key)
-		}
+	count, rows, err := table.getSampleRows(rtx, SampleRowCount)
+	if err != nil {
+		return fmt.Errorf("failed to get sample rows: %w", err)
 	}
-	if it.Error() != nil {
-		return fmt.Errorf("failed to scan: %w", it.Error())
-	}
-	if err := bw.Flush(); err != nil {
-		return fmt.Errorf("failed to commit: %w", err)
+	err = table.updateTableStats(rtx, count)
+	if err != nil {
+		return fmt.Errorf("failed to update table stats: %w", err)
 	}
 
-	// rebuild statistics from indexes
-	for _, index := range table.Indexes {
-		if len(index.columns) == 1 {
-			if _, err := table.buildHistogram(index, 100, rowCount); err != nil {
-				return fmt.Errorf("failed to build histogram: %w", err)
-			}
-		}
+	if skipColumnStats {
+		return nil
+	}
+
+	err = table.updateColumnStats(rtx, count, rows)
+	if err != nil {
+		return fmt.Errorf("failed to update column stats: %w", err)
 	}
 
 	return nil
 }
 
-func (table *Table) buildHistogram(index *Index, bucketNum int, rowCount int64) (*sqltypes.Histogram, error) {
-	var err error
-	var ht *sqltypes.Histogram
-	col := index.columns[0]
-	if col.HistogramType() == "singleton" {
-		ht, err = table.buildSingletonHistogramFromIndex(index)
-	} else if col.HistogramType() == "equi-height" {
-		ht, err = table.buildEquiHeightHistogramFromIndex(index, bucketNum)
+func (table *Table) getSampleRows(tx fkv.Txn, size int) (int64, []*sqltypes.KVRow, error) {
+	var (
+		count int64
+		rows  []*sqltypes.KVRow
+	)
+
+	it := table.ScanKVRows(false, tx)
+	for row := range it.Range() {
+		count++
+
+		if len(rows) < size {
+			rows = append(rows, row)
+			continue
+		}
+
+		i := rand.IntN(int(count))
+		if i < len(rows) {
+			rows[i] = row
+		}
+	}
+	if it.Error() != nil {
+		return 0, nil, fmt.Errorf("failed to scan table rows: %w", it.Error())
+	}
+
+	return count, rows, nil
+}
+
+func (table *Table) updateTableStats(tx fkv.Txn, count int64) error {
+	var stats sqltypes.TableStats
+	stats.CreatedAt = time.Now().Unix()
+	stats.RowCount = count
+	stats.IndexSize = make(map[string]int64)
+
+	if count > 0 {
+		prefix := append([]byte{rowKeyFlag}, table.Id...)
+		size, err := tx.EstimateSize(prefix)
+		if err != nil {
+			return fmt.Errorf("failed to estimate size: %w", err)
+		}
+		stats.TableSize = size
+
+		for _, index := range table.Indexes {
+			prefix = append([]byte{indexKeyFlag}, index.Id...)
+			size, err := tx.EstimateSize(prefix)
+			if err != nil {
+				return fmt.Errorf("failed to estimate size: %w", err)
+			}
+			stats.IndexSize[index.Id] = size
+		}
+	}
+
+	data, err := json.Marshal(stats)
+	if err != nil {
+		return fmt.Errorf("failed to marshal: %w", err)
+	}
+	key := table.makeTableStatsKey()
+	err = table.Base.kv.Set(key, data)
+	if err != nil {
+		return fmt.Errorf("failed to set: %w", err)
+	}
+
+	return nil
+}
+
+func (table *Table) updateColumnStats(tx fkv.Txn, count int64, rows []*sqltypes.KVRow) error {
+	it := tx.Scan(table.makeColumnStatsKey(""), nil, false)
+	for key := range it.Range() {
+		colKey := table.parseColumnStatsKey(key)
+		_, ok := table.ColumnsByKey[colKey]
+		if ok {
+			continue
+		}
+		err := table.Base.kv.Delete(key)
+		if err != nil {
+			return fmt.Errorf("failed to delete key %#v: %w", string(key), err)
+		}
+	}
+	if it.Error() != nil {
+		return fmt.Errorf("failed to scan column stats keys: %w", it.Error())
+	}
+
+	for _, col := range table.Columns {
+		if col.Kind == sqltypes.KindOther {
+			continue
+		}
+
+		var stats sqltypes.ColumnStats
+		stats.CreatedAt = time.Now().Unix()
+		stats.RowCount = count
+
+		if count > 0 {
+			stats.NullFreq, stats.Buckets = table.generateHistogram(col, rows)
+		}
+
+		data, err := json.Marshal(stats)
+		if err != nil {
+			return fmt.Errorf("failed to marshal: %w", err)
+		}
+		key := table.makeColumnStatsKey(col.Key)
+		err = table.Base.kv.Set(key, data)
+		if err != nil {
+			return fmt.Errorf("failed to set: %w", err)
+		}
+	}
+	return nil
+}
+
+func (table *Table) generateHistogram(col *sqltypes.Column, rows []*sqltypes.KVRow) (float64, []sqltypes.Bucket) {
+	var values []any
+	if col.Key == "_pk" {
+		values = make([]any, len(rows))
+		for i, row := range rows {
+			values[i] = int64(row.PKey)
+		}
+	} else if col.Kind == sqltypes.KindSlice {
+		for _, row := range rows {
+			slice, _ := row.Get(col.Key).(*sqltypes.SQLSlice)
+			if slice != nil {
+				values = append(values, slice.Elements...)
+			} else {
+				values = append(values, nil)
+			}
+		}
 	} else {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to build histogram from index: %w", err)
-	}
-
-	key := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
-	key = append(key, []byte(col.Key)...)
-	val, err := json.Marshal(ht)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal json: %w", err)
-	}
-	err = table.Base.kv.Set(key, val)
-	if err != nil {
-		return nil, fmt.Errorf("failed to set pairs: %w", err)
+		values = make([]any, len(rows))
+		for i, row := range rows {
+			values[i] = row.Get(col.Key)
+		}
 	}
 
-	lastRowCount, err := table.LastRowCount()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get last row count: %w", err)
+	slices.SortFunc(values, sqltypes.CompareAscNF)
+
+	type Unique struct {
+		value any
+		count int64
 	}
-
-	table.updateLastRowCount(int(rowCount - lastRowCount))
-
-	return ht, nil
-}
-
-func (table *Table) buildSingletonHistogramFromIndex(index *Index) (*sqltypes.Histogram, error) {
-	var buckets []sqltypes.Bucket
-	var prevValue, currValue interface{}
-	var nullCount, valueCount, totalCount int
-	key := index.columns[0].Key
-
-	rtx, err := table.Base.NewReadTx()
-	if err != nil {
-		return nil, err
-	}
-	defer rtx.Close()
-
-	it := index.Scan(nil, false, rtx)
-	for item := range it.Range() {
-		prevValue, currValue = currValue, item.Value[key]
-
-		totalCount++
-
-		if currValue == nil {
+	var (
+		nullCount int64
+		uniques   []Unique
+	)
+	for i, value := range values {
+		if value == nil {
 			nullCount++
 			continue
 		}
-
-		valueCount++
-
-		if !reflect.DeepEqual(prevValue, currValue) && prevValue != nil {
-			buckets = append(buckets, sqltypes.Bucket{prevValue, valueCount})
-			valueCount = 0
+		if i == 0 || sqltypes.CompareAscNF(values[i-1], value) != 0 {
+			uniques = append(uniques, Unique{value: value, count: 1})
+		} else {
+			uniques[len(uniques)-1].count++
 		}
 	}
-	if it.Error() != nil {
-		return nil, fmt.Errorf("failed to scan index: %w", it.Error())
-	}
-	if valueCount != 0 {
-		buckets = append(buckets, sqltypes.Bucket{prevValue, valueCount})
-	}
+	nullFreq := float64(nullCount) / float64(len(values))
 
-	for _, bucket := range buckets {
-		bucket[sqltypes.BucketSFreq] = float64(bucket[sqltypes.BucketSFreq].(int)) / float64(totalCount)
-	}
-
-	ht := new(sqltypes.Histogram)
-	ht.Buckets = buckets
-	if totalCount != 0 {
-		ht.NullValues = float64(nullCount) / float64(totalCount)
-	}
-	ht.LastUpdated = time.Now().UTC()
-	ht.SamplingRate = 1
-	ht.Type = "singleton"
-	ht.LastRowCount = totalCount
-
-	return ht, nil
-}
-
-func (table *Table) buildEquiHeightHistogramFromIndex(index *Index, bucketNum int) (*sqltypes.Histogram, error) {
-	var bucket sqltypes.Bucket
-	var buckets []sqltypes.Bucket
-	var prevValue, currValue interface{}
-	var nullCount, distinctCount, totalCount int
-	key := index.columns[0].Key
-
-	rtx, err := table.Base.NewReadTx()
-	if err != nil {
-		return nil, err
-	}
-	defer rtx.Close()
-
-	it := index.Scan(nil, false, rtx)
-
-	var rowCount int
-	for range it.Range() {
-		rowCount++
-	}
-	if it.Error() != nil {
-		return nil, fmt.Errorf("failed to scan index: %w", it.Error())
-	}
-
-	passed, least, size := 0, rowCount/bucketNum, bucketNum-1
-	for item := range it.Range() {
-		prevValue, currValue = currValue, item.Value[key]
-
-		totalCount++
-
-		if currValue == nil {
-			nullCount++
-			continue
+	var (
+		size    = max((len(uniques)+99)/100, 1)
+		passed  int64
+		buckets []sqltypes.Bucket
+	)
+	for chunk := range slices.Chunk(uniques, size) {
+		for _, unique := range chunk {
+			passed += unique.count
 		}
 
-		// The first entry.
-		if len(bucket) == 0 {
-			bucket = sqltypes.Bucket{currValue}
-			distinctCount++
-			passed++
-			continue
-		}
-
-		equal := reflect.DeepEqual(prevValue, currValue)
-		if passed >= least && !equal {
-			// Previous bucket is closing.
-			// Add previous bucket and open next bucket
-			bucket = append(bucket, prevValue)
-			bucket = append(bucket, passed)
-			bucket = append(bucket, float64(distinctCount))
-			buckets = append(buckets, bucket)
-			bucket = sqltypes.Bucket{currValue}
-			distinctCount = 1
-
-			least = passed + (rowCount-passed)/size
-			size--
-		} else if !equal {
-			distinctCount++
-		}
-
-		passed++
-
-		// The RTX snapshot can become inconsistent once it exceeds the
-		// underlying transaction TTL, so row counts may change during the
-		// second loop (the size can become zero). We therefore perform an
-		// additional check on size.
-		if size == 0 {
-			break
-		}
-	}
-	if it.Error() != nil {
-		return nil, fmt.Errorf("failed to scan index: %w", it.Error())
-	}
-
-	// Add last bucket
-	if len(bucket) != 0 {
-		bucket = append(bucket, currValue)
-		bucket = append(bucket, passed)
-		bucket = append(bucket, float64(distinctCount))
+		var bucket sqltypes.Bucket
+		bucket.Begin = chunk[0].value
+		bucket.End = chunk[len(chunk)-1].value
+		bucket.Freq = float64(passed) / float64(int64(len(values))-nullCount)
+		bucket.Dist = int64(len(chunk))
 		buckets = append(buckets, bucket)
 	}
 
-	for _, bucket := range buckets {
-		bucket[2] = float64(bucket[2].(int)) / float64(passed)
-	}
-
-	ht := new(sqltypes.Histogram)
-	ht.Buckets = buckets
-	if totalCount != 0 {
-		ht.NullValues = float64(nullCount) / float64(totalCount)
-	}
-	ht.LastUpdated = time.Now().UTC()
-	ht.SamplingRate = 1
-	ht.Type = "equi-height"
-	ht.LastRowCount = totalCount
-
-	return ht, nil
+	return nullFreq, buckets
 }
 
-func (table *Table) GetStats(columnKey string, tx fkv.Txn) (*sqltypes.Histogram, error) {
-	if tx == nil {
-		var err error
-		tx, err = table.Base.NewReadTx()
-		if err != nil {
-			return nil, fmt.Errorf("failed to start read tx: %w", err)
-		}
-		defer tx.Close()
+func (table *Table) GetTableStats() (*sqltypes.TableStats, error) {
+	key := table.makeTableStatsKey()
+	data, err := table.Base.kv.Get(key)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read key %#v: %w", string(key), err)
 	}
-	col := table.ColumnsByKey[columnKey]
-	key := append([]byte{colStatsKeyFlag}, []byte(table.Id)...)
-	key = append(key, []byte(columnKey)...)
-	val, err := tx.Get(key)
-	if errors.Is(err, fkv.ErrKeyNotFound) {
-		return nil, nil
-	} else if err != nil {
-		return nil, fmt.Errorf("failed to get stats: %w", err)
+	var stats sqltypes.TableStats
+	err = json.Unmarshal(data, &stats)
+	if err != nil {
+		return nil, fmt.Errorf("failed to unmarshal: %w", err)
 	}
-	var ht *sqltypes.Histogram
-	if err := json.Unmarshal(val, &ht); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal json: %w", err)
+	return &stats, nil
+}
+
+func (table *Table) GetColumnStats(colKey string) (*sqltypes.ColumnStats, error) {
+	key := table.makeColumnStatsKey(colKey)
+	data, err := table.Base.kv.Get(key)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read key %#v: %w", string(key), err)
+	}
+	var stats sqltypes.ColumnStats
+	err = json.Unmarshal(data, &stats)
+	if err != nil {
+		return nil, fmt.Errorf("failed to unmarshal: %w", err)
 	}
 
-	if col != nil && col.Kind == sqltypes.KindTime {
-		for _, b := range ht.Buckets {
-			s, _ := b[0].(string)
-			b[0], _ = time.Parse(time.RFC3339Nano, s)
-			s, _ = b[1].(string)
-			b[1], _ = time.Parse(time.RFC3339Nano, s)
+	if col := table.ColumnsByKey[colKey]; col != nil {
+		switch col.Kind {
+		case sqltypes.KindInt:
+			for i, bucket := range stats.Buckets {
+				if n, ok := bucket.Begin.(float64); ok {
+					stats.Buckets[i].Begin = int64(n)
+				}
+				if n, ok := bucket.End.(float64); ok {
+					stats.Buckets[i].End = int64(n)
+				}
+			}
+		case sqltypes.KindTime:
+			for i, bucket := range stats.Buckets {
+				if s, ok := bucket.Begin.(string); ok {
+					stats.Buckets[i].Begin, _ = time.Parse(time.RFC3339, s)
+				}
+				if s, ok := bucket.End.(string); ok {
+					stats.Buckets[i].End, _ = time.Parse(time.RFC3339, s)
+				}
+			}
 		}
 	}
-	return ht, nil
+
+	return &stats, nil
 }

@@ -3,7 +3,6 @@ package optimizer
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sync"
 
@@ -1034,8 +1033,7 @@ func extractJoinConditions(qc *queryContext, node ast.ExprNode) {
 		}
 
 		// At least one join column should have being indexed.
-		if !checkJoinColumn(qc, condition.Base1ID, condition.Table1ID, condition.Column1Key) &&
-			!checkJoinColumn(qc, condition.Base2ID, condition.Table2ID, condition.Column2Key) {
+		if checkJoinColumn(qc, condition.Base1ID, condition.Table1ID, condition.Column1Key) == "" && checkJoinColumn(qc, condition.Base2ID, condition.Table2ID, condition.Column2Key) == "" {
 			break
 		}
 
@@ -1043,34 +1041,23 @@ func extractJoinConditions(qc *queryContext, node ast.ExprNode) {
 	}
 }
 
-// checkJoinColumn returns false if there are imported rows but no associated
-// index on the column.
-func checkJoinColumn(qc *queryContext, baseID, tableID, columnKey string) bool {
+func checkJoinColumn(qc *queryContext, baseID, tableID, columnKey string) string {
 	kvBase := qc.bases.KV[baseID]
 	if kvBase == nil {
-		return true
+		return ""
 	}
 
 	table, err := kvBase.GetTableByID(tableID, false, nil)
-	if errors.Is(err, bm.ErrTableNotExist) {
-		return true
-	} else if err != nil {
-		return false
-	}
-	rowCount, err := table.RowCount()
 	if err != nil {
-		return false
-	}
-	if rowCount == 0 {
-		return true
+		return ""
 	}
 
-	index, err := table.GetIndexMatch(true, columnKey)
-	if err != nil || index == nil {
-		return false
+	indexes := table.GetIndexes(bm.IndexMatchExact, columnKey)
+	if len(indexes) == 0 {
+		return ""
 	}
 
-	return true
+	return indexes[0].Id
 }
 
 // checkJoinConditions checks if all tables in the query are connected together
