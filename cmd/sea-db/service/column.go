@@ -15,6 +15,7 @@ import (
 
 type CreateColumnRequest struct {
 	TableId    string         `json:"table_id"`
+	TableName  string         `json:"table_name"`
 	ColumnName string         `json:"column_name"`
 	ColumnType string         `json:"column_type"`
 	ColumnData map[string]any `json:"column_data"`
@@ -65,20 +66,9 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	defer base.Close()
 
-	table, err := base.GetTableByID(req.TableId, false, nil)
-	if err != nil {
-		if errors.Is(err, basemanager.ErrTableNotExist) {
-			return &appError{
-				Error:   err,
-				Message: "table not found",
-				Code:    http.StatusNotFound,
-			}
-		}
-		return &appError{
-			Error:   fmt.Errorf("failed to get table %s: %w", req.TableId, err),
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
+	if appErr != nil {
+		return appErr
 	}
 
 	columnKey, err := table.CreateColumn(req.ColumnName, req.ColumnType, req.ColumnData)
@@ -110,8 +100,10 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 type DelColumnRequest struct {
-	TableId   string `json:"table_id"`
-	ColumnKey string `json:"column_key"`
+	TableId    string `json:"table_id"`
+	TableName  string `json:"table_name"`
+	ColumnKey  string `json:"column_key"`
+	ColumnName string `json:"column_name"`
 }
 
 type DelColumnResponse struct {
@@ -159,23 +151,12 @@ func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	defer base.Close()
 
-	table, err := base.GetTableByID(req.TableId, false, nil)
-	if err != nil {
-		if errors.Is(err, basemanager.ErrTableNotExist) {
-			return &appError{
-				Error:   err,
-				Message: "table not found",
-				Code:    http.StatusNotFound,
-			}
-		}
-		return &appError{
-			Error:   fmt.Errorf("failed to get table %s: %w", req.TableId, err),
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
+	if appErr != nil {
+		return appErr
 	}
 
-	err = table.DeleteColumn(req.ColumnKey)
+	err = table.DeleteColumn(req.ColumnKey, req.ColumnName)
 	if err != nil {
 		return &appError{
 			Error:   err,
@@ -191,10 +172,12 @@ func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 type UpdateColumnRequest struct {
-	TableId    string         `json:"table_id"`
-	ColumnKey  string         `json:"column_key"`
-	ColumnName string         `json:"new_column_name"`
-	ColumnData map[string]any `json:"update_column_data"`
+	TableId       string         `json:"table_id"`
+	TableName     string         `json:"table_name"`
+	ColumnKey     string         `json:"column_key"`
+	ColumnName    string         `json:"column_name"`
+	NewColumnName string         `json:"new_column_name"`
+	ColumnData    map[string]any `json:"update_column_data"`
 }
 
 type UpdateColumnResponse struct {
@@ -242,23 +225,12 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	defer base.Close()
 
-	table, err := base.GetTableByID(req.TableId, false, nil)
-	if err != nil {
-		if errors.Is(err, basemanager.ErrTableNotExist) {
-			return &appError{
-				Error:   err,
-				Message: "table not found",
-				Code:    http.StatusNotFound,
-			}
-		}
-		return &appError{
-			Error:   fmt.Errorf("failed to get table %s: %w", req.TableId, err),
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
+	if appErr != nil {
+		return appErr
 	}
 
-	err = table.UpdateColumn(req.ColumnKey, req.ColumnName, req.ColumnData)
+	err = table.UpdateColumn(req.ColumnKey, req.ColumnName, req.NewColumnName, req.ColumnData)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrColumnExist) {
 			return &appError{
@@ -288,7 +260,9 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 type CreateColumnOptionRequest struct {
 	TableId    string         `json:"table_id"`
+	TableName  string         `json:"table_name"`
 	ColumnKey  string         `json:"column_key"`
+	ColumnName string         `json:"column_name"`
 	OptionName string         `json:"option_name"`
 	OptionData map[string]any `json:"option_data"`
 }
@@ -338,23 +312,12 @@ func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	defer base.Close()
 
-	table, err := base.GetTableByID(req.TableId, false, nil)
-	if err != nil {
-		if errors.Is(err, basemanager.ErrTableNotExist) {
-			return &appError{
-				Error:   err,
-				Message: "table not found",
-				Code:    http.StatusNotFound,
-			}
-		}
-		return &appError{
-			Error:   fmt.Errorf("failed to get table %s: %w", req.TableId, err),
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
+	if appErr != nil {
+		return appErr
 	}
 
-	optionId, err := table.CreateColumnOption(req.ColumnKey, req.OptionName, req.OptionData)
+	optionId, err := table.CreateColumnOption(req.ColumnKey, req.ColumnName, req.OptionName, req.OptionData)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrColumnNotExist) {
 			return &appError{
@@ -377,10 +340,14 @@ func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 type DelColumnOptionRequest struct {
-	TableId   string   `json:"table_id"`
-	ColumnKey string   `json:"column_key"`
-	OptionId  string   `json:"option_id"`
-	OptionIds []string `json:"option_ids"`
+	TableId     string   `json:"table_id"`
+	TableName   string   `json:"table_name"`
+	ColumnKey   string   `json:"column_key"`
+	ColumnName  string   `json:"column_name"`
+	OptionId    string   `json:"option_id"`
+	OptionName  string   `json:"option_name"`
+	OptionIds   []string `json:"option_ids"`
+	OptionNames []string `json:"option_names"`
 }
 
 type DelColumnOptionResponse struct {
@@ -428,23 +395,13 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	defer base.Close()
 
-	table, err := base.GetTableByID(req.TableId, false, nil)
-	if err != nil {
-		if errors.Is(err, basemanager.ErrTableNotExist) {
-			return &appError{
-				Error:   err,
-				Message: "table not found",
-				Code:    http.StatusNotFound,
-			}
-		}
-		return &appError{
-			Error:   fmt.Errorf("failed to get table %s: %w", req.TableId, err),
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
+	if appErr != nil {
+		return appErr
 	}
 
 	optionIds := make(map[string]struct{})
+	optionNames := make(map[string]struct{})
 	if req.OptionId != "" {
 		optionIds[req.OptionId] = struct{}{}
 	}
@@ -453,16 +410,24 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			optionIds[optionId] = struct{}{}
 		}
 	}
+	if req.OptionName != "" {
+		optionNames[req.OptionName] = struct{}{}
+	}
+	for _, optionName := range req.OptionNames {
+		if optionName != "" {
+			optionNames[optionName] = struct{}{}
+		}
+	}
 
-	if len(optionIds) == 0 {
+	if len(optionIds) == 0 && len(optionNames) == 0 {
 		return &appError{
 			Error:   err,
-			Message: "no option id",
+			Message: "no option id and option name",
 			Code:    http.StatusBadRequest,
 		}
 	}
 
-	err = table.DeleteColumnOption(req.ColumnKey, optionIds)
+	err = table.DeleteColumnOption(req.ColumnKey, req.ColumnName, optionIds, optionNames)
 	if err != nil {
 		return &appError{
 			Error:   err,
@@ -478,11 +443,14 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 type UpdateColumnOptionRequest struct {
-	TableId    string         `json:"table_id"`
-	ColumnKey  string         `json:"column_key"`
-	OptionId   string         `json:"option_id"`
-	OptionName string         `json:"new_option_name"`
-	OptionData map[string]any `json:"update_option_data"`
+	TableId       string         `json:"table_id"`
+	TableName     string         `json:"table_name"`
+	ColumnKey     string         `json:"column_key"`
+	ColumnName    string         `json:"column_name"`
+	OptionId      string         `json:"option_id"`
+	OptionName    string         `json:"option_name"`
+	NewOptionName string         `json:"new_option_name"`
+	OptionData    map[string]any `json:"update_option_data"`
 }
 
 type UpdateColumnOptionResponse struct {
@@ -530,23 +498,12 @@ func updateColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	defer base.Close()
 
-	table, err := base.GetTableByID(req.TableId, false, nil)
-	if err != nil {
-		if errors.Is(err, basemanager.ErrTableNotExist) {
-			return &appError{
-				Error:   err,
-				Message: "table not found",
-				Code:    http.StatusNotFound,
-			}
-		}
-		return &appError{
-			Error:   fmt.Errorf("failed to get table %s: %w", req.TableId, err),
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
+	if appErr != nil {
+		return appErr
 	}
 
-	err = table.UpdateColumnOption(req.ColumnKey, req.OptionId, req.OptionName, req.OptionData)
+	err = table.UpdateColumnOption(req.ColumnKey, req.ColumnName, req.OptionId, req.OptionName, req.NewOptionName, req.OptionData)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrColumnNotExist) {
 			return &appError{

@@ -219,14 +219,14 @@ func getExistTableIds(base *Base) (map[string]struct{}, error) {
 }
 
 // DeleteTable deletes an existing table in base.
-func DeleteTable(baseID, tableId string) error {
+func DeleteTable(baseID, tableId, tableName string) error {
 	base, err := GetBase(baseID, false)
 	if err != nil {
 		return err
 	}
 	defer base.Close()
 
-	table, err := base.GetTableByID(tableId, true, nil)
+	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return nil
@@ -249,21 +249,21 @@ func DeleteTable(baseID, tableId string) error {
 }
 
 // UpdateTable updates an existing table's name in base.
-func UpdateTable(baseID, tableId, tableName string) error {
+func UpdateTable(baseID, tableId, tableName, newTableName string) error {
 	base, err := GetBase(baseID, false)
 	if err != nil {
 		return err
 	}
 	defer base.Close()
 
-	_, err = base.GetTableByName(tableName, true, nil)
+	_, err = base.GetTableByName(newTableName, true, nil)
 	if err == nil {
 		return ErrTableExist
 	} else if err != ErrTableNotExist {
 		return err
 	}
 
-	table, err := base.GetTableByID(tableId, true, nil)
+	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func UpdateTable(baseID, tableId, tableName string) error {
 	base.meta.Lock()
 	defer base.meta.Unlock()
 
-	table.Name = tableName
+	table.Name = newTableName
 
 	err = table.SaveMetadata(false)
 	if err != nil {
@@ -333,6 +333,15 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	}
 
 	return nil
+}
+
+func (base *Base) getTableByIdOrName(tableId, tableName string, skipCache bool, tx fkv.Txn) (*Table, error) {
+	if tableId != "" {
+		return base.GetTableByID(tableId, skipCache, tx)
+	} else if tableName != "" {
+		return base.GetTableByName(tableName, skipCache, tx)
+	}
+	return nil, fmt.Errorf("invalid table_id and table_name")
 }
 
 // GetTableByName looks up a table by its name.
@@ -406,7 +415,8 @@ func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 		}
-		if table.Name == name {
+		// When getting a table by name, because the name is not unique, it is necessary to skip tables with the same name that have been deleted.
+		if !table.IsDeleted && table.Name == name {
 			err := initializeTable(base, &table, tx)
 			if err != nil {
 				return nil, err
