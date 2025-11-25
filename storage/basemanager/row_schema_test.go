@@ -84,16 +84,16 @@ func testRowSchema(baseID string) error {
 	}
 
 	column := table.ColumnsByName["single"]
-	_, err = table.CreateColumnOption(column.Key, "tag1", nil)
+	_, err = table.CreateColumnOption(column.Key, "", "tag1", nil)
 	if err != nil {
 		return fmt.Errorf("failed to create single select option: %w", err)
 	}
 	column = table.ColumnsByName["multiple"]
-	_, err = table.CreateColumnOption(column.Key, "tag2", nil)
+	_, err = table.CreateColumnOption(column.Key, "", "tag2", nil)
 	if err != nil {
 		return fmt.Errorf("failed to create multiple select option: %w", err)
 	}
-	_, err = table.CreateColumnOption(column.Key, "tag3", nil)
+	_, err = table.CreateColumnOption(column.Key, "", "tag3", nil)
 	if err != nil {
 		return fmt.Errorf("failed to create multimle select option: %w", err)
 	}
@@ -138,7 +138,7 @@ func testRowSchema(baseID string) error {
 			continue
 		}
 		col := table.ColumnsByName[column.Name]
-		err := table.DeleteColumn(col.Key)
+		err := table.DeleteColumn(col.Key, "")
 		if err != nil {
 			return fmt.Errorf("failed to delete column: %w", err)
 		}
@@ -364,16 +364,16 @@ func testUpdateColumn(baseID string) error {
 	}
 
 	column := table.ColumnsByName["single"]
-	_, err = table.CreateColumnOption(column.Key, "tag1", nil)
+	_, err = table.CreateColumnOption(column.Key, "", "tag1", nil)
 	if err != nil {
 		return fmt.Errorf("failed to create single select option: %v", err)
 	}
 	column = table.ColumnsByName["multiple"]
-	_, err = table.CreateColumnOption(column.Key, "tag2", nil)
+	_, err = table.CreateColumnOption(column.Key, "", "tag2", nil)
 	if err != nil {
 		return fmt.Errorf("failed to create multiple select option: %v", err)
 	}
-	_, err = table.CreateColumnOption(column.Key, "tag3", nil)
+	_, err = table.CreateColumnOption(column.Key, "", "tag3", nil)
 	if err != nil {
 		return fmt.Errorf("failed to create multimle select option: %v", err)
 	}
@@ -422,7 +422,7 @@ func testUpdateColumn(baseID string) error {
 			continue
 		}
 		col := table.ColumnsByName[column.Name]
-		err := table.DeleteColumn(col.Key)
+		err := table.DeleteColumn(col.Key, "")
 		if err != nil {
 			return fmt.Errorf("failed to delete column: %v", err)
 		}

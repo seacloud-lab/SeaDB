@@ -68,7 +68,8 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 type DelTableRequest struct {
-	TableId string `json:"table_id"`
+	TableId   string `json:"table_id"`
+	TableName string `json:"table_name"`
 }
 
 type DelTableResponse struct {
@@ -99,7 +100,7 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	err = basemanager.DeleteTable(uuid, req.TableId)
+	err = basemanager.DeleteTable(uuid, req.TableId, req.TableName)
 	if err != nil {
 		return &appError{
 			Error:   err,
@@ -115,8 +116,9 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 type UpdateTableRequest struct {
-	TableId   string `json:"table_id"`
-	TableName string `json:"new_table_name"`
+	TableId      string `json:"table_id"`
+	TableName    string `json:"table_name"`
+	NewTableName string `json:"new_table_name"`
 }
 
 type UpdateTableResponse struct {
@@ -147,7 +149,7 @@ func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	err = basemanager.UpdateTable(uuid, req.TableId, req.TableName)
+	err = basemanager.UpdateTable(uuid, req.TableId, req.TableName, req.NewTableName)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrTableExist) {
 			return &appError{

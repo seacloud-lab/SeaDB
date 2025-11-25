@@ -85,8 +85,19 @@ func verifyColumnType(columnType string) bool {
 	return false
 }
 
+func (table *Table) getColumnByKeyOrName(columnKey, columnName string) (*sqltypes.Column, bool) {
+	if columnKey != "" {
+		column, ok := table.ColumnsByKey[columnKey]
+		return column, ok
+	} else if columnName != "" {
+		column, ok := table.ColumnsByName[columnName]
+		return column, ok
+	}
+	return nil, false
+}
+
 // DeleteColumn deletes an existing column in table.
-func (table *Table) DeleteColumn(columnKey string) error {
+func (table *Table) DeleteColumn(columnKey, columnName string) error {
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
@@ -99,26 +110,26 @@ func (table *Table) DeleteColumn(columnKey string) error {
 		return err
 	}
 
-	column, ok := t.ColumnsByKey[columnKey]
+	column, ok := t.getColumnByKeyOrName(columnKey, columnName)
 	if !ok {
 		return nil
 	}
 
 	// When a column is deleted, the indexes related to that column are also removed.
-	for _, index := range t.GetIndexes(IndexMatchContains, columnKey) {
+	for _, index := range t.GetIndexes(IndexMatchContains, column.Key) {
 		delete(t.Indexes, index.Id)
 		t.DeletedIndexes = append(t.DeletedIndexes, index.Id)
 	}
 
 	columns := t.Columns
 	for i, col := range columns {
-		if col.Key == columnKey {
+		if col.Key == column.Key {
 			t.Columns = append(t.Columns[0:i], t.Columns[i+1:]...)
 			break
 		}
 	}
 
-	delete(t.ColumnsByKey, columnKey)
+	delete(t.ColumnsByKey, column.Key)
 	delete(t.ColumnsByName, column.Name)
 
 	err = t.rowSchema.delColumn(column)
@@ -135,7 +146,7 @@ func (table *Table) DeleteColumn(columnKey string) error {
 }
 
 // UpdateColumn updates an existing column's name in table.
-func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData map[string]any) error {
+func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, updatedColumnData map[string]any) error {
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
@@ -145,13 +156,13 @@ func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData
 		return err
 	}
 
-	if columnName != "" {
-		if _, ok := t.ColumnsByName[columnName]; ok {
+	if newColumnName != "" {
+		if _, ok := t.ColumnsByName[newColumnName]; ok {
 			return ErrColumnExist
 		}
 	}
 
-	column, ok := t.ColumnsByKey[columnKey]
+	column, ok := t.getColumnByKeyOrName(columnKey, columnName)
 	if !ok {
 		return ErrColumnNotExist
 	}
@@ -167,9 +178,9 @@ func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData
 		column.Data = columnData
 	}
 
-	if columnName != "" {
+	if newColumnName != "" {
 		delete(t.ColumnsByName, column.Name)
-		column.Name = columnName
+		column.Name = newColumnName
 		t.ColumnsByName[column.Name] = column
 	}
 
@@ -181,7 +192,7 @@ func (table *Table) UpdateColumn(columnKey, columnName string, updatedColumnData
 	return nil
 }
 
-func (table *Table) CreateColumnOption(columnKey, optionName string, optionData map[string]any) (string, error) {
+func (table *Table) CreateColumnOption(columnKey, columnName, optionName string, optionData map[string]any) (string, error) {
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
@@ -191,7 +202,7 @@ func (table *Table) CreateColumnOption(columnKey, optionName string, optionData 
 		return "", err
 	}
 
-	column, ok := t.ColumnsByKey[columnKey]
+	column, ok := t.getColumnByKeyOrName(columnKey, columnName)
 	if !ok {
 		return "", ErrColumnNotExist
 	}
@@ -245,7 +256,7 @@ func (table *Table) CreateColumnOption(columnKey, optionName string, optionData 
 	return optionId, nil
 }
 
-func (table *Table) DeleteColumnOption(columnKey string, optionIds map[string]struct{}) error {
+func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, optionNames map[string]struct{}) error {
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
@@ -255,7 +266,7 @@ func (table *Table) DeleteColumnOption(columnKey string, optionIds map[string]st
 		return err
 	}
 
-	column, ok := t.ColumnsByKey[columnKey]
+	column, ok := t.getColumnByKeyOrName(columnKey, columnName)
 	if !ok {
 		return nil
 	}
@@ -274,7 +285,12 @@ func (table *Table) DeleteColumnOption(columnKey string, optionIds map[string]st
 	for _, option := range options {
 		if optMap, ok := option.(map[string]any); ok {
 			id, _ := optMap["id"].(string)
+			name, _ := optMap["name"].(string)
 			if _, ok := optionIds[id]; ok {
+				found = true
+				continue
+			}
+			if _, ok := optionNames[name]; ok {
 				found = true
 				continue
 			}
@@ -296,7 +312,7 @@ func (table *Table) DeleteColumnOption(columnKey string, optionIds map[string]st
 	return nil
 }
 
-func (table *Table) UpdateColumnOption(columnKey, optionId, optionName string, optionData map[string]any) error {
+func (table *Table) UpdateColumnOption(columnKey, columnName, optionId, optionName, newOptionName string, optionData map[string]any) error {
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
@@ -306,7 +322,7 @@ func (table *Table) UpdateColumnOption(columnKey, optionId, optionName string, o
 		return err
 	}
 
-	column, ok := t.ColumnsByKey[columnKey]
+	column, ok := t.getColumnByKeyOrName(columnKey, columnName)
 	if !ok {
 		return ErrColumnNotExist
 	}
@@ -320,10 +336,10 @@ func (table *Table) UpdateColumnOption(columnKey, optionId, optionName string, o
 		return ErrOptionNotExist
 	}
 	options, _ := columnData["options"].([]any)
-	if optionName != "" {
+	if newOptionName != "" {
 		for _, option := range options {
 			if optMap, ok := option.(map[string]any); ok {
-				if name, _ := optMap["name"].(string); name == optionName {
+				if name, _ := optMap["name"].(string); name == newOptionName {
 					return ErrOptionExist
 				}
 			}
@@ -333,10 +349,12 @@ func (table *Table) UpdateColumnOption(columnKey, optionId, optionName string, o
 	found := false
 	for _, option := range options {
 		if optMap, ok := option.(map[string]any); ok {
-			if id, _ := optMap["id"].(string); id == optionId {
+			id, _ := optMap["id"].(string)
+			name, _ := optMap["name"].(string)
+			if (optionId != "" && id == optionId) || (optionName != "" && name == optionName) {
 				found = true
-				if optionName != "" {
-					optMap["name"] = optionName
+				if newOptionName != "" {
+					optMap["name"] = newOptionName
 				}
 				for key, value := range optionData {
 					if key == "name" || key == "id" {
