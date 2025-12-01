@@ -205,6 +205,7 @@ node ast.Node
     ExplainStmt
     SelectStmt
     InsertStmt
+    ReplaceStmt
     UpdateStmt
     DeleteStmt
     BEGINStmt
@@ -218,6 +219,7 @@ node ast.Node
     HavingClause
     OrderByClause
     InsertClause
+    ReplaceClause
     SetClause
     LimitOption
     SelectOpt
@@ -295,6 +297,7 @@ Statement:
 |   SelectStmt
 |   ExplainStmt
 |   InsertStmt
+|   ReplaceStmt
 |   UpdateStmt
 |   DeleteStmt
 |   BEGINStmt
@@ -323,6 +326,34 @@ InsertStmt:
     }
 
 InsertClause:
+    "VALUES" ValueGroup
+    {
+        insert := &ast.InsertClause{
+                Values: $2.([]*ast.ValueList),
+                }
+        $$ = insert
+    }
+|   '(' ColumnList ')' "VALUES" ValueGroup
+    {
+        insert := &ast.InsertClause{
+                Columns: $2.([]string),
+                Values: $5.([]*ast.ValueList),
+                }
+        $$ = insert
+    }
+
+ReplaceStmt:
+    "REPLACE" "INTO" TableRef ReplaceClause
+    {
+        st := &ast.InsertStmt{
+            Table: $3.(*ast.TableRef),
+            Insert: $4.(*ast.InsertClause),
+            Replace: true,
+            }
+        $$ = st
+    }
+
+ReplaceClause:
     "VALUES" ValueGroup
     {
         insert := &ast.InsertClause{

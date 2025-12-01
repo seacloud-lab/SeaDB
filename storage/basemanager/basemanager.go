@@ -608,7 +608,7 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 	if err != nil {
 		return fmt.Errorf("failed to get tables: %w", err)
 	}
-	bw := base.NewBatchWriter()
+	bw := base.NewBatchReadWriter()
 
 	for _, table := range tables {
 		if slices.Contains(objs.tableIDs, table.Id) {
@@ -698,7 +698,11 @@ func SetBase(uuid string, jsonData []byte) error {
 		for _, col := range table.Columns {
 			if col.NeedToIndex() {
 				if len(table.GetIndexes(IndexMatchExact, col.Key)) == 0 {
-					err = table.CreateIndex(context.Background(), []string{col.Name})
+					unique := false
+					if col.Key == "_id" {
+						unique = true
+					}
+					err = table.CreateIndex(context.Background(), unique, []string{col.Name})
 					if err != nil {
 						return fmt.Errorf("failed to add index for column %s: %w", col.Key, err)
 					}

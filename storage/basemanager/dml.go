@@ -5,9 +5,10 @@ import (
 )
 
 const (
-	opTypeInsert = "insert_rows"
-	opTypeDelete = "delete_rows"
-	opTypeUpdate = "update_rows"
+	opTypeInsert  = "insert_rows"
+	opTypeDelete  = "delete_rows"
+	opTypeUpdate  = "update_rows"
+	opTypeReplace = "replace_rows"
 )
 
 // DMLLog is used to record all DML operations that belong to the same table.
@@ -33,26 +34,30 @@ func (dmlLog *DMLLog) Record(op *Operation) {
 }
 
 type IndexTask struct {
-	ops *DMLQueue[*Operation]
+	ops   *DMLQueue[*Operation]
+	index *Index
 }
 
-func newIndexTask() *IndexTask {
+func newIndexTask(index *Index) *IndexTask {
 	task := new(IndexTask)
 	task.ops = new(DMLQueue[*Operation])
+	task.index = index
 
 	return task
 }
 
 // Operation records information about the rows involved in INSERT, UPDATE, and DELETE operations.
 type Operation struct {
-	OpType string
-	Items  []*Item
+	OpType  string
+	Items   []*Item
+	NewItem *Item
 }
 
-func newOperation(opType string, items []*Item) *Operation {
+func newOperation(opType string, items []*Item, newItem *Item) *Operation {
 	return &Operation{
-		OpType: opType,
-		Items:  items,
+		OpType:  opType,
+		Items:   items,
+		NewItem: newItem,
 	}
 }
 

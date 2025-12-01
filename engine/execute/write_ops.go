@@ -59,10 +59,18 @@ func (op *InsertOp) Start() {
 		return
 	}
 
-	_, err = table.Insert(op.ctx, op.plan.Rows, op.plan.UID, mod)
-	if err != nil {
-		op.err = err
-		return
+	if op.plan.Replace {
+		_, err = table.Replace(op.ctx, op.plan.Rows, op.plan.UID)
+		if err != nil {
+			op.err = err
+			return
+		}
+	} else {
+		_, err = table.Insert(op.ctx, op.plan.Rows, op.plan.UID, mod)
+		if err != nil {
+			op.err = err
+			return
+		}
 	}
 }
 

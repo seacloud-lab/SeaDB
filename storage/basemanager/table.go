@@ -294,7 +294,7 @@ func (base *Base) NewTable(tableID, tableName string, dtableFormatVersion int) (
 }
 
 func (table *Table) SaveMetadata(saveRowSchema bool) error {
-	bw := table.Base.NewBatchWriter()
+	bw := table.Base.NewBatchReadWriter()
 
 	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
 
@@ -923,16 +923,9 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 		return nil, nil
 	}
 
-	var shouldCommit bool
-	if mod == nil {
-		shouldCommit = true
-		mod = table.Base.NewBatchWriter()
-	}
-
-	var bw *fkv.BatchWriter
-	if x, ok := mod.(*fkv.BatchWriter); ok {
-		bw = x
-	}
+	shouldCommit := true
+	bw := table.NewBatchReadWriter()
+	modifier := &BatchModifier{mod: bw}
 
 	var count int
 	defer func() {
@@ -955,7 +948,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 			return nil, fmt.Errorf("failed to get next sequence: %w", err)
 		}
 		pks = append(pks, primaryKey)
-		item, err := table.insertRow(primaryKey, row, uid, mod)
+		item, err := table.insertRow(primaryKey, row, uid, modifier)
 		if err != nil {
 			return nil, fmt.Errorf("failed to insert row: %w", err)
 		}
@@ -981,7 +974,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 		}
 	}
 
-	op := newOperation(opTypeInsert, items)
+	op := newOperation(opTypeInsert, items, nil)
 	dmlLog.Record(op)
 
 	if shouldCommit {
@@ -996,7 +989,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 	return pks, nil
 }
 
-func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, mod fkv.Modifier) (*Item, error) {
+func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, mod *BatchModifier) (*Item, error) {
 	newItem := &Item{key: primaryKey, row: row}
 
 	key := makeRowKey(table.Id, newItem.key)
@@ -1006,7 +999,7 @@ func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, uid string, m
 		return nil, fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
 
-	mod.Set(key, val)
+	mod.Set(key, val, batchOpInsertRow)
 
 	for _, index := range table.Indexes {
 		if err := index.insert(newItem, mod); err != nil {
@@ -1043,16 +1036,9 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		defer tx.Close()
 	}
 
-	var shouldCommit bool
-	if mod == nil {
-		shouldCommit = true
-		mod = table.Base.NewBatchWriter()
-	}
-
-	var bw *fkv.BatchWriter
-	if x, ok := mod.(*fkv.BatchWriter); ok {
-		bw = x
-	}
+	shouldCommit := true
+	bw := table.NewBatchReadWriter()
+	modifier := &BatchModifier{mod: bw}
 
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
@@ -1060,7 +1046,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 	items := make([]*Item, 0, len(rows))
 
 	for _, row := range rows {
-		item, err := table.updateRow(row.PKey, row.Data, uid, tx, mod)
+		item, err := table.updateRow(row.PKey, row.Data, tx, modifier)
 		if err != nil {
 			return fmt.Errorf("failed to update row: %w", err)
 		}
@@ -1085,7 +1071,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 		}
 	}
 
-	op := newOperation(opTypeUpdate, items)
+	op := newOperation(opTypeUpdate, items, nil)
 	dmlLog.Record(op)
 
 	if shouldCommit {
@@ -1103,7 +1089,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, t
 	}
 }
 
-func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid string, tx fkv.Txn, mod fkv.Modifier) (*Item, error) {
+func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, tx fkv.Txn, mod *BatchModifier) (*Item, error) {
 	row, err := table.readRow(primaryKey, tx)
 	if errors.Is(err, fkv.ErrKeyNotFound) {
 		return nil, nil
@@ -1134,7 +1120,7 @@ func (table *Table) updateRow(primaryKey uint64, updatedRow sqltypes.Row, uid st
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
-	mod.Set(rowKey, rowVal)
+	mod.Set(rowKey, rowVal, batchOpInsertRow)
 
 	for key := range updatedRow {
 		for _, index := range table.GetIndexes(IndexMatchContains, key) {
@@ -1161,15 +1147,10 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLink
 		defer txn.Close()
 	}
 
-	var shouldCommit bool
-	var bw *fkv.BatchWriter
-	if mod == nil {
-		shouldCommit = true
-		bw = table.Base.NewBatchWriter()
-		mod = bw
-	}
+	shouldCommit := true
+	bw := table.NewBatchReadWriter()
 
-	err := table.delete(ctx, primaryKeys, deleteLinks, txn, mod, recordLogs)
+	err := table.delete(ctx, primaryKeys, deleteLinks, txn, bw, recordLogs)
 	if err != nil {
 		return err
 	}
@@ -1184,7 +1165,7 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	return nil
 }
 
-func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier, record bool) error {
+func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, txn fkv.Txn, bw *BatchReadWriter, record bool) error {
 	var count int
 	defer func() {
 		tableCount, err := table.RowCount()
@@ -1206,15 +1187,12 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
 
-	var bw *fkv.BatchWriter
-	if x, ok := mod.(*fkv.BatchWriter); ok {
-		bw = x
-	}
+	modifier := &BatchModifier{mod: bw}
 
 	var pending int
 	items := make([]*Item, 0, len(primaryKeys))
 	for _, key := range primaryKeys {
-		item, err := table.deleteRow(key, deleteLinks, txn, mod)
+		item, err := table.deleteRow(key, deleteLinks, txn, modifier)
 		if err != nil {
 			return fmt.Errorf("failed to delete row: %w", err)
 		}
@@ -1244,7 +1222,7 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 		}
 	}
 
-	op := newOperation(opTypeDelete, items)
+	op := newOperation(opTypeDelete, items, nil)
 	dmlLog.Record(op)
 
 	count = len(primaryKeys)
@@ -1257,7 +1235,7 @@ func (table *Table) delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	}
 }
 
-func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier) (*Item, error) {
+func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, mod *BatchModifier) (*Item, error) {
 	row, err := table.readRow(primaryKey, txn)
 	if errors.Is(err, fkv.ErrKeyNotFound) {
 		return nil, nil
@@ -1278,6 +1256,152 @@ func (table *Table) deleteRow(primaryKey uint64, deleteLinks bool, txn fkv.Txn, 
 	}
 
 	return newItem, nil
+}
+
+// Replace inserts a row or updates a row in table.
+func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, uuid string) ([]uint64, error) {
+	if len(inputRows) == 0 {
+		return nil, nil
+	}
+
+	bw := table.NewBatchReadWriter()
+
+	var count int
+	defer func() {
+		table.updateRowCount(count)
+	}()
+
+	meta := table.Base.meta
+	meta.pkCacheMutex.Lock()
+	pkCache := meta.pkCacheById[table.Id]
+	meta.pkCacheMutex.Unlock()
+
+	dmlLog := meta.GetDMLLog(table.Id)
+
+	// Since we cannot know whether it is an insert or an update before the replace operation is completed, we track it using rowCountList and pks.
+	rowCountList := make([]int, len(inputRows))
+	pks := make([]uint64, len(inputRows))
+	for i, row := range inputRows {
+		err := table.replaceRow(row, bw, pkCache, dmlLog, &pks[i], &rowCountList[i])
+		if err != nil {
+			return nil, fmt.Errorf("failed to replace row: %w", err)
+		}
+		bw.SetSyncPoint()
+		select {
+		case <-ctx.Done():
+			return nil, context.Canceled
+		default:
+		}
+	}
+
+	if err := bw.Flush(); err != nil {
+		return nil, fmt.Errorf("failed to commit rows: %w", err)
+	}
+
+	for _, rowCount := range rowCountList {
+		count += rowCount
+	}
+
+	return pks, nil
+}
+
+func (table *Table) replaceRow(row sqltypes.Row, mod *BatchReadWriter, pkCache *PKCache, dmlLog *DMLLog, pk *uint64, rowCount *int) error {
+	val, err := table.marshalRow(row)
+	if err != nil {
+		return fmt.Errorf("failed to marshal protobuf: %w", err)
+	}
+
+	infos, err := table.getUniqueIndexInfos(row)
+	if err != nil {
+		return err
+	}
+
+	rowInfo := &ReplaceRowInfo{
+		infos:    infos,
+		pkCache:  pkCache,
+		dmlLog:   dmlLog,
+		row:      row,
+		val:      val,
+		pk:       pk,
+		rowCount: rowCount,
+	}
+
+	mod.Replace(rowInfo)
+
+	return nil
+}
+
+type uniqueIndexInfo struct {
+	index           *Index
+	indexPrefixKeys [][]byte
+}
+
+func (table *Table) getUniqueIndexInfos(row sqltypes.Row) ([]*uniqueIndexInfo, error) {
+	uniqueIndexes := []*Index{}
+	for key, value := range row {
+		if value == nil {
+			continue
+		}
+		for _, index := range table.GetIndexes(IndexMatchContains, key) {
+			if index.Unique {
+				uniqueIndexes = append(uniqueIndexes, index)
+			}
+		}
+	}
+
+	infos := []*uniqueIndexInfo{}
+	for _, index := range uniqueIndexes {
+		info := new(uniqueIndexInfo)
+		info.index = index
+		err := info.expand(row, nil)
+		if err != nil {
+			return nil, err
+		}
+		if len(info.indexPrefixKeys) > 0 {
+			infos = append(infos, info)
+		}
+	}
+
+	return infos, nil
+}
+
+func (info *uniqueIndexInfo) expand(row sqltypes.Row, values []any) error {
+	index := info.index
+	if len(values) < len(index.columns) {
+		col := index.columns[len(values)]
+		if row[col.Key] == nil {
+			return nil
+		}
+		if col.Kind != sqltypes.KindSlice {
+			return info.expand(row, append(values, row[col.Key]))
+		}
+		list, _ := row[col.Key].(*sqltypes.SQLSlice)
+		if list == nil || len(list.Elements) == 0 {
+			return nil
+		}
+		for _, val := range list.Elements {
+			if val == nil {
+				continue
+			}
+			err := info.expand(row, append(values, val))
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	indexKey := new(bytes.Buffer)
+	indexKey.WriteByte(indexKeyFlag)
+	indexKey.WriteString(index.Id)
+	err := encodeIndexValues(indexKey, index.columns, values, false)
+	if err != nil {
+		return fmt.Errorf("failed to encode index values: %w", err)
+	}
+
+	info.indexPrefixKeys = append(info.indexPrefixKeys, indexKey.Bytes())
+
+	return nil
 }
 
 /*

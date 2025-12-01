@@ -2409,6 +2409,7 @@ func TestQueryParameters(t *testing.T) {
 
 		NewParametricQuery("SELECT name FROM tb_name WHERE name = ? OR email = ? GROUP BY name HAVING count(*) > ?", "foo", "bar", float64(3)),
 		NewParametricQuery("INSERT INTO tb_name (name) VALUES (?), (?)", "iesha", "wiley"),
+		NewParametricQuery("REPLACE INTO tb_name (name) VALUES (?)", "iesha"),
 		NewParametricQuery("UPDATE tb_name SET checkbox = ? WHERE name = ?", true, "iesha"),
 		NewParametricQuery("DELETE FROM tb_name WHERE name = ? OR name = ?", "iesha", "wiley"),
 	}

@@ -145,8 +145,9 @@ type SelectStmt struct {
 
 type InsertStmt struct {
 	node
-	Table  *TableRef
-	Insert *InsertClause
+	Table   *TableRef
+	Insert  *InsertClause
+	Replace bool
 }
 
 type UpdateStmt struct {

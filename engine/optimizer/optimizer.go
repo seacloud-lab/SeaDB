@@ -77,7 +77,7 @@ func OptimizeSelectStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.Selec
 	return qc.metadata, execNode, nil
 }
 
-// OptimizeInsertStmt checks the INSERT statement and returns a execute plan.
+// OptimizeInsertStmt checks the INSERT and Replace statement and returns a execute plan.
 func OptimizeInsertStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.InsertStmt, params []interface{}, kvBase *bm.Base, kv bool, uid, token string, tx fkv.Txn) (*execute.ExecPlanNode, error) {
 	bases := NewBases()
 	bases.KV[kvBase.ID] = kvBase
@@ -86,7 +86,7 @@ func OptimizeInsertStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.Inser
 	if err != nil {
 		return nil, CheckError{err: err}
 	}
-	plan, err := buildInsertPlan(qc, stmt, kv, uid, token)
+	plan, err := buildInsertPlan(qc, stmt, kv, uid, token, stmt.Replace)
 	if err != nil {
 		return nil, fmt.Errorf("failed to plan insert statement: %w", err)
 	}
