@@ -132,9 +132,6 @@ func (base *Base) genPrimaryKey(pkCache *PKCache) {
 			rsp := &pkResponse{pk, err}
 			req.res <- rsp
 		case <-pkCache.pkCloser.HasBeenClosed():
-			if seq != nil {
-				seq.Release()
-			}
 			return
 		}
 	}
