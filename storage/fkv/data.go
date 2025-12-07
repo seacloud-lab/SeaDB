@@ -318,7 +318,6 @@ type Sequence struct {
 	key []byte
 
 	curr uint64
-	stop uint64
 }
 
 func (fkv *FKV) NewSequence(key []byte) (*Sequence, error) {
@@ -327,107 +326,48 @@ func (fkv *FKV) NewSequence(key []byte) (*Sequence, error) {
 		key: key,
 	}
 
-	for range 10 {
-		ok, err := seq.acquire()
-		if err != nil {
-			return nil, err
-		} else if !ok {
-			continue
-		}
-
-		return seq, nil
+	err := seq.acquire()
+	if err != nil {
+		return nil, err
 	}
-
-	return nil, fmt.Errorf("reached max attempts to acquire sequence")
+	return seq, nil
 }
 
-func (seq *Sequence) acquire() (bool, error) {
-	const bandwidth uint64 = 100
-
-	wtx, err := seq.fkv.NewWTX()
+func (seq *Sequence) acquire() error {
+	rtx, err := seq.fkv.NewRTX()
 	if err != nil {
-		return false, err
+		return err
 	}
-	defer wtx.Close()
+	defer rtx.Close()
 
-	key := seq.fkv.makeDataKey(seq.key)
-	val, err := wtx.get(fdb.Key(key))
+	val, err := rtx.Get(seq.key)
+	if errors.Is(err, ErrKeyNotFound) {
+		return nil
+	}
 	if err != nil {
-		return false, fmt.Errorf("failed to get fdb key %#v: %w", string(key), err)
+		return fmt.Errorf("failed to get fdb key %#v: %w", string(seq.key), err)
 	}
 	if val != nil && len(val) != 8 {
-		return false, fmt.Errorf("sequence key %#v has invalid value", string(key))
+
+		return fmt.Errorf("sequence key %#v has invalid value", string(seq.key))
 	}
 
 	if val != nil {
 		seq.curr = binary.LittleEndian.Uint64(val)
 	}
-	seq.stop = seq.curr + bandwidth + 1
 
-	val = binary.LittleEndian.AppendUint64(nil, seq.stop-1)
-	wtx.set(fdb.Key(key), val)
-
-	err = wtx.Commit()
-	if IsTxConflict(err) {
-		return false, nil
-	} else if err != nil {
-		return false, err
-	}
-
-	return true, nil
-}
-
-func (seq *Sequence) Release() {
-	wtx, err := seq.fkv.NewWTX()
-	if err != nil {
-		return
-	}
-	defer wtx.Close()
-
-	key := seq.fkv.makeDataKey(seq.key)
-	val, err := wtx.get(fdb.Key(key))
-	if err != nil {
-		return
-	}
-
-	num := binary.LittleEndian.Uint64(val)
-	if num != seq.stop-1 {
-		return
-	}
-	if num == seq.curr {
-		return
-	}
-
-	val = binary.LittleEndian.AppendUint64(nil, seq.curr)
-	wtx.set(fdb.Key(key), val)
-
-	err = wtx.Commit()
-	if err != nil {
-		return
-	}
-
-	seq.stop = seq.curr + 1
+	return nil
 }
 
 func (seq *Sequence) Next() (uint64, error) {
+	value := make([]byte, 8)
+	binary.LittleEndian.PutUint64(value, uint64(1))
+
+	err := seq.fkv.Add(seq.key, value)
+	if err != nil {
+		return 0, err
+	}
 	seq.curr++
 
-	if seq.curr != seq.stop {
-		return seq.curr, nil
-	}
-
-	for range 10 {
-		ok, err := seq.acquire()
-		if err != nil {
-			return 0, err
-		} else if !ok {
-			continue
-		}
-
-		seq.curr++
-
-		return seq.curr, nil
-	}
-
-	return 0, fmt.Errorf("reached max attempts to acquire sequence")
+	return seq.curr, nil
 }
