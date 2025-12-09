@@ -1375,19 +1375,6 @@ func (info *uniqueIndexInfo) expand(row sqltypes.Row, values []any) error {
 		if col.Kind != sqltypes.KindSlice {
 			return info.expand(row, append(values, row[col.Key]))
 		}
-		list, _ := row[col.Key].(*sqltypes.SQLSlice)
-		if list == nil || len(list.Elements) == 0 {
-			return nil
-		}
-		for _, val := range list.Elements {
-			if val == nil {
-				continue
-			}
-			err := info.expand(row, append(values, val))
-			if err != nil {
-				return err
-			}
-		}
 		return nil
 	}
 

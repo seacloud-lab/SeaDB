@@ -84,7 +84,7 @@ func (table *Table) CreateIndex(ctx context.Context, unique bool, columnNames []
 			return fmt.Errorf("only list with string element type support index creation")
 		}
 		if columns[i].Kind == sqltypes.KindSlice && unique {
-			return fmt.Errorf("list with unique don't support index creation")
+			return fmt.Errorf("cannot create unique index for list types")
 		}
 	}
 
@@ -121,6 +121,8 @@ func (table *Table) CreateIndex(ctx context.Context, unique bool, columnNames []
 		return fmt.Errorf("failed to build index: %w", err)
 	}
 
+	// When creating an index concurrently with DML operations, if the index is unique, it is possible that after the DML operations complete,
+	// some values are found to violate the unique constraint. In this case, the index creation operation will fail.
 	err = table.finishBuildIndex(ctx, index, dmlLog)
 	if err != nil {
 		return fmt.Errorf("failed to finish index: %w", err)
