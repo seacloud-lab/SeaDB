@@ -20,6 +20,7 @@ type InsertRowsRequest struct {
 	TableId   string         `json:"table_id"`
 	TableName string         `json:"table_name"`
 	Rows      []sqltypes.Row `json:"rows"`
+	Replace   bool           `json:"replace"`
 }
 
 type InsertRowsResponse struct {
@@ -28,14 +29,6 @@ type InsertRowsResponse struct {
 }
 
 func insertRowsCB(w http.ResponseWriter, r *http.Request) *appError {
-	return insertOrReplaceRows(w, r, false)
-}
-
-func replaceRowsCB(w http.ResponseWriter, r *http.Request) *appError {
-	return insertOrReplaceRows(w, r, true)
-}
-
-func insertOrReplaceRows(w http.ResponseWriter, r *http.Request, replace bool) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
 	jwtToken := utils.GetAuthorizationToken(r.Header)
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
@@ -54,7 +47,7 @@ func insertOrReplaceRows(w http.ResponseWriter, r *http.Request, replace bool) *
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	pks, count, appErr := insertRows(r.Context(), user.UserName, uuid, req.TableId, req.TableName, jwtToken, req.Rows, applyDefault, replace)
+	pks, count, appErr := insertRows(r.Context(), user.UserName, uuid, req.TableId, req.TableName, jwtToken, req.Rows, applyDefault, req.Replace)
 	if appErr != nil {
 		return appErr
 	}

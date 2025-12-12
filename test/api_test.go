@@ -305,10 +305,11 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 }
 
 func replaceRowsTest(t *testing.T, handler *mux.Router) error {
-	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/rows/replace/`
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/rows/`
 
 	testReplaceCases := []service.TestInsertRowsBody{
 		{
+			Replace:   true,
 			TableName: "Table1",
 			Rows: []sqltypes.Row{
 				{
@@ -349,6 +350,7 @@ func replaceRowsTest(t *testing.T, handler *mux.Router) error {
 			},
 		},
 		{
+			Replace:   true,
 			TableName: "Table1",
 			Rows: []sqltypes.Row{
 				{
