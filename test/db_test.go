@@ -95,7 +95,7 @@ func initBMBase(files map[string]string) error {
 
 		err = bm.SetBase(uuid, data)
 		if err != nil {
-			err := fmt.Errorf("failed to set base: %w", err)
+			err := fmt.Errorf("failed to set base %s: %w", uuid, err)
 			return err
 		}
 

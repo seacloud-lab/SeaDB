@@ -608,7 +608,7 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 	if err != nil {
 		return fmt.Errorf("failed to get tables: %w", err)
 	}
-	bw := base.NewBatchReadWriter()
+	bw := base.NewBatchWriter()
 
 	for _, table := range tables {
 		if slices.Contains(objs.tableIDs, table.Id) {

@@ -218,12 +218,14 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 			Rows: []sqltypes.Row{
 				{
 					"名称":            "InsertR3",
+					"_id":           "fm6cKOawQt2Af-bE38m203",
 					"check-box_col": true,
 					"rate_col":      2,
 					"duration_col":  3599,
 				},
 				{
 					"名称":            "InsertR4",
+					"_id":           "fm6cKOawQt2Af-bE38m204",
 					"check-box_col": false,
 					"url_col":       "www.google.com",
 				},
@@ -375,8 +377,8 @@ func replaceRowsTest(t *testing.T, handler *mux.Router) error {
 	}
 
 	wantPKs := []string{
-		"[4,5]",
-		"[4,8]",
+		"[8,9]",
+		"[10,11]",
 	}
 	for i, c := range testReplaceCases {
 		requestBody, err := json.Marshal(c)
@@ -422,7 +424,7 @@ func queryTest(t *testing.T, handler *mux.Router) error {
 
 	testQueryWriteCase := []service.TestQueryBody{
 		{
-			Sql: "INSERT INTO Table1(名称) VALUES ('其他1')",
+			Sql: "INSERT INTO Table1(名称,_id) VALUES ('其他1','fm6cKOawQt2Af-bE38m205')",
 		},
 		{
 			Sql: "REPLACE INTO Table1(名称) VALUES ('其他2')",
@@ -434,7 +436,7 @@ func queryTest(t *testing.T, handler *mux.Router) error {
 			Sql: "DELETE FROM `Table1` WHERE `名称`='12'",
 		},
 		{
-			Sql: "INSERT INTO Table1(名称) VALUES ('12')",
+			Sql: "INSERT INTO Table1(名称,_id) VALUES ('12','fm6cKOawQt2Af-bE38m206')",
 		},
 	}
 	testQueryReadCase := []service.TestQueryBody{

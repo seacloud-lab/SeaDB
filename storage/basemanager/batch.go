@@ -1,134 +1,120 @@
 package basemanager
 
 import (
-	"bytes"
-	"fmt"
-
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 const (
-	batchSize     int         = 50
-	batchOpInsert batchOpType = iota
-	batchOpDelete
-	batchOpInsertRow
-	batchOpReplaceRow
-	batchOpInsertIndex
-	batchOpInsertUniqueIndex
+	batchSize int = 50
 )
 
-type batchOpType int
+type OpType int
 
-type BatchModifier struct {
-	mod *BatchReadWriter
-	wtx *fkv.WTX
-}
-
-func (mod BatchModifier) Set(key, val []byte, op batchOpType) {
-	if mod.wtx != nil {
-		mod.wtx.Set(key, val)
-	} else {
-		mod.mod.Set(key, val, op)
-	}
-}
-
-func (mod BatchModifier) Delete(key []byte) {
-	if mod.wtx != nil {
-		mod.wtx.Delete(key)
-	} else {
-		mod.mod.Delete(key)
-	}
-}
-
-// BatchReadWriter allows to set or delete unlimited number of keys. It
-// automatically flushes the changes to the database when the number of keys
-// reaches a certain threshold (batchSize) or when Flush() is called.
-type BatchReadWriter struct {
+type BatchWriterWithUniqueIndex struct {
 	table *Table
-	keys  [][]byte
-	vals  []*BatchOpValue
-	sync  []int
+
+	insertRowOps   []*InsertRowOp
+	deleteRowOps   []*DeleteRowOp
+	updateRowOps   []*UpdateRowOp
+	replaceRowOps  []*ReplaceRowOp
+	insertIndexOps []*InsertIndexOp
+	deleteIndexOps []*DeleteIndexOp
+	opCount        int
+
+	flushed  bool
+	rowCount int
+	ops      []*Operation
 
 	err error
 }
 
-type BatchOpValue struct {
-	op      batchOpType
-	val     []byte
-	rowInfo *ReplaceRowInfo
+type InsertRowOp struct {
+	pk  uint64
+	row sqltypes.Row
 }
 
-type ReplaceRowInfo struct {
-	infos   []*uniqueIndexInfo
-	pkCache *PKCache
-	dmlLog  *DMLLog
-	row     sqltypes.Row
-	val     []byte
-
-	pk       *uint64
-	rowCount *int
+type DeleteRowOp struct {
+	pk uint64
 }
 
-func (table *Table) NewBatchReadWriter() *BatchReadWriter {
-	bw := &BatchReadWriter{
+type UpdateRowOp struct {
+	pk     uint64
+	newRow sqltypes.Row
+}
+
+type ReplaceRowOp struct {
+	newPK  uint64
+	newRow sqltypes.Row
+}
+
+type InsertIndexOp struct {
+	index *Index
+	item  *Item
+}
+
+type DeleteIndexOp struct {
+	index *Index
+	item  *Item
+}
+
+func (table *Table) NewBatchWriterWithUniqueIndex() *BatchWriterWithUniqueIndex {
+	bw := &BatchWriterWithUniqueIndex{
 		table: table,
 	}
 	return bw
 }
 
-func (bw *BatchReadWriter) Set(key, val []byte, op batchOpType) {
-	if val == nil {
-		val = []byte{}
-	}
-	bw.keys = append(bw.keys, key)
-	bw.vals = append(bw.vals, &BatchOpValue{op: op, val: val})
-	bw.err = bw.flush(false)
+func (bw *BatchWriterWithUniqueIndex) insertRow(pk uint64, row sqltypes.Row) {
+	bw.insertRowOps = append(bw.insertRowOps, &InsertRowOp{pk: pk, row: row})
+	bw.opCount++
+	bw.flush(false)
 }
 
-func (bw *BatchReadWriter) Replace(rowInfo *ReplaceRowInfo) {
-	bw.keys = append(bw.keys, nil)
-	bw.vals = append(bw.vals, &BatchOpValue{op: batchOpReplaceRow, rowInfo: rowInfo})
-	bw.err = bw.flush(false)
+func (bw *BatchWriterWithUniqueIndex) deleteRow(pk uint64) {
+	bw.deleteRowOps = append(bw.deleteRowOps, &DeleteRowOp{pk: pk})
+	bw.opCount++
+	bw.flush(false)
 }
 
-func (bw *BatchReadWriter) Delete(key []byte) {
-	bw.keys = append(bw.keys, key)
-	bw.vals = append(bw.vals, &BatchOpValue{op: batchOpDelete})
-	bw.err = bw.flush(false)
+func (bw *BatchWriterWithUniqueIndex) updateRow(pk uint64, row sqltypes.Row) {
+	bw.updateRowOps = append(bw.updateRowOps, &UpdateRowOp{pk: pk, newRow: row})
+	bw.opCount++
+	bw.flush(false)
 }
 
-// SetSyncPoint marks a point in the batch where the changes can be flushed
-// independently. This is useful for large batches where you want to ensure
-// that some changes are persisted atomically, even if the batch is not fully
-// flushed.
-func (bw *BatchReadWriter) SetSyncPoint() {
-	bw.sync = append(bw.sync, len(bw.keys))
+func (bw *BatchWriterWithUniqueIndex) replaceRow(pk uint64, row sqltypes.Row) {
+	bw.replaceRowOps = append(bw.replaceRowOps, &ReplaceRowOp{newPK: pk, newRow: row})
+	bw.opCount++
+	bw.flush(false)
 }
 
-func (bw *BatchReadWriter) BufferedSyncPoints() int {
-	return len(bw.sync)
+func (bw *BatchWriterWithUniqueIndex) insertIndex(index *Index, item *Item) {
+	bw.insertIndexOps = append(bw.insertIndexOps, &InsertIndexOp{index: index, item: item})
+	bw.opCount++
+	bw.flush(false)
 }
 
-func (bw *BatchReadWriter) Error() error {
+func (bw *BatchWriterWithUniqueIndex) deleteIndex(index *Index, item *Item) {
+	bw.deleteIndexOps = append(bw.deleteIndexOps, &DeleteIndexOp{index: index, item: item})
+	bw.opCount++
+	bw.flush(false)
+}
+
+func (bw *BatchWriterWithUniqueIndex) Error() error {
 	return bw.err
 }
 
-func (bw *BatchReadWriter) Flush() error {
+func (bw *BatchWriterWithUniqueIndex) Flush() error {
 	return bw.flush(true)
 }
 
-func (bw *BatchReadWriter) flush(force bool) error {
-	if !force && len(bw.keys) < batchSize {
+func (bw *BatchWriterWithUniqueIndex) flush(force bool) error {
+	if !force && bw.opCount < batchSize {
 		return bw.err
 	}
 	if bw.err != nil {
 		return bw.err
-	}
-
-	n := len(bw.keys)
-	if !force && len(bw.sync) != 0 {
-		n = bw.sync[len(bw.sync)-1]
 	}
 
 	wtx, err := bw.table.Base.kv.NewWTX()
@@ -138,32 +124,39 @@ func (bw *BatchReadWriter) flush(force bool) error {
 	}
 	defer wtx.Close()
 
-	for i, key := range bw.keys[:n] {
-		val := bw.vals[i]
-		switch val.op {
-		case batchOpInsert, batchOpInsertRow:
-			wtx.Set(key, val.val)
-		case batchOpDelete:
-			wtx.Delete(key)
-		case batchOpReplaceRow:
-			err := bw.table.checkAndUpdateReplacedItems(val.rowInfo, wtx)
-			if err != nil {
-				bw.err = err
-				return err
-			}
-		case batchOpInsertIndex:
-			wtx.Set(key, val.val)
-		case batchOpInsertUniqueIndex:
-			exists, err := wtx.PrefixExists(key[:len(key)-8])
-			if err != nil {
-				bw.err = err
-				return err
-			}
-			if exists {
-				return ErrIndexEntryDuplicated
-			}
-			wtx.Set(key, val.val)
-		}
+	err = bw.handleInsertRow(wtx)
+	if err != nil {
+		bw.err = err
+		return err
+	}
+	err = bw.handleDeleteRow(wtx)
+	if err != nil {
+		bw.err = err
+		return err
+	}
+
+	err = bw.handleUpdateRow(wtx)
+	if err != nil {
+		bw.err = err
+		return err
+	}
+
+	err = bw.handleReplaceRow(wtx)
+	if err != nil {
+		bw.err = err
+		return err
+	}
+
+	err = bw.handleInsertIndex(wtx)
+	if err != nil {
+		bw.err = err
+		return err
+	}
+
+	err = bw.handleDeleteIndex(wtx)
+	if err != nil {
+		bw.err = err
+		return err
 	}
 
 	err = wtx.Commit()
@@ -172,85 +165,161 @@ func (bw *BatchReadWriter) flush(force bool) error {
 		return err
 	}
 
-	bw.keys = bw.keys[n:]
-	bw.vals = bw.vals[n:]
-	bw.sync = nil
+	bw.insertRowOps = bw.insertRowOps[:0]
+	bw.deleteRowOps = bw.deleteRowOps[:0]
+	bw.updateRowOps = bw.updateRowOps[:0]
+	bw.replaceRowOps = bw.replaceRowOps[:0]
+	bw.insertIndexOps = bw.insertIndexOps[:0]
+	bw.deleteIndexOps = bw.deleteIndexOps[:0]
+
+	bw.opCount = 0
 
 	return nil
 }
 
-func (table *Table) checkAndUpdateReplacedItems(rowInfo *ReplaceRowInfo, wtx *fkv.WTX) error {
-	var oldItem *Item
-	var newItem *Item
-	var oldPrimaryKey uint64
-	indexDuplicated := false
-
-	// Check whether there are duplicate rows in the unique index.
-	for _, info := range rowInfo.infos {
-		index := info.index
-		for _, prefix := range info.indexPrefixKeys {
-			exists, err := wtx.PrefixExists(prefix)
-			if err != nil {
-				return fmt.Errorf("failed to check if prefix is exists: %w", err)
-			}
-			if exists {
-				oldPrimaryKey, err = table.getUpdatedPrimaryKey(index, prefix, wtx)
-				if err != nil {
-					return fmt.Errorf("failed to get replaced item by prefix: %w", err)
-				}
-				indexDuplicated = true
-				break
-			}
-		}
+func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx *fkv.WTX) error {
+	if len(bw.insertRowOps) == 0 {
+		return nil
 	}
 
-	if indexDuplicated {
-		item, err := table.updateRow(oldPrimaryKey, rowInfo.row, wtx, &BatchModifier{wtx: wtx})
+	items := make([]*Item, 0, len(bw.insertRowOps))
+	for _, op := range bw.insertRowOps {
+		item, err := bw.table.insertRow(op.pk, op.row, wtx)
 		if err != nil {
+			bw.err = err
 			return err
 		}
-		if item == nil {
-			return fmt.Errorf("failed to get updated row by primary key: %v", oldPrimaryKey)
-		}
-		*rowInfo.pk = item.key
-		oldItem = item
-		newItem = &Item{key: item.key, row: rowInfo.row}
-	} else {
-		primaryKey, err := rowInfo.pkCache.getPrimaryKey()
-		if err != nil {
-			return fmt.Errorf("failed to get next sequence: %w", err)
-		}
-		newItem = &Item{key: primaryKey, row: rowInfo.row}
-		key := makeRowKey(table.Id, newItem.key)
-		wtx.Set(key, rowInfo.val)
-		for _, index := range table.Indexes {
-			if err := index.insert(newItem, &BatchModifier{wtx: wtx}); err != nil {
-				return fmt.Errorf("failed to insert index item: %w", err)
-			}
-		}
-		*rowInfo.pk = primaryKey
+		items = append(items, item)
+		bw.rowCount++
 	}
 
-	op := newOperation(opTypeReplace, []*Item{oldItem}, newItem)
-	rowInfo.dmlLog.Record(op)
+	op := newOperation(opTypeInsert, items, nil)
+	bw.ops = append(bw.ops, op)
 
-	if oldItem == nil {
-		*rowInfo.rowCount = 1
-	}
 	return nil
 }
 
-func (table *Table) getUpdatedPrimaryKey(index *Index, prefix []byte, wtx *fkv.WTX) (uint64, error) {
-	it := wtx.Scan(prefix, nil, false)
-	for key := range it.Range() {
-		reader := bytes.NewReader(key)
-		item, err := index.decodeIndexKey(reader)
-		if err != nil {
-			return 0, fmt.Errorf("failed to decode index key: %w", err)
-		}
-
-		return item.Key, nil
+func (bw *BatchWriterWithUniqueIndex) handleDeleteRow(wtx *fkv.WTX) error {
+	if len(bw.deleteRowOps) == 0 {
+		return nil
 	}
 
-	return 0, fmt.Errorf("primary key not found")
+	items := make([]*Item, 0, len(bw.deleteRowOps))
+	for _, op := range bw.deleteRowOps {
+		item, err := bw.table.deleteRow(op.pk, wtx)
+		if err != nil {
+			bw.err = err
+			return err
+		}
+		if item != nil {
+			bw.rowCount++
+			items = append(items, item)
+		}
+	}
+
+	op := newOperation(opTypeDelete, items, nil)
+	bw.ops = append(bw.ops, op)
+
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx *fkv.WTX) error {
+	if len(bw.updateRowOps) == 0 {
+		return nil
+	}
+
+	oldItems := make([]*Item, 0, len(bw.updateRowOps))
+	newItems := make([]*Item, 0, len(bw.updateRowOps))
+	for _, op := range bw.updateRowOps {
+		oldItem, newItem, err := bw.table.updateRow(op.pk, op.pk, op.newRow, wtx)
+		if err != nil {
+			bw.err = err
+			return err
+		}
+		if oldItem != nil {
+			oldItems = append(oldItems, oldItem)
+			newItems = append(newItems, newItem)
+		}
+	}
+
+	op := newOperation(opTypeUpdate, oldItems, newItems)
+	bw.ops = append(bw.ops, op)
+
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx *fkv.WTX) error {
+	if len(bw.replaceRowOps) == 0 {
+		return nil
+	}
+
+	oldItems := make([]*Item, 0, len(bw.replaceRowOps))
+	newItems := make([]*Item, 0, len(bw.replaceRowOps))
+	for _, op := range bw.replaceRowOps {
+		oldItem, newItem, err := bw.table.replaceRow(op.newPK, op.newRow, wtx)
+		if err != nil {
+			bw.err = err
+			return err
+		}
+		if oldItem == nil {
+			bw.rowCount++
+		}
+		oldItems = append(oldItems, oldItem)
+		newItems = append(newItems, newItem)
+	}
+
+	op := newOperation(opTypeReplace, oldItems, newItems)
+	bw.ops = append(bw.ops, op)
+
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) handleInsertIndex(wtx *fkv.WTX) error {
+	if len(bw.insertIndexOps) == 0 {
+		return nil
+	}
+
+	for _, op := range bw.insertIndexOps {
+		err := op.index.insert(op.item, wtx)
+		if err != nil {
+			bw.err = err
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) handleDeleteIndex(wtx *fkv.WTX) error {
+	if len(bw.deleteIndexOps) == 0 {
+		return nil
+	}
+
+	for _, op := range bw.deleteIndexOps {
+		err := op.index.delete(op.item, wtx)
+		if err != nil {
+			bw.err = err
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) isFlushed() bool {
+	return bw.flushed
+}
+
+func (bw *BatchWriterWithUniqueIndex) resetFlushed() {
+	bw.flushed = false
+	bw.rowCount = 0
+	bw.ops = bw.ops[:0]
+}
+
+func (bw *BatchWriterWithUniqueIndex) rowCountDelta() int {
+	return bw.rowCount
+}
+
+func (bw *BatchWriterWithUniqueIndex) dmlOps() []*Operation {
+	return bw.ops
 }

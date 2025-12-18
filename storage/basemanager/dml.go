@@ -48,16 +48,16 @@ func newIndexTask(index *Index) *IndexTask {
 
 // Operation records information about the rows involved in INSERT, UPDATE, and DELETE operations.
 type Operation struct {
-	OpType  string
-	Items   []*Item
-	NewItem *Item
+	OpType   string
+	Items    []*Item
+	NewItems []*Item
 }
 
-func newOperation(opType string, items []*Item, newItem *Item) *Operation {
+func newOperation(opType string, items []*Item, newItems []*Item) *Operation {
 	return &Operation{
-		OpType:  opType,
-		Items:   items,
-		NewItem: newItem,
+		OpType:   opType,
+		Items:    items,
+		NewItems: newItems,
 	}
 }
 
