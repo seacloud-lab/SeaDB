@@ -153,7 +153,7 @@ func prepareDatabase(t *testing.T, filename, baseID string) {
 		if err != nil {
 			t.Fatalf("failed to convert rows: %v", err)
 		}
-		_, err = table.Insert(context.Background(), rows, baseID, nil)
+		_, err = table.Insert(context.Background(), rows, nil)
 		if err != nil {
 			t.Fatalf("failed to insert rows: %v", err)
 		}

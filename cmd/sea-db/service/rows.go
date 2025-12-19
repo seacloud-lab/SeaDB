@@ -96,7 +96,7 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 		}
 	}
 	if !replace {
-		pks, err := kvTable.Insert(ctx, rows, uid, nil)
+		pks, err := kvTable.Insert(ctx, rows, nil)
 		if err != nil {
 			return nil, 0, &appError{
 				Error:   fmt.Errorf("failed to insert rows to base %s: %w", uuid, err),
@@ -107,7 +107,7 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 
 		return pks, len(rows), nil
 	} else {
-		pks, err := kvTable.Replace(ctx, rows, uid)
+		pks, err := kvTable.Replace(ctx, rows, nil)
 		if err != nil {
 			return nil, 0, &appError{
 				Error:   fmt.Errorf("failed to replace rows to base %s: %w", uuid, err),
@@ -297,7 +297,7 @@ func updateRows(ctx context.Context, token, uid, uuid, tableId, tableName string
 		}
 	}
 
-	err = bmTable.Update(ctx, bmUpdatedRows, uid, nil, nil)
+	err = bmTable.Update(ctx, bmUpdatedRows, nil)
 	if err != nil {
 		return &appError{
 			Error:   fmt.Errorf("failed to update rows in base %s from basemanager: %w", uuid, err),
@@ -437,7 +437,7 @@ func deleteRows(ctx context.Context, token, uuid, tableId, tableName string, row
 		return 0, appErr
 	}
 
-	err = bmTable.Delete(ctx, rowPKs, true, nil, nil, true)
+	err = bmTable.Delete(ctx, rowPKs, nil)
 	if err != nil {
 		return 0, &appError{
 			Error:   fmt.Errorf("failed to delete rows in base %s: %w", uuid, err),

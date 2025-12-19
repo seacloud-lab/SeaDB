@@ -918,12 +918,10 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 
 // Insert inserts a row in table with an operation log.
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid string, mod fkv.Modifier) ([]uint64, error) {
+func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx *fkv.WTX) ([]uint64, error) {
 	if len(inputRows) == 0 {
 		return nil, nil
 	}
-
-	bw := table.NewBatchWriterWithUniqueIndex()
 
 	var count int
 	defer func() {
@@ -938,6 +936,37 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 	dmlLog := meta.GetDMLLog(table.Id)
 
 	pks := make([]uint64, 0, len(inputRows))
+
+	if wtx != nil {
+		items := make([]*Item, 0, len(inputRows))
+		for _, row := range inputRows {
+			primaryKey, err := pkCache.getPrimaryKey()
+			if err != nil {
+				return nil, fmt.Errorf("failed to get next sequence: %w", err)
+			}
+			pks = append(pks, primaryKey)
+			item, err := table.insertRow(primaryKey, row, wtx)
+			if err != nil {
+				return nil, fmt.Errorf("failed to insert row: %w", err)
+			}
+			items = append(items, item)
+			count++
+
+			select {
+			case <-ctx.Done():
+				return nil, context.Canceled
+			default:
+			}
+		}
+
+		op := newDMLOperation(opTypeInsert, items, nil)
+		dmlLog.Record(op)
+
+		return pks, nil
+	}
+
+	bw := table.NewBatchWriterWithUniqueIndex()
+
 	for _, row := range inputRows {
 		primaryKey, err := pkCache.getPrimaryKey()
 		if err != nil {
@@ -947,7 +976,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 		bw.insertRow(primaryKey, row)
 
 		if bw.isFlushed() {
-			count += bw.rowCountDelta()
+			count += bw.getRowCountDelta()
 			for _, op := range bw.dmlOps() {
 				dmlLog.Record(op)
 			}
@@ -969,7 +998,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, uid st
 	if err != nil {
 		return nil, fmt.Errorf("failed to commit rows: %w", err)
 	}
-	count += bw.rowCountDelta()
+	count += bw.getRowCountDelta()
 	for _, op := range bw.dmlOps() {
 		dmlLog.Record(op)
 	}
@@ -1014,11 +1043,36 @@ type UpdatedRow struct {
 
 // Update with an operation log
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Update(ctx context.Context, rows []UpdatedRow, uid string, tx fkv.Txn, mod fkv.Modifier) error {
-	bw := table.NewBatchWriterWithUniqueIndex()
-
+func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx *fkv.WTX) error {
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
+
+	if wtx != nil {
+		oldItems := make([]*Item, 0, len(rows))
+		newItems := make([]*Item, 0, len(rows))
+		for _, row := range rows {
+			oldItem, newItem, err := table.updateRow(row.PKey, row.PKey, row.Data, wtx)
+			if err != nil {
+				return fmt.Errorf("failed to update row: %w", err)
+			}
+			if oldItem != nil {
+				oldItems = append(oldItems, oldItem)
+				newItems = append(newItems, newItem)
+			}
+
+			select {
+			case <-ctx.Done():
+				return context.Canceled
+			default:
+			}
+		}
+		op := newDMLOperation(opTypeUpdate, oldItems, newItems)
+		dmlLog.Record(op)
+
+		return nil
+	}
+
+	bw := table.NewBatchWriterWithUniqueIndex()
 
 	for _, row := range rows {
 		bw.updateRow(row.PKey, row.Data)
@@ -1111,12 +1165,10 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 // Delete
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
 // if record is true, it will create an operation log.
-func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLinks bool, txn fkv.Txn, mod fkv.Modifier, recordLogs bool) error {
+func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx *fkv.WTX) error {
 	if len(primaryKeys) == 0 {
 		return nil
 	}
-
-	bw := table.NewBatchWriterWithUniqueIndex()
 
 	var count int
 	defer func() {
@@ -1139,11 +1191,38 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
 
+	if wtx != nil {
+		items := make([]*Item, 0, len(primaryKeys))
+		for _, key := range primaryKeys {
+			item, err := table.deleteRow(key, wtx)
+			if err != nil {
+				return fmt.Errorf("failed to delete row: %w", err)
+			}
+			if item != nil {
+				count++
+				items = append(items, item)
+			}
+
+			select {
+			case <-ctx.Done():
+				return context.Canceled
+			default:
+			}
+		}
+
+		op := newDMLOperation(opTypeDelete, items, nil)
+		dmlLog.Record(op)
+
+		return nil
+	}
+
+	bw := table.NewBatchWriterWithUniqueIndex()
+
 	for _, key := range primaryKeys {
 		bw.deleteRow(key)
 
 		if bw.isFlushed() {
-			count += bw.rowCountDelta()
+			count += bw.getRowCountDelta()
 			for _, op := range bw.dmlOps() {
 				dmlLog.Record(op)
 			}
@@ -1165,7 +1244,7 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, deleteLink
 	if err != nil {
 		return fmt.Errorf("failed to commit rows: %w", err)
 	}
-	count += bw.rowCountDelta()
+	count += bw.getRowCountDelta()
 	for _, op := range bw.dmlOps() {
 		dmlLog.Record(op)
 	}
@@ -1197,12 +1276,10 @@ func (table *Table) deleteRow(primaryKey uint64, wtx *fkv.WTX) (*Item, error) {
 }
 
 // Replace inserts a row or updates a row in table.
-func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, uuid string) ([]uint64, error) {
+func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx *fkv.WTX) ([]uint64, error) {
 	if len(inputRows) == 0 {
 		return nil, nil
 	}
-
-	bw := table.NewBatchWriterWithUniqueIndex()
 
 	var count int
 	defer func() {
@@ -1217,6 +1294,41 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, uuid 
 	dmlLog := meta.GetDMLLog(table.Id)
 
 	pks := make([]uint64, 0, len(inputRows))
+
+	if wtx != nil {
+		oldItems := make([]*Item, 0, len(inputRows))
+		newItems := make([]*Item, 0, len(inputRows))
+		for _, row := range inputRows {
+			primaryKey, err := pkCache.getPrimaryKey()
+			if err != nil {
+				return nil, fmt.Errorf("failed to get next sequence: %w", err)
+			}
+			pks = append(pks, primaryKey)
+			oldItem, newItem, err := table.replaceRow(primaryKey, row, wtx)
+			if err != nil {
+				return nil, fmt.Errorf("failed to replace row: %w", err)
+			}
+			if oldItem == nil {
+				count++
+			}
+			oldItems = append(oldItems, oldItem)
+			newItems = append(newItems, newItem)
+
+			select {
+			case <-ctx.Done():
+				return nil, context.Canceled
+			default:
+			}
+		}
+
+		op := newDMLOperation(opTypeReplace, oldItems, newItems)
+		dmlLog.Record(op)
+
+		return pks, nil
+	}
+
+	bw := table.NewBatchWriterWithUniqueIndex()
+
 	for _, row := range inputRows {
 		primaryKey, err := pkCache.getPrimaryKey()
 		if err != nil {
@@ -1226,7 +1338,7 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, uuid 
 		bw.replaceRow(primaryKey, row)
 
 		if bw.isFlushed() {
-			count += bw.rowCountDelta()
+			count += bw.getRowCountDelta()
 			for _, op := range bw.dmlOps() {
 				dmlLog.Record(op)
 			}
@@ -1243,7 +1355,7 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, uuid 
 	if err := bw.Flush(); err != nil {
 		return nil, fmt.Errorf("failed to commit rows: %w", err)
 	}
-	count += bw.rowCountDelta()
+	count += bw.getRowCountDelta()
 	for _, op := range bw.dmlOps() {
 		dmlLog.Record(op)
 	}

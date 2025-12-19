@@ -27,34 +27,34 @@ func newDMLLog() *DMLLog {
 	return dmlLog
 }
 
-func (dmlLog *DMLLog) Record(op *Operation) {
+func (dmlLog *DMLLog) Record(op *DMLOperation) {
 	for _, task := range dmlLog.taskById {
 		task.ops.Enqueue(op)
 	}
 }
 
 type IndexTask struct {
-	ops   *DMLQueue[*Operation]
+	ops   *DMLQueue[*DMLOperation]
 	index *Index
 }
 
 func newIndexTask(index *Index) *IndexTask {
 	task := new(IndexTask)
-	task.ops = new(DMLQueue[*Operation])
+	task.ops = new(DMLQueue[*DMLOperation])
 	task.index = index
 
 	return task
 }
 
-// Operation records information about the rows involved in INSERT, UPDATE, and DELETE operations.
-type Operation struct {
+// DMLOperation records information about the rows involved in INSERT, UPDATE, and DELETE operations.
+type DMLOperation struct {
 	OpType   string
 	Items    []*Item
 	NewItems []*Item
 }
 
-func newOperation(opType string, items []*Item, newItems []*Item) *Operation {
-	return &Operation{
+func newDMLOperation(opType string, items []*Item, newItems []*Item) *DMLOperation {
+	return &DMLOperation{
 		OpType:   opType,
 		Items:    items,
 		NewItems: newItems,

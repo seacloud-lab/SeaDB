@@ -22,9 +22,9 @@ type BatchWriterWithUniqueIndex struct {
 	deleteIndexOps []*DeleteIndexOp
 	opCount        int
 
-	flushed  bool
-	rowCount int
-	ops      []*Operation
+	flushed       bool
+	rowCountDelta int
+	ops           []*DMLOperation
 
 	err error
 }
@@ -190,10 +190,10 @@ func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx *fkv.WTX) error {
 			return err
 		}
 		items = append(items, item)
-		bw.rowCount++
+		bw.rowCountDelta++
 	}
 
-	op := newOperation(opTypeInsert, items, nil)
+	op := newDMLOperation(opTypeInsert, items, nil)
 	bw.ops = append(bw.ops, op)
 
 	return nil
@@ -212,12 +212,12 @@ func (bw *BatchWriterWithUniqueIndex) handleDeleteRow(wtx *fkv.WTX) error {
 			return err
 		}
 		if item != nil {
-			bw.rowCount++
+			bw.rowCountDelta++
 			items = append(items, item)
 		}
 	}
 
-	op := newOperation(opTypeDelete, items, nil)
+	op := newDMLOperation(opTypeDelete, items, nil)
 	bw.ops = append(bw.ops, op)
 
 	return nil
@@ -242,7 +242,7 @@ func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx *fkv.WTX) error {
 		}
 	}
 
-	op := newOperation(opTypeUpdate, oldItems, newItems)
+	op := newDMLOperation(opTypeUpdate, oldItems, newItems)
 	bw.ops = append(bw.ops, op)
 
 	return nil
@@ -262,13 +262,13 @@ func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx *fkv.WTX) error {
 			return err
 		}
 		if oldItem == nil {
-			bw.rowCount++
+			bw.rowCountDelta++
 		}
 		oldItems = append(oldItems, oldItem)
 		newItems = append(newItems, newItem)
 	}
 
-	op := newOperation(opTypeReplace, oldItems, newItems)
+	op := newDMLOperation(opTypeReplace, oldItems, newItems)
 	bw.ops = append(bw.ops, op)
 
 	return nil
@@ -312,14 +312,14 @@ func (bw *BatchWriterWithUniqueIndex) isFlushed() bool {
 
 func (bw *BatchWriterWithUniqueIndex) resetFlushed() {
 	bw.flushed = false
-	bw.rowCount = 0
+	bw.rowCountDelta = 0
 	bw.ops = bw.ops[:0]
 }
 
-func (bw *BatchWriterWithUniqueIndex) rowCountDelta() int {
-	return bw.rowCount
+func (bw *BatchWriterWithUniqueIndex) getRowCountDelta() int {
+	return bw.rowCountDelta
 }
 
-func (bw *BatchWriterWithUniqueIndex) dmlOps() []*Operation {
+func (bw *BatchWriterWithUniqueIndex) dmlOps() []*DMLOperation {
 	return bw.ops
 }
