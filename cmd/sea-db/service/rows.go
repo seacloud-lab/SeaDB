@@ -20,6 +20,7 @@ type InsertRowsRequest struct {
 	TableId   string         `json:"table_id"`
 	TableName string         `json:"table_name"`
 	Rows      []sqltypes.Row `json:"rows"`
+	Replace   bool           `json:"replace"`
 }
 
 type InsertRowsResponse struct {
@@ -46,7 +47,7 @@ func insertRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	pks, count, appErr := insertRows(r.Context(), user.UserName, uuid, req.TableId, req.TableName, jwtToken, req.Rows, applyDefault)
+	pks, count, appErr := insertRows(r.Context(), user.UserName, uuid, req.TableId, req.TableName, jwtToken, req.Rows, applyDefault, req.Replace)
 	if appErr != nil {
 		return appErr
 	}
@@ -57,7 +58,7 @@ func insertRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken string, rows []sqltypes.Row, applyDefault bool) ([]uint64, int, *appError) {
+func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken string, rows []sqltypes.Row, applyDefault, replace bool) ([]uint64, int, *appError) {
 	kvBase, err := basemanager.GetBase(uuid, false)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrBaseNotExist) {
@@ -94,16 +95,29 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 			Code:    http.StatusBadRequest,
 		}
 	}
-	pks, err := kvTable.Insert(ctx, rows, uid, nil)
-	if err != nil {
-		return nil, 0, &appError{
-			Error:   fmt.Errorf("failed to insert rows to base %s: %w", uuid, err),
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
+	if !replace {
+		pks, err := kvTable.Insert(ctx, rows, nil)
+		if err != nil {
+			return nil, 0, &appError{
+				Error:   fmt.Errorf("failed to insert rows to base %s: %w", uuid, err),
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
 		}
-	}
 
-	return pks, len(rows), nil
+		return pks, len(rows), nil
+	} else {
+		pks, err := kvTable.Replace(ctx, rows, nil)
+		if err != nil {
+			return nil, 0, &appError{
+				Error:   fmt.Errorf("failed to replace rows to base %s: %w", uuid, err),
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
+		}
+
+		return pks, len(rows), nil
+	}
 }
 
 func getTableId(base *basemanager.Base, tableId, tableName string) (string, *appError) {
@@ -283,7 +297,7 @@ func updateRows(ctx context.Context, token, uid, uuid, tableId, tableName string
 		}
 	}
 
-	err = bmTable.Update(ctx, bmUpdatedRows, uid, nil, nil)
+	err = bmTable.Update(ctx, bmUpdatedRows, nil)
 	if err != nil {
 		return &appError{
 			Error:   fmt.Errorf("failed to update rows in base %s from basemanager: %w", uuid, err),
@@ -423,7 +437,7 @@ func deleteRows(ctx context.Context, token, uuid, tableId, tableName string, row
 		return 0, appErr
 	}
 
-	err = bmTable.Delete(ctx, rowPKs, true, nil, nil, true)
+	err = bmTable.Delete(ctx, rowPKs, nil)
 	if err != nil {
 		return 0, &appError{
 			Error:   fmt.Errorf("failed to delete rows in base %s: %w", uuid, err),

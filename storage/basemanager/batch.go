@@ -1,0 +1,325 @@
+package basemanager
+
+import (
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/storage/fkv"
+)
+
+const (
+	batchSize int = 50
+)
+
+type OpType int
+
+type BatchWriterWithUniqueIndex struct {
+	table *Table
+
+	insertRowOps   []*InsertRowOp
+	deleteRowOps   []*DeleteRowOp
+	updateRowOps   []*UpdateRowOp
+	replaceRowOps  []*ReplaceRowOp
+	insertIndexOps []*InsertIndexOp
+	deleteIndexOps []*DeleteIndexOp
+	opCount        int
+
+	flushed       bool
+	rowCountDelta int
+	ops           []*DMLOperation
+
+	err error
+}
+
+type InsertRowOp struct {
+	pk  uint64
+	row sqltypes.Row
+}
+
+type DeleteRowOp struct {
+	pk uint64
+}
+
+type UpdateRowOp struct {
+	pk     uint64
+	newRow sqltypes.Row
+}
+
+type ReplaceRowOp struct {
+	newPK  uint64
+	newRow sqltypes.Row
+}
+
+type InsertIndexOp struct {
+	index *Index
+	item  *Item
+}
+
+type DeleteIndexOp struct {
+	index *Index
+	item  *Item
+}
+
+func (table *Table) NewBatchWriterWithUniqueIndex() *BatchWriterWithUniqueIndex {
+	bw := &BatchWriterWithUniqueIndex{
+		table: table,
+	}
+	return bw
+}
+
+func (bw *BatchWriterWithUniqueIndex) insertRow(pk uint64, row sqltypes.Row) {
+	bw.insertRowOps = append(bw.insertRowOps, &InsertRowOp{pk: pk, row: row})
+	bw.opCount++
+	bw.flush(false)
+}
+
+func (bw *BatchWriterWithUniqueIndex) deleteRow(pk uint64) {
+	bw.deleteRowOps = append(bw.deleteRowOps, &DeleteRowOp{pk: pk})
+	bw.opCount++
+	bw.flush(false)
+}
+
+func (bw *BatchWriterWithUniqueIndex) updateRow(pk uint64, row sqltypes.Row) {
+	bw.updateRowOps = append(bw.updateRowOps, &UpdateRowOp{pk: pk, newRow: row})
+	bw.opCount++
+	bw.flush(false)
+}
+
+func (bw *BatchWriterWithUniqueIndex) replaceRow(pk uint64, row sqltypes.Row) {
+	bw.replaceRowOps = append(bw.replaceRowOps, &ReplaceRowOp{newPK: pk, newRow: row})
+	bw.opCount++
+	bw.flush(false)
+}
+
+func (bw *BatchWriterWithUniqueIndex) insertIndex(index *Index, item *Item) {
+	bw.insertIndexOps = append(bw.insertIndexOps, &InsertIndexOp{index: index, item: item})
+	bw.opCount++
+	bw.flush(false)
+}
+
+func (bw *BatchWriterWithUniqueIndex) deleteIndex(index *Index, item *Item) {
+	bw.deleteIndexOps = append(bw.deleteIndexOps, &DeleteIndexOp{index: index, item: item})
+	bw.opCount++
+	bw.flush(false)
+}
+
+func (bw *BatchWriterWithUniqueIndex) Error() error {
+	return bw.err
+}
+
+func (bw *BatchWriterWithUniqueIndex) Flush() error {
+	return bw.flush(true)
+}
+
+func (bw *BatchWriterWithUniqueIndex) flush(force bool) error {
+	if !force && bw.opCount < batchSize {
+		return bw.err
+	}
+	if bw.err != nil {
+		return bw.err
+	}
+
+	wtx, err := bw.table.Base.kv.NewWTX()
+	if err != nil {
+		bw.err = err
+		return err
+	}
+	defer wtx.Close()
+
+	err = bw.handleInsertRow(wtx)
+	if err != nil {
+		bw.err = err
+		return err
+	}
+	err = bw.handleDeleteRow(wtx)
+	if err != nil {
+		bw.err = err
+		return err
+	}
+
+	err = bw.handleUpdateRow(wtx)
+	if err != nil {
+		bw.err = err
+		return err
+	}
+
+	err = bw.handleReplaceRow(wtx)
+	if err != nil {
+		bw.err = err
+		return err
+	}
+
+	err = bw.handleInsertIndex(wtx)
+	if err != nil {
+		bw.err = err
+		return err
+	}
+
+	err = bw.handleDeleteIndex(wtx)
+	if err != nil {
+		bw.err = err
+		return err
+	}
+
+	err = wtx.Commit()
+	if err != nil {
+		bw.err = err
+		return err
+	}
+
+	bw.insertRowOps = bw.insertRowOps[:0]
+	bw.deleteRowOps = bw.deleteRowOps[:0]
+	bw.updateRowOps = bw.updateRowOps[:0]
+	bw.replaceRowOps = bw.replaceRowOps[:0]
+	bw.insertIndexOps = bw.insertIndexOps[:0]
+	bw.deleteIndexOps = bw.deleteIndexOps[:0]
+
+	bw.opCount = 0
+
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx *fkv.WTX) error {
+	if len(bw.insertRowOps) == 0 {
+		return nil
+	}
+
+	items := make([]*Item, 0, len(bw.insertRowOps))
+	for _, op := range bw.insertRowOps {
+		item, err := bw.table.insertRow(op.pk, op.row, wtx)
+		if err != nil {
+			bw.err = err
+			return err
+		}
+		items = append(items, item)
+		bw.rowCountDelta++
+	}
+
+	op := newDMLOperation(opTypeInsert, items, nil)
+	bw.ops = append(bw.ops, op)
+
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) handleDeleteRow(wtx *fkv.WTX) error {
+	if len(bw.deleteRowOps) == 0 {
+		return nil
+	}
+
+	items := make([]*Item, 0, len(bw.deleteRowOps))
+	for _, op := range bw.deleteRowOps {
+		item, err := bw.table.deleteRow(op.pk, wtx)
+		if err != nil {
+			bw.err = err
+			return err
+		}
+		if item != nil {
+			bw.rowCountDelta++
+			items = append(items, item)
+		}
+	}
+
+	op := newDMLOperation(opTypeDelete, items, nil)
+	bw.ops = append(bw.ops, op)
+
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx *fkv.WTX) error {
+	if len(bw.updateRowOps) == 0 {
+		return nil
+	}
+
+	oldItems := make([]*Item, 0, len(bw.updateRowOps))
+	newItems := make([]*Item, 0, len(bw.updateRowOps))
+	for _, op := range bw.updateRowOps {
+		oldItem, newItem, err := bw.table.updateRow(op.pk, op.pk, op.newRow, wtx)
+		if err != nil {
+			bw.err = err
+			return err
+		}
+		if oldItem != nil {
+			oldItems = append(oldItems, oldItem)
+			newItems = append(newItems, newItem)
+		}
+	}
+
+	op := newDMLOperation(opTypeUpdate, oldItems, newItems)
+	bw.ops = append(bw.ops, op)
+
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx *fkv.WTX) error {
+	if len(bw.replaceRowOps) == 0 {
+		return nil
+	}
+
+	oldItems := make([]*Item, 0, len(bw.replaceRowOps))
+	newItems := make([]*Item, 0, len(bw.replaceRowOps))
+	for _, op := range bw.replaceRowOps {
+		oldItem, newItem, err := bw.table.replaceRow(op.newPK, op.newRow, wtx)
+		if err != nil {
+			bw.err = err
+			return err
+		}
+		if oldItem == nil {
+			bw.rowCountDelta++
+		}
+		oldItems = append(oldItems, oldItem)
+		newItems = append(newItems, newItem)
+	}
+
+	op := newDMLOperation(opTypeReplace, oldItems, newItems)
+	bw.ops = append(bw.ops, op)
+
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) handleInsertIndex(wtx *fkv.WTX) error {
+	if len(bw.insertIndexOps) == 0 {
+		return nil
+	}
+
+	for _, op := range bw.insertIndexOps {
+		err := op.index.insert(op.item, wtx)
+		if err != nil {
+			bw.err = err
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) handleDeleteIndex(wtx *fkv.WTX) error {
+	if len(bw.deleteIndexOps) == 0 {
+		return nil
+	}
+
+	for _, op := range bw.deleteIndexOps {
+		err := op.index.delete(op.item, wtx)
+		if err != nil {
+			bw.err = err
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) isFlushed() bool {
+	return bw.flushed
+}
+
+func (bw *BatchWriterWithUniqueIndex) resetFlushed() {
+	bw.flushed = false
+	bw.rowCountDelta = 0
+	bw.ops = bw.ops[:0]
+}
+
+func (bw *BatchWriterWithUniqueIndex) getRowCountDelta() int {
+	return bw.rowCountDelta
+}
+
+func (bw *BatchWriterWithUniqueIndex) dmlOps() []*DMLOperation {
+	return bw.ops
+}

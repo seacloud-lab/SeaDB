@@ -32,19 +32,21 @@ type IndexTask struct {
 	BaseID      string
 	TableID     string
 	ColumnNames []string
+	Unique      bool
 	UpdatedAt   int64
 	Status      IndexTaskStatus
 }
 
 type IndexTaskStatus string
 
-func NewIndexTask(token, baseID, tableID string, columnNames []string) *IndexTask {
+func NewIndexTask(token, baseID, tableID string, columnNames []string, unique bool) *IndexTask {
 	task := new(IndexTask)
 	task.ID = uuid.NewString()
 	task.Token = token
 	task.BaseID = baseID
 	task.TableID = tableID
 	task.ColumnNames = columnNames
+	task.Unique = unique
 	task.UpdatedAt = time.Now().Unix()
 	task.Status = IndexTaskWaiting
 	return task
@@ -196,7 +198,7 @@ func (builder *IndexBuilder) buildIndex(ctx context.Context, task *IndexTask) er
 	if err != nil {
 		return fmt.Errorf("failed to get table %s from kv base %s: %w", task.TableID, task.BaseID, err)
 	}
-	err = table.CreateIndex(ctx, task.ColumnNames)
+	err = table.CreateIndex(ctx, task.Unique, task.ColumnNames)
 	if err != nil {
 		return fmt.Errorf("failed to create index: %w", err)
 	}

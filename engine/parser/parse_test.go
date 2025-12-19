@@ -94,6 +94,16 @@ func TestParse(t *testing.T) {
 		{"update table set col1=(1,2), col2=1 where a = b", nil},
 		{"update table set col1=(true,false), col2=1 where a = b", nil},
 		{"update table set col1=[1,2] where a = b", nil},
+		{"replace into table values ('aaa', 100)", nil},
+		{"replace into table (col1, col2) values ('aaa', 100)", nil},
+		{"replace into customer (c_since, c_credit, c_credit_lim, c_discount) values  ('2023-12-07 17:46:34','GC',-10.000000)", nil},
+		{"replace into table (col1, col2) values ('aaa', 100),('bbb',200)", nil},
+		{"replace into table(col1, col2) values('aaa', 100),('bbb',200)", nil},
+		{"replace into table (col1, col2) values ('aaa', ('111', '222'))", nil},
+		{"replace into table (col1, col2) values (1.0, (111.1, 222.2))", nil},
+		{"replace into table (col1, col2) values (1, (111, 222))", nil},
+		{"replace into table (col1, col2) values (true, (true, false))", nil},
+		{"replace into table (col1, col2) values (1, [111, 222])", nil},
 	}
 
 	for _, v := range table {
@@ -102,7 +112,7 @@ func TestParse(t *testing.T) {
 		myLex.Start()
 		yyParse(myLex)
 		if myLex.err != v.out {
-			t.Errorf("failed to assert %d != %d, sql statement: %s", myLex.err, v.out, v.in)
+			t.Errorf("failed to assert %v != %v, sql statement: %s", myLex.err, v.out, v.in)
 		}
 	}
 

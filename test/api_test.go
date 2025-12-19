@@ -63,6 +63,9 @@ func TestAPI(t *testing.T) {
 	if err := insertAndDeleteRowsTest(t, handler); err != nil {
 		t.Errorf("insetAndDeleteRows test error: %v", err)
 	}
+	if err := replaceRowsTest(t, handler); err != nil {
+		t.Errorf("replaceRows test error: %v", err)
+	}
 	if err := updateRowsPOSTTest(t, handler); err != nil {
 		t.Errorf("updateRows test error: %v", err)
 	}
@@ -215,12 +218,14 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 			Rows: []sqltypes.Row{
 				{
 					"名称":            "InsertR3",
+					"_id":           "fm6cKOawQt2Af-bE38m203",
 					"check-box_col": true,
 					"rate_col":      2,
 					"duration_col":  3599,
 				},
 				{
 					"名称":            "InsertR4",
+					"_id":           "fm6cKOawQt2Af-bE38m204",
 					"check-box_col": false,
 					"url_col":       "www.google.com",
 				},
@@ -301,6 +306,110 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 	return nil
 }
 
+func replaceRowsTest(t *testing.T, handler *mux.Router) error {
+	url := fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/rows/`
+
+	testReplaceCases := []service.TestInsertRowsBody{
+		{
+			Replace:   true,
+			TableName: "Table1",
+			Rows: []sqltypes.Row{
+				{
+					"_id":     "fm6cKOawQt2Af-bE38m201",
+					"名称":      "ReplaceR1",
+					"num_col": 99,
+					"longText_col": map[string]string{
+						"text":    "long text 2\n\n\n",
+						"preview": "long text 2   ",
+					},
+					"collaborator_col": []string{"25047b1824724d689e201dd820640d2b@auth.local"},
+					"date_col":         "2019-11-05T00:00:00+08:00",
+				},
+				{
+					"_id":        "fm6cKOawQt2Af-bE38m202",
+					"名称":         "ReplaceR2",
+					"single_col": "stag2",
+					"multi_col":  []string{"tag3", "tag2"},
+					"image_col": []string{
+						"https://gimg2.baidu.com/image_search/src=http%3A%2F%2F5b0988e595225.cdn.sohucs.com%2Fq_70%2Cc_zoom%2Cw_640%2Fimages%2F20180417%2Fe2aa8596e8bd4bc388e0c0141f3c39af.jpeg&refer=http%3A%2F%2F5b0988e595225.cdn.sohucs.com&app=2002&size=f9999,10000&q=a80&n=0&g=0n&fmt=auto?sec=1670140204&t=9e4c91b5cf1f8bc3c698ba736f903e1a",
+						"https://gimg2.baidu.com/image_search/src=http%3A%2F%2Fimg.alicdn.com%2Fbao%2Fuploaded%2Fi3%2F820683555%2FO1CN01Ij4ilE1c8EjqcJVzl_%21%21820683555.jpg&refer=http%3A%2F%2Fimg.alicdn.com&app=2002&size=f9999,10000&q=a80&n=0&g=0n&fmt=auto?sec=1670140174&t=909cb734030cffc1744d6ba89fba1aae",
+					},
+					"file_col": []interface{}{
+						map[string]interface{}{
+							"name": "WechatIMG64695.png",
+							"size": 1144474,
+							"type": "file",
+							"url":  "http://127.0.0.1/workspace/1/asset/16c93e0f-9f4a-49c0-b5eb-73cc6de8de4e/files/2022-11/WechatIMG64695.png",
+						},
+						map[string]interface{}{
+							"name": "pprof.fileserver.samples.cpu.060.pb.gz",
+							"size": 33235,
+							"type": "file",
+							"url":  "http://127.0.0.1/workspace/1/asset/16c93e0f-9f4a-49c0-b5eb-73cc6de8de4e/files/2022-11/pprof.fileserver.samples.cpu.060.pb.gz",
+						},
+					},
+				},
+			},
+		},
+		{
+			Replace:   true,
+			TableName: "Table1",
+			Rows: []sqltypes.Row{
+				{
+					"_id":           "fm6cKOawQt2Af-bE38m201",
+					"名称":            "ReplaceR3",
+					"check-box_col": true,
+					"rate_col":      2,
+					"duration_col":  3599,
+				},
+				{
+					"名称":            "ReplaceR4",
+					"check-box_col": false,
+					"url_col":       "www.google.com",
+				},
+			},
+		},
+	}
+
+	tokenStr, err := createTokenStr(apiTestUUID, false)
+	if err != nil {
+		return err
+	}
+
+	wantPKs := []string{
+		"[8,9]",
+		"[10,11]",
+	}
+	for i, c := range testReplaceCases {
+		requestBody, err := json.Marshal(c)
+		if err != nil {
+			return fmt.Errorf("test insert case[%d] error: %w", i, err)
+		}
+		wantBody := fmt.Sprintf(`{"inserted_row_count":%d, "pks":%s}`, len(c.Rows), wantPKs[i])
+		apitest.New("insertRowsCB-POST-test").
+			Handler(handler).
+			Post(url).
+			Body(string(requestBody)).
+			Header("Authorization", tokenStr).
+			Expect(t).
+			Body(wantBody).
+			Status(http.StatusOK).
+			End()
+		for _, r := range c.Rows {
+			sql := fmt.Sprintf("SELECT * From %s WHERE 名称 = '%s'", c.TableName, r["名称"])
+			rows, _, err := execOnBase("api-test", sql, nil, optimizer.Flags{})
+			if err != nil {
+				return err
+			}
+			if len(rows) != 1 {
+				return fmt.Errorf("case %d insert failed", i)
+			}
+		}
+	}
+
+	return nil
+}
+
 func queryTest(t *testing.T, handler *mux.Router) error {
 	base, err := basemanager.GetBase(apiTestUUID, false)
 	if err != nil {
@@ -315,7 +424,10 @@ func queryTest(t *testing.T, handler *mux.Router) error {
 
 	testQueryWriteCase := []service.TestQueryBody{
 		{
-			Sql: "INSERT INTO Table1(名称) VALUES ('其他1')",
+			Sql: "INSERT INTO Table1(名称,_id) VALUES ('其他1','fm6cKOawQt2Af-bE38m205')",
+		},
+		{
+			Sql: "REPLACE INTO Table1(名称) VALUES ('其他2')",
 		},
 		{
 			Sql: "UPDATE `Table1` SET `名称`='其他1' WHERE `名称`='12'",
@@ -324,7 +436,7 @@ func queryTest(t *testing.T, handler *mux.Router) error {
 			Sql: "DELETE FROM `Table1` WHERE `名称`='12'",
 		},
 		{
-			Sql: "INSERT INTO Table1(名称) VALUES ('12')",
+			Sql: "INSERT INTO Table1(名称,_id) VALUES ('12','fm6cKOawQt2Af-bE38m206')",
 		},
 	}
 	testQueryReadCase := []service.TestQueryBody{

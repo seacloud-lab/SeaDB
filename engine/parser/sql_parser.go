@@ -202,6 +202,7 @@ var tokenMap = map[string]int{
 	"EXPLAIN":  explainKwd,
 	"SELECT":   selectKwd,
 	"INSERT":   insertKwd,
+	"REPLACE":  replace,
 	"UPDATE":   updateKwd,
 	"DELETE":   deleteKwd,
 	"BEGIN":    begin,
@@ -281,7 +282,9 @@ func isTokenKeyword(l *SQLLexer, tok *lexer.Token) int {
 	}
 	if checkAggFuncToken {
 		kw := aggFuncTokenMap[string(data)]
-		return kw
+		if kw > 0 {
+			return kw
+		}
 	}
 
 	kw := tokenMap[string(data)]

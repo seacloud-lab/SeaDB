@@ -1153,7 +1153,7 @@ func buildSelectPlan(qc *queryContext, stmt *ast.SelectStmt) (*plans.PlanNode, e
 	return final, nil
 }
 
-func buildInsertPlan(qc *queryContext, stmt *ast.InsertStmt, kv bool, uid, token string) (*plans.PlanNode, error) {
+func buildInsertPlan(qc *queryContext, stmt *ast.InsertStmt, kv bool, uid, token string, replace bool) (*plans.PlanNode, error) {
 	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.tx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
@@ -1181,7 +1181,7 @@ func buildInsertPlan(qc *queryContext, stmt *ast.InsertStmt, kv bool, uid, token
 		rows = append(rows, row)
 	}
 
-	plan := plans.NewInsertPlan(kvTable.Id, rows, kv, uid, token)
+	plan := plans.NewInsertPlan(kvTable.Id, rows, kv, uid, token, replace)
 	return plan, nil
 }
 

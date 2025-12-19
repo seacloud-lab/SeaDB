@@ -537,20 +537,26 @@ type InsertOp struct {
 	KV      bool
 	UID     string
 	Token   string
+	Replace bool
 }
 
-func NewInsertPlan(tableID string, rows []sqltypes.Row, kv bool, uid, token string) *PlanNode {
+func NewInsertPlan(tableID string, rows []sqltypes.Row, kv bool, uid, token string, replace bool) *PlanNode {
 	op := new(InsertOp)
 	op.TableID = tableID
 	op.Rows = rows
 	op.KV = kv
 	op.UID = uid
 	op.Token = token
+	op.Replace = replace
 	return newPlanNode(op)
 }
 
 func (op *InsertOp) explain(buf *bytes.Buffer) {
-	fmt.Fprintf(buf, "Insert")
+	if op.Replace {
+		fmt.Fprintf(buf, "Replace")
+	} else {
+		fmt.Fprintf(buf, "Insert")
+	}
 }
 
 type UpdateOp struct {

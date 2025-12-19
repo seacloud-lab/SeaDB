@@ -102,12 +102,12 @@ func initArchivedBasesStats(table *bm.Table) error {
 		return err
 	}
 
-	err = table.CreateIndex(context.Background(), []string{"uuid"})
+	err = table.CreateIndex(context.Background(), false, []string{"uuid"})
 	if err != nil {
 		return err
 	}
 
-	err = table.CreateIndex(context.Background(), []string{"storage"})
+	err = table.CreateIndex(context.Background(), false, []string{"storage"})
 	if err != nil {
 		return err
 	}
@@ -144,7 +144,7 @@ func initArchivedTablesStats(table *bm.Table) error {
 		return err
 	}
 
-	err = table.CreateIndex(context.Background(), indexNames)
+	err = table.CreateIndex(context.Background(), false, indexNames)
 	if err != nil {
 		return err
 	}

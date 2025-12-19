@@ -44,17 +44,17 @@ func insertStmt(kvBase *bm.Base, t *testing.T) {
 		{columnName: "checkBox_col", values: []string{"true"}},
 	}
 
-	for _, c := range testCases {
+	for i, c := range testCases {
 		var wg sync.WaitGroup
 		ctx := context.Background()
 		values := make([]string, 0)
 		rowsCount := len(c.values)
-		for _, v := range c.values {
-			value := fmt.Sprintf("('%s',%s)", c.columnName, v)
+		for j, v := range c.values {
+			value := fmt.Sprintf("('%s',%s,'%s')", c.columnName, v, fmt.Sprintf("%d_%d", i, j))
 			values = append(values, value)
 		}
 		valuesStr := strings.Join(values, ",")
-		sql := fmt.Sprintf("insert into %s (%s, %s) values %s", insertTableName, nameCol, c.columnName, valuesStr)
+		sql := fmt.Sprintf("insert into %s (%s, %s, _id) values %s", insertTableName, nameCol, c.columnName, valuesStr)
 		plan, err := optimizeUpdateDB(ctx, &wg, kvBase, sql)
 		if err != nil {
 			t.Error(err)

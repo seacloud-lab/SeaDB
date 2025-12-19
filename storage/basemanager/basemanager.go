@@ -690,7 +690,7 @@ func SetBase(uuid string, jsonData []byte) error {
 		if err != nil {
 			return fmt.Errorf("failed to convert rows: %w", err)
 		}
-		_, err = table.Insert(context.Background(), rows, uuid, nil)
+		_, err = table.Insert(context.Background(), rows, nil)
 		if err != nil {
 			return fmt.Errorf("failed to insert rows: %w", err)
 		}
@@ -698,7 +698,11 @@ func SetBase(uuid string, jsonData []byte) error {
 		for _, col := range table.Columns {
 			if col.NeedToIndex() {
 				if len(table.GetIndexes(IndexMatchExact, col.Key)) == 0 {
-					err = table.CreateIndex(context.Background(), []string{col.Name})
+					unique := false
+					if col.Key == "_id" {
+						unique = true
+					}
+					err = table.CreateIndex(context.Background(), unique, []string{col.Name})
 					if err != nil {
 						return fmt.Errorf("failed to add index for column %s: %w", col.Key, err)
 					}

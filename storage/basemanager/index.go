@@ -23,7 +23,8 @@ const (
 )
 
 var (
-	ErrIndexDuplicated = fmt.Errorf("duplicated index")
+	ErrIndexDuplicated      = fmt.Errorf("duplicated index")
+	ErrIndexEntryDuplicated = fmt.Errorf("duplicated index entry")
 )
 
 // Index contains metadata for a index
@@ -38,6 +39,8 @@ type Index struct {
 	// IsDeleted is deprecated, use table.DeletedIndexes instead.
 	// It is kept for backward compatibility of old table metadata.
 	IsDeleted bool `json:"is_deleted"` // only accessed within basemanager
+
+	Unique bool `json:"unique"`
 }
 
 type IndexMatchMode int
@@ -70,7 +73,7 @@ func (table *Table) GetIndexes(mode IndexMatchMode, columnKeys ...string) []*Ind
 
 // CreateIndex creates an index on the given columns.
 // If the index already exists, it returns an error.
-func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error {
+func (table *Table) CreateIndex(ctx context.Context, unique bool, columnNames []string) error {
 	columns := make([]*sqltypes.Column, len(columnNames))
 	for i, name := range columnNames {
 		var ok bool
@@ -79,6 +82,9 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 		}
 		if columns[i].Kind == sqltypes.KindSlice && columns[i].ElmtKind != sqltypes.KindString {
 			return fmt.Errorf("only list with string element type support index creation")
+		}
+		if columns[i].Kind == sqltypes.KindSlice && unique {
+			return fmt.Errorf("cannot create unique index for list types")
 		}
 	}
 
@@ -95,7 +101,13 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
 
-	index, rtx, err := table.prepareBuildIndex(dmlLog, columns...)
+	for _, task := range dmlLog.taskById {
+		if slices.Compare(task.index.ColumnKeys, toColumnKeys(columns)) == 0 {
+			return ErrIndexDuplicated
+		}
+	}
+
+	index, rtx, err := table.prepareBuildIndex(dmlLog, unique, columns...)
 	if err != nil {
 		return fmt.Errorf("failed to prepare index: %w", err)
 	}
@@ -109,6 +121,8 @@ func (table *Table) CreateIndex(ctx context.Context, columnNames []string) error
 		return fmt.Errorf("failed to build index: %w", err)
 	}
 
+	// When creating an index concurrently with DML operations, if the index is unique, it is possible that after the DML operations complete,
+	// some values are found to violate the unique constraint. In this case, the index creation operation will fail.
 	err = table.finishBuildIndex(ctx, index, dmlLog)
 	if err != nil {
 		return fmt.Errorf("failed to finish index: %w", err)
@@ -142,7 +156,7 @@ func (table *Table) DeleteIndex(indexID string) error {
 	return nil
 }
 
-func (table *Table) prepareBuildIndex(dmlLog *DMLLog, columns ...*sqltypes.Column) (*Index, fkv.Txn, error) {
+func (table *Table) prepareBuildIndex(dmlLog *DMLLog, unique bool, columns ...*sqltypes.Column) (*Index, fkv.Txn, error) {
 	// Acquire the write lock of the DMLLog, this operation will block until no DML operations are being executed.
 	dmlLog.Lock()
 	defer dmlLog.Unlock()
@@ -161,26 +175,25 @@ func (table *Table) prepareBuildIndex(dmlLog *DMLLog, columns ...*sqltypes.Colum
 	index := Index{Id: id, columns: columns}
 	index.ColumnKeys = make([]string, len(columns))
 	index.ColumnKinds = make([]sqltypes.Kind, len(columns))
+	index.Unique = unique
 	for i, col := range columns {
 		index.ColumnKeys[i] = col.Key
 		index.ColumnKinds[i] = col.Kind
 	}
 
-	dmlLog.taskById[index.Id] = newIndexTask()
+	dmlLog.taskById[index.Id] = newIndexTask(&index)
 
 	return &index, rtx, nil
 }
 
 func (table *Table) buildIndex(ctx context.Context, index *Index, rtx fkv.Txn) error {
-	bw := table.Base.NewBatchWriter()
+	bw := table.NewBatchWriterWithUniqueIndex()
 
 	it := table.scanRowItems(rtx)
 	for item := range it.Range() {
-		err := index.insert(item, bw)
-		if err != nil {
-			return fmt.Errorf("failed to update index: %w", err)
-		}
-		err = bw.Error()
+		bw.insertIndex(index, item)
+
+		err := bw.Error()
 		if err != nil {
 			return fmt.Errorf("failed to write index: %w", err)
 		}
@@ -210,7 +223,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 		dmlLog.Unlock()
 	}()
 
-	bw := table.Base.NewBatchWriter()
+	bw := table.NewBatchWriterWithUniqueIndex()
 
 	// Since the write lock of DMLLog has been acquired, there are no DML operations in progress at this moment,
 	// and all accesses to ops are valid.
@@ -218,9 +231,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 		switch op.OpType {
 		case opTypeInsert:
 			for _, item := range op.Items {
-				if err := index.insert(item, bw); err != nil {
-					return fmt.Errorf("failed to insert index item: %w", err)
-				}
+				bw.insertIndex(index, item)
 				select {
 				case <-ctx.Done():
 					return context.Canceled
@@ -229,9 +240,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 			}
 		case opTypeDelete:
 			for _, item := range op.Items {
-				if err := index.delete(item, bw); err != nil {
-					return fmt.Errorf("failed to delete index item: %w", err)
-				}
+				bw.deleteIndex(index, item)
 				select {
 				case <-ctx.Done():
 					return context.Canceled
@@ -239,22 +248,27 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 				}
 			}
 		case opTypeUpdate:
-			for _, item := range op.Items {
+			for i, item := range op.Items {
 				if item == nil {
 					continue
 				}
-				err := index.delete(item, bw)
-				if err != nil {
-					return fmt.Errorf("failed to delete index item: %w", err)
-				}
-				err = index.insert(item, bw)
-				if err != nil {
-					return fmt.Errorf("failed to insert index item: %w", err)
-				}
+				newItem := op.NewItems[i]
+				bw.deleteIndex(index, item)
+				bw.insertIndex(index, newItem)
 				select {
 				case <-ctx.Done():
 					return context.Canceled
 				default:
+				}
+			}
+		case opTypeReplace:
+			for i, item := range op.Items {
+				newItem := op.NewItems[i]
+				if item == nil {
+					bw.insertIndex(index, newItem)
+				} else {
+					bw.deleteIndex(index, item)
+					bw.insertIndex(index, newItem)
 				}
 			}
 		}
@@ -265,7 +279,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 	}
 
 	if err := bw.Flush(); err != nil {
-		return fmt.Errorf("failed to commit WriteTx : %w", err)
+		return fmt.Errorf("failed to commit WriteTx: %w", err)
 	}
 
 	meta := table.Base.meta
@@ -353,32 +367,32 @@ func (index *Index) isKindMatched() bool {
 
 // insert will take values from item according to index columns and write to tx.
 // Each slice column will expand recursively.
-func (index *Index) insert(item *Item, mod fkv.Modifier) error {
+func (index *Index) insert(item *Item, wtx *fkv.WTX) error {
 	if index.isKindMatched() {
-		return index.updateExpanded(item, nil, mod, addIndex)
+		return index.updateExpanded(item, nil, wtx, addIndex)
 	}
 	return nil
 }
 
-func (index *Index) delete(item *Item, mod fkv.Modifier) error {
+func (index *Index) delete(item *Item, wtx *fkv.WTX) error {
 	if index.isKindMatched() {
-		return index.updateExpanded(item, nil, mod, delIndex)
+		return index.updateExpanded(item, nil, wtx, delIndex)
 	}
 	return nil
 }
 
-func (index *Index) updateExpanded(item *Item, values []interface{}, mod fkv.Modifier, im IndexModification) error {
+func (index *Index) updateExpanded(item *Item, values []interface{}, wtx *fkv.WTX, im IndexModification) error {
 	if len(values) < len(index.columns) {
 		col := index.columns[len(values)]
 		if col.Kind != sqltypes.KindSlice || item.row[col.Key] == nil {
-			return index.updateExpanded(item, append(values, item.row[col.Key]), mod, im)
+			return index.updateExpanded(item, append(values, item.row[col.Key]), wtx, im)
 		}
 		list, _ := item.row[col.Key].(*sqltypes.SQLSlice)
 		if list == nil || len(list.Elements) == 0 {
-			return index.updateExpanded(item, append(values, nil), mod, im)
+			return index.updateExpanded(item, append(values, nil), wtx, im)
 		}
 		for _, val := range list.Elements {
-			if err := index.updateExpanded(item, append(values, val), mod, im); err != nil {
+			if err := index.updateExpanded(item, append(values, val), wtx, im); err != nil {
 				return err
 			}
 		}
@@ -395,12 +409,42 @@ func (index *Index) updateExpanded(item *Item, values []interface{}, mod fkv.Mod
 	// no need bit flipping, the row primary key is non-negative and mem-comparable naturally.
 	binary.BigEndian.PutUint64(buf, item.key)
 	indexKey.Write(buf)
+
+	if im == addIndex && index.Unique {
+		exists := false
+		it := index.Scan(values, false, wtx)
+		for item := range it.Range() {
+			if index.compareValues(item, values) != 0 {
+				break
+			}
+			exists = true
+			break
+		}
+		if it.Error() != nil {
+			return it.Error()
+		}
+		if exists {
+			return fmt.Errorf("duplicate value %v: %w", values, ErrIndexEntryDuplicated)
+		}
+	}
+
 	if im == addIndex {
-		mod.Set(indexKey.Bytes(), nil)
+		wtx.Set(indexKey.Bytes(), nil)
 	} else if im == delIndex {
-		mod.Delete(indexKey.Bytes())
+		wtx.Delete(indexKey.Bytes())
 	}
 	return nil
+}
+
+func (index *Index) compareValues(item *IndexItem, values []any) int {
+	for i, value := range values {
+		key := index.ColumnKeys[i]
+		c := sqltypes.CompareAscNF(item.Value[key], value)
+		if c != 0 {
+			return c
+		}
+	}
+	return 0
 }
 
 func encodeIndexValues(buf *bytes.Buffer, columns []*sqltypes.Column, values []interface{}, forSeek bool) error {

@@ -444,10 +444,17 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 		kvBase := bases.KV[uuid]
 
 		if insertStmt != nil {
-			inFlightRequestNum.WithLabelValues("sql insert", "POST").Inc()
-			defer func() {
-				inFlightRequestNum.WithLabelValues("sql insert", "POST").Dec()
-			}()
+			if insertStmt.Replace {
+				inFlightRequestNum.WithLabelValues("sql replace", "POST").Inc()
+				defer func() {
+					inFlightRequestNum.WithLabelValues("sql replace", "POST").Dec()
+				}()
+			} else {
+				inFlightRequestNum.WithLabelValues("sql insert", "POST").Inc()
+				defer func() {
+					inFlightRequestNum.WithLabelValues("sql insert", "POST").Dec()
+				}()
+			}
 			if onlySelect {
 				return nil, nil, ErrInsertPermissionDenied
 			}
@@ -735,6 +742,7 @@ type AddIndexRequest struct {
 	TableID string   `json:"table_id"`
 	Columns []string `json:"columns"`
 	Sync    bool     `json:"sync"`
+	Unique  bool     `json:"unique"`
 }
 
 type AddIndexResponse struct {
@@ -777,7 +785,7 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 		cols[col] = struct{}{}
 	}
 
-	taskID, err := addIndex(r.Context(), uuid, jwtToken, req.TableID, req.Columns, req.Sync)
+	taskID, err := addIndex(r.Context(), uuid, jwtToken, req.TableID, req.Columns, req.Sync, req.Unique)
 	if err != nil {
 		switch {
 		case errors.Is(err, basemanager.ErrBaseNotExist):
@@ -816,7 +824,7 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []string, isSync bool) (string, error) {
+func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []string, isSync, unique bool) (string, error) {
 	kvBase, err := basemanager.GetBase(uuid, false)
 	if err != nil {
 		return "", fmt.Errorf("failed to get kv base %s: %w", uuid, err)
@@ -831,14 +839,14 @@ func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []st
 	}
 
 	if isSync {
-		err := table.CreateIndex(ctx, columnNames)
+		err := table.CreateIndex(ctx, unique, columnNames)
 		if err != nil {
 			return "", fmt.Errorf("failed to create index: %w", err)
 		}
 		return "", nil
 	}
 
-	task := worker.NewIndexTask(token, uuid, tableID, columnNames)
+	task := worker.NewIndexTask(token, uuid, tableID, columnNames, unique)
 	err = worker.IndexBuilderPool.Enqueue(task)
 	if err != nil {
 		return "", err
