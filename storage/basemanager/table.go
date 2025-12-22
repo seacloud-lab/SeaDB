@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
@@ -1115,12 +1117,11 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 	}
 	oldItem := Item{key: oldPK, row: row}
 
-	for key := range updatedRow {
-		for _, index := range table.GetIndexes(IndexMatchContains, key) {
-			err = index.delete(&oldItem, wtx)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to delete index item: %w", err)
-			}
+	keys := slices.Collect(maps.Keys(updatedRow))
+	for _, index := range table.GetIndexes(IndexMatchContains, keys...) {
+		err = index.delete(&oldItem, wtx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to delete index item: %w", err)
 		}
 	}
 
@@ -1150,12 +1151,10 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 	}
 	wtx.Set(newRowKey, rowVal)
 
-	for key := range updatedRow {
-		for _, index := range table.GetIndexes(IndexMatchContains, key) {
-			err = index.insert(&newItem, wtx)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to insert index item: %w", err)
-			}
+	for _, index := range table.GetIndexes(IndexMatchContains, keys...) {
+		err = index.insert(&newItem, wtx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to insert index item: %w", err)
 		}
 	}
 
