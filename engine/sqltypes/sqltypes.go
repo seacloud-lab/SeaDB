@@ -113,6 +113,14 @@ func (s *SQLSlice) Has(v interface{}) (bool, error) {
 			}
 		}
 		return false, nil
+	case float32:
+		for _, e := range s.Elements {
+			v1, _ := ToFloat32(e)
+			if v1 == v2 {
+				return true, nil
+			}
+		}
+		return false, nil
 	case int64:
 		for _, e := range s.Elements {
 			v1, _ := ToInt64(e)
@@ -339,6 +347,15 @@ func compare(v1, v2 interface{}) int {
 		} else {
 			return -1
 		}
+	case float32:
+		y, _ := ToFloat32(v2)
+		if x == y {
+			return 0
+		} else if x > y {
+			return +1
+		} else {
+			return -1
+		}
 	case int64:
 		y, _ := ToInt64(v2)
 		if x == y {
@@ -413,8 +430,22 @@ func ToFloat64(value any) (float64, bool) {
 	switch v := value.(type) {
 	case float64:
 		return v, true
+	case float32:
+		return float64(v), true
 	case int64:
 		return float64(v), true
+	}
+	return 0, false
+}
+
+func ToFloat32(value any) (float32, bool) {
+	switch v := value.(type) {
+	case float64:
+		return float32(v), true
+	case float32:
+		return v, true
+	case int64:
+		return float32(v), true
 	}
 	return 0, false
 }
@@ -422,6 +453,8 @@ func ToFloat64(value any) (float64, bool) {
 func ToInt64(value any) (int64, bool) {
 	switch v := value.(type) {
 	case float64:
+		return int64(v), true
+	case float32:
 		return int64(v), true
 	case int64:
 		return v, true
@@ -483,6 +516,7 @@ const (
 	sizeOfPKey      = int(unsafe.Sizeof(uint64(0)))
 	sizeOfBool      = int(unsafe.Sizeof(bool(false)))
 	sizeOfFloat     = int(unsafe.Sizeof(float64(0)))
+	sizeOfFloat32   = int(unsafe.Sizeof(float32(0)))
 	sizeOfInt       = int(unsafe.Sizeof(int64(0)))
 	sizeOfString    = int(unsafe.Sizeof(string("")))
 	sizeOfTime      = int(unsafe.Sizeof(time.Time{}))
@@ -498,6 +532,8 @@ func SizeOf(a interface{}) int {
 		return sizeOfBool
 	case float64:
 		return sizeOfFloat
+	case float32:
+		return sizeOfFloat32
 	case int64:
 		return sizeOfInt
 	case string:

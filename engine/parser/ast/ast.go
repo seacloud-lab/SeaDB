@@ -289,25 +289,32 @@ func (insert *InsertClause) Check(tableCols map[string]*sqltypes.Column, columns
 			if column.Type == "list" && kind == sqltypes.KindSlice {
 				continue
 			}
-			if column.Kind == sqltypes.KindTime && kind == sqltypes.KindString {
-				continue
-			}
-			if column.Kind == sqltypes.KindFloat && kind == sqltypes.KindInt {
-				continue
-			}
-			if column.Kind == sqltypes.KindInt && kind == sqltypes.KindFloat {
-				continue
-			}
-			if kind == sqltypes.KindNULL {
-				continue
-			}
-			if kind != column.Kind {
+			if !checkColumnKindMatch(column.Kind, kind) {
 				err := fmt.Errorf("column %s type mismatch", columnName)
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+func checkColumnKindMatch(k1, k2 sqltypes.Kind) bool {
+	if k1 == k2 {
+		return true
+	}
+	switch k1 {
+	case sqltypes.KindTime:
+		if k2 == sqltypes.KindString {
+			return true
+		}
+	case sqltypes.KindFloat, sqltypes.KindFloat32, sqltypes.KindInt:
+		switch k2 {
+		case sqltypes.KindFloat, sqltypes.KindFloat32, sqltypes.KindInt:
+			return true
+		}
+	}
+
+	return k2 == sqltypes.KindNULL
 }
 
 type SetClause struct {
@@ -349,20 +356,8 @@ func (set *SetClause) Check(tableCols map[string]*sqltypes.Column) error {
 		if column.Type == "list" && kind == sqltypes.KindSlice {
 			continue
 		}
-		if column.Kind == sqltypes.KindTime && kind == sqltypes.KindString {
-			continue
-		}
-		if column.Kind == sqltypes.KindFloat && kind == sqltypes.KindInt {
-			continue
-		}
-		if column.Kind == sqltypes.KindInt && kind == sqltypes.KindFloat {
-			continue
-		}
-		if kind == sqltypes.KindNULL {
-			continue
-		}
 
-		if kind != column.Kind {
+		if !checkColumnKindMatch(column.Kind, kind) {
 			err := fmt.Errorf("column %s type mismatch", columnName)
 			return err
 		}
@@ -540,6 +535,10 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			f1, _ := v1.(float64)
 			f2, _ := v2.(float64)
 			return sqltypes.KindFloat, f1 * f2, nil
+		case sqltypes.KindFloat32:
+			f1, _ := sqltypes.ToFloat32(v1)
+			f2, _ := sqltypes.ToFloat32(v2)
+			return sqltypes.KindFloat32, f1 * f2, nil
 		case sqltypes.KindInt:
 			n1, _ := v1.(int64)
 			n2, _ := v2.(int64)
@@ -560,6 +559,13 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 				return sqltypes.KindNULL, nil, nil
 			}
 			return sqltypes.KindFloat, f1 / f2, nil
+		case sqltypes.KindFloat32:
+			f1, _ := sqltypes.ToFloat32(v1)
+			f2, _ := sqltypes.ToFloat32(v2)
+			if f2 == 0 {
+				return sqltypes.KindNULL, nil, nil
+			}
+			return sqltypes.KindFloat32, f1 / f2, nil
 		case sqltypes.KindInt:
 			n1, _ := v1.(int64)
 			n2, _ := v2.(int64)
@@ -583,6 +589,13 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 				return sqltypes.KindNULL, nil, nil
 			}
 			return sqltypes.KindFloat, math.Mod(f1, f2), nil
+		case sqltypes.KindFloat32:
+			f1, _ := sqltypes.ToFloat32(v1)
+			f2, _ := sqltypes.ToFloat32(v2)
+			if f2 == 0 {
+				return sqltypes.KindNULL, nil, nil
+			}
+			return sqltypes.KindFloat32, float32(math.Mod(float64(f1), float64(f2))), nil
 		case sqltypes.KindInt:
 			n1, _ := v1.(int64)
 			n2, _ := v2.(int64)
@@ -603,6 +616,10 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			f1, _ := v1.(float64)
 			f2, _ := v2.(float64)
 			return sqltypes.KindFloat, f1 + f2, nil
+		case sqltypes.KindFloat32:
+			f1, _ := sqltypes.ToFloat32(v1)
+			f2, _ := sqltypes.ToFloat32(v2)
+			return sqltypes.KindFloat32, f1 + f2, nil
 		case sqltypes.KindInt:
 			n1, _ := v1.(int64)
 			n2, _ := v2.(int64)
@@ -620,6 +637,10 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			f1, _ := v1.(float64)
 			f2, _ := v2.(float64)
 			return sqltypes.KindFloat, f1 - f2, nil
+		case sqltypes.KindFloat32:
+			f1, _ := sqltypes.ToFloat32(v1)
+			f2, _ := sqltypes.ToFloat32(v2)
+			return sqltypes.KindFloat32, f1 - f2, nil
 		case sqltypes.KindInt:
 			n1, _ := v1.(int64)
 			n2, _ := v2.(int64)
@@ -638,6 +659,11 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			f2, _ := v2.(float64)
 			value := int64(f1) << int64(f2)
 			return sqltypes.KindFloat, float64(value), nil
+		case sqltypes.KindFloat32:
+			f1, _ := sqltypes.ToFloat32(v1)
+			f2, _ := sqltypes.ToFloat32(v2)
+			value := int64(f1) << int64(f2)
+			return sqltypes.KindFloat32, float32(value), nil
 		case sqltypes.KindInt:
 			n1, _ := v1.(int64)
 			n2, _ := v2.(int64)
@@ -656,6 +682,11 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			f2, _ := v2.(float64)
 			value := int64(f1) >> int64(f2)
 			return sqltypes.KindFloat, float64(value), nil
+		case sqltypes.KindFloat32:
+			f1, _ := sqltypes.ToFloat32(v1)
+			f2, _ := sqltypes.ToFloat32(v2)
+			value := int64(f1) >> int64(f2)
+			return sqltypes.KindFloat32, float32(value), nil
 		case sqltypes.KindInt:
 			n1, _ := v1.(int64)
 			n2, _ := v2.(int64)
@@ -674,6 +705,11 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			f2, _ := v2.(float64)
 			value := int64(f1) & int64(f2)
 			return sqltypes.KindFloat, float64(value), nil
+		case sqltypes.KindFloat32:
+			f1, _ := sqltypes.ToFloat32(v1)
+			f2, _ := sqltypes.ToFloat32(v2)
+			value := int64(f1) & int64(f2)
+			return sqltypes.KindFloat32, float32(value), nil
 		case sqltypes.KindInt:
 			n1, _ := v1.(int64)
 			n2, _ := v2.(int64)
@@ -692,6 +728,11 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			f2, _ := v2.(float64)
 			value := int64(f1) | int64(f2)
 			return sqltypes.KindFloat, float64(value), nil
+		case sqltypes.KindFloat32:
+			f1, _ := sqltypes.ToFloat32(v1)
+			f2, _ := sqltypes.ToFloat32(v2)
+			value := int64(f1) | int64(f2)
+			return sqltypes.KindFloat32, float32(value), nil
 		case sqltypes.KindInt:
 			n1, _ := v1.(int64)
 			n2, _ := v2.(int64)
@@ -771,13 +812,26 @@ func isNumValuesMatch(lv, rv interface{}) (sqltypes.Kind, any, any, bool) {
 		switch v2 := rv.(type) {
 		case float64:
 			return sqltypes.KindFloat, v1, v2, true
+		case float32:
+			return sqltypes.KindFloat, v1, float64(v2), true
 		case int64:
 			return sqltypes.KindFloat, v1, float64(v2), true
+		}
+	case float32:
+		switch v2 := rv.(type) {
+		case float64:
+			return sqltypes.KindFloat, float64(v1), v2, true
+		case float32:
+			return sqltypes.KindFloat32, v1, v2, true
+		case int64:
+			return sqltypes.KindFloat32, v1, float32(v2), true
 		}
 	case int64:
 		switch v2 := rv.(type) {
 		case float64:
 			return sqltypes.KindFloat, float64(v1), v2, true
+		case float32:
+			return sqltypes.KindFloat32, float32(v1), v2, true
 		case int64:
 			return sqltypes.KindInt, v1, v2, true
 		}
@@ -792,11 +846,14 @@ func isKindsMatch(lk, rk sqltypes.Kind, lv, rv interface{}) (interface{}, interf
 	}
 
 	if lk != rk {
-		if (lk == sqltypes.KindFloat && rk == sqltypes.KindInt) ||
-			(lk == sqltypes.KindInt && rk == sqltypes.KindFloat) {
-			f1, _ := sqltypes.ToFloat64(lv)
-			f2, _ := sqltypes.ToFloat64(rv)
-			return f1, f2, true
+		switch lk {
+		case sqltypes.KindFloat, sqltypes.KindFloat32, sqltypes.KindInt:
+			switch rk {
+			case sqltypes.KindFloat, sqltypes.KindFloat32, sqltypes.KindInt:
+				f1, _ := sqltypes.ToFloat64(lv)
+				f2, _ := sqltypes.ToFloat64(rv)
+				return f1, f2, true
+			}
 		}
 		return lv, rv, false
 	} else if lk == sqltypes.KindSlice {
@@ -930,7 +987,7 @@ func (expr *BinaryOpExpr) Check(refs map[string]*TableNameRef, tableCols map[str
 		return sqltypes.KindBool, sqltypes.KindBool, nil
 	}
 
-	if e1 != sqltypes.KindFloat && e1 != sqltypes.KindInt {
+	if e1 != sqltypes.KindFloat && e1 != sqltypes.KindFloat32 && e1 != sqltypes.KindInt {
 		err := fmt.Errorf("type mismatch: %v", expr.Text())
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
@@ -946,9 +1003,12 @@ func checkKindCompatibility(k1, k2, e1, e2 sqltypes.Kind) bool {
 		return true
 	}
 
-	if (e1 == sqltypes.KindFloat && e2 == sqltypes.KindInt) ||
-		(e1 == sqltypes.KindInt && e2 == sqltypes.KindFloat) {
-		return true
+	switch e1 {
+	case sqltypes.KindFloat, sqltypes.KindFloat32, sqltypes.KindInt:
+		switch e2 {
+		case sqltypes.KindFloat, sqltypes.KindFloat32, sqltypes.KindInt:
+			return true
+		}
 	}
 
 	return false
@@ -1702,7 +1762,7 @@ func (expr *PatternInExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}
 			} else if ret && expr.Not {
 				return sqltypes.KindBool, false, nil
 			}
-		} else if kind == sqltypes.KindInt {
+		} else if kind == sqltypes.KindInt || kind == sqltypes.KindFloat32 {
 			f1, _ := sqltypes.ToFloat64(v)
 			f2, _ := sqltypes.ToFloat64(v1)
 			if f1 == f2 && !expr.Not {
@@ -1809,18 +1869,25 @@ func (expr *PatternInExpr) Check(refs map[string]*TableNameRef, tableCols map[st
 			}
 
 			if elmKind != k2 {
-				if elmKind == sqltypes.KindInt && k2 == sqltypes.KindFloat {
-					continue
-				} else if elmKind == sqltypes.KindFloat && k2 == sqltypes.KindInt {
-					value, ok := e.(*ValueExpr)
-					if !ok {
-						err := fmt.Errorf("type mismatch: %v", expr.Text())
-						return sqltypes.KindError, sqltypes.KindError, err
+				switch elmKind {
+				case sqltypes.KindInt, sqltypes.KindFloat32:
+					switch k2 {
+					case sqltypes.KindFloat, sqltypes.KindFloat32, sqltypes.KindInt:
+						continue
 					}
-					n, _ := value.V.(int64)
-					value.K = sqltypes.KindFloat
-					value.V = float64(n)
-					continue
+				case sqltypes.KindFloat:
+					switch k2 {
+					case sqltypes.KindInt, sqltypes.KindFloat32:
+						value, ok := e.(*ValueExpr)
+						if !ok {
+							err := fmt.Errorf("type mismatch: %v", expr.Text())
+							return sqltypes.KindError, sqltypes.KindError, err
+						}
+						n, _ := sqltypes.ToFloat64(value.V)
+						value.K = sqltypes.KindFloat
+						value.V = n
+						continue
+					}
 				}
 				err := fmt.Errorf("type mismatch: %v", expr.Text())
 				return sqltypes.KindError, sqltypes.KindError, err
@@ -1905,6 +1972,13 @@ func isBetween(kind sqltypes.Kind, value, left, right interface{}, Not bool) (sq
 		if v1 >= v2 && v1 <= v3 {
 			isMatch = true
 		}
+	case sqltypes.KindFloat32:
+		v1, _ := sqltypes.ToFloat64(value)
+		v2, _ := left.(float64)
+		v3, _ := right.(float64)
+		if v1 >= v2 && v1 <= v3 {
+			isMatch = true
+		}
 	case sqltypes.KindInt:
 		v1, _ := sqltypes.ToFloat64(value)
 		v2, _ := left.(float64)
@@ -1956,7 +2030,7 @@ func (expr *BetweenExpr) Check(refs map[string]*TableNameRef, tableCols map[stri
 	if err != nil {
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
-	if e != sqltypes.KindFloat && e != sqltypes.KindInt && e != sqltypes.KindString && e != sqltypes.KindTime {
+	if e != sqltypes.KindFloat && e != sqltypes.KindFloat32 && e != sqltypes.KindInt && e != sqltypes.KindString && e != sqltypes.KindTime {
 		err := fmt.Errorf("only support number or time for between clause: %v", expr.Text())
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
@@ -2010,30 +2084,32 @@ func (expr *BetweenExpr) Check(refs map[string]*TableNameRef, tableCols map[stri
 			err := fmt.Errorf("type mismatch: %v", expr.Text())
 			return sqltypes.KindError, sqltypes.KindError, err
 		}
-		if (e == sqltypes.KindFloat && kL != sqltypes.KindInt) ||
-			(e == sqltypes.KindInt && kL != sqltypes.KindFloat) {
-			err := fmt.Errorf("type mismatch: %v", expr.Text())
-			return sqltypes.KindError, sqltypes.KindError, err
+		switch e {
+		case sqltypes.KindFloat, sqltypes.KindFloat32, sqltypes.KindInt:
+			if kL != sqltypes.KindFloat && kL != sqltypes.KindFloat32 && kL != sqltypes.KindInt {
+				err := fmt.Errorf("type mismatch: %v", expr.Text())
+				return sqltypes.KindError, sqltypes.KindError, err
+			}
 		}
 	}
 
-	if kL == sqltypes.KindInt {
+	if kL == sqltypes.KindInt || kL == sqltypes.KindFloat32 {
 		l, ok := expr.L.(*ValueExpr)
 		if !ok {
 			err = fmt.Errorf("type mismatch: %v", expr.Text())
 			return sqltypes.KindError, sqltypes.KindError, err
 		}
-		n, _ := l.V.(int64)
-		expr.L = &ValueExpr{K: sqltypes.KindFloat, V: float64(n)}
+		n, _ := sqltypes.ToFloat64(l.V)
+		expr.L = &ValueExpr{K: sqltypes.KindFloat, V: n}
 	}
-	if kR == sqltypes.KindInt {
+	if kR == sqltypes.KindInt || kR == sqltypes.KindFloat32 {
 		r, ok := expr.R.(*ValueExpr)
 		if !ok {
 			err = fmt.Errorf("type mismatch: %v", expr.Text())
 			return sqltypes.KindError, sqltypes.KindError, err
 		}
-		n, _ := r.V.(int64)
-		expr.R = &ValueExpr{K: sqltypes.KindFloat, V: float64(n)}
+		n, _ := sqltypes.ToFloat64(r.V)
+		expr.R = &ValueExpr{K: sqltypes.KindFloat, V: n}
 	}
 
 	return sqltypes.KindBool, sqltypes.KindBool, nil
@@ -2105,6 +2181,8 @@ func (expr *UnaryOpExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}, 
 		switch kind {
 		case sqltypes.KindFloat:
 			return sqltypes.KindFloat, v, nil
+		case sqltypes.KindFloat32:
+			return sqltypes.KindFloat32, v, nil
 		case sqltypes.KindInt:
 			return sqltypes.KindInt, v, nil
 		}
@@ -2113,6 +2191,9 @@ func (expr *UnaryOpExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}, 
 		case sqltypes.KindFloat:
 			value, _ := v.(float64)
 			return sqltypes.KindFloat, -value, nil
+		case sqltypes.KindFloat32:
+			value, _ := sqltypes.ToFloat32(v)
+			return sqltypes.KindFloat32, -value, nil
 		case sqltypes.KindInt:
 			value, _ := v.(int64)
 			return sqltypes.KindInt, -value, nil
@@ -2123,6 +2204,10 @@ func (expr *UnaryOpExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}, 
 			value, _ := v.(float64)
 			neg := ^int(value)
 			return sqltypes.KindFloat, float64(neg), nil
+		case sqltypes.KindFloat32:
+			value, _ := sqltypes.ToFloat32(v)
+			neg := ^int(value)
+			return sqltypes.KindFloat32, float32(neg), nil
 		case sqltypes.KindInt:
 			value, _ := v.(int64)
 			neg := ^value
@@ -2399,6 +2484,7 @@ func (expr *AggMaxFuncExpr) Check(refs map[string]*TableNameRef, tableCols map[s
 	}
 	switch kind {
 	case sqltypes.KindFloat,
+		sqltypes.KindFloat32,
 		sqltypes.KindInt,
 		sqltypes.KindString,
 		sqltypes.KindTime:
@@ -2406,6 +2492,7 @@ func (expr *AggMaxFuncExpr) Check(refs map[string]*TableNameRef, tableCols map[s
 	case sqltypes.KindSlice:
 		switch elmKind {
 		case sqltypes.KindFloat,
+			sqltypes.KindFloat32,
 			sqltypes.KindInt,
 			sqltypes.KindString,
 			sqltypes.KindTime:
@@ -2494,6 +2581,7 @@ func (expr *AggMinFuncExpr) Check(refs map[string]*TableNameRef, tableCols map[s
 	}
 	switch kind {
 	case sqltypes.KindFloat,
+		sqltypes.KindFloat32,
 		sqltypes.KindInt,
 		sqltypes.KindString,
 		sqltypes.KindTime:
@@ -2501,6 +2589,7 @@ func (expr *AggMinFuncExpr) Check(refs map[string]*TableNameRef, tableCols map[s
 	case sqltypes.KindSlice:
 		switch elmKind {
 		case sqltypes.KindFloat,
+			sqltypes.KindFloat32,
 			sqltypes.KindInt,
 			sqltypes.KindString,
 			sqltypes.KindTime:
@@ -2805,7 +2894,7 @@ func (expr *AggSumFuncExpr) Check(refs map[string]*TableNameRef, tableCols map[s
 	if err != nil {
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
-	if elmKind != sqltypes.KindFloat && elmKind != sqltypes.KindInt {
+	if elmKind != sqltypes.KindFloat && elmKind != sqltypes.KindFloat32 && elmKind != sqltypes.KindInt {
 		err := fmt.Errorf("type mismatch: %v", expr.Text())
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
@@ -2921,7 +3010,7 @@ func (expr *AggAvgFuncExpr) Check(refs map[string]*TableNameRef, tableCols map[s
 	if err != nil {
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
-	if elmKind != sqltypes.KindFloat && elmKind != sqltypes.KindInt {
+	if elmKind != sqltypes.KindFloat && elmKind != sqltypes.KindFloat32 && elmKind != sqltypes.KindInt {
 		err := fmt.Errorf("type mismatch: %v", expr.Text())
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
@@ -3059,6 +3148,13 @@ func sortSlice(sqlSlice *sqltypes.SQLSlice) error {
 			return n1 < n2
 		})
 		return nil
+	case sqltypes.KindFloat32:
+		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
+			n1, _ := sqltypes.ToFloat32(sqlSlice.Elements[i])
+			n2, _ := sqltypes.ToFloat32(sqlSlice.Elements[j])
+			return n1 < n2
+		})
+		return nil
 	case sqltypes.KindInt:
 		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
 			n1, _ := sqlSlice.Elements[i].(int64)
@@ -3164,6 +3260,10 @@ func (expr *ExtendedSliceExpr) Check(refs map[string]*TableNameRef, tableCols ma
 		sort.Slice(expr.List.List, func(i, j int) bool {
 			return lessFloat(expr.List.List[i], expr.List.List[j])
 		})
+	case sqltypes.KindFloat32:
+		sort.Slice(expr.List.List, func(i, j int) bool {
+			return lessFloat32(expr.List.List[i], expr.List.List[j])
+		})
 	case sqltypes.KindInt:
 		sort.Slice(expr.List.List, func(i, j int) bool {
 			return lessInt(expr.List.List[i], expr.List.List[j])
@@ -3202,6 +3302,18 @@ func lessFloat(expr1, expr2 ExprNode) bool {
 
 	f1, _ := v1.V.(float64)
 	f2, _ := v2.V.(float64)
+	return f1 < f2
+}
+
+func lessFloat32(expr1, expr2 ExprNode) bool {
+	v1, _ := expr1.(*ValueExpr)
+	v2, _ := expr2.(*ValueExpr)
+	if v1 == nil || v2 == nil {
+		return false
+	}
+
+	f1, _ := sqltypes.ToFloat32(v1.V)
+	f2, _ := sqltypes.ToFloat32(v2.V)
 	return f1 < f2
 }
 

@@ -283,6 +283,14 @@ func convertValue(columnType string, columnKind, elmtKind sqltypes.Kind, val any
 		if _, ok := val.(float64); !ok {
 			return val, fmt.Errorf("invalid float64 value")
 		}
+	case sqltypes.KindFloat32:
+		v, ok := val.(float64)
+		if ok {
+			val = float32(v)
+		}
+		if _, ok := val.(float32); !ok {
+			return val, fmt.Errorf("invalid float32 value")
+		}
 	case sqltypes.KindInt:
 		v, ok := val.(float64)
 		if ok {
@@ -376,6 +384,16 @@ func toSQLSliceOfAny(columnType string, elmtKind sqltypes.Kind, v any) *sqltypes
 					slice.Elements = append(slice.Elements, cv)
 				}
 				return slice
+			case sqltypes.KindFloat32:
+				slice := sqltypes.NewSQLSlice(sqltypes.KindFloat32)
+				for _, e := range x {
+					cv, err := convertValue("float32", sqltypes.KindFloat32, sqltypes.KindFloat32, e)
+					if err != nil {
+						return nil
+					}
+					slice.Elements = append(slice.Elements, cv)
+				}
+				return slice
 			case sqltypes.KindInt:
 				slice := sqltypes.NewSQLSlice(sqltypes.KindInt)
 				for _, e := range x {
@@ -424,6 +442,12 @@ func toSQLSliceOfAny(columnType string, elmtKind sqltypes.Kind, v any) *sqltypes
 		return slice
 	case []float64:
 		slice := sqltypes.NewSQLSlice(sqltypes.KindFloat)
+		for _, e := range x {
+			slice.Elements = append(slice.Elements, e)
+		}
+		return slice
+	case []float32:
+		slice := sqltypes.NewSQLSlice(sqltypes.KindFloat32)
 		for _, e := range x {
 			slice.Elements = append(slice.Elements, e)
 		}

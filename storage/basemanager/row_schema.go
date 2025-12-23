@@ -194,6 +194,9 @@ func rowValueToPbValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, compre
 	case sqltypes.KindFloat:
 		v, _ := value.(float64)
 		return protoreflect.ValueOfFloat64(v), nil
+	case sqltypes.KindFloat32:
+		v, _ := value.(float32)
+		return protoreflect.ValueOfFloat32(v), nil
 	case sqltypes.KindInt:
 		v, _ := value.(int64)
 		return protoreflect.ValueOfInt64(v), nil
@@ -212,7 +215,7 @@ func rowValueToPbValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, compre
 		}
 		if slice.ElmtKind != sqltypes.KindString && slice.ElmtKind != sqltypes.KindFloat &&
 			slice.ElmtKind != sqltypes.KindInt && slice.ElmtKind != sqltypes.KindTime &&
-			slice.ElmtKind != sqltypes.KindBool {
+			slice.ElmtKind != sqltypes.KindBool && slice.ElmtKind != sqltypes.KindFloat32 {
 			return pbValue, fmt.Errorf("unsupported elment kind %v", slice.ElmtKind)
 		}
 
@@ -288,6 +291,8 @@ func getFieldLabelAndType(column *sqltypes.Column) (descriptorpb.FieldDescriptor
 		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()
 	case sqltypes.KindFloat:
 		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_DOUBLE.Enum()
+	case sqltypes.KindFloat32:
+		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_FLOAT.Enum()
 	case sqltypes.KindInt:
 		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_INT64.Enum()
 	case sqltypes.KindBool:
@@ -303,6 +308,8 @@ func getFieldLabelAndType(column *sqltypes.Column) (descriptorpb.FieldDescriptor
 				return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()
 			case sqltypes.KindFloat:
 				return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_DOUBLE.Enum()
+			case sqltypes.KindFloat32:
+				return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_FLOAT.Enum()
 			case sqltypes.KindInt:
 				return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_INT64.Enum()
 			case sqltypes.KindTime:

@@ -528,6 +528,7 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, table *bm.Tabl
 		kind := index.ColumnKinds[0]
 		if kind != sqltypes.KindTime &&
 			kind != sqltypes.KindFloat &&
+			kind != sqltypes.KindFloat32 &&
 			kind != sqltypes.KindInt &&
 			kind != sqltypes.KindString {
 			return
