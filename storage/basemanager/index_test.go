@@ -302,9 +302,6 @@ func testInsertRows(table *Table) ([]sqltypes.Row, []uint64, error) {
 		go func() {
 			insertedRows := buildTestInsertRows(table.ColumnsByName, i)
 			pks, err := table.Insert(ctx, insertedRows, nil)
-			if err != nil {
-				fmt.Println(insertedRows, err, i, pks)
-			}
 			ch <- &ResultRow{rows: insertedRows, pks: pks, err: err}
 			wg.Done()
 		}()
