@@ -161,7 +161,7 @@ func TestRowsOperationsWithUniqueIndex(t *testing.T) {
 
 	_, err = table.Insert(ctx, insertedRows, nil)
 	if !errors.Is(err, ErrIndexEntryDuplicated) {
-		t.Errorf("insert duplicated rows: %v", err)
+		t.Errorf("insert duplicated rows")
 	}
 
 	updatedRows := buildTestUpdateRows(table.ColumnsByName, insertedRows, pks)
