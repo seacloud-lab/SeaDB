@@ -1375,16 +1375,12 @@ func (table *Table) replaceRow(newPK uint64, newRow sqltypes.Row, wtx *fkv.WTX) 
 			value := newRow[columnKey]
 			startValues = append(startValues, value)
 		}
-		it := index.Scan(startValues, false, wtx)
-		for item := range it.Range() {
-			if index.compareValues(item, startValues) != 0 {
-				break
-			}
-			oldPK = item.Key
-			break
+		item, err := index.ScanUniqueKey(startValues, wtx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to scan unique index %s: %w", index.Id, err)
 		}
-		if it.Error() != nil {
-			return nil, nil, fmt.Errorf("failed to scan index %s: %w", index.Id, it.Error())
+		if item != nil {
+			oldPK = item.Key
 		}
 		if oldPK > 0 {
 			break

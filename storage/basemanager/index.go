@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -411,19 +412,11 @@ func (index *Index) updateExpanded(item *Item, values []interface{}, wtx *fkv.WT
 	indexKey.Write(buf)
 
 	if im == addIndex && index.Unique {
-		exists := false
-		it := index.Scan(values, false, wtx)
-		for item := range it.Range() {
-			if index.compareValues(item, values) != 0 {
-				break
-			}
-			exists = true
-			break
+		item, err := index.ScanUniqueKey(values, wtx)
+		if err != nil {
+			return err
 		}
-		if it.Error() != nil {
-			return it.Error()
-		}
-		if exists {
+		if item != nil {
 			return fmt.Errorf("duplicate value %v: %w", values, ErrIndexEntryDuplicated)
 		}
 	}
@@ -601,4 +594,34 @@ func (index *Index) Scan(startValues []any, reverse bool, tx fkv.Txn) *utils.Ite
 
 		return nil
 	})
+}
+
+// ScanUniqueKey is used to query the unique key for a given prefix, rather than scanning the range of keys with that prefix.
+func (index *Index) ScanUniqueKey(startValues []any, wtx *fkv.WTX) (*IndexItem, error) {
+	var buf bytes.Buffer
+	buf.WriteByte(indexKeyFlag)
+	buf.WriteString(index.Id)
+
+	if len(startValues) > 0 {
+		err := encodeIndexValues(&buf, index.columns[:len(startValues)], startValues, false)
+		if err != nil {
+			return nil, fmt.Errorf("failed to encode index values: %w", err)
+		}
+	}
+
+	key, err := wtx.ScanUniqueKey(buf.Bytes())
+	if errors.Is(err, fkv.ErrKeyNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	reader := bytes.NewReader(key)
+	item, err := index.decodeIndexKey(reader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode index key: %w", err)
+	}
+
+	return item, nil
 }
