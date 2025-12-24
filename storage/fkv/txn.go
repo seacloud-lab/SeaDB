@@ -371,3 +371,19 @@ func (wtx *WTX) clearPrefix(prefix fdb.KeyConvertible) {
 func (wtx *WTX) Scan(prefix []byte, begin []byte, reverse bool) *utils.Iter2[[]byte, []byte] {
 	return wtx.fkv.Scan(prefix, begin, reverse, wtx)
 }
+
+func (wtx *WTX) ScanUniqueKey(prefix []byte) ([]byte, error) {
+	r, err := fdb.PrefixRange(wtx.fkv.makeDataKey(prefix))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create prefix range: %w", err)
+	}
+
+	items, err := wtx.getRange(r.Begin, r.End, false, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) > 0 {
+		return wtx.fkv.trimDataKey(items[0].Key), nil
+	}
+	return nil, ErrKeyNotFound
+}

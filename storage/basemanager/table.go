@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
@@ -1115,12 +1117,11 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 	}
 	oldItem := Item{key: oldPK, row: row}
 
-	for key := range updatedRow {
-		for _, index := range table.GetIndexes(IndexMatchContains, key) {
-			err = index.delete(&oldItem, wtx)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to delete index item: %w", err)
-			}
+	keys := slices.Collect(maps.Keys(updatedRow))
+	for _, index := range table.GetIndexes(IndexMatchContains, keys...) {
+		err = index.delete(&oldItem, wtx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to delete index item: %w", err)
 		}
 	}
 
@@ -1150,12 +1151,10 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 	}
 	wtx.Set(newRowKey, rowVal)
 
-	for key := range updatedRow {
-		for _, index := range table.GetIndexes(IndexMatchContains, key) {
-			err = index.insert(&newItem, wtx)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to insert index item: %w", err)
-			}
+	for _, index := range table.GetIndexes(IndexMatchContains, keys...) {
+		err = index.insert(&newItem, wtx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to insert index item: %w", err)
 		}
 	}
 
@@ -1376,16 +1375,12 @@ func (table *Table) replaceRow(newPK uint64, newRow sqltypes.Row, wtx *fkv.WTX) 
 			value := newRow[columnKey]
 			startValues = append(startValues, value)
 		}
-		it := index.Scan(startValues, false, wtx)
-		for item := range it.Range() {
-			if index.compareValues(item, startValues) != 0 {
-				break
-			}
-			oldPK = item.Key
-			break
+		item, err := index.ScanUniqueKey(startValues, wtx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to scan unique index %s: %w", index.Id, err)
 		}
-		if it.Error() != nil {
-			return nil, nil, fmt.Errorf("failed to scan index %s: %w", index.Id, it.Error())
+		if item != nil {
+			oldPK = item.Key
 		}
 		if oldPK > 0 {
 			break
