@@ -2297,7 +2297,7 @@ yynewstate:
 	case 24:
 		{
 			columns := []string{yyS[yypt-3].ident}
-			value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -yyS[yypt-0].literal.(float64)}
+			value := &ast.ValueExpr{K: sqltypes.KindFloat64, V: -yyS[yypt-0].literal.(float64)}
 			values := []*ast.ValueExpr{value}
 			set := &ast.SetClause{
 				Columns: columns,
@@ -2308,7 +2308,7 @@ yynewstate:
 	case 25:
 		{
 			columns := []string{yyS[yypt-3].ident}
-			value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -yyS[yypt-0].literal.(int64)}
+			value := &ast.ValueExpr{K: sqltypes.KindFloat64, V: -yyS[yypt-0].literal.(int64)}
 			values := []*ast.ValueExpr{value}
 			set := &ast.SetClause{
 				Columns: columns,
@@ -2400,12 +2400,12 @@ yynewstate:
 		}
 	case 38:
 		{
-			value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -yyS[yypt-0].literal.(float64)}
+			value := &ast.ValueExpr{K: sqltypes.KindFloat64, V: -yyS[yypt-0].literal.(float64)}
 			yyVAL.literal = &ast.ValueList{Values: []*ast.ValueExpr{value}}
 		}
 	case 39:
 		{
-			value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -yyS[yypt-0].literal.(int64)}
+			value := &ast.ValueExpr{K: sqltypes.KindFloat64, V: -yyS[yypt-0].literal.(int64)}
 			yyVAL.literal = &ast.ValueList{Values: []*ast.ValueExpr{value}}
 		}
 	case 40:
@@ -2425,14 +2425,14 @@ yynewstate:
 	case 43:
 		{
 			list := yyS[yypt-3].literal.(*ast.ValueList)
-			value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -yyS[yypt-0].literal.(float64)}
+			value := &ast.ValueExpr{K: sqltypes.KindFloat64, V: -yyS[yypt-0].literal.(float64)}
 			list.Values = append(list.Values, value)
 			yyVAL.literal = list
 		}
 	case 44:
 		{
 			list := yyS[yypt-3].literal.(*ast.ValueList)
-			value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -yyS[yypt-0].literal.(int64)}
+			value := &ast.ValueExpr{K: sqltypes.KindFloat64, V: -yyS[yypt-0].literal.(int64)}
 			list.Values = append(list.Values, value)
 			yyVAL.literal = list
 		}
@@ -2461,7 +2461,7 @@ yynewstate:
 				}
 			}
 			if isFloatList {
-				slice.ElmtKind = sqltypes.KindFloat
+				slice.ElmtKind = sqltypes.KindFloat64
 				for i, e := range elements {
 					if v1, ok := e.(int64); ok {
 						slice.Elements[i] = float64(v1)
@@ -2488,14 +2488,14 @@ yynewstate:
 	case 52:
 		{
 			v := []any{yyS[yypt-0].literal.(float64)}
-			slice := sqltypes.NewSQLSlice(sqltypes.KindFloat)
+			slice := sqltypes.NewSQLSlice(sqltypes.KindFloat64)
 			slice.Elements = v
 			yyVAL.literal = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
 		}
 	case 53:
 		{
 			v := []any{-yyS[yypt-0].literal.(float64)}
-			slice := sqltypes.NewSQLSlice(sqltypes.KindFloat)
+			slice := sqltypes.NewSQLSlice(sqltypes.KindFloat64)
 			slice.Elements = v
 			yyVAL.literal = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
 		}
@@ -3348,7 +3348,7 @@ yynewstate:
 		}
 	case 248:
 		{
-			yyVAL.node = &ast.ValueExpr{K: sqltypes.KindFloat, V: yyS[yypt-0].literal}
+			yyVAL.node = &ast.ValueExpr{K: sqltypes.KindFloat64, V: yyS[yypt-0].literal}
 		}
 	case 249:
 		{

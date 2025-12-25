@@ -115,16 +115,16 @@ func (s *SQLSlice) Has(v interface{}) (bool, error) {
 		return false, nil
 	case float32:
 		for _, e := range s.Elements {
-			v1, _ := ToFloat32(e)
-			if v1 == v2 {
+			v1, _ := ToFloat64(e)
+			if v1 == float64(v2) {
 				return true, nil
 			}
 		}
 		return false, nil
 	case int64:
 		for _, e := range s.Elements {
-			v1, _ := ToInt64(e)
-			if v1 == v2 {
+			v1, _ := ToFloat64(e)
+			if v1 == float64(v2) {
 				return true, nil
 			}
 		}
@@ -348,19 +348,19 @@ func compare(v1, v2 interface{}) int {
 			return -1
 		}
 	case float32:
-		y, _ := ToFloat32(v2)
-		if x == y {
+		y, _ := ToFloat64(v2)
+		if float64(x) == y {
 			return 0
-		} else if x > y {
+		} else if float64(x) > y {
 			return +1
 		} else {
 			return -1
 		}
 	case int64:
-		y, _ := ToInt64(v2)
-		if x == y {
+		y, _ := ToFloat64(v2)
+		if float64(x) == y {
 			return 0
-		} else if x > y {
+		} else if float64(x) > y {
 			return +1
 		} else {
 			return -1

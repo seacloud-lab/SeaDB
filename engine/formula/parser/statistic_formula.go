@@ -32,7 +32,7 @@ func (expr *AverageExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, erro
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *AverageExpr) Text() string {
@@ -60,12 +60,12 @@ func (expr *AverageExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaN
 	}
 
 	if num == 0 {
-		return sqltypes.KindFloat, 0.0, nil
+		return sqltypes.KindFloat64, 0.0, nil
 	}
 
 	avg := sum / num
 
-	return sqltypes.KindFloat, avg, nil
+	return sqltypes.KindFloat64, avg, nil
 }
 
 func (expr *AverageExpr) Walk(walker Walker) {
@@ -113,7 +113,7 @@ func (expr *CountExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error)
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *CountExpr) Text() string {
@@ -131,13 +131,13 @@ func (expr *CountExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNod
 		if err != nil {
 			continue
 		}
-		if (k != sqltypes.KindFloat && k != sqltypes.KindDuration) || v == nil {
+		if (k != sqltypes.KindFloat64 && k != sqltypes.KindDuration) || v == nil {
 			continue
 		}
 		count++
 	}
 
-	return sqltypes.KindFloat, count, nil
+	return sqltypes.KindFloat64, count, nil
 }
 
 func (expr *CountExpr) Walk(walker Walker) {
@@ -185,7 +185,7 @@ func (expr *CountaExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *CountaExpr) Text() string {
@@ -215,7 +215,7 @@ func (expr *CountaExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNo
 		count++
 	}
 
-	return sqltypes.KindFloat, count, nil
+	return sqltypes.KindFloat64, count, nil
 }
 
 func (expr *CountaExpr) Walk(walker Walker) {
@@ -263,7 +263,7 @@ func (expr *CountAllExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, err
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *CountAllExpr) Text() string {
@@ -280,7 +280,7 @@ func (expr *CountAllExpr) Eval(row sqltypes.SQLRow, formulas map[string]*Formula
 		count++
 	}
 
-	return sqltypes.KindFloat, count, nil
+	return sqltypes.KindFloat64, count, nil
 }
 
 func (expr *CountAllExpr) Walk(walker Walker) {
@@ -328,7 +328,7 @@ func (expr *CountBlankExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, e
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *CountBlankExpr) Text() string {
@@ -358,7 +358,7 @@ func (expr *CountBlankExpr) Eval(row sqltypes.SQLRow, formulas map[string]*Formu
 		}
 	}
 
-	return sqltypes.KindFloat, count, nil
+	return sqltypes.KindFloat64, count, nil
 }
 
 func (expr *CountBlankExpr) Walk(walker Walker) {
@@ -454,7 +454,7 @@ func (expr *CountItemsExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, e
 	default:
 		return sqltypes.KindError, fmt.Errorf("unsupported column type in %s", expr.Text())
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *CountItemsExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -469,9 +469,9 @@ func (expr *CountItemsExpr) Eval(row sqltypes.SQLRow, formulas map[string]*Formu
 	}
 	v, ok := value.(*sqltypes.SQLSlice)
 	if !ok {
-		return sqltypes.KindFloat, float64(0), nil
+		return sqltypes.KindFloat64, float64(0), nil
 	}
-	return sqltypes.KindFloat, float64(len(v.Elements)), nil
+	return sqltypes.KindFloat64, float64(len(v.Elements)), nil
 }
 
 func (expr *CountItemsExpr) CalcResultInfo() ResultInfo {
@@ -502,7 +502,7 @@ func (expr *MaxExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *MaxExpr) Text() string {
@@ -531,10 +531,10 @@ func (expr *MaxExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 	}
 
 	if max == inf {
-		return sqltypes.KindFloat, nil, nil
+		return sqltypes.KindFloat64, nil, nil
 	}
 
-	return sqltypes.KindFloat, max, nil
+	return sqltypes.KindFloat64, max, nil
 }
 
 func (expr *MaxExpr) Walk(walker Walker) {
@@ -582,7 +582,7 @@ func (expr *MinExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *MinExpr) Text() string {
@@ -611,10 +611,10 @@ func (expr *MinExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 	}
 
 	if min == inf {
-		return sqltypes.KindFloat, nil, nil
+		return sqltypes.KindFloat64, nil, nil
 	}
 
-	return sqltypes.KindFloat, min, nil
+	return sqltypes.KindFloat64, min, nil
 }
 
 func (expr *MinExpr) Walk(walker Walker) {
@@ -796,7 +796,7 @@ func evalLargeSmallExpr(list *ExprList, row sqltypes.SQLRow, formulas map[string
 
 		// The last parameter must be a number.
 		if i == len(list.List)-1 {
-			if k != sqltypes.KindFloat && k != sqltypes.KindDuration {
+			if k != sqltypes.KindFloat64 && k != sqltypes.KindDuration {
 				return sqltypes.KindError, nil, ErrValue
 			}
 			items = append(items, v)
@@ -822,7 +822,7 @@ func evalLargeSmallExpr(list *ExprList, row sqltypes.SQLRow, formulas map[string
 			}
 		}
 
-		if k != sqltypes.KindFloat && k != sqltypes.KindDuration && k != sqltypes.KindTime {
+		if k != sqltypes.KindFloat64 && k != sqltypes.KindDuration && k != sqltypes.KindTime {
 			return sqltypes.KindError, nil, ErrValue
 		}
 
@@ -833,7 +833,7 @@ func evalLargeSmallExpr(list *ExprList, row sqltypes.SQLRow, formulas map[string
 			return sqltypes.KindError, nil, ErrValue
 		}
 		if v == nil {
-			if kind == sqltypes.KindFloat || kind == sqltypes.KindDuration {
+			if kind == sqltypes.KindFloat64 || kind == sqltypes.KindDuration {
 				items = append(items, 0.0)
 			} else if kind == sqltypes.KindTime {
 				return sqltypes.KindError, nil, ErrValue

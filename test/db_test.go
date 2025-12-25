@@ -605,7 +605,7 @@ func Example_fields_int_16() {
 }
 
 func Example_fields_float_1() {
-	run("SELECT sum_float + 1 FROM tb_name;")
+	run("SELECT sum_float32 + 1 FROM tb_name;")
 	// Unordered output:
 	// 3
 	// 4
@@ -616,7 +616,7 @@ func Example_fields_float_1() {
 }
 
 func Example_fields_float_float_1() {
-	run("SELECT sum_float + 1.0 FROM tb_name;")
+	run("SELECT sum_float32 + 1.0 FROM tb_name;")
 	// Unordered output:
 	// 3
 	// 4
@@ -627,7 +627,7 @@ func Example_fields_float_float_1() {
 }
 
 func Example_fields_float_2() {
-	run("SELECT sum_float + 1 AS s FROM tb_name;")
+	run("SELECT sum_float32 + 1 AS s FROM tb_name;")
 	// Unordered output:
 	// 3
 	// 4
@@ -638,7 +638,7 @@ func Example_fields_float_2() {
 }
 
 func Example_fields_float_float_2() {
-	run("SELECT sum_float + 1.0 AS s FROM tb_name;")
+	run("SELECT sum_float32 + 1.0 AS s FROM tb_name;")
 	// Unordered output:
 	// 3
 	// 4
@@ -649,7 +649,7 @@ func Example_fields_float_float_2() {
 }
 
 func Example_fields_float_3() {
-	run("SELECT sum_float * 2 FROM tb_name;")
+	run("SELECT sum_float32 * 2 FROM tb_name;")
 	// Unordered output:
 	// 4
 	// 6
@@ -660,7 +660,7 @@ func Example_fields_float_3() {
 }
 
 func Example_fields_float_float_3() {
-	run("SELECT sum_float * 2.0 FROM tb_name;")
+	run("SELECT sum_float32 * 2.0 FROM tb_name;")
 	// Unordered output:
 	// 4
 	// 6
@@ -671,7 +671,7 @@ func Example_fields_float_float_3() {
 }
 
 func Example_fields_float_4() {
-	run("SELECT sum_float / 3 FROM tb_name;")
+	run("SELECT sum_float32 / 3 FROM tb_name;")
 	// Unordered output:
 	// 0.6666667
 	// 1
@@ -682,7 +682,7 @@ func Example_fields_float_4() {
 }
 
 func Example_fields_float_float_4() {
-	run("SELECT sum_float / 3.0 FROM tb_name;")
+	run("SELECT sum_float32 / 3.0 FROM tb_name;")
 	// Unordered output:
 	// 0.6666666666666666
 	// 1
@@ -693,7 +693,7 @@ func Example_fields_float_float_4() {
 }
 
 func Example_fields_float_5() {
-	run("SELECT sum_float FROM tb_name;")
+	run("SELECT sum_float32 FROM tb_name;")
 	// Unordered output:
 	// 2
 	// 3
@@ -704,66 +704,66 @@ func Example_fields_float_5() {
 }
 
 func Example_fields_float_6() {
-	run("SELECT MAX(sum_float) FROM tb_name;")
+	run("SELECT MAX(sum_float32) FROM tb_name;")
 	// Unordered output:
 	// 4
 }
 
 func Example_fields_float_7() {
-	run("SELECT MIN(sum_float) FROM tb_name;")
+	run("SELECT MIN(sum_float32) FROM tb_name;")
 	// Unordered output:
 	// 1
 }
 
 func Example_fields_float_8() {
-	run("SELECT COUNT(sum_float) FROM tb_name;")
+	run("SELECT COUNT(sum_float32) FROM tb_name;")
 	// Unordered output:
 	// 5
 }
 
 func Example_fields_float_9() {
-	run("SELECT COUNT(DISTINCT sum_float) FROM tb_name;")
+	run("SELECT COUNT(DISTINCT sum_float32) FROM tb_name;")
 	// Unordered output:
 	// 4
 }
 
 func Example_fields_float_10() {
-	run("SELECT SUM(sum_float) FROM tb_name;")
+	run("SELECT SUM(sum_float32) FROM tb_name;")
 	// Unordered output:
 	// 13
 }
 
 func Example_fields_float_11() {
-	run("SELECT SUM(DISTINCT sum_float) FROM tb_name;")
+	run("SELECT SUM(DISTINCT sum_float32) FROM tb_name;")
 }
 
 func Example_fields_float_12() {
-	run("SELECT AVG(sum_float) FROM tb_name;")
+	run("SELECT AVG(sum_float32) FROM tb_name;")
 	// Unordered output:
 	// 2.6
 }
 
 func Example_fields_float_13() {
-	run("SELECT AVG(DISTINCT sum_float) FROM tb_name;")
+	run("SELECT AVG(DISTINCT sum_float32) FROM tb_name;")
 	// Unordered output:
 	// 2.5
 }
 
 func Example_fields_float_14() {
-	run("SELECT sum_float FROM tb_name ORDER BY sum_int LIMIT 2;")
+	run("SELECT sum_float32 FROM tb_name ORDER BY sum_int LIMIT 2;")
 	// Unordered output:
 	// null
 	// 1
 }
 
 func Example_fields_float_15() {
-	run("SELECT sum_float FROM tb_name ORDER BY sum_int LIMIT 1 OFFSET 2;")
+	run("SELECT sum_float32 FROM tb_name ORDER BY sum_int LIMIT 1 OFFSET 2;")
 	// Unordered output:
 	// 2
 }
 
 func Example_fields_float_16() {
-	run("SELECT sum_float FROM tb_name LIMIT 0;")
+	run("SELECT sum_float32 FROM tb_name LIMIT 0;")
 	// Unordered output:
 }
 
@@ -1318,21 +1318,21 @@ func Example_where_int_float_13() {
 }
 
 func Example_where_float_1() {
-	run("SELECT id FROM tb_name WHERE sum_float = 3;")
+	run("SELECT id FROM tb_name WHERE sum_float32 = 3;")
 	// Unordered output:
 	// "222"
 	// "555"
 }
 
 func Example_where_float_float_1() {
-	run("SELECT id FROM tb_name WHERE sum_float = 3.0;")
+	run("SELECT id FROM tb_name WHERE sum_float32 = 3.0;")
 	// Unordered output:
 	// "222"
 	// "555"
 }
 
 func Example_where_float_2() {
-	run("SELECT id FROM tb_name WHERE sum_float > 2;")
+	run("SELECT id FROM tb_name WHERE sum_float32 > 2;")
 	// Unordered output:
 	// "222"
 	// "333"
@@ -1340,7 +1340,7 @@ func Example_where_float_2() {
 }
 
 func Example_where_float_float_2() {
-	run("SELECT id FROM tb_name WHERE sum_float > 2.0;")
+	run("SELECT id FROM tb_name WHERE sum_float32 > 2.0;")
 	// Unordered output:
 	// "222"
 	// "333"
@@ -1348,69 +1348,69 @@ func Example_where_float_float_2() {
 }
 
 func Example_where_float_3() {
-	run("SELECT id FROM tb_name WHERE sum_float+1=3;")
+	run("SELECT id FROM tb_name WHERE sum_float32+1=3;")
 	// Unordered output:
 	// "444"
 }
 
 func Example_where_float_float_3() {
-	run("SELECT id FROM tb_name WHERE sum_float+1.0=3.0;")
+	run("SELECT id FROM tb_name WHERE sum_float32+1.0=3.0;")
 	// Unordered output:
 	// "444"
 }
 
 func Example_where_float_4() {
-	run("SELECT id FROM tb_name WHERE sum_float/2=1;")
+	run("SELECT id FROM tb_name WHERE sum_float32/2=1;")
 	// Unordered output:
 	// "444"
 }
 
 func Example_where_float_float_4() {
-	run("SELECT id FROM tb_name WHERE sum_float/2.0=1.0;")
+	run("SELECT id FROM tb_name WHERE sum_float32/2.0=1.0;")
 	// Unordered output:
 	// "444"
 }
 
 func Example_where_float_5() {
-	run("SELECT id FROM tb_name WHERE sum_float-2=1;")
+	run("SELECT id FROM tb_name WHERE sum_float32-2=1;")
 	// Unordered output:
 	// "222"
 	// "555"
 }
 
 func Example_where_float_float_5() {
-	run("SELECT id FROM tb_name WHERE sum_float-2.0=1.0;")
+	run("SELECT id FROM tb_name WHERE sum_float32-2.0=1.0;")
 	// Unordered output:
 	// "222"
 	// "555"
 }
 
 func Example_where_float_6() {
-	run("SELECT id FROM tb_name WHERE sum_float*2=4;")
+	run("SELECT id FROM tb_name WHERE sum_float32*2=4;")
 	// Unordered output:
 	// "444"
 }
 
 func Example_where_float_float_6() {
-	run("SELECT id FROM tb_name WHERE sum_float*2.0=4.0;")
+	run("SELECT id FROM tb_name WHERE sum_float32*2.0=4.0;")
 	// Unordered output:
 	// "444"
 }
 
 func Example_where_float_7() {
-	run("SELECT id FROM tb_name WHERE (sum_float+1)*2=4;")
+	run("SELECT id FROM tb_name WHERE (sum_float32+1)*2=4;")
 	// Unordered output:
 	// "111"
 }
 
 func Example_where_float_float_7() {
-	run("SELECT id FROM tb_name WHERE (sum_float+1.0)*2.0=4.0;")
+	run("SELECT id FROM tb_name WHERE (sum_float32+1.0)*2.0=4.0;")
 	// Unordered output:
 	// "111"
 }
 
 func Example_where_float_8() {
-	run("SELECT id FROM tb_name WHERE sum_float BETWEEN 2 AND 3;")
+	run("SELECT id FROM tb_name WHERE sum_float32 BETWEEN 2 AND 3;")
 	// Unordered output:
 	// "222"
 	// "444"
@@ -1418,7 +1418,7 @@ func Example_where_float_8() {
 }
 
 func Example_where_float_float_8() {
-	run("SELECT id FROM tb_name WHERE sum_float BETWEEN 2 AND 3;")
+	run("SELECT id FROM tb_name WHERE sum_float32 BETWEEN 2 AND 3;")
 	// Unordered output:
 	// "222"
 	// "444"
@@ -1426,7 +1426,7 @@ func Example_where_float_float_8() {
 }
 
 func Example_where_float_9() {
-	run("SELECT id FROM tb_name WHERE sum_float NOT BETWEEN 2 AND 3;")
+	run("SELECT id FROM tb_name WHERE sum_float32 NOT BETWEEN 2 AND 3;")
 	// Unordered output:
 	// "111"
 	// "333"
@@ -1434,7 +1434,7 @@ func Example_where_float_9() {
 }
 
 func Example_where_float_float_9() {
-	run("SELECT id FROM tb_name WHERE sum_float NOT BETWEEN 2.0 AND 3.0;")
+	run("SELECT id FROM tb_name WHERE sum_float32 NOT BETWEEN 2.0 AND 3.0;")
 	// Unordered output:
 	// "111"
 	// "333"
@@ -1442,17 +1442,17 @@ func Example_where_float_float_9() {
 }
 
 func Example_where_float_10() {
-	run("SELECT id FROM tb_name WHERE sum_float/0 = 1;")
+	run("SELECT id FROM tb_name WHERE sum_float32/0 = 1;")
 	// Unordered output:
 }
 
 func Example_where_float_11() {
-	run("SELECT id FROM tb_name WHERE sum_float%0 = 1;")
+	run("SELECT id FROM tb_name WHERE sum_float32%0 = 1;")
 	// Unordered output:
 }
 
 func Example_where_float_12() {
-	run("SELECT * FROM tb_name as t1 where t1.sum_float = 3 OR sum_float = 2;")
+	run("SELECT * FROM tb_name as t1 where t1.sum_float32 = 3 OR sum_float32 = 2;")
 	// Unordered output:
 	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
 	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null | ["333"] | [333] | [333] | ["2025-08-07T10:01:11Z"] | [true]
@@ -1460,14 +1460,14 @@ func Example_where_float_12() {
 }
 
 func Example_where_float_float_12() {
-	run("SELECT * FROM tb_name as t1 where t1.sum_float = 3.0 OR sum_float = 2;")
+	run("SELECT * FROM tb_name as t1 where t1.sum_float32 = 3.0 OR sum_float32 = 2;")
 	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null
 	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null
 	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null
 }
 
 func Example_where_float_13() {
-	run("SELECT sum_float FROM tb_name WHERE sum_float IN (2, 3);")
+	run("SELECT sum_float32 FROM tb_name WHERE sum_float32 IN (2, 3);")
 	// Unordered output:
 	// 2
 	// 3
@@ -1475,7 +1475,7 @@ func Example_where_float_13() {
 }
 
 func Example_where_float_float_13() {
-	run("SELECT sum_float FROM tb_name WHERE sum_float IN (2.0, 3.0);")
+	run("SELECT sum_float32 FROM tb_name WHERE sum_float32 IN (2.0, 3.0);")
 	// Unordered output:
 	// 2
 	// 3
@@ -1729,7 +1729,7 @@ func Example_distinct_int_3() {
 }
 
 func Example_distinct_float_1() {
-	run("SELECT DISTINCT sum_float FROM tb_name;")
+	run("SELECT DISTINCT sum_float32 FROM tb_name;")
 	// Unordered output:
 	// 1
 	// 2
@@ -1739,7 +1739,7 @@ func Example_distinct_float_1() {
 }
 
 func Example_distinct_float_2() {
-	run("SELECT DISTINCT sum_float + 1 FROM tb_name;")
+	run("SELECT DISTINCT sum_float32 + 1 FROM tb_name;")
 	// Unordered output:
 	// 3
 	// 4
@@ -1749,7 +1749,7 @@ func Example_distinct_float_2() {
 }
 
 func Example_distinct_float_3() {
-	run("SELECT DISTINCT count(sum_float) FROM tb_name;")
+	run("SELECT DISTINCT count(sum_float32) FROM tb_name;")
 	// Unordered output:
 	// 5
 }
@@ -2162,7 +2162,7 @@ func Example_group_by_int_17() {
 }
 
 func Example_group_by_float_1() {
-	run("SELECT sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// null
 	// 1
@@ -2172,7 +2172,7 @@ func Example_group_by_float_1() {
 }
 
 func Example_group_by_float_2() {
-	run("SELECT sum_float, name FROM tb_name GROUP BY sum_float, name;")
+	run("SELECT sum_float32, name FROM tb_name GROUP BY sum_float32, name;")
 	// Unordered output:
 	// null | null
 	// 1 | "a"
@@ -2183,7 +2183,7 @@ func Example_group_by_float_2() {
 }
 
 func Example_group_by_float_3() {
-	run("SELECT MAX(sum_float), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT MAX(sum_float32), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// null | null
 	// 1 | 1
@@ -2193,7 +2193,7 @@ func Example_group_by_float_3() {
 }
 
 func Example_group_by_float_4() {
-	run("SELECT MAX(DISTINCT sum_float), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT MAX(DISTINCT sum_float32), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// null | null
 	// 1 | 1
@@ -2203,7 +2203,7 @@ func Example_group_by_float_4() {
 }
 
 func Example_group_by_float_5() {
-	run("SELECT MAX(name), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT MAX(name), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// null | null
 	// "a" | 1
@@ -2213,7 +2213,7 @@ func Example_group_by_float_5() {
 }
 
 func Example_group_by_float_6() {
-	run("SELECT MIN(name), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT MIN(name), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// null | null
 	// "a" | 1
@@ -2223,7 +2223,7 @@ func Example_group_by_float_6() {
 }
 
 func Example_group_by_float_7() {
-	run("SELECT MIN(DISTINCT name), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT MIN(DISTINCT name), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// null | null
 	// "a" | 1
@@ -2233,7 +2233,7 @@ func Example_group_by_float_7() {
 }
 
 func Example_group_by_float_8() {
-	run("SELECT COUNT(sum_float), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT COUNT(sum_float32), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// 0 | null
 	// 1 | 1
@@ -2243,7 +2243,7 @@ func Example_group_by_float_8() {
 }
 
 func Example_group_by_float_9() {
-	run("SELECT COUNT(DISTINCT sum_float), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT COUNT(DISTINCT sum_float32), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// 1 | 1
 	// 1 | 2
@@ -2253,7 +2253,7 @@ func Example_group_by_float_9() {
 }
 
 func Example_group_by_float_10() {
-	run("SELECT COUNT(*), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT COUNT(*), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// 1 | null
 	// 1 | 1
@@ -2263,7 +2263,7 @@ func Example_group_by_float_10() {
 }
 
 func Example_group_by_float_11() {
-	run("SELECT COUNT(DISTINCT sum_float, name), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT COUNT(DISTINCT sum_float32, name), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// 1 | 1
 	// 1 | 2
@@ -2273,7 +2273,7 @@ func Example_group_by_float_11() {
 }
 
 func Example_group_by_float_12() {
-	run("SELECT SUM(sum_float), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT SUM(sum_float32), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// 0 | null
 	// 1 | 1
@@ -2283,7 +2283,7 @@ func Example_group_by_float_12() {
 }
 
 func Example_group_by_float_13() {
-	run("SELECT SUM(DISTINCT sum_float), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT SUM(DISTINCT sum_float32), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// 0 | null
 	// 1 | 1
@@ -2293,7 +2293,7 @@ func Example_group_by_float_13() {
 }
 
 func Example_group_by_float_14() {
-	run("SELECT AVG(sum_float), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT AVG(sum_float32), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// null | null
 	// 1 | 1
@@ -2303,7 +2303,7 @@ func Example_group_by_float_14() {
 }
 
 func Example_group_by_float_15() {
-	run("SELECT AVG(DISTINCT sum_float), sum_float FROM tb_name GROUP BY sum_float;")
+	run("SELECT AVG(DISTINCT sum_float32), sum_float32 FROM tb_name GROUP BY sum_float32;")
 	// Unordered output:
 	// null | null
 	// 1 | 1
@@ -2313,7 +2313,7 @@ func Example_group_by_float_15() {
 }
 
 func Example_group_by_float_16() {
-	run("SELECT sum_float,count(ISOMonth(`date`)) FROM tb_name group by sum_float;")
+	run("SELECT sum_float32,count(ISOMonth(`date`)) FROM tb_name group by sum_float32;")
 	// Unordered output:
 	// null | 0
 	// 1 | 1
@@ -2323,7 +2323,7 @@ func Example_group_by_float_16() {
 }
 
 func Example_group_by_float_17() {
-	run("SELECT sum_float,max(ISOMonth(`date`)) FROM tb_name group by sum_float;")
+	run("SELECT sum_float32,max(ISOMonth(`date`)) FROM tb_name group by sum_float32;")
 	// Unordered output:
 	// null | null
 	// 1 | "2021-04"
@@ -2402,32 +2402,32 @@ func Example_having_int_5() {
 }
 
 func Example_having_float_1() {
-	run("SELECT sum_float FROM tb_name GROUP BY sum_float HAVING sum_float > 2;")
+	run("SELECT sum_float32 FROM tb_name GROUP BY sum_float32 HAVING sum_float32 > 2;")
 	// Unordered output:
 	// 3
 	// 4
 }
 
 func Example_having_float_2() {
-	run("SELECT name FROM tb_name GROUP BY name HAVING min(sum_float) < 3;")
+	run("SELECT name FROM tb_name GROUP BY name HAVING min(sum_float32) < 3;")
 	// Unordered output:
 	// "a"
 	// "d"
 }
 
 func Example_having_float_3() {
-	run("SELECT count(*) FROM tb_name HAVING max(sum_float) > 3;")
+	run("SELECT count(*) FROM tb_name HAVING max(sum_float32) > 3;")
 	// Unordered output:
 	// 6
 }
 
 func Example_having_float_4() {
-	run("SELECT count(*) FROM tb_name HAVING min(sum_float) > 3;")
+	run("SELECT count(*) FROM tb_name HAVING min(sum_float32) > 3;")
 	// Unordered output:
 }
 
 func Example_having_float_5() {
-	run("SELECT sum_float, count(*) AS count FROM tb_name GROUP BY sum_float HAVING count(*) > 1;")
+	run("SELECT sum_float32, count(*) AS count FROM tb_name GROUP BY sum_float32 HAVING count(*) > 1;")
 	// Unordered output:
 	// 3 | 2
 }
@@ -2632,7 +2632,7 @@ func Example_order_by_int_6() {
 }
 
 func Example_order_by_float_1() {
-	run("SELECT sum_float FROM tb_name ORDER BY sum_float;")
+	run("SELECT sum_float32 FROM tb_name ORDER BY sum_float32;")
 	// Output:
 	// null
 	// 1
@@ -2643,7 +2643,7 @@ func Example_order_by_float_1() {
 }
 
 func Example_order_by_float_2() {
-	run("SELECT sum_float FROM tb_name ORDER BY sum_float DESC;")
+	run("SELECT sum_float32 FROM tb_name ORDER BY sum_float32 DESC;")
 	// Output:
 	// 4
 	// 3
@@ -2654,7 +2654,7 @@ func Example_order_by_float_2() {
 }
 
 func Example_order_by_float_3() {
-	run("SELECT sum_float FROM tb_name ORDER BY sum_float ASC;")
+	run("SELECT sum_float32 FROM tb_name ORDER BY sum_float32 ASC;")
 	// Output:
 	// null
 	// 1
@@ -2665,7 +2665,7 @@ func Example_order_by_float_3() {
 }
 
 func Example_order_by_float_4() {
-	run("SELECT id, sum_float FROM tb_name ORDER BY sum_float DESC, id;")
+	run("SELECT id, sum_float32 FROM tb_name ORDER BY sum_float32 DESC, id;")
 	// Output:
 	// "333" | 4
 	// "222" | 3
@@ -2676,7 +2676,7 @@ func Example_order_by_float_4() {
 }
 
 func Example_order_by_flaot_5() {
-	run("SELECT MAX(name), sum_float FROM tb_name GROUP BY sum_float ORDER BY MAX(name);")
+	run("SELECT MAX(name), sum_float32 FROM tb_name GROUP BY sum_float32 ORDER BY MAX(name);")
 	// Output:
 	// null | null
 	// "a" | 1
@@ -2686,7 +2686,7 @@ func Example_order_by_flaot_5() {
 }
 
 func Example_order_by_float_6() {
-	run("SELECT MAX(name), sum_float FROM tb_name GROUP BY sum_float ORDER BY MAX(name) DESC;")
+	run("SELECT MAX(name), sum_float32 FROM tb_name GROUP BY sum_float32 ORDER BY MAX(name) DESC;")
 	// Output:
 	// "e" | 3
 	// "d" | 2
@@ -2770,7 +2770,7 @@ func Example_join_int_4() {
 }
 
 func Example_join_float_1() {
-	run("SELECT tb_name.row_id, tb_name.sum_float, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum_float = tb.size")
+	run("SELECT tb_name.row_id, tb_name.sum_float32, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum_float32 = tb.size")
 	// Unordered output:
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1
@@ -2781,14 +2781,14 @@ func Example_join_float_1() {
 }
 
 func Example_join_float_2() {
-	run("SELECT tb_name.row_id, tb_name.sum_float, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum_float = tb.size AND tb_name.sum_float > 2")
+	run("SELECT tb_name.row_id, tb_name.sum_float32, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum_float32 = tb.size AND tb_name.sum_float32 > 2")
 	// Unordered output:
 	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
 	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
 }
 
 func Example_join_float_3() {
-	run("SELECT tb_name.sum_float, count(*) FROM tb_name, tb WHERE tb_name.sum_float = tb.size GROUP BY tb_name.sum_float")
+	run("SELECT tb_name.sum_float32, count(*) FROM tb_name, tb WHERE tb_name.sum_float32 = tb.size GROUP BY tb_name.sum_float32")
 	// Unordered output:
 	// 1 | 2
 	// 2 | 2
@@ -2796,7 +2796,7 @@ func Example_join_float_3() {
 }
 
 func Example_join_float_4() {
-	run("SELECT tb_name.sum_float FROM tb_name, tb WHERE tb_name.sum_float = tb.size ORDER BY tb_name.sum_float")
+	run("SELECT tb_name.sum_float32 FROM tb_name, tb WHERE tb_name.sum_float32 = tb.size ORDER BY tb_name.sum_float32")
 	// Output:
 	// 1
 	// 1
@@ -2901,7 +2901,7 @@ func TestSQLError(t *testing.T) {
 		{"SELECT * FROM tb_name WHERE sum1 > 100;", "no such column"},
 		{"SELECT * FROM tb_name WHERE sum > 'bbb';", "type mismatch"},
 		{"SELECT * FROM tb_name WHERE sum_int > 'bbb';", "type mismatch"},
-		{"SELECT * FROM tb_name WHERE sum_float > 'bbb';", "type mismatch"},
+		{"SELECT * FROM tb_name WHERE sum_float32 > 'bbb';", "type mismatch"},
 		{"SELECT * FROM tb_name WHERE address <> '' ORDER BY 1234;", "type mismatch"},
 		{"SELECT * FROM tb_name WHERE address <> '' ORDER BY time DESC;", "type mismatch"},
 		{"SELECT * FROM tb_name WHERE name LIKE 1234;", "only support string pattern for like clause"},
@@ -2952,16 +2952,16 @@ func TestSQLError(t *testing.T) {
 		{"SELECT * FROM tb_name WHERE sum_int = '111';", "type mismatch"},
 		{"SELECT * FROM tb_name WHERE sum_int in (2, 3.0);", "type mismatch"},
 		{"SELECT * FROM tb_name WHERE sum_int LIKE '%11%';", "only support strings for like clause"},
-		{"SELECT sum_float, name FROM tb_name GROUP BY sum_float;", "columns in group by should match columns in select"},
-		{"SELECT sum_float, name FROM tb_name GROUP BY sum_float;", "columns in group by should match columns in select"},
-		{"SELECT sum_float, * FROM tb_name GROUP BY sum_float;", "wildcard cannot be used in group by"},
-		{"SELECT sum_float + 1 FROM tb_name GROUP BY sum_float;", "is not a column and should not appear in group by"},
-		{"SELECT sum_float FROM tb_name GROUP BY sum_float + 1;", "is not a column and should not appear in group by"},
-		{"SELECT sum_float FROM tb_name GROUP BY sum_float, name;", "columns in group by should match columns in select"},
-		{"SELECT * FROM tb_name ORDER BY sum_float + 1;", "is not a column or aggregate function,it should not appear in order by"},
-		{"SELECT * FROM tb_name WHERE sum_float = '111';", "type mismatch"},
-		{"SELECT * FROM tb_name WHERE sum_float in (2, 3.0);", "type mismatch"},
-		{"SELECT * FROM tb_name WHERE sum_float LIKE '%11%';", "only support strings for like clause"},
+		{"SELECT sum_float32, name FROM tb_name GROUP BY sum_float32;", "columns in group by should match columns in select"},
+		{"SELECT sum_float32, name FROM tb_name GROUP BY sum_float32;", "columns in group by should match columns in select"},
+		{"SELECT sum_float32, * FROM tb_name GROUP BY sum_float32;", "wildcard cannot be used in group by"},
+		{"SELECT sum_float32 + 1 FROM tb_name GROUP BY sum_float32;", "is not a column and should not appear in group by"},
+		{"SELECT sum_float32 FROM tb_name GROUP BY sum_float32 + 1;", "is not a column and should not appear in group by"},
+		{"SELECT sum_float32 FROM tb_name GROUP BY sum_float32, name;", "columns in group by should match columns in select"},
+		{"SELECT * FROM tb_name ORDER BY sum_float32 + 1;", "is not a column or aggregate function,it should not appear in order by"},
+		{"SELECT * FROM tb_name WHERE sum_float32 = '111';", "type mismatch"},
+		{"SELECT * FROM tb_name WHERE sum_float32 in (2, 3.0);", "type mismatch"},
+		{"SELECT * FROM tb_name WHERE sum_float32 LIKE '%11%';", "only support strings for like clause"},
 	}
 
 	for _, item := range items {

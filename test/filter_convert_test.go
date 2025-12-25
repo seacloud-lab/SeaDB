@@ -958,7 +958,7 @@ func checkWithFormula(base *bm.Base, tableId string, want []string, filter strin
 
 func satisfy(kind sqltypes.Kind, val interface{}) bool {
 	switch kind {
-	case sqltypes.KindFloat:
+	case sqltypes.KindFloat64:
 		if val, _ := val.(float64); val == 0 {
 			return false
 		}

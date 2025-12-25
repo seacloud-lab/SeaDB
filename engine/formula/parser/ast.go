@@ -371,7 +371,7 @@ func (expr *ValueExpr) CalcResultInfo() ResultInfo {
 	res := ResultInfo{}
 	if expr.K == sqltypes.KindBool {
 		res.ResultType = ResultTypeBool
-	} else if expr.K == sqltypes.KindFloat {
+	} else if expr.K == sqltypes.KindFloat64 {
 		res.ResultType = ResultTypeNumber
 	} else {
 		res.ResultType = ResultTypeString
@@ -833,17 +833,17 @@ func (expr *BinaryOpExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, err
 		} else if lKind == sqltypes.KindDuration {
 			return sqltypes.KindDuration, nil
 		} else {
-			return sqltypes.KindFloat, nil
+			return sqltypes.KindFloat64, nil
 		}
 	case Minus:
 		if lKind == sqltypes.KindTime && rKind == sqltypes.KindTime {
-			return sqltypes.KindFloat, nil
+			return sqltypes.KindFloat64, nil
 		} else if lKind == sqltypes.KindTime {
 			return sqltypes.KindTime, nil
 		} else if lKind == sqltypes.KindDuration {
 			return sqltypes.KindDuration, nil
 		} else {
-			return sqltypes.KindFloat, nil
+			return sqltypes.KindFloat64, nil
 		}
 	}
 	return sqltypes.KindError, nil
@@ -954,18 +954,18 @@ func (expr *BinaryOpExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (s
 			}
 			result = sqltypes.KindTime
 
-		// (KindFloat - KindTime) is not supported
-		case expr.Op == Minus && kindL == sqltypes.KindFloat && kindR == sqltypes.KindTime:
+		// (KindFloat64 - KindTime) is not supported
+		case expr.Op == Minus && kindL == sqltypes.KindFloat64 && kindR == sqltypes.KindTime:
 			return sqltypes.KindError, ErrNotSupported
 
-		// (KindFloat + KindTime) will be converted to (KindTime + KindFloat)
-		case expr.Op == Plus && kindL == sqltypes.KindFloat && kindR == sqltypes.KindTime:
+		// (KindFloat64 + KindTime) will be converted to (KindTime + KindFloat64)
+		case expr.Op == Plus && kindL == sqltypes.KindFloat64 && kindR == sqltypes.KindTime:
 			kindL, kindR = kindR, kindL
 			bufL, bufR = bufR, bufL
 			fallthrough
 
-		// (KindTime +- KindFloat)
-		case kindL == sqltypes.KindTime && kindR == sqltypes.KindFloat:
+		// (KindTime +- KindFloat64)
+		case kindL == sqltypes.KindTime && kindR == sqltypes.KindFloat64:
 			t := CastToTimestamp(TrFunc(func(i *TranslationInfo, b *bytes.Buffer) (sqltypes.Kind, error) {
 				kind, err := CastToTimestamp(TrStr(kindL, bufL.String())).Translate(i, b)
 				if err != nil {
@@ -984,12 +984,12 @@ func (expr *BinaryOpExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (s
 			}
 			result = sqltypes.KindTime
 
-		// (KindFloat +- KindFloat)
-		case (kindL == sqltypes.KindFloat ||
+		// (KindFloat64 +- KindFloat64)
+		case (kindL == sqltypes.KindFloat64 ||
 			kindL == sqltypes.KindString ||
 			kindL == sqltypes.KindBool ||
 			kindL == sqltypes.KindDuration) &&
-			(kindR == sqltypes.KindFloat ||
+			(kindR == sqltypes.KindFloat64 ||
 				kindR == sqltypes.KindString ||
 				kindR == sqltypes.KindBool ||
 				kindR == sqltypes.KindDuration):
@@ -1002,7 +1002,7 @@ func (expr *BinaryOpExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (s
 			if err != nil {
 				return kind, err
 			}
-			result = sqltypes.KindFloat
+			result = sqltypes.KindFloat64
 
 		default:
 			return sqltypes.KindError, ErrNotSupported
@@ -1018,7 +1018,7 @@ func (expr *BinaryOpExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (s
 		if err != nil {
 			return kindR, err
 		}
-		result = sqltypes.KindFloat
+		result = sqltypes.KindFloat64
 
 	case GT, LT, GE, LE, EQ, NE:
 		kindL, err := expr.L.Translate(info, buf)
@@ -1087,9 +1087,9 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 		}
 	}
 	if expr.Op != Plus && expr.Op != Minus && expr.Op != Mul && expr.Op != Div {
-		if lk == rk || (lk == sqltypes.KindFloat && rk == sqltypes.KindDuration) ||
-			(lk == sqltypes.KindDuration && rk == sqltypes.KindFloat) {
-			if lk == sqltypes.KindFloat || lk == sqltypes.KindDuration || lk == sqltypes.KindBool {
+		if lk == rk || (lk == sqltypes.KindFloat64 && rk == sqltypes.KindDuration) ||
+			(lk == sqltypes.KindDuration && rk == sqltypes.KindFloat64) {
+			if lk == sqltypes.KindFloat64 || lk == sqltypes.KindDuration || lk == sqltypes.KindBool {
 				n1, err = convertNumber(lv)
 				if err != nil {
 					return sqltypes.KindError, nil, err
@@ -1124,8 +1124,8 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 
 	switch expr.Op {
 	case Mul:
-		if (lk == sqltypes.KindFloat || lk == sqltypes.KindString || lk == sqltypes.KindDuration) &&
-			(rk == sqltypes.KindFloat || rk == sqltypes.KindString || rk == sqltypes.KindDuration) {
+		if (lk == sqltypes.KindFloat64 || lk == sqltypes.KindString || lk == sqltypes.KindDuration) &&
+			(rk == sqltypes.KindFloat64 || rk == sqltypes.KindString || rk == sqltypes.KindDuration) {
 			n1, err := convertNumber(lv)
 			if err != nil {
 				return sqltypes.KindError, nil, ErrValue
@@ -1135,12 +1135,12 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 				return sqltypes.KindError, nil, ErrValue
 			}
 			value := n1 * n2
-			return sqltypes.KindFloat, value, nil
+			return sqltypes.KindFloat64, value, nil
 		}
 		return sqltypes.KindError, nil, ErrValue
 	case Div:
-		if (lk == sqltypes.KindFloat || lk == sqltypes.KindString || lk == sqltypes.KindDuration) &&
-			(rk == sqltypes.KindFloat || rk == sqltypes.KindString || rk == sqltypes.KindDuration) {
+		if (lk == sqltypes.KindFloat64 || lk == sqltypes.KindString || lk == sqltypes.KindDuration) &&
+			(rk == sqltypes.KindFloat64 || rk == sqltypes.KindString || rk == sqltypes.KindDuration) {
 			n1, err := convertNumber(lv)
 			if err != nil {
 				return sqltypes.KindError, nil, ErrValue
@@ -1153,7 +1153,7 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 				return sqltypes.KindError, nil, ErrDivZero
 			}
 			value := n1 / n2
-			return sqltypes.KindFloat, value, nil
+			return sqltypes.KindFloat64, value, nil
 		}
 		return sqltypes.KindError, nil, ErrValue
 	case Mod:
@@ -1161,9 +1161,9 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			return sqltypes.KindError, nil, ErrDivZero
 		}
 		value := math.Mod(n1, n2)
-		return sqltypes.KindFloat, value, nil
+		return sqltypes.KindFloat64, value, nil
 	case Plus:
-		if lk == sqltypes.KindTime && (rk == sqltypes.KindFloat || rk == sqltypes.KindBool || rk == sqltypes.KindString) {
+		if lk == sqltypes.KindTime && (rk == sqltypes.KindFloat64 || rk == sqltypes.KindBool || rk == sqltypes.KindString) {
 			// date + number
 			t, ok := sqltypes.GetSqltypesTime(lv)
 			if !ok {
@@ -1175,7 +1175,7 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			}
 			newT := t.AddDate(0, 0, int(n))
 			return sqltypes.KindTime, newT, nil
-		} else if (lk == sqltypes.KindFloat || lk == sqltypes.KindBool || lk == sqltypes.KindString) && rk == sqltypes.KindTime {
+		} else if (lk == sqltypes.KindFloat64 || lk == sqltypes.KindBool || lk == sqltypes.KindString) && rk == sqltypes.KindTime {
 			// number + date
 			n, err := convertNumber(lv)
 			if err != nil {
@@ -1211,8 +1211,8 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			}
 			newT := t.Add(time.Duration(n) * time.Second)
 			return sqltypes.KindTime, newT, nil
-		} else if (lk == sqltypes.KindFloat || lk == sqltypes.KindBool || lk == sqltypes.KindDuration || lk == sqltypes.KindString) &&
-			(rk == sqltypes.KindFloat || rk == sqltypes.KindBool || rk == sqltypes.KindDuration || rk == sqltypes.KindString) {
+		} else if (lk == sqltypes.KindFloat64 || lk == sqltypes.KindBool || lk == sqltypes.KindDuration || lk == sqltypes.KindString) &&
+			(rk == sqltypes.KindFloat64 || rk == sqltypes.KindBool || rk == sqltypes.KindDuration || rk == sqltypes.KindString) {
 			// number + number(include duration)
 			n1, err := convertNumber(lv)
 			if err != nil {
@@ -1223,11 +1223,11 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 				return sqltypes.KindError, nil, ErrValue
 			}
 			value := n1 + n2
-			return sqltypes.KindFloat, value, nil
+			return sqltypes.KindFloat64, value, nil
 		}
 		return sqltypes.KindError, nil, ErrValue
 	case Minus:
-		if lk == sqltypes.KindTime && (rk == sqltypes.KindFloat || rk == sqltypes.KindBool || rk == sqltypes.KindString) {
+		if lk == sqltypes.KindTime && (rk == sqltypes.KindFloat64 || rk == sqltypes.KindBool || rk == sqltypes.KindString) {
 			// date - number
 			t, ok := sqltypes.GetSqltypesTime(lv)
 			if !ok {
@@ -1263,9 +1263,9 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			}
 			day := t1.Sub(t2).Hours() / 24
 			// we keep 2 decimal places and round
-			return sqltypes.KindFloat, utils.DecimalRound(day, 2), nil
-		} else if (lk == sqltypes.KindFloat || lk == sqltypes.KindBool || lk == sqltypes.KindDuration || lk == sqltypes.KindString) &&
-			(rk == sqltypes.KindFloat || rk == sqltypes.KindBool || rk == sqltypes.KindDuration || rk == sqltypes.KindString) {
+			return sqltypes.KindFloat64, utils.DecimalRound(day, 2), nil
+		} else if (lk == sqltypes.KindFloat64 || lk == sqltypes.KindBool || lk == sqltypes.KindDuration || lk == sqltypes.KindString) &&
+			(rk == sqltypes.KindFloat64 || rk == sqltypes.KindBool || rk == sqltypes.KindDuration || rk == sqltypes.KindString) {
 			// number - number(include duration)
 			n1, err := convertNumber(lv)
 			if err != nil {
@@ -1276,7 +1276,7 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 				return sqltypes.KindError, nil, ErrValue
 			}
 			value := n1 - n2
-			return sqltypes.KindFloat, value, nil
+			return sqltypes.KindFloat64, value, nil
 		}
 		return sqltypes.KindError, nil, ErrValue
 	case And:
@@ -1292,7 +1292,7 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 		return sqltypes.KindString, value, nil
 	case Power:
 		value := math.Pow(n1, n2)
-		return sqltypes.KindFloat, value, nil
+		return sqltypes.KindFloat64, value, nil
 	case GE:
 		switch lk {
 		case sqltypes.KindString:
@@ -1516,16 +1516,16 @@ func (expr *UnaryOpExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaN
 	switch expr.Op {
 	case Plus:
 		switch kind {
-		case sqltypes.KindFloat:
-			return sqltypes.KindFloat, v, nil
+		case sqltypes.KindFloat64:
+			return sqltypes.KindFloat64, v, nil
 		case sqltypes.KindDuration:
 			return sqltypes.KindDuration, v, nil
 		}
 	case Minus:
 		switch kind {
-		case sqltypes.KindFloat:
+		case sqltypes.KindFloat64:
 			value, _ := v.(float64)
-			return sqltypes.KindFloat, -value, nil
+			return sqltypes.KindFloat64, -value, nil
 		}
 	}
 
@@ -1822,7 +1822,7 @@ func (expr *ExtendedSliceExpr) preprocessList(elemKind sqltypes.Kind) error {
 		sort.Slice(expr.List.List, func(i, j int) bool {
 			return lessString(expr.List.List[i], expr.List.List[j])
 		})
-	case sqltypes.KindFloat, sqltypes.KindDuration:
+	case sqltypes.KindFloat64, sqltypes.KindDuration:
 		sort.Slice(expr.List.List, func(i, j int) bool {
 			return lessFloat(expr.List.List[i], expr.List.List[j])
 		})
@@ -2019,7 +2019,7 @@ func sortSlice(sqlSlice *sqltypes.SQLSlice) error {
 			return s1 < s2
 		})
 		return nil
-	case sqltypes.KindFloat, sqltypes.KindDuration:
+	case sqltypes.KindFloat64, sqltypes.KindDuration:
 		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
 			n1, _ := sqlSlice.Elements[i].(float64)
 			n2, _ := sqlSlice.Elements[j].(float64)
@@ -2367,11 +2367,11 @@ func CastToBoolean(t Translator) *CastExpr {
 }
 
 func CastToInteger(t Translator) *CastExpr {
-	return &CastExpr{Expr: t, Type: "INTEGER", Kind: sqltypes.KindFloat}
+	return &CastExpr{Expr: t, Type: "INTEGER", Kind: sqltypes.KindFloat64}
 }
 
 func CastToDouble(t Translator) *CastExpr {
-	return &CastExpr{Expr: t, Type: "DOUBLE", Kind: sqltypes.KindFloat}
+	return &CastExpr{Expr: t, Type: "DOUBLE", Kind: sqltypes.KindFloat64}
 }
 
 func CastToVarchar(t Translator) *CastExpr {
@@ -2393,7 +2393,7 @@ func (expr *CastExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlty
 	switch {
 	case kind == sqltypes.KindString && expr.Type == "VARCHAR":
 		fallthrough
-	case kind == sqltypes.KindFloat && expr.Type == "DOUBLE":
+	case kind == sqltypes.KindFloat64 && expr.Type == "DOUBLE":
 		fallthrough
 	case kind == sqltypes.KindDuration && expr.Type == "INTEGER":
 		fallthrough

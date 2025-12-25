@@ -405,7 +405,7 @@ SetClause:
 |   Identifier "=" '-' floatLit
     {
         columns := []string{$1}
-        value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -$4.(float64)}
+        value := &ast.ValueExpr{K: sqltypes.KindFloat64, V: -$4.(float64)}
         values := []*ast.ValueExpr{value}
         set := &ast.SetClause{
             Columns: columns,
@@ -416,7 +416,7 @@ SetClause:
 |   Identifier "=" '-' intLit
     {
         columns := []string{$1}
-        value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -$4.(int64)}
+        value := &ast.ValueExpr{K: sqltypes.KindFloat64, V: -$4.(int64)}
         values := []*ast.ValueExpr{value}
         set := &ast.SetClause{
             Columns: columns,
@@ -518,12 +518,12 @@ ValueList:
     }
 |   '-' floatLit
     {
-       value := &ast.ValueExpr{K: sqltypes.KindFloat, V:-$2.(float64)}
+       value := &ast.ValueExpr{K: sqltypes.KindFloat64, V:-$2.(float64)}
        $$ = &ast.ValueList{Values: []*ast.ValueExpr{value}}
     }
 |   '-' intLit
     {
-       value := &ast.ValueExpr{K: sqltypes.KindFloat, V:-$2.(int64)}
+       value := &ast.ValueExpr{K: sqltypes.KindFloat64, V:-$2.(int64)}
        $$ = &ast.ValueList{Values: []*ast.ValueExpr{value}}
     }
 |   '(' List ')'
@@ -543,14 +543,14 @@ ValueList:
 |   ValueList ',' '-' floatLit
     {
         list:=$1.(*ast.ValueList)
-        value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -$4.(float64)}
+        value := &ast.ValueExpr{K: sqltypes.KindFloat64, V: -$4.(float64)}
         list.Values = append(list.Values, value)
         $$ = list
     }
 |   ValueList ',' '-' intLit
     {
         list:=$1.(*ast.ValueList)
-        value := &ast.ValueExpr{K: sqltypes.KindFloat, V: -$4.(int64)}
+        value := &ast.ValueExpr{K: sqltypes.KindFloat64, V: -$4.(int64)}
         list.Values = append(list.Values, value)
         $$ = list
     }
@@ -582,7 +582,7 @@ List:
             }
         }
         if isFloatList {
-            slice.ElmtKind = sqltypes.KindFloat
+            slice.ElmtKind = sqltypes.KindFloat64
             for i, e := range elements {
                 if v1, ok := e.(int64); ok {
                     slice.Elements[i] = float64(v1)
@@ -614,14 +614,14 @@ NumberList:
     floatLit
     {
         v := []any{$1.(float64)}
-        slice := sqltypes.NewSQLSlice(sqltypes.KindFloat)
+        slice := sqltypes.NewSQLSlice(sqltypes.KindFloat64)
         slice.Elements = v
         $$ = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
     }
 |   '-' floatLit
     {
         v := []any{-$2.(float64)}
-        slice := sqltypes.NewSQLSlice(sqltypes.KindFloat)
+        slice := sqltypes.NewSQLSlice(sqltypes.KindFloat64)
         slice.Elements = v
         $$ = &ast.ValueExpr{K: sqltypes.KindSlice, V: slice}
     }
@@ -1553,7 +1553,7 @@ ExpressionList:
 Literal:
     floatLit
     {
-        $$ = &ast.ValueExpr{K: sqltypes.KindFloat, V: $1}
+        $$ = &ast.ValueExpr{K: sqltypes.KindFloat64, V: $1}
     }
 |   intLit
     {

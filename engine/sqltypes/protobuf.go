@@ -77,7 +77,7 @@ func unmarshalList(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 	switch fd.Kind() {
 	case protoreflect.DoubleKind, protoreflect.Int64Kind, protoreflect.BoolKind, protoreflect.FloatKind:
 		if fd.Kind() == protoreflect.DoubleKind {
-			slice = NewSQLSlice(KindFloat)
+			slice = NewSQLSlice(KindFloat64)
 		} else if fd.Kind() == protoreflect.Int64Kind {
 			slice = NewSQLSlice(KindInt)
 		} else if fd.Kind() == protoreflect.BoolKind {
@@ -434,7 +434,7 @@ func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflec
 		return value.String()
 	case protoreflect.DoubleKind:
 		if fieldDesc.IsList() {
-			slice := NewSQLSlice(KindFloat)
+			slice := NewSQLSlice(KindFloat64)
 			list := value.List()
 			for i := 0; i < list.Len(); i++ {
 				slice.Elements = append(slice.Elements, list.Get(i).Float())

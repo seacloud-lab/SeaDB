@@ -12,7 +12,7 @@ var (
 
 const (
 	KindDefault Kind = iota
-	KindFloat
+	KindFloat64
 	KindFloat32
 	KindInt
 	KindDuration
@@ -208,7 +208,7 @@ func (col *Column) ListType() Kind {
 	case "text":
 		return KindString
 	case "float64":
-		return KindFloat
+		return KindFloat64
 	case "float32":
 		return KindFloat32
 	case "int64":
@@ -376,7 +376,7 @@ func (k *Kind) UnmarshalJSON(b []byte) error {
 
 	switch strKind {
 	case "float":
-		*k = KindFloat
+		*k = KindFloat64
 	case "float32":
 		*k = KindFloat32
 	case "int":
@@ -405,7 +405,7 @@ func (k *Kind) UnmarshalJSON(b []byte) error {
 
 func (k *Kind) MarshalJSON() ([]byte, error) {
 	switch *k {
-	case KindFloat:
+	case KindFloat64:
 		return []byte(`"float"`), nil
 	case KindFloat32:
 		return []byte(`"float32"`), nil
@@ -437,7 +437,7 @@ func SeaTableTypeToKind(t string) Kind {
 	case "text":
 		columnKind = KindString
 	case "float64":
-		columnKind = KindFloat
+		columnKind = KindFloat64
 	case "float32":
 		columnKind = KindFloat32
 	case "int64":
@@ -483,11 +483,11 @@ func SeaTableTypeToKind(t string) Kind {
 	case "auto-number":
 		columnKind = KindString
 	case "rate":
-		columnKind = KindFloat
+		columnKind = KindFloat64
 	case "digital-sign":
 		columnKind = KindOther
 	case "department-single-select":
-		columnKind = KindFloat
+		columnKind = KindFloat64
 	case "list":
 		columnKind = KindSlice
 	}
@@ -535,7 +535,7 @@ func KindToSeaTableType(kind Kind) string {
 	switch kind {
 	case KindString:
 		columnType = "text"
-	case KindFloat:
+	case KindFloat64:
 		columnType = "float64"
 	case KindFloat32:
 		columnType = "float32"
@@ -555,10 +555,10 @@ func KindToSeaTableType(kind Kind) string {
 }
 
 func ResultTypeToKind(t string) Kind {
-	columnKind := KindFloat
+	columnKind := KindFloat64
 	switch t {
 	case "float64":
-		columnKind = KindFloat
+		columnKind = KindFloat64
 	case "float32":
 		columnKind = KindFloat32
 	case "int64":

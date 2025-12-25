@@ -457,7 +457,7 @@ func encodeIndexValues(buf *bytes.Buffer, columns []*sqltypes.Column, values []i
 			continue
 		}
 		switch col.Kind {
-		case sqltypes.KindFloat, sqltypes.KindFloat32:
+		case sqltypes.KindFloat64, sqltypes.KindFloat32:
 			// When comparing int64 with float64, the value needs to be converted to the corresponding column type before encoding.
 			if x, ok := sqltypes.ToFloat64(values[i]); ok {
 				buf.WriteByte('\x01')
@@ -522,7 +522,7 @@ func (index *Index) decodeIndexKey(indexKey *bytes.Reader) (*IndexItem, error) {
 		}
 		var err error
 		switch col.Kind {
-		case sqltypes.KindFloat:
+		case sqltypes.KindFloat64:
 			item.Value[col.Key], err = decodeFloatValue(indexKey)
 		case sqltypes.KindFloat32:
 			n, err := decodeFloatValue(indexKey)

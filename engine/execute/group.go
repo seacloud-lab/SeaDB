@@ -95,7 +95,7 @@ func (op *SortGroupOp) fullTableGroup() {
 			if v, _ := val.(bool); !v {
 				return
 			}
-		case sqltypes.KindFloat:
+		case sqltypes.KindFloat64:
 			if v, _ := val.(float64); v == 0 {
 				return
 			}
@@ -329,7 +329,7 @@ func (op *SortGroupOp) sendAggregatedRow(row sqltypes.SQLRow, aggs []ast.AggFunc
 			if v, _ := val.(bool); !v {
 				return nil
 			}
-		case sqltypes.KindFloat:
+		case sqltypes.KindFloat64:
 			if v, _ := val.(float64); v == 0 {
 				return nil
 			}

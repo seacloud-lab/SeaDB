@@ -191,7 +191,7 @@ func rowValueToPbValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, compre
 			return protoreflect.ValueOfMessage(compressedMessage), nil
 		}
 		return protoreflect.ValueOfString(v), nil
-	case sqltypes.KindFloat:
+	case sqltypes.KindFloat64:
 		v, _ := value.(float64)
 		return protoreflect.ValueOfFloat64(v), nil
 	case sqltypes.KindFloat32:
@@ -213,7 +213,7 @@ func rowValueToPbValue(kind sqltypes.Kind, rowMessage *dynamicpb.Message, compre
 		if !ok {
 			return protoreflect.ValueOfList(list), nil
 		}
-		if slice.ElmtKind != sqltypes.KindString && slice.ElmtKind != sqltypes.KindFloat &&
+		if slice.ElmtKind != sqltypes.KindString && slice.ElmtKind != sqltypes.KindFloat64 &&
 			slice.ElmtKind != sqltypes.KindInt && slice.ElmtKind != sqltypes.KindTime &&
 			slice.ElmtKind != sqltypes.KindBool && slice.ElmtKind != sqltypes.KindFloat32 {
 			return pbValue, fmt.Errorf("unsupported elment kind %v", slice.ElmtKind)
@@ -289,7 +289,7 @@ func getFieldLabelAndType(column *sqltypes.Column) (descriptorpb.FieldDescriptor
 	switch column.Kind {
 	case sqltypes.KindString:
 		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()
-	case sqltypes.KindFloat:
+	case sqltypes.KindFloat64:
 		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_DOUBLE.Enum()
 	case sqltypes.KindFloat32:
 		return descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, descriptorpb.FieldDescriptorProto_TYPE_FLOAT.Enum()
@@ -306,7 +306,7 @@ func getFieldLabelAndType(column *sqltypes.Column) (descriptorpb.FieldDescriptor
 			switch column.ElmtKind {
 			case sqltypes.KindString:
 				return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()
-			case sqltypes.KindFloat:
+			case sqltypes.KindFloat64:
 				return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_DOUBLE.Enum()
 			case sqltypes.KindFloat32:
 				return descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_FLOAT.Enum()

@@ -85,7 +85,7 @@ func (op *HashGroupOp) fullTableGroup() {
 			if v, _ := val.(bool); !v {
 				return
 			}
-		case sqltypes.KindFloat:
+		case sqltypes.KindFloat64:
 			if v, _ := val.(float64); v == 0 {
 				return
 			}
@@ -171,7 +171,7 @@ func (op *HashGroupOp) sendAggregatedRow(out sqltypes.SQLRow) error {
 			if v, _ := val.(bool); !v {
 				return nil
 			}
-		case sqltypes.KindFloat:
+		case sqltypes.KindFloat64:
 			if v, _ := val.(float64); v == 0 {
 				return nil
 			}

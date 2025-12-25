@@ -395,7 +395,7 @@
                 {
                     "key": "z104",
                     "type": "float32",
-                    "name": "sum_float",
+                    "name": "sum_float32",
                     "editable": true,
                     "width": 200,
                     "resizable": true,

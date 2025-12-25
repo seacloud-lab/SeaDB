@@ -158,7 +158,7 @@ func (expr *CNYExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *CNYExpr) Walk(walker Walker) {
