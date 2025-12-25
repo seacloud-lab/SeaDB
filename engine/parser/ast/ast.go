@@ -1736,13 +1736,8 @@ func (expr *PatternInExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}
 
 	list := expr.List.List
 	for _, e := range list {
-		k1, v1, _ := e.Eval(row)
-		if kind == k1 && v == v1 {
-			if !expr.Not {
-				return sqltypes.KindBool, true, nil
-			}
-			return sqltypes.KindBool, false, nil
-		} else if kind == sqltypes.KindSlice {
+		_, v1, _ := e.Eval(row)
+		if kind == sqltypes.KindSlice {
 			if sqlSlice == nil && v1 == nil {
 				if !expr.Not {
 					return sqltypes.KindBool, true, nil
@@ -1865,27 +1860,7 @@ func (expr *PatternInExpr) Check(refs map[string]*TableNameRef, tableCols map[st
 				expr.linearScan = true
 			}
 
-			if elmKind != k2 {
-				switch elmKind {
-				case sqltypes.KindInt, sqltypes.KindFloat32:
-					switch k2 {
-					case sqltypes.KindFloat64, sqltypes.KindFloat32, sqltypes.KindInt:
-						continue
-					}
-				case sqltypes.KindFloat64:
-					switch k2 {
-					case sqltypes.KindInt, sqltypes.KindFloat32:
-						value, ok := e.(*ValueExpr)
-						if !ok {
-							err := fmt.Errorf("type mismatch: %v", expr.Text())
-							return sqltypes.KindError, sqltypes.KindError, err
-						}
-						n, _ := sqltypes.ToFloat64(value.V)
-						value.K = sqltypes.KindFloat64
-						value.V = n
-						continue
-					}
-				}
+			if elmKind != k2 && !checkColumnKindMatch(elmKind, k2) {
 				err := fmt.Errorf("type mismatch: %v", expr.Text())
 				return sqltypes.KindError, sqltypes.KindError, err
 			}
@@ -1961,29 +1936,9 @@ func isBetween(kind sqltypes.Kind, value, left, right interface{}, Not bool) (sq
 		return sqltypes.KindBool, false, nil
 	}
 	isMatch := false
-	switch kind {
-	case sqltypes.KindFloat64, sqltypes.KindFloat32, sqltypes.KindInt, sqltypes.KindString, sqltypes.KindTime:
-		if sqltypes.CompareAscNF(value, left) >= 0 &&
-			sqltypes.CompareAscNF(value, right) <= 0 {
-			isMatch = true
-		}
-	case sqltypes.KindSlice:
-		slice, ok := value.(*sqltypes.SQLSlice)
-		if !ok {
-			break
-		}
-		ls, ok := left.(*sqltypes.SQLSlice)
-		if !ok {
-			break
-		}
-		rs, ok := right.(*sqltypes.SQLSlice)
-		if !ok {
-			break
-		}
-
-		if sqltypes.CompareAscNF(slice, ls) >= 0 && sqltypes.CompareAscNF(slice, rs) <= 0 {
-			isMatch = true
-		}
+	if sqltypes.CompareAscNF(value, left) >= 0 &&
+		sqltypes.CompareAscNF(value, right) <= 0 {
+		isMatch = true
 	}
 
 	if Not {
@@ -2051,32 +2006,10 @@ func (expr *BetweenExpr) Check(refs map[string]*TableNameRef, tableCols map[stri
 			err := fmt.Errorf("type mismatch: %v", expr.Text())
 			return sqltypes.KindError, sqltypes.KindError, err
 		}
-		switch e {
-		case sqltypes.KindFloat64, sqltypes.KindFloat32, sqltypes.KindInt:
-			if kL != sqltypes.KindFloat64 && kL != sqltypes.KindFloat32 && kL != sqltypes.KindInt {
-				err := fmt.Errorf("type mismatch: %v", expr.Text())
-				return sqltypes.KindError, sqltypes.KindError, err
-			}
-		}
-	}
-
-	if kL == sqltypes.KindInt || kL == sqltypes.KindFloat32 {
-		l, ok := expr.L.(*ValueExpr)
-		if !ok {
-			err = fmt.Errorf("type mismatch: %v", expr.Text())
+		if !checkColumnKindMatch(e, kL) {
+			err := fmt.Errorf("type mismatch: %v", expr.Text())
 			return sqltypes.KindError, sqltypes.KindError, err
 		}
-		n, _ := sqltypes.ToFloat64(l.V)
-		expr.L = &ValueExpr{K: sqltypes.KindFloat64, V: n}
-	}
-	if kR == sqltypes.KindInt || kR == sqltypes.KindFloat32 {
-		r, ok := expr.R.(*ValueExpr)
-		if !ok {
-			err = fmt.Errorf("type mismatch: %v", expr.Text())
-			return sqltypes.KindError, sqltypes.KindError, err
-		}
-		n, _ := sqltypes.ToFloat64(r.V)
-		expr.R = &ValueExpr{K: sqltypes.KindFloat64, V: n}
 	}
 
 	return sqltypes.KindBool, sqltypes.KindBool, nil
