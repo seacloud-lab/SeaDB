@@ -536,8 +536,8 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			f2, _ := v2.(float64)
 			return sqltypes.KindFloat64, f1 * f2, nil
 		case sqltypes.KindFloat32:
-			f1, _ := sqltypes.ToFloat32(v1)
-			f2, _ := sqltypes.ToFloat32(v2)
+			f1, _ := v1.(float32)
+			f2, _ := v2.(float32)
 			return sqltypes.KindFloat32, f1 * f2, nil
 		case sqltypes.KindInt:
 			n1, _ := v1.(int64)
@@ -560,8 +560,8 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			}
 			return sqltypes.KindFloat64, f1 / f2, nil
 		case sqltypes.KindFloat32:
-			f1, _ := sqltypes.ToFloat32(v1)
-			f2, _ := sqltypes.ToFloat32(v2)
+			f1, _ := v1.(float32)
+			f2, _ := v2.(float32)
 			if f2 == 0 {
 				return sqltypes.KindNULL, nil, nil
 			}
@@ -590,8 +590,8 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			}
 			return sqltypes.KindFloat64, math.Mod(f1, f2), nil
 		case sqltypes.KindFloat32:
-			f1, _ := sqltypes.ToFloat32(v1)
-			f2, _ := sqltypes.ToFloat32(v2)
+			f1, _ := v1.(float32)
+			f2, _ := v2.(float32)
 			if f2 == 0 {
 				return sqltypes.KindNULL, nil, nil
 			}
@@ -617,8 +617,8 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			f2, _ := v2.(float64)
 			return sqltypes.KindFloat64, f1 + f2, nil
 		case sqltypes.KindFloat32:
-			f1, _ := sqltypes.ToFloat32(v1)
-			f2, _ := sqltypes.ToFloat32(v2)
+			f1, _ := v1.(float32)
+			f2, _ := v2.(float32)
 			return sqltypes.KindFloat32, f1 + f2, nil
 		case sqltypes.KindInt:
 			n1, _ := v1.(int64)
@@ -638,8 +638,8 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			f2, _ := v2.(float64)
 			return sqltypes.KindFloat64, f1 - f2, nil
 		case sqltypes.KindFloat32:
-			f1, _ := sqltypes.ToFloat32(v1)
-			f2, _ := sqltypes.ToFloat32(v2)
+			f1, _ := v1.(float32)
+			f2, _ := v2.(float32)
 			return sqltypes.KindFloat32, f1 - f2, nil
 		case sqltypes.KindInt:
 			n1, _ := v1.(int64)
@@ -660,8 +660,8 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			value := int64(f1) << int64(f2)
 			return sqltypes.KindFloat64, float64(value), nil
 		case sqltypes.KindFloat32:
-			f1, _ := sqltypes.ToFloat32(v1)
-			f2, _ := sqltypes.ToFloat32(v2)
+			f1, _ := v1.(float32)
+			f2, _ := v2.(float32)
 			value := int64(f1) << int64(f2)
 			return sqltypes.KindFloat32, float32(value), nil
 		case sqltypes.KindInt:
@@ -683,8 +683,8 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			value := int64(f1) >> int64(f2)
 			return sqltypes.KindFloat64, float64(value), nil
 		case sqltypes.KindFloat32:
-			f1, _ := sqltypes.ToFloat32(v1)
-			f2, _ := sqltypes.ToFloat32(v2)
+			f1, _ := v1.(float32)
+			f2, _ := v2.(float32)
 			value := int64(f1) >> int64(f2)
 			return sqltypes.KindFloat32, float32(value), nil
 		case sqltypes.KindInt:
@@ -706,8 +706,8 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			value := int64(f1) & int64(f2)
 			return sqltypes.KindFloat64, float64(value), nil
 		case sqltypes.KindFloat32:
-			f1, _ := sqltypes.ToFloat32(v1)
-			f2, _ := sqltypes.ToFloat32(v2)
+			f1, _ := v1.(float32)
+			f2, _ := v2.(float32)
 			value := int64(f1) & int64(f2)
 			return sqltypes.KindFloat32, float32(value), nil
 		case sqltypes.KindInt:
@@ -729,8 +729,8 @@ func (expr *BinaryOpExpr) binaryOp(lk, rk sqltypes.Kind, lv, rv interface{}) (sq
 			value := int64(f1) | int64(f2)
 			return sqltypes.KindFloat64, float64(value), nil
 		case sqltypes.KindFloat32:
-			f1, _ := sqltypes.ToFloat32(v1)
-			f2, _ := sqltypes.ToFloat32(v2)
+			f1, _ := v1.(float32)
+			f2, _ := v2.(float32)
 			value := int64(f1) | int64(f2)
 			return sqltypes.KindFloat32, float32(value), nil
 		case sqltypes.KindInt:
