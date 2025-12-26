@@ -275,22 +275,24 @@ func ConvertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (i
 
 func convertValue(columnType string, columnKind, elmtKind sqltypes.Kind, val any) (any, error) {
 	switch columnKind {
-	case sqltypes.KindFloat:
-		v, ok := val.(int64)
-		if ok {
-			val = float64(v)
-		}
-		if _, ok := val.(float64); !ok {
+	case sqltypes.KindFloat64:
+		v, ok := sqltypes.ToFloat64(val)
+		if !ok {
 			return val, fmt.Errorf("invalid float64 value")
 		}
-	case sqltypes.KindInt:
-		v, ok := val.(float64)
-		if ok {
-			val = int64(v)
+		val = v
+	case sqltypes.KindFloat32:
+		v, ok := sqltypes.ToFloat32(val)
+		if !ok {
+			return val, fmt.Errorf("invalid float32 value")
 		}
-		if _, ok := val.(int64); !ok {
+		val = v
+	case sqltypes.KindInt:
+		v, ok := sqltypes.ToInt64(val)
+		if !ok {
 			return val, fmt.Errorf("invalid int64 value")
 		}
+		val = v
 	case sqltypes.KindTime:
 		if _, ok := val.(time.Time); ok {
 			break
@@ -366,10 +368,20 @@ func toSQLSliceOfAny(columnType string, elmtKind sqltypes.Kind, v any) *sqltypes
 					slice.Elements = append(slice.Elements, cv)
 				}
 				return slice
-			case sqltypes.KindFloat:
-				slice := sqltypes.NewSQLSlice(sqltypes.KindFloat)
+			case sqltypes.KindFloat64:
+				slice := sqltypes.NewSQLSlice(sqltypes.KindFloat64)
 				for _, e := range x {
-					cv, err := convertValue("float64", sqltypes.KindFloat, sqltypes.KindFloat, e)
+					cv, err := convertValue("float64", sqltypes.KindFloat64, sqltypes.KindFloat64, e)
+					if err != nil {
+						return nil
+					}
+					slice.Elements = append(slice.Elements, cv)
+				}
+				return slice
+			case sqltypes.KindFloat32:
+				slice := sqltypes.NewSQLSlice(sqltypes.KindFloat32)
+				for _, e := range x {
+					cv, err := convertValue("float32", sqltypes.KindFloat32, sqltypes.KindFloat32, e)
 					if err != nil {
 						return nil
 					}
@@ -423,7 +435,13 @@ func toSQLSliceOfAny(columnType string, elmtKind sqltypes.Kind, v any) *sqltypes
 		}
 		return slice
 	case []float64:
-		slice := sqltypes.NewSQLSlice(sqltypes.KindFloat)
+		slice := sqltypes.NewSQLSlice(sqltypes.KindFloat64)
+		for _, e := range x {
+			slice.Elements = append(slice.Elements, e)
+		}
+		return slice
+	case []float32:
+		slice := sqltypes.NewSQLSlice(sqltypes.KindFloat32)
 		for _, e := range x {
 			slice.Elements = append(slice.Elements, e)
 		}

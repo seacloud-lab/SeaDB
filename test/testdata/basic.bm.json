@@ -99,6 +99,7 @@
                     "0000": "d",
                     "stWQ": 2,
                     "z103": 2,
+                    "z104": 2,
                     "UGh0": false,
                     "A7lo": "2021-05-05",
                     "PItH": "155697",
@@ -157,6 +158,7 @@
                     "0000": "e",
                     "stWQ": 3,
                     "z103": 3,
+                    "z104": 3,
                     "UGh0": true,
                     "A7lo": "2021-05-04",
                     "nJ6R": {
@@ -198,6 +200,7 @@
                     "bT6X": "0001",
                     "stWQ": 1,
                     "z103": 1,
+                    "z104": 1,
                     "0000": "a",
                     "Zv0s": "https://www.baidu.com",
                     "4nvt": 108000,
@@ -266,6 +269,7 @@
                     "A7lo": "2021-05-12",
                     "stWQ": 3,
                     "z103": 3,
+                    "z104": 3,
                     "UGh0": true,
                     "PItH": "155697",
                     "nJ6R": {
@@ -304,6 +308,7 @@
                     "A7lo": "2021-05-13",
                     "stWQ": 4,
                     "z103": 4,
+                    "z104": 4,
                     "UGh0": false,
                     "nJ6R": {
                         "text": "afafkj3kjfjafa",
@@ -372,6 +377,25 @@
                     "key": "z103",
                     "type": "int64",
                     "name": "sum_int",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "number",
+                        "precision": 2,
+                        "enable_precision": false,
+                        "enable_fill_default_value": false,
+                        "decimal": "dot",
+                        "thousands": "no"
+                    },
+                    "permission_type": "",
+                    "permitted_users": []
+                },
+                {
+                    "key": "z104",
+                    "type": "float32",
+                    "name": "sum_float32",
                     "editable": true,
                     "width": 200,
                     "resizable": true,

@@ -202,11 +202,11 @@ Expression:
     Literal
 |   pi
     {
-        $$ = &ValueExpr{K: sqltypes.KindFloat, V: math.Pi}
+        $$ = &ValueExpr{K: sqltypes.KindFloat64, V: math.Pi}
     }
 |   e
     {
-        $$ = &ValueExpr{K: sqltypes.KindFloat, V: math.E}
+        $$ = &ValueExpr{K: sqltypes.KindFloat64, V: math.E}
     }
 |   Identifier
     {
@@ -855,7 +855,7 @@ ExpressionList:
 Literal:
     floatLit
     {
-        $$ = &ValueExpr{K: sqltypes.KindFloat, V: $1}
+        $$ = &ValueExpr{K: sqltypes.KindFloat64, V: $1}
     }
 |   StringLiteral
 |   trueKwd

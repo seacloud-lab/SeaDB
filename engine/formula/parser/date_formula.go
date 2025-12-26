@@ -97,7 +97,7 @@ func (expr *DateExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode
 		return sqltypes.KindError, nil, err
 	}
 	var y, m, d float64
-	if k1 == sqltypes.KindFloat {
+	if k1 == sqltypes.KindFloat64 {
 		y, err = convertNumber(v1)
 		if err != nil {
 			return sqltypes.KindError, nil, err
@@ -113,7 +113,7 @@ func (expr *DateExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode
 	if err != nil {
 		return sqltypes.KindError, nil, err
 	}
-	if k2 == sqltypes.KindFloat {
+	if k2 == sqltypes.KindFloat64 {
 		m, err = convertNumber(v2)
 		if err != nil {
 			return sqltypes.KindError, nil, err
@@ -129,7 +129,7 @@ func (expr *DateExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode
 	if err != nil {
 		return sqltypes.KindError, nil, err
 	}
-	if k3 == sqltypes.KindFloat {
+	if k3 == sqltypes.KindFloat64 {
 		d, err = convertNumber(v3)
 		if err != nil {
 			return sqltypes.KindError, nil, err
@@ -487,7 +487,7 @@ func (expr *DateDifExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, erro
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *DateDifExpr) Text() string {
@@ -537,14 +537,14 @@ func (expr *DateDifExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sq
 			return kind, err
 		}
 		b.WriteString(")")
-		return sqltypes.KindFloat, nil
+		return sqltypes.KindFloat64, nil
 	}))
 
 	kind, err := t.Translate(info, buf)
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *DateDifExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -597,7 +597,7 @@ func (expr *DateDifExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaN
 	if err != nil {
 		return sqltypes.KindError, nil, err
 	}
-	return sqltypes.KindFloat, float64(dif), nil
+	return sqltypes.KindFloat64, float64(dif), nil
 }
 
 func diffDates(t1, t2 sqltypes.Time, unit string) (int, error) {
@@ -775,7 +775,7 @@ func (expr *DayExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *DayExpr) Text() string {
@@ -787,7 +787,7 @@ func (expr *DayExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltyp
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *DayExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -807,7 +807,7 @@ func (expr *DayExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 	}
 
 	day := t.Day()
-	return sqltypes.KindFloat, float64(day), nil
+	return sqltypes.KindFloat64, float64(day), nil
 }
 
 func (expr *DayExpr) Walk(walker Walker) {
@@ -881,7 +881,7 @@ func (expr *DaysExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) 
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *DaysExpr) Text() string {
@@ -901,14 +901,14 @@ func (expr *DaysExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlty
 			return kind, err
 		}
 		b.WriteString(")")
-		return sqltypes.KindFloat, nil
+		return sqltypes.KindFloat64, nil
 	}))
 
 	kind, err := t.Translate(info, buf)
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *DaysExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -942,7 +942,7 @@ func (expr *DaysExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode
 
 	day := int(t2.Sub(t1).Hours() / 24)
 
-	return sqltypes.KindFloat, float64(day), nil
+	return sqltypes.KindFloat64, float64(day), nil
 }
 
 func (expr *DaysExpr) Walk(walker Walker) {
@@ -1134,7 +1134,7 @@ func (expr *HourExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlty
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *HourExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1155,7 +1155,7 @@ func (expr *HourExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode
 
 	hour := t.Hour()
 
-	return sqltypes.KindFloat, float64(hour), nil
+	return sqltypes.KindFloat64, float64(hour), nil
 }
 
 func (expr *HourExpr) Walk(walker Walker) {
@@ -1228,7 +1228,7 @@ func (expr *HoursExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *HoursExpr) Text() string {
@@ -1248,14 +1248,14 @@ func (expr *HoursExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlt
 			return kind, err
 		}
 		b.WriteString(")")
-		return sqltypes.KindFloat, nil
+		return sqltypes.KindFloat64, nil
 	}))
 
 	kind, err := t.Translate(info, buf)
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *HoursExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1289,7 +1289,7 @@ func (expr *HoursExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNod
 
 	hours := int(t2.Sub(t1).Hours())
 
-	return sqltypes.KindFloat, float64(hours), nil
+	return sqltypes.KindFloat64, float64(hours), nil
 }
 
 func (expr *HoursExpr) Walk(walker Walker) {
@@ -1344,7 +1344,7 @@ func (expr *MinuteExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *MinuteExpr) Text() string {
@@ -1356,7 +1356,7 @@ func (expr *MinuteExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sql
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *MinuteExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1377,7 +1377,7 @@ func (expr *MinuteExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNo
 
 	minute := t.Minute()
 
-	return sqltypes.KindFloat, float64(minute), nil
+	return sqltypes.KindFloat64, float64(minute), nil
 }
 
 func (expr *MinuteExpr) Walk(walker Walker) {
@@ -1426,7 +1426,7 @@ func (expr *MonthExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *MonthExpr) Text() string {
@@ -1438,7 +1438,7 @@ func (expr *MonthExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlt
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *MonthExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1458,7 +1458,7 @@ func (expr *MonthExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNod
 	}
 	month := t.Month()
 
-	return sqltypes.KindFloat, float64(month), nil
+	return sqltypes.KindFloat64, float64(month), nil
 }
 
 func (expr *MonthExpr) Walk(walker Walker) {
@@ -1531,7 +1531,7 @@ func (expr *MonthsExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *MonthsExpr) Text() string {
@@ -1551,14 +1551,14 @@ func (expr *MonthsExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sql
 			return kind, err
 		}
 		b.WriteString(")")
-		return sqltypes.KindFloat, nil
+		return sqltypes.KindFloat64, nil
 	}))
 
 	kind, err := t.Translate(info, buf)
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *MonthsExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1591,7 +1591,7 @@ func (expr *MonthsExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNo
 	}
 	month, _ := diffDates(t1, t2, "M")
 
-	return sqltypes.KindFloat, float64(month), nil
+	return sqltypes.KindFloat64, float64(month), nil
 }
 
 func (expr *MonthsExpr) Walk(walker Walker) {
@@ -1692,7 +1692,7 @@ func (expr *NetWorkDaysExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, 
 			}
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *NetWorkDaysExpr) Text() string {
@@ -1739,7 +1739,7 @@ func (expr *NetWorkDaysExpr) Eval(row sqltypes.SQLRow, formulas map[string]*Form
 	if err != nil {
 		return sqltypes.KindError, nil, err
 	}
-	return sqltypes.KindFloat, float64(days), nil
+	return sqltypes.KindFloat64, float64(days), nil
 }
 
 func parseWorkdays(t1, t2 sqltypes.Time, row sqltypes.SQLRow, list *ExprList, formulas map[string]*FormulaNode) (int, error) {
@@ -1951,7 +1951,7 @@ func (expr *SecondExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sql
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *SecondExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -2076,7 +2076,7 @@ func (expr *WeekDayExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, erro
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *WeekDayExpr) Text() string {
@@ -2111,14 +2111,14 @@ func (expr *WeekDayExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sq
 		default:
 			return sqltypes.KindError, ErrNotSupported
 		}
-		return sqltypes.KindFloat, nil
+		return sqltypes.KindFloat64, nil
 	}))
 
 	kind, err := t.Translate(info, buf)
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *WeekDayExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -2155,17 +2155,17 @@ func (expr *WeekDayExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaN
 	switch weekStart {
 	case "saturday":
 		adjusted := (int(weekDay) - int(time.Saturday) + 7) % 7
-		return sqltypes.KindFloat, float64(adjusted) + 1, nil
+		return sqltypes.KindFloat64, float64(adjusted) + 1, nil
 	case "sunday":
-		return sqltypes.KindFloat, float64(weekDay) + 1, nil
+		return sqltypes.KindFloat64, float64(weekDay) + 1, nil
 	case "monday":
 		if float64(weekDay) == 0 {
-			return sqltypes.KindFloat, 7.0, nil
+			return sqltypes.KindFloat64, 7.0, nil
 		}
-		return sqltypes.KindFloat, float64(weekDay), nil
+		return sqltypes.KindFloat64, float64(weekDay), nil
 	}
 
-	return sqltypes.KindFloat, float64(weekDay) + 1, nil
+	return sqltypes.KindFloat64, float64(weekDay) + 1, nil
 }
 
 func (expr *WeekDayExpr) Walk(walker Walker) {
@@ -2230,7 +2230,7 @@ func (expr *WeekNumExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, erro
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *WeekNumExpr) Text() string {
@@ -2249,7 +2249,7 @@ func (expr *WeekNumExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sq
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *WeekNumExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -2284,7 +2284,7 @@ func (expr *WeekNumExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaN
 
 	if returnType == 21 {
 		_, week := t.ISOWeek()
-		return sqltypes.KindFloat, float64(week), nil
+		return sqltypes.KindFloat64, float64(week), nil
 	}
 
 	weekStarts := map[int]int{
@@ -2306,7 +2306,7 @@ func (expr *WeekNumExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaN
 
 	week := getWeekNum(t, weekStart)
 
-	return sqltypes.KindFloat, week, nil
+	return sqltypes.KindFloat64, week, nil
 }
 
 func getWeekNum(t sqltypes.Time, weekStart int) float64 {
@@ -2381,7 +2381,7 @@ func (expr *YearExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) 
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *YearExpr) Text() string {
@@ -2393,7 +2393,7 @@ func (expr *YearExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlty
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *YearExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -2413,7 +2413,7 @@ func (expr *YearExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode
 	}
 
 	year := t.Year()
-	return sqltypes.KindFloat, float64(year), nil
+	return sqltypes.KindFloat64, float64(year), nil
 }
 
 func (expr *YearExpr) Walk(walker Walker) {
@@ -2630,7 +2630,7 @@ func (expr *QuarterExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, erro
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *QuarterExpr) Text() string {
@@ -2642,7 +2642,7 @@ func (expr *QuarterExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sq
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *QuarterExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -2663,7 +2663,7 @@ func (expr *QuarterExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaN
 
 	quarter := getQuarter(t.Month())
 
-	return sqltypes.KindFloat, quarter, nil
+	return sqltypes.KindFloat64, quarter, nil
 }
 
 func getQuarter(month time.Month) float64 {
@@ -2819,7 +2819,7 @@ func (expr *ISOWeekNumExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, e
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *ISOWeekNumExpr) Text() string {
@@ -2831,7 +2831,7 @@ func (expr *ISOWeekNumExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) 
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *ISOWeekNumExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -2852,7 +2852,7 @@ func (expr *ISOWeekNumExpr) Eval(row sqltypes.SQLRow, formulas map[string]*Formu
 
 	_, week := t.ISOWeek()
 
-	return sqltypes.KindFloat, float64(week), nil
+	return sqltypes.KindFloat64, float64(week), nil
 }
 
 func (expr *ISOWeekNumExpr) Walk(walker Walker) {

@@ -79,7 +79,7 @@ func (table *Table) CreateColumn(columnName, columnType string, columnData map[s
 
 func verifyColumnType(columnType string) bool {
 	switch columnType {
-	case "text", "float64", "int64", "bool", "datetime", "single-select", "multiple-select", "list":
+	case "text", "float64", "float32", "int64", "bool", "datetime", "single-select", "multiple-select", "list":
 		return true
 	}
 	return false

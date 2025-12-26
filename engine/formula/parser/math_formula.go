@@ -26,7 +26,7 @@ func (expr *AbsExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *AbsExpr) Text() string {
@@ -42,7 +42,7 @@ func (expr *AbsExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltyp
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *AbsExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -54,7 +54,7 @@ func (expr *AbsExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 	if err != nil {
 		return sqltypes.KindError, nil, err
 	}
-	return sqltypes.KindFloat, math.Abs(n), nil
+	return sqltypes.KindFloat64, math.Abs(n), nil
 }
 
 func (expr *AbsExpr) Walk(walker Walker) {
@@ -99,7 +99,7 @@ func (expr *AddExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *AddExpr) Text() string {
@@ -124,7 +124,7 @@ func (expr *AddExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltyp
 		return kind2, err
 	}
 	buf.WriteString(")")
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *AddExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -145,7 +145,7 @@ func (expr *AddExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 		return sqltypes.KindError, nil, err
 	}
 
-	return sqltypes.KindFloat, f1 + f2, nil
+	return sqltypes.KindFloat64, f1 + f2, nil
 }
 
 func (expr *AddExpr) Walk(walker Walker) {
@@ -197,7 +197,7 @@ func (expr *CeilingExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, erro
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *CeilingExpr) Text() string {
@@ -220,7 +220,7 @@ func (expr *CeilingExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sq
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *CeilingExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -245,7 +245,7 @@ func (expr *CeilingExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaN
 			return sqltypes.KindError, nil, err
 		}
 		if n2 == 0 {
-			return sqltypes.KindFloat, 0.0, nil
+			return sqltypes.KindFloat64, 0.0, nil
 		}
 	}
 
@@ -256,7 +256,7 @@ func (expr *CeilingExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaN
 	// ceil(111.1, 1.1) will return 111.10000000000001
 	f := math.Ceil(n1/n2) * n2
 
-	return sqltypes.KindFloat, f, nil
+	return sqltypes.KindFloat64, f, nil
 }
 
 func (expr *CeilingExpr) Walk(walker Walker) {
@@ -304,7 +304,7 @@ func (expr *DivideExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *DivideExpr) Text() string {
@@ -329,7 +329,7 @@ func (expr *DivideExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sql
 		return kind2, err
 	}
 	buf.WriteString(")")
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *DivideExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -358,7 +358,7 @@ func (expr *DivideExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNo
 
 	f := n1 / n2
 
-	return sqltypes.KindFloat, f, nil
+	return sqltypes.KindFloat64, f, nil
 }
 
 func (expr *DivideExpr) Walk(walker Walker) {
@@ -477,7 +477,7 @@ func (expr *EvenExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) 
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *EvenExpr) Text() string {
@@ -493,7 +493,7 @@ func (expr *EvenExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlty
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *EvenExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -507,10 +507,10 @@ func (expr *EvenExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode
 	}
 	ceilNum := math.Ceil(n)
 	if int64(ceilNum)%2 == 0 {
-		return sqltypes.KindFloat, ceilNum, nil
+		return sqltypes.KindFloat64, ceilNum, nil
 	}
 
-	return sqltypes.KindFloat, ceilNum + 1, nil
+	return sqltypes.KindFloat64, ceilNum + 1, nil
 }
 
 func (expr *EvenExpr) Walk(walker Walker) {
@@ -546,7 +546,7 @@ func (expr *ExpExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *ExpExpr) Text() string {
@@ -567,7 +567,7 @@ func (expr *ExpExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 		return sqltypes.KindError, nil, err
 	}
 	f := math.Exp(n)
-	return sqltypes.KindFloat, f, nil
+	return sqltypes.KindFloat64, f, nil
 }
 
 func (expr *ExpExpr) Walk(walker Walker) {
@@ -616,7 +616,7 @@ func (expr *FloorExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error)
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *FloorExpr) Text() string {
@@ -639,7 +639,7 @@ func (expr *FloorExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlt
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *FloorExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -653,7 +653,7 @@ func (expr *FloorExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNod
 		return sqltypes.KindError, nil, err
 	}
 	if n1 == 0 {
-		return sqltypes.KindFloat, 0.0, nil
+		return sqltypes.KindFloat64, 0.0, nil
 	}
 
 	var n2 float64 = 1
@@ -677,7 +677,7 @@ func (expr *FloorExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNod
 
 	f := math.Floor(n1/n2) * n2
 
-	return sqltypes.KindFloat, f, nil
+	return sqltypes.KindFloat64, f, nil
 }
 
 func (expr *FloorExpr) Walk(walker Walker) {
@@ -915,7 +915,7 @@ func (expr *IntExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *IntExpr) Text() string {
@@ -931,7 +931,7 @@ func (expr *IntExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltyp
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *IntExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -946,7 +946,7 @@ func (expr *IntExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 	}
 
 	f := math.Floor(n)
-	return sqltypes.KindFloat, f, nil
+	return sqltypes.KindFloat64, f, nil
 }
 
 func (expr *IntExpr) Walk(walker Walker) {
@@ -1180,7 +1180,7 @@ func (expr *LgExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *LgExpr) Text() string {
@@ -1196,7 +1196,7 @@ func (expr *LgExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltype
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *LgExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1212,7 +1212,7 @@ func (expr *LgExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) 
 		return sqltypes.KindError, nil, ErrValue
 	}
 	f := math.Log10(n)
-	return sqltypes.KindFloat, f, nil
+	return sqltypes.KindFloat64, f, nil
 }
 
 func (expr *LgExpr) Walk(walker Walker) {
@@ -1248,7 +1248,7 @@ func (expr *LnExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *LnExpr) Text() string {
@@ -1264,7 +1264,7 @@ func (expr *LnExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltype
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *LnExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1280,7 +1280,7 @@ func (expr *LnExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) 
 		return sqltypes.KindError, nil, ErrValue
 	}
 	f := math.Log(n)
-	return sqltypes.KindFloat, f, nil
+	return sqltypes.KindFloat64, f, nil
 }
 
 func (expr *LnExpr) Walk(walker Walker) {
@@ -1329,7 +1329,7 @@ func (expr *LogExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *LogExpr) Text() string {
@@ -1352,7 +1352,7 @@ func (expr *LogExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltyp
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *LogExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1382,13 +1382,13 @@ func (expr *LogExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 		}
 		// return infinity
 		if b == 1 {
-			return sqltypes.KindFloat, math.Inf(0), nil
+			return sqltypes.KindFloat64, math.Inf(0), nil
 		}
 	}
 	f1 := math.Log10(n)
 	f2 := math.Log10(b)
 
-	return sqltypes.KindFloat, f1 / f2, nil
+	return sqltypes.KindFloat64, f1 / f2, nil
 }
 
 func (expr *LogExpr) Walk(walker Walker) {
@@ -1436,7 +1436,7 @@ func (expr *ModExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *ModExpr) Text() string {
@@ -1461,7 +1461,7 @@ func (expr *ModExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltyp
 		return kind2, err
 	}
 	buf.WriteString(")")
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *ModExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1492,10 +1492,10 @@ func (expr *ModExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 	}
 
 	if n1/n2 >= 0 {
-		return sqltypes.KindFloat, f, nil
+		return sqltypes.KindFloat64, f, nil
 	}
 
-	return sqltypes.KindFloat, -f, nil
+	return sqltypes.KindFloat64, -f, nil
 }
 
 func (expr *ModExpr) Walk(walker Walker) {
@@ -1543,7 +1543,7 @@ func (expr *MultiplyExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, err
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *MultiplyExpr) Text() string {
@@ -1568,7 +1568,7 @@ func (expr *MultiplyExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (s
 		return kind2, err
 	}
 	buf.WriteString(")")
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *MultiplyExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1591,7 +1591,7 @@ func (expr *MultiplyExpr) Eval(row sqltypes.SQLRow, formulas map[string]*Formula
 	}
 
 	f := n1 * n2
-	return sqltypes.KindFloat, f, nil
+	return sqltypes.KindFloat64, f, nil
 }
 
 func (expr *MultiplyExpr) Walk(walker Walker) {
@@ -1630,7 +1630,7 @@ func (expr *OddExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *OddExpr) Text() string {
@@ -1653,9 +1653,9 @@ func (expr *OddExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 
 	ceilNum := math.Ceil(n)
 	if int64(ceilNum)%2 == 0 {
-		return sqltypes.KindFloat, ceilNum + 1, nil
+		return sqltypes.KindFloat64, ceilNum + 1, nil
 	}
-	return sqltypes.KindFloat, ceilNum, nil
+	return sqltypes.KindFloat64, ceilNum, nil
 }
 
 func (expr *OddExpr) Walk(walker Walker) {
@@ -1700,7 +1700,7 @@ func (expr *PowerExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *PowerExpr) Text() string {
@@ -1725,7 +1725,7 @@ func (expr *PowerExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlt
 		return kind2, err
 	}
 	buf.WriteString(")")
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *PowerExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1752,7 +1752,7 @@ func (expr *PowerExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNod
 	}
 
 	f := math.Pow(n1, n2)
-	return sqltypes.KindFloat, f, nil
+	return sqltypes.KindFloat64, f, nil
 }
 
 func (expr *PowerExpr) Walk(walker Walker) {
@@ -1804,7 +1804,7 @@ func (expr *RoundExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error)
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *RoundExpr) Text() string {
@@ -1832,7 +1832,7 @@ func (expr *RoundExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlt
 		}
 	}
 	buf.WriteString(")")
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *RoundExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1860,7 +1860,7 @@ func (expr *RoundExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNod
 
 	vDecimal := decimal.NewFromFloat(n1)
 	resultFloat, _ := vDecimal.Round(digit).Float64()
-	return sqltypes.KindFloat, resultFloat, nil
+	return sqltypes.KindFloat64, resultFloat, nil
 }
 
 func (expr *RoundExpr) Walk(walker Walker) {
@@ -1912,7 +1912,7 @@ func (expr *RoundDownExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, er
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *RoundDownExpr) Text() string {
@@ -1952,7 +1952,7 @@ func (expr *RoundDownExpr) Eval(row sqltypes.SQLRow, formulas map[string]*Formul
 	decimalFloat := decimal.NewFromFloat(n1)
 	resultFloat, _ := decimalFloat.RoundDown(digit).Float64()
 
-	return sqltypes.KindFloat, resultFloat, nil
+	return sqltypes.KindFloat64, resultFloat, nil
 }
 
 func (expr *RoundDownExpr) Walk(walker Walker) {
@@ -2004,7 +2004,7 @@ func (expr *RoundUpExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, erro
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *RoundUpExpr) Text() string {
@@ -2044,7 +2044,7 @@ func (expr *RoundUpExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaN
 	decimalFloat := decimal.NewFromFloat(n1)
 	resultFloat, _ := decimalFloat.RoundUp(digit).Float64()
 
-	return sqltypes.KindFloat, resultFloat, nil
+	return sqltypes.KindFloat64, resultFloat, nil
 }
 
 func (expr *RoundUpExpr) Walk(walker Walker) {
@@ -2083,7 +2083,7 @@ func (expr *SignExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) 
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *SignExpr) Text() string {
@@ -2099,7 +2099,7 @@ func (expr *SignExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlty
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *SignExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -2113,11 +2113,11 @@ func (expr *SignExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode
 	}
 
 	if n == 0 {
-		return sqltypes.KindFloat, 0.0, nil
+		return sqltypes.KindFloat64, 0.0, nil
 	} else if n < 0 {
-		return sqltypes.KindFloat, -1.0, nil
+		return sqltypes.KindFloat64, -1.0, nil
 	}
-	return sqltypes.KindFloat, 1.0, nil
+	return sqltypes.KindFloat64, 1.0, nil
 }
 
 func (expr *SignExpr) Walk(walker Walker) {
@@ -2153,7 +2153,7 @@ func (expr *SqrtExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) 
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *SqrtExpr) Text() string {
@@ -2169,7 +2169,7 @@ func (expr *SqrtExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlty
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *SqrtExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -2187,7 +2187,7 @@ func (expr *SqrtExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode
 	}
 
 	f := math.Sqrt(n)
-	return sqltypes.KindFloat, f, nil
+	return sqltypes.KindFloat64, f, nil
 }
 
 func (expr *SqrtExpr) Walk(walker Walker) {
@@ -2232,7 +2232,7 @@ func (expr *SubtractExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, err
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *SubtractExpr) Text() string {
@@ -2257,7 +2257,7 @@ func (expr *SubtractExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (s
 		return kind2, err
 	}
 	buf.WriteString(")")
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *SubtractExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -2283,7 +2283,7 @@ func (expr *SubtractExpr) Eval(row sqltypes.SQLRow, formulas map[string]*Formula
 
 	f := n1 - n2
 
-	return sqltypes.KindFloat, f, nil
+	return sqltypes.KindFloat64, f, nil
 }
 
 func (expr *SubtractExpr) Walk(walker Walker) {
@@ -2326,7 +2326,7 @@ func (expr *SumExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *SumExpr) Text() string {
@@ -2350,7 +2350,7 @@ func (expr *SumExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltyp
 		}
 	}
 	buf.WriteString(")")
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *SumExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -2367,7 +2367,7 @@ func (expr *SumExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 		f = f + n
 	}
 
-	return sqltypes.KindFloat, f, nil
+	return sqltypes.KindFloat64, f, nil
 }
 
 func (expr *SumExpr) Walk(walker Walker) {

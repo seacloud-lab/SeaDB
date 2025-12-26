@@ -240,7 +240,7 @@ func (expr *FindExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) 
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *FindExpr) Text() string {
@@ -275,14 +275,14 @@ func (expr *FindExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqlty
 			return kind, err
 		}
 		b.WriteString(")")
-		return sqltypes.KindFloat, nil
+		return sqltypes.KindFloat64, nil
 	}))
 
 	kind, err := t.Translate(info, buf)
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *FindExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -338,7 +338,7 @@ func (expr *FindExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode
 
 func findIndex(src, find string, pos int) (*ValueExpr, error) {
 	if find == "" && src != "" {
-		return &ValueExpr{K: sqltypes.KindFloat, V: float64(pos + 1)}, nil
+		return &ValueExpr{K: sqltypes.KindFloat64, V: float64(pos + 1)}, nil
 	} else if src == "" {
 		return nil, ErrValue
 	}
@@ -358,7 +358,7 @@ func findIndex(src, find string, pos int) (*ValueExpr, error) {
 	}
 	index = index + pos + 1
 
-	return &ValueExpr{K: sqltypes.KindFloat, V: float64(index)}, nil
+	return &ValueExpr{K: sqltypes.KindFloat64, V: float64(index)}, nil
 }
 
 func utf8Index(str, substr string) int {
@@ -425,7 +425,7 @@ func (expr *LenExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *LenExpr) Text() string {
@@ -441,7 +441,7 @@ func (expr *LenExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltyp
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *LenExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -456,7 +456,7 @@ func (expr *LenExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 
 	utf8Str := utf8string.NewString(str)
 	l := utf8Str.RuneCount()
-	return sqltypes.KindFloat, float64(l), nil
+	return sqltypes.KindFloat64, float64(l), nil
 }
 
 func (expr *LenExpr) Walk(walker Walker) {
@@ -1263,7 +1263,7 @@ func (expr *SearchExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error
 		}
 	}
 
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *SearchExpr) Text() string {
@@ -1296,14 +1296,14 @@ func (expr *SearchExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sql
 			return kind, err
 		}
 		b.WriteString(")")
-		return sqltypes.KindFloat, nil
+		return sqltypes.KindFloat64, nil
 	}))
 
 	kind, err := t.Translate(info, buf)
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *SearchExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
@@ -1890,7 +1890,7 @@ func (expr *ValueKwdExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, err
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *ValueKwdExpr) Text() string {
@@ -1902,7 +1902,7 @@ func (expr *ValueKwdExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (s
 	if err != nil {
 		return kind, err
 	}
-	return sqltypes.KindFloat, nil
+	return sqltypes.KindFloat64, nil
 }
 
 var valueExprReg, _ = regexp.Compile(`[^.\+\-\d\%]`)
@@ -1917,9 +1917,9 @@ func (expr *ValueKwdExpr) Eval(row sqltypes.SQLRow, formulas map[string]*Formula
 	}
 	n, err := convertNumber(v)
 	if err != nil {
-		return sqltypes.KindFloat, 0, nil
+		return sqltypes.KindFloat64, 0, nil
 	}
-	return sqltypes.KindFloat, n, nil
+	return sqltypes.KindFloat64, n, nil
 }
 
 func (expr *ValueKwdExpr) Walk(walker Walker) {
@@ -2012,7 +2012,7 @@ func FormatForConcatenate(kind sqltypes.Kind, value any, isNumber bool, formatMa
 			return result, err
 		}
 		result = getDurationDisplayString(num, formatMap)
-	case sqltypes.KindFloat:
+	case sqltypes.KindFloat64:
 		num, err := convertNumber(value)
 		if err != nil {
 			return result, err

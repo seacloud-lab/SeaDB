@@ -1807,11 +1807,11 @@ yynewstate:
 		}
 	case 3:
 		{
-			yyVAL.node = &ValueExpr{K: sqltypes.KindFloat, V: math.Pi}
+			yyVAL.node = &ValueExpr{K: sqltypes.KindFloat64, V: math.Pi}
 		}
 	case 4:
 		{
-			yyVAL.node = &ValueExpr{K: sqltypes.KindFloat, V: math.E}
+			yyVAL.node = &ValueExpr{K: sqltypes.KindFloat64, V: math.E}
 		}
 	case 5:
 		{
@@ -2435,7 +2435,7 @@ yynewstate:
 		}
 	case 156:
 		{
-			yyVAL.node = &ValueExpr{K: sqltypes.KindFloat, V: yyS[yypt-0].literal}
+			yyVAL.node = &ValueExpr{K: sqltypes.KindFloat64, V: yyS[yypt-0].literal}
 		}
 	case 158:
 		{

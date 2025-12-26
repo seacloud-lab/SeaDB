@@ -104,58 +104,12 @@ func (s *SQLSlice) FirstDisplayValue() (Kind, interface{}) {
 }
 
 func (s *SQLSlice) Has(v interface{}) (bool, error) {
-	switch v2 := v.(type) {
-	case float64:
-		for _, e := range s.Elements {
-			v1, _ := ToFloat64(e)
-			if v1 == v2 {
-				return true, nil
-			}
+	for _, e := range s.Elements {
+		if CompareAscNF(e, v) == 0 {
+			return true, nil
 		}
-		return false, nil
-	case int64:
-		for _, e := range s.Elements {
-			v1, _ := ToInt64(e)
-			if v1 == v2 {
-				return true, nil
-			}
-		}
-		return false, nil
-	case bool:
-		for _, e := range s.Elements {
-			v1, _ := e.(bool)
-			if v1 == v2 {
-				return true, nil
-			}
-		}
-		return false, nil
-	case string:
-		for _, e := range s.Elements {
-			v1, _ := e.(string)
-			if v1 == v2 {
-				return true, nil
-			}
-		}
-		return false, nil
-	case time.Time:
-		for _, e := range s.Elements {
-			v1, _ := GetRealTime(e)
-			if v1.Unix() == v2.Unix() {
-				return true, nil
-			}
-		}
-		return false, nil
-	case Time:
-		for _, e := range s.Elements {
-			v1, _ := GetRealTime(e)
-			if v1.Unix() == v2.Unix() {
-				return true, nil
-			}
-		}
-		return false, nil
 	}
-
-	return false, fmt.Errorf("unsupported type of value")
+	return false, nil
 }
 
 func (s *SQLSlice) Like(pattern *regexp.Regexp, matchCase bool) bool {
@@ -339,14 +293,43 @@ func compare(v1, v2 interface{}) int {
 		} else {
 			return -1
 		}
-	case int64:
-		y, _ := ToInt64(v2)
-		if x == y {
-			return 0
-		} else if x > y {
-			return +1
+	case float32:
+		if y, ok := v2.(float32); ok {
+			if x == y {
+				return 0
+			} else if x > y {
+				return +1
+			} else {
+				return -1
+			}
 		} else {
-			return -1
+			y, _ := ToFloat64(v2)
+			if float64(x) == y {
+				return 0
+			} else if float64(x) > y {
+				return +1
+			} else {
+				return -1
+			}
+		}
+	case int64:
+		if y, ok := v2.(int64); ok {
+			if x == y {
+				return 0
+			} else if x > y {
+				return +1
+			} else {
+				return -1
+			}
+		} else {
+			y, _ := ToFloat64(v2)
+			if float64(x) == y {
+				return 0
+			} else if float64(x) > y {
+				return +1
+			} else {
+				return -1
+			}
 		}
 	case string:
 		y, _ := v2.(string)
@@ -413,8 +396,22 @@ func ToFloat64(value any) (float64, bool) {
 	switch v := value.(type) {
 	case float64:
 		return v, true
+	case float32:
+		return float64(v), true
 	case int64:
 		return float64(v), true
+	}
+	return 0, false
+}
+
+func ToFloat32(value any) (float32, bool) {
+	switch v := value.(type) {
+	case float64:
+		return float32(v), true
+	case float32:
+		return v, true
+	case int64:
+		return float32(v), true
 	}
 	return 0, false
 }
@@ -422,6 +419,8 @@ func ToFloat64(value any) (float64, bool) {
 func ToInt64(value any) (int64, bool) {
 	switch v := value.(type) {
 	case float64:
+		return int64(v), true
+	case float32:
 		return int64(v), true
 	case int64:
 		return v, true
@@ -483,6 +482,7 @@ const (
 	sizeOfPKey      = int(unsafe.Sizeof(uint64(0)))
 	sizeOfBool      = int(unsafe.Sizeof(bool(false)))
 	sizeOfFloat     = int(unsafe.Sizeof(float64(0)))
+	sizeOfFloat32   = int(unsafe.Sizeof(float32(0)))
 	sizeOfInt       = int(unsafe.Sizeof(int64(0)))
 	sizeOfString    = int(unsafe.Sizeof(string("")))
 	sizeOfTime      = int(unsafe.Sizeof(time.Time{}))
@@ -498,6 +498,8 @@ func SizeOf(a interface{}) int {
 		return sizeOfBool
 	case float64:
 		return sizeOfFloat
+	case float32:
+		return sizeOfFloat32
 	case int64:
 		return sizeOfInt
 	case string:

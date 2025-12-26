@@ -75,13 +75,15 @@ func unmarshalList(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 	var offset int
 
 	switch fd.Kind() {
-	case protoreflect.DoubleKind, protoreflect.Int64Kind, protoreflect.BoolKind:
+	case protoreflect.DoubleKind, protoreflect.Int64Kind, protoreflect.BoolKind, protoreflect.FloatKind:
 		if fd.Kind() == protoreflect.DoubleKind {
-			slice = NewSQLSlice(KindFloat)
+			slice = NewSQLSlice(KindFloat64)
 		} else if fd.Kind() == protoreflect.Int64Kind {
 			slice = NewSQLSlice(KindInt)
 		} else if fd.Kind() == protoreflect.BoolKind {
 			slice = NewSQLSlice(KindBool)
+		} else if fd.Kind() == protoreflect.FloatKind {
+			slice = NewSQLSlice(KindFloat32)
 		}
 		v, n := unmarshalPackedScalar(data, fd)
 		if n < 0 {
@@ -209,6 +211,26 @@ func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor) (any, i
 		}
 		return out, offset
 
+	case protoreflect.FloatKind:
+		b, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return nil, -1
+		}
+		if len(b)%4 != 0 {
+			return nil, -1
+		}
+		offset += n
+		var out []any
+		for len(b) > 0 {
+			v, n := protowire.ConsumeFixed32(b)
+			if n < 0 {
+				return nil, -1
+			}
+			b = b[n:]
+			out = append(out, math.Float32frombits(v))
+		}
+		return out, offset
+
 	case protoreflect.StringKind:
 		v, n := protowire.ConsumeBytes(data)
 		if n < 0 {
@@ -316,6 +338,18 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 			return nil, -1
 		}
 
+	case protoreflect.FloatKind:
+		if tp == protowire.Fixed32Type {
+			v, n := protowire.ConsumeFixed32(data)
+			if n < 0 {
+				return nil, -1
+			}
+			offset += n
+			return math.Float32frombits(v), offset
+		} else {
+			return nil, -1
+		}
+
 	case protoreflect.StringKind:
 		if tp != protowire.BytesType {
 			return nil, -1
@@ -400,7 +434,7 @@ func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflec
 		return value.String()
 	case protoreflect.DoubleKind:
 		if fieldDesc.IsList() {
-			slice := NewSQLSlice(KindFloat)
+			slice := NewSQLSlice(KindFloat64)
 			list := value.List()
 			for i := 0; i < list.Len(); i++ {
 				slice.Elements = append(slice.Elements, list.Get(i).Float())
@@ -408,6 +442,16 @@ func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflec
 			return slice
 		}
 		return value.Float()
+	case protoreflect.FloatKind:
+		if fieldDesc.IsList() {
+			slice := NewSQLSlice(KindFloat32)
+			list := value.List()
+			for i := 0; i < list.Len(); i++ {
+				slice.Elements = append(slice.Elements, float32(list.Get(i).Float()))
+			}
+			return slice
+		}
+		return float32(value.Float())
 	case protoreflect.Int64Kind:
 		if fieldDesc.IsList() {
 			slice := NewSQLSlice(KindInt)

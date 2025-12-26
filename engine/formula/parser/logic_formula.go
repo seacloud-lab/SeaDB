@@ -150,7 +150,7 @@ func (expr *IfExpr) Text() string {
 func (expr *IfExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltypes.Kind, error) {
 	var castFunc func(Translator) *CastExpr
 	switch expr.Kind {
-	case sqltypes.KindFloat:
+	case sqltypes.KindFloat64:
 		castFunc = CastToDouble
 	case sqltypes.KindDuration:
 		castFunc = CastToInteger
@@ -280,7 +280,7 @@ func (expr *IfsExpr) Text() string {
 func (expr *IfsExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltypes.Kind, error) {
 	var castFunc func(Translator) *CastExpr
 	switch expr.Kind {
-	case sqltypes.KindFloat:
+	case sqltypes.KindFloat64:
 		castFunc = CastToDouble
 	case sqltypes.KindDuration:
 		castFunc = CastToInteger

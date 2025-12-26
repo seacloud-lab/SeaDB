@@ -527,7 +527,8 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, table *bm.Tabl
 	case cond.hasLower || cond.hasUpper:
 		kind := index.ColumnKinds[0]
 		if kind != sqltypes.KindTime &&
-			kind != sqltypes.KindFloat &&
+			kind != sqltypes.KindFloat64 &&
+			kind != sqltypes.KindFloat32 &&
 			kind != sqltypes.KindInt &&
 			kind != sqltypes.KindString {
 			return
