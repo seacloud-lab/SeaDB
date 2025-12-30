@@ -186,18 +186,26 @@ func CreateTable(baseID, tableName string) (string, error) {
 	}
 
 	base.meta.Lock()
-	defer base.meta.Unlock()
 
 	err = table.NewRowSchema()
 	if err != nil {
+		base.meta.Unlock()
 		return "", err
 	}
 
 	err = table.SaveMetadata(true)
 	if err != nil {
+		base.meta.Unlock()
 		return "", err
 	}
 	table.UpdateStats(true)
+
+	base.meta.Unlock()
+
+	err = table.CreateIndex(context.Background(), true, []string{"_pk"})
+	if err != nil {
+		log.Errorf("failed to create _pk index: %v", err)
+	}
 
 	return tableId, nil
 }

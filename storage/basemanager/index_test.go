@@ -480,6 +480,9 @@ func checkIndexExists(table *Table, rows []sqltypes.Row, wantedPKs []uint64) err
 	defer wtx.Close()
 
 	for _, index := range table.Indexes {
+		if index.ColumnKeys[0] == "_pk" {
+			continue
+		}
 		itemsByPK := make(map[uint64]*IndexItem)
 
 		for _, row := range rows {
@@ -522,6 +525,9 @@ func checkIndexNotExists(table *Table, rows []sqltypes.Row) error {
 	defer wtx.Close()
 
 	for _, index := range table.Indexes {
+		if index.ColumnKeys[0] == "_pk" {
+			continue
+		}
 		itemsByPK := make(map[uint64]*IndexItem)
 
 		for _, row := range rows {

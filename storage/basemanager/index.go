@@ -385,6 +385,9 @@ func (index *Index) delete(item *Item, wtx *fkv.WTX) error {
 func (index *Index) updateExpanded(item *Item, values []interface{}, wtx *fkv.WTX, im IndexModification) error {
 	if len(values) < len(index.columns) {
 		col := index.columns[len(values)]
+		if col.Key == "_pk" {
+			return index.updateExpanded(item, append(values, float64(item.key)), wtx, im)
+		}
 		if col.Kind != sqltypes.KindSlice || item.row[col.Key] == nil {
 			return index.updateExpanded(item, append(values, item.row[col.Key]), wtx, im)
 		}
