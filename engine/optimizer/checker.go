@@ -522,7 +522,16 @@ func expandAsteriskField(qc *queryContext, stmt *ast.SelectStmt) ([]*ast.SelectF
 			tableNames = append(tableNames, field.WildCard.Table)
 		} else if field.WildCard.Table != "" {
 			baseIDs = append(baseIDs, qc.kvBase.ID)
-			tableNames = append(tableNames, field.WildCard.Table)
+			tableName := field.WildCard.Table
+			tblRef := qc.tblRefs[TableKey(qc.kvBase.ID, tableName)]
+			if tblRef == nil {
+				// check alias of table name
+				tblRef = qc.tblRefs[tableName]
+			}
+			if tblRef == nil {
+				return nil, fmt.Errorf("unknown table %s", tableName)
+			}
+			tableNames = append(tableNames, tblRef.Name)
 		} else if stmt.From == nil || len(stmt.From.Refs.List) == 0 {
 			return nil, fmt.Errorf("no tables used for asterisk field")
 		} else {
@@ -602,7 +611,13 @@ func produceOutputColumn(qc *queryContext, index int, field *ast.SelectField, ki
 	}
 
 	if isJoinStmt {
-		output.ID = fmt.Sprintf("%04d", index)
+		if convertKeys && output.TableName == "" {
+			output.ID = output.Name
+		} else if convertKeys {
+			output.ID = fmt.Sprintf("%s.%s", output.TableName, output.Name)
+		} else {
+			output.ID = fmt.Sprintf("%04d", index)
+		}
 	} else if convertKeys {
 		output.ID = output.Name
 	} else {
@@ -998,6 +1013,8 @@ func extractAndCheckJoinConditions(qc *queryContext, stmt *ast.SelectStmt) error
 
 func extractJoinConditions(qc *queryContext, node ast.ExprNode) {
 	switch x := node.(type) {
+	case *ast.ParenthesesExpr:
+		extractJoinConditions(qc, x.Expr)
 	case *ast.BoolExpr:
 		if x.BoolOp != ast.AndExprType {
 			break
