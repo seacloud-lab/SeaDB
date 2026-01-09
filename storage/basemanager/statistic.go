@@ -17,6 +17,9 @@ const (
 	StatisticRefreshThreshold float64 = 0.1
 
 	SampleRowCount int = 30000
+
+	SampleStringLimit int = 100
+	SampleSliceLimit  int = SampleRowCount * 10
 )
 
 // UpdateStats updates the table and column statistics.
@@ -165,17 +168,25 @@ func (table *Table) generateHistogram(col *sqltypes.Column, rows []*sqltypes.KVR
 		}
 	} else if col.Kind == sqltypes.KindSlice {
 		for _, row := range rows {
-			slice, _ := row.Get(col.Key).(*sqltypes.SQLSlice)
+			slice, _ := row.GetWithoutCache(col.Key).(*sqltypes.SQLSlice)
 			if slice != nil {
 				values = append(values, slice.Elements...)
 			} else {
 				values = append(values, nil)
 			}
+			if len(values) > SampleSliceLimit {
+				break
+			}
 		}
 	} else {
 		values = make([]any, len(rows))
 		for i, row := range rows {
-			values[i] = row.Get(col.Key)
+			value := row.GetWithoutCache(col.Key)
+			if s, ok := value.(string); ok && len(s) > SampleStringLimit {
+				values[i] = s[:SampleStringLimit]
+			} else {
+				values[i] = value
+			}
 		}
 	}
 
