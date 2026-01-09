@@ -758,3 +758,42 @@ func getExtendedField(key string, expr ast.ExprNode) plans.ExtendedField {
 		}
 	}
 }
+
+func walkTableRefs(rs ast.ResultSet, cb func(*ast.TableRef) error) error {
+	if rs == nil {
+		return nil
+	}
+	switch x := rs.(type) {
+	case *ast.TableRef:
+		return cb(x)
+	case *ast.JoinTable:
+		if err := walkTableRefs(x.Left, cb); err != nil {
+			return err
+		}
+		if err := walkTableRefs(x.Right, cb); err != nil {
+			return err
+		}
+		return nil
+	}
+	return fmt.Errorf("invalid result set")
+}
+
+func walkJoinTables(rs ast.ResultSet, cb func(*ast.JoinTable) error) error {
+	if rs == nil {
+		return nil
+	}
+	switch x := rs.(type) {
+	case *ast.JoinTable:
+		if err := walkJoinTables(x.Left, cb); err != nil {
+			return err
+		}
+		if err := cb(x); err != nil {
+			return err
+		}
+		if err := walkJoinTables(x.Right, cb); err != nil {
+			return err
+		}
+		return nil
+	}
+	return nil
+}

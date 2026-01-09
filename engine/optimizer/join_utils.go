@@ -63,6 +63,47 @@ func (tree *JoinTree) Find(elements ...*TableElement) (*TableSet, bool) {
 	return nil, false
 }
 
+type LeftJoinTree struct {
+	root *LeftJoinNode
+}
+
+type LeftJoinNode struct {
+	left  *LeftJoinNode
+	right *LeftJoinNode
+
+	elements           []*TableElement
+	onExpr             ast.ExprNode
+	leftJoinConditions []JoinCondition
+
+	// ts is the TableSet associated with this LEFT JOIN node.
+	// It is used during query planning to generate LEFT JOIN plans
+	// and to attach pushed-down predicates.
+	ts *TableSet
+}
+
+func (tree *LeftJoinTree) Find(elements ...*TableElement) (*LeftJoinNode, bool) {
+	if len(elements) == 0 {
+		return nil, false
+	}
+
+	sort.Slice(elements, func(i, j int) bool {
+		v1 := TableKey(elements[i].baseID, elements[i].tableID)
+		v2 := TableKey(elements[j].baseID, elements[j].tableID)
+		return v1 < v2
+	})
+
+	// Traverse the LEFT JOIN tree along the left branch.
+	node := tree.root
+	for node != nil {
+		if reflect.DeepEqual(node.elements, elements) {
+			return node, true
+		}
+		node = node.left
+	}
+
+	return nil, false
+}
+
 type TableSet struct {
 	// tableElems is a sorted slice of table elements.
 	tableElems []*TableElement
@@ -84,6 +125,9 @@ type TableSet struct {
 
 	// predicatesSelectivity is the selectivity of predicates.
 	predicateSelectivity float64
+
+	// leftJoinTree is a left join tree structure created based on the JoinTable.
+	leftJoinTree *LeftJoinTree
 }
 
 type TableElement struct {

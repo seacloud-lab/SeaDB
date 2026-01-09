@@ -240,6 +240,9 @@ var tokenMap = map[string]int{
 	"NONE":     none,
 	"OF":       of,
 	"EXACTLY":  exactly,
+	"LEFT":     left,
+	"JOIN":     join,
+	"ON":       on,
 }
 
 var aggFuncTokenMap = map[string]int{

@@ -179,21 +179,37 @@ type TableName struct {
 	Name   string
 }
 
+type ResultSet interface {
+	Node
+	resultSet()
+}
+
 type TableRef struct {
 	node
 	Name   *TableName
 	AsName string
 }
 
+func (*TableRef) resultSet() {}
+
 type TableRefs struct {
 	node
-	List []*TableRef
+	List []ResultSet
 }
 
 type TableRefsClause struct {
 	node
 	Refs *TableRefs
 }
+
+type JoinTable struct {
+	node
+	Left  ResultSet
+	Right ResultSet
+	On    ExprNode
+}
+
+func (*JoinTable) resultSet() {}
 
 type GroupByClause struct {
 	node
