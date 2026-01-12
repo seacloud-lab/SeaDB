@@ -133,6 +133,29 @@ func (row *KVRow) Get(key string) interface{} {
 	return v
 }
 
+func (row *KVRow) GetWithoutCache(key string) interface{} {
+	if row.ForJoin {
+		value, ok := row.JoinCache.Load(key)
+		if ok {
+			return value
+		}
+	} else {
+		value, ok := row.Cache[key]
+		if ok {
+			return value
+		}
+	}
+
+	if row.Descriptor == nil {
+		return nil
+	}
+
+	fieldName := protoreflect.Name("_" + key)
+	v := UnmarshalValue(row.Raw, row.Descriptor, fieldName)
+
+	return v
+}
+
 func (row *KVRow) Set(key string, val interface{}) {
 	if row.ForJoin {
 		row.JoinCache.Store(key, val)
