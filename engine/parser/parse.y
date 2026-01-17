@@ -867,6 +867,10 @@ TableRef:
     {
         $$ = $1
     }
+|   '(' JoinTable ')'
+    {
+        $$ = $2
+    }
 
 TableName:
     Identifier

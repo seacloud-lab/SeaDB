@@ -2913,6 +2913,19 @@ func Example_left_join_11() {
 	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2 | 18
 }
 
+func Example_left_join_12() {
+	run("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join (tb b left join formula_table1 c on c._pk = b._pk) on b.size = a.sum")
+	// Unordered output:
+	// "WT6Ze2UtS1Wh-_UJ7QIHzz" | null | null | null | null
+	// "WT6Ze2UtS1Wh-_UJ7QIHHg" | 4 | null | null | null
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | 2 | null
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | 3 | null
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | 3 | null
+}
+
 func Example_m_select() {
 	runLarge("SELECT `multi` FROM explain_table_1 WHERE `multi` HAS ALL OF ('foo','bar','baz') LIMIT 1;")
 	// Unordered Output:

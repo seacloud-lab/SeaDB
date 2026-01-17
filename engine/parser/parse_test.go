@@ -39,6 +39,7 @@ func TestParse(t *testing.T) {
 		{" SELECT a.name,a.age, b.name,b.age FROM tb_name1 AS a,tb_name2 AS b WHERE a.id=b.id", nil},
 		{" SELECT a.name,a.age, b.name,b.age FROM tb_name1 AS a left join tb_name2 AS b ON a.id=b.id", nil},
 		{" SELECT a.name,a.age, b.name,b.age FROM tb_name1 AS a left join tb_name2 AS b ON a.id=b.id left join c on c.id=b.id", nil},
+		{" SELECT a.name,a.age, b.name,b.age FROM tb_name1 AS a left join (tb_name2 AS b left join c on c.id=b.id) on a.id=b.id", nil},
 		{"SELECT .123+123", nil},
 		{"SELECT .123+.123", nil},
 		{"SELECT .123-123", nil},

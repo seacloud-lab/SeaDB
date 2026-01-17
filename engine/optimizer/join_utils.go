@@ -75,10 +75,10 @@ type LeftJoinNode struct {
 	onExpr             ast.ExprNode
 	leftJoinConditions []JoinCondition
 
-	// ts is the TableSet associated with this LEFT JOIN node.
-	// It is used during query planning to generate LEFT JOIN plans
-	// and to attach pushed-down predicates.
-	ts *TableSet
+	predicates           []ast.ExprNode
+	plans                *PlanGroup
+	tableRows            float64
+	predicateSelectivity float64
 }
 
 func (tree *LeftJoinTree) Find(elements ...*TableElement) (*LeftJoinNode, bool) {
@@ -127,6 +127,8 @@ type TableSet struct {
 	predicateSelectivity float64
 
 	// leftJoinTree is a left join tree structure created based on the JoinTable.
+	// If leftJoinTree is not nil, then all other fields in TableSet are empty,
+	// and tableElms contains only the first table of the left join as a representative.
 	leftJoinTree *LeftJoinTree
 }
 
