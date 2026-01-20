@@ -81,7 +81,7 @@ type LeftJoinNode struct {
 	predicateSelectivity float64
 }
 
-func (tree *LeftJoinTree) Find(elements ...*TableElement) (*LeftJoinNode, bool) {
+func (tree *LeftJoinTree) FindLeftmost(elements ...*TableElement) (*LeftJoinNode, bool) {
 	if len(elements) == 0 {
 		return nil, false
 	}
@@ -92,7 +92,10 @@ func (tree *LeftJoinTree) Find(elements ...*TableElement) (*LeftJoinNode, bool) 
 		return v1 < v2
 	})
 
-	// Traverse the LEFT JOIN tree along the left branch.
+	// When pushing down WHERE conditions, they are only pushed to the left branch.
+	// This is because if they are pushed to the right branch, then when the condition
+	// is not satisfied, the LEFT JOIN would still output the left-branch row with NULLs
+	// on the right, whereas in reality this row should be filtered out.
 	node := tree.root
 	for node != nil {
 		if reflect.DeepEqual(node.elements, elements) {

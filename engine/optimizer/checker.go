@@ -452,13 +452,7 @@ func checkSQLFrom(qc *queryContext, from *ast.TableRefsClause, params []any) err
 	}
 
 	for _, ref := range from.Refs.List {
-		err = walkJoinTables(ref, func(node *ast.JoinTable) error {
-			_, _, err := checkExpr(qc, node.On, nil)
-			if err != nil {
-				return err
-			}
-			return nil
-		})
+		_, _, err := checkJoinOnExpr(qc, ref)
 		if err != nil {
 			return err
 		}
@@ -528,6 +522,53 @@ func tableInBase(name string, bases *Bases) (string, error) {
 		return "", fmt.Errorf("no such table: %s", name)
 	}
 	return baseID, nil
+}
+
+func checkJoinOnExpr(qc *queryContext, rs ast.ResultSet) ([]string, []string, error) {
+	if rs == nil {
+		return nil, nil, nil
+	}
+	switch x := rs.(type) {
+	case *ast.JoinTable:
+		leftTableNames, leftColNames, err := checkJoinOnExpr(qc, x.Left)
+		if err != nil {
+			return nil, nil, err
+		}
+		rightTableNames, rightColNames, err := checkJoinOnExpr(qc, x.Right)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		tableNames := append(leftTableNames, rightTableNames...)
+		colNames := append(leftColNames, rightColNames...)
+
+		// Columns referenced in the LEFT JOIN ON clause only appear in the tables on either side of the join.
+		tblRefs := make(map[string]*ast.TableNameRef)
+		tblCols := make(map[string]sqltypes.Columns)
+		for _, tblName := range tableNames {
+			tblRefs[tblName] = qc.tblRefs[tblName]
+		}
+		for _, colName := range colNames {
+			tblCols[colName] = qc.tblCols[colName]
+		}
+		_, _, err = x.On.Check(tblRefs, tblCols, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		return tableNames, colNames, nil
+	case *ast.TableRef:
+		var tableName string
+		baseID := x.Name.Schema
+		name := x.Name.Name
+		colName := TableKey(baseID, name)
+		if x.AsName != "" {
+			tableName = x.AsName
+		} else {
+			tableName = TableKey(baseID, name)
+		}
+		return []string{tableName}, []string{colName}, nil
+	}
+	return nil, nil, nil
 }
 
 func checkSQLSelectList(qc *queryContext, stmt *ast.SelectStmt, convertKeys, convertLink bool, convertDate bool) error {

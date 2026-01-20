@@ -147,9 +147,7 @@ func (planner *SelectPlanner) buildJoinTree() error {
 //
 // Constraints enforced during construction:
 //  1. Each JOIN must have valid ON conditions.
-//  2. Every referenced table in a join condition must appear on both
-//     the left and right sides of the JOIN.
-//  3. The final tree must contain at least two table elements.
+//  2. The final tree must contain at least two table elements.
 //
 // The returned TableSet contains the first table element as the base
 // table and holds the constructed LeftJoinTree for later planning
@@ -304,7 +302,7 @@ func (planner *SelectPlanner) pushdownLeftJoinPredicates(elements []*TableElemen
 	}
 
 	if joinTree != nil {
-		joinNode, ok := joinTree.Find(elements...)
+		joinNode, ok := joinTree.FindLeftmost(elements...)
 		if ok {
 			joinNode.predicates = append(joinNode.predicates, node)
 			return
@@ -406,10 +404,11 @@ func (planner *SelectPlanner) calculateLeftJoinRows(root *LeftJoinNode) {
 	root.predicateSelectivity = estimateSelectivity(planner.qc, mixPredicates(root.predicates))
 	if len(root.elements) > 1 {
 		var rows float64
+		leftRows := left.tableRows * left.predicateSelectivity
 		if right.tableRows == 0 {
-			rows = left.tableRows * left.predicateSelectivity
+			rows = leftRows
 		} else {
-			rows = left.tableRows * left.predicateSelectivity * right.tableRows * right.predicateSelectivity
+			rows = leftRows * right.tableRows * right.predicateSelectivity
 		}
 
 		for _, cond := range root.leftJoinConditions {
@@ -439,7 +438,7 @@ func (planner *SelectPlanner) calculateLeftJoinRows(root *LeftJoinNode) {
 			}
 		}
 
-		root.tableRows = max(rows, 0)
+		root.tableRows = max(rows, leftRows)
 	} else if len(root.elements) == 1 {
 		element := root.elements[0]
 		root.tableRows = float64(planner.tableStats[TableKey(element.baseID, element.tableID)].RowCount)
