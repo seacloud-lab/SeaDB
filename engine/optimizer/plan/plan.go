@@ -226,8 +226,11 @@ type LoopJoinOp struct {
 	InnerTableFilter ast.ExprNode
 	MultiTableFilter ast.ExprNode
 
-	joinType JoinType
+	// The OnFilter is used to check whether the outer table and the inner table match.
+	// When used in a LEFT JOIN, if the OnFilter condition is not satisfied, it is treated
+	// as having no matching row, which is fundamentally different from MultiTableFilter.
 	OnFilter ast.ExprNode
+	joinType JoinType
 
 	// SelectList is empty unless current operator is the root operator of a
 	// JOIN tree.
@@ -287,6 +290,9 @@ type MergeJoinOp struct {
 
 	Filter ast.ExprNode
 
+	// The OnFilter is used to check whether the outer table and the inner table match.
+	// When used in a LEFT JOIN, if the OnFilter condition is not satisfied, it is treated
+	// as having no matching row, which is fundamentally different from MultiTableFilter.
 	OnFilter ast.ExprNode
 	joinType JoinType
 
