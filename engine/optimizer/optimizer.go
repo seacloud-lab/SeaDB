@@ -155,17 +155,17 @@ func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx fkv.Txn) *exec
 	case *plans.TableScanOp:
 		kvBase := qc.bases.KV[x.BaseID]
 		key := TableKey(x.BaseID, x.TableName)
-		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key])
+		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key])
 		execNode.Op = execute.NewTableScanOp(x, qc.ctx, qc.wg, kvBase, queryColumns, tx)
 	case *plans.IndexScanOp:
 		kvBase := qc.bases.KV[x.BaseID]
 		key := TableKey(x.BaseID, x.TableName)
-		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key])
+		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key])
 		execNode.Op = execute.NewIndexScanOp(x, qc.ctx, qc.wg, kvBase, queryColumns, tx)
 	case *plans.LoopJoinOp:
 		kvBase := qc.bases.KV[x.InnerBaseID]
 		key := TableKey(x.InnerBaseID, x.InnerTableName)
-		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key])
+		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key])
 		execNode.Op = execute.NewLoopJoinOp(x, qc.ctx, qc.wg, kvBase, queryColumns, tx)
 	case *plans.MergeJoinOp:
 		execNode.Op = execute.NewMergeJoinOp(x, qc.ctx, qc.wg)

@@ -20,7 +20,8 @@ func TestMarshalKVRow(t *testing.T) {
 	}
 
 	rowDesc := createDescriptor()
-	val, err := UnmarshalSQLRow(map[int]protoreflect.MessageDescriptor{-1: rowDesc}, chunk)
+	meta := createRowMeta(rowDesc)
+	val, err := UnmarshalSQLRow(map[int]*KVRowMeta{-1: meta}, chunk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +49,7 @@ func TestMarshalRow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rowDesc := createDescriptor()
-	val, err := UnmarshalSQLRow(map[int]protoreflect.MessageDescriptor{-1: rowDesc}, chunk)
+	val, err := UnmarshalSQLRow(map[int]*KVRowMeta{-1: nil}, chunk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,8 @@ func TestMarshalJointRow(t *testing.T) {
 	}
 
 	rowDesc := createDescriptor()
-	val, err := UnmarshalSQLRow(map[int]protoreflect.MessageDescriptor{0: rowDesc, 1: rowDesc}, chunk)
+	meta := createRowMeta(rowDesc)
+	val, err := UnmarshalSQLRow(map[int]*KVRowMeta{0: meta, 1: meta}, chunk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,8 @@ func createKVRow(forJoin bool) *KVRow {
 		panic(err)
 	}
 
-	row := NewKVRow(rowDesc, 1, raw, forJoin)
+	meta := NewKVRowMeta(rowDesc, map[string]int{"foo": 0})
+	row := NewKVRow(1, raw, meta)
 	row.Set("bar", "bar")
 	return row
 }
@@ -150,6 +152,14 @@ func createDescriptor() protoreflect.MessageDescriptor {
 	rowDesc := fileDesc.Messages().ByName("Row")
 
 	return rowDesc
+}
+
+func createRowMeta(rowDesc protoreflect.MessageDescriptor) *KVRowMeta {
+	meta := new(KVRowMeta)
+	meta.Descriptor = rowDesc
+	meta.ReusedColumnIndex = map[string]int{"foo": 0}
+
+	return meta
 }
 
 func createRow() SQLRow {

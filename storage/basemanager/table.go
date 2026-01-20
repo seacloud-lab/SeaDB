@@ -740,7 +740,7 @@ func (table *Table) ScanAndUpdateRowCount() error {
 
 	var count int
 
-	it := table.ScanKVRows(false, rtx)
+	it := table.ScanKVRows(nil, rtx)
 	for range it.Range() {
 		count++
 	}
@@ -764,7 +764,7 @@ type Item struct {
 
 // ReadRow reads a row by its primary key
 // If tx is nil, a new transaction will be created.
-func (table *Table) ReadRow(key uint64, forJoin bool, tx fkv.Txn) (*sqltypes.KVRow, error) {
+func (table *Table) ReadRow(key uint64, reusedColumnIndex map[string]int, tx fkv.Txn) (*sqltypes.KVRow, error) {
 	if tx == nil {
 		var err error
 		tx, err = table.Base.NewReadTx()
@@ -782,11 +782,12 @@ func (table *Table) ReadRow(key uint64, forJoin bool, tx fkv.Txn) (*sqltypes.KVR
 		return nil, fmt.Errorf("failed to get db item: %w", err)
 	}
 	descriptor := table.rowSchema.Messages().ByName("Row")
-	row := sqltypes.NewKVRow(descriptor, key, value, forJoin)
+	meta := sqltypes.NewKVRowMeta(descriptor, reusedColumnIndex)
+	row := sqltypes.NewKVRow(key, value, meta)
 	return row, nil
 }
 
-func (table *Table) ReadRows(pkeys []uint64, forJoin bool, tx fkv.Txn) ([]*sqltypes.KVRow, error) {
+func (table *Table) ReadRows(pkeys []uint64, reusedColumnIndex map[string]int, tx fkv.Txn) ([]*sqltypes.KVRow, error) {
 	if tx == nil {
 		var err error
 		tx, err = table.Base.NewReadTx()
@@ -810,13 +811,14 @@ func (table *Table) ReadRows(pkeys []uint64, forJoin bool, tx fkv.Txn) ([]*sqlty
 	}
 
 	descriptor := table.rowSchema.Messages().ByName("Row")
+	meta := sqltypes.NewKVRowMeta(descriptor, reusedColumnIndex)
 	var rows []*sqltypes.KVRow
 	for i, val := range vals {
 		if val == nil {
 			rows = append(rows, nil)
 			continue
 		}
-		row := sqltypes.NewKVRow(descriptor, pkeys[i], val, forJoin)
+		row := sqltypes.NewKVRow(pkeys[i], val, meta)
 		rows = append(rows, row)
 	}
 
@@ -845,14 +847,15 @@ func (table *Table) readRow(key uint64, tx fkv.Txn) (sqltypes.Row, error) {
 	return row, nil
 }
 
-func (table *Table) ScanKVRows(forJoin bool, tx fkv.Txn) *utils.Iter[*sqltypes.KVRow] {
+func (table *Table) ScanKVRows(reusedColumnIndex map[string]int, tx fkv.Txn) *utils.Iter[*sqltypes.KVRow] {
 	return utils.NewIter(func(yield func(*sqltypes.KVRow) bool) error {
 		descriptor := table.rowSchema.Messages().ByName("Row")
+		meta := sqltypes.NewKVRowMeta(descriptor, reusedColumnIndex)
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
 		it := tx.Scan(prefix, nil, false)
 		for key, val := range it.Range() {
 			pkey := binary.BigEndian.Uint64(key[5:])
-			kvRow := sqltypes.NewKVRow(descriptor, pkey, val, forJoin)
+			kvRow := sqltypes.NewKVRow(pkey, val, meta)
 			if !yield(kvRow) {
 				return nil
 			}

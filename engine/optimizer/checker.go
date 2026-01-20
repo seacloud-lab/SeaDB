@@ -35,6 +35,9 @@ type queryContext struct {
 	// FilterColumns contains all referenced column keys by where
 	FilterColumns map[string][]string
 
+	// ReusedColumns records columns that are accessed multiple times.
+	ReusedColumns map[string]map[string]int
+
 	// ctx and cancel are used to stop the operator in the middle of the
 	// execution.
 	ctx    context.Context
@@ -125,6 +128,7 @@ func NewQueryContext(ctx context.Context, wg *sync.WaitGroup, bases *Bases) *que
 		groupMap:       make(map[string]int),
 		RefColumns:     make(map[string][]string),
 		FilterColumns:  make(map[string][]string),
+		ReusedColumns:  make(map[string]map[string]int),
 		txById:         make(map[string]fkv.Txn),
 		tableJoinIndex: make(map[string]int),
 		wg:             wg,
@@ -1048,8 +1052,8 @@ type TableColumn struct {
 }
 
 func extractRefColumns(qc *queryContext, stmt *ast.SelectStmt) error {
-	refColumns := make(map[TableColumn]struct{})
-	filterColumns := make(map[TableColumn]struct{})
+	refColumns := make(map[TableColumn]int)
+	filterColumns := make(map[TableColumn]int)
 
 	for _, field := range qc.selectList {
 		extractRefColumnsFromExpr(qc, refColumns, field.Expr)
@@ -1085,6 +1089,22 @@ func extractRefColumns(qc *queryContext, stmt *ast.SelectStmt) error {
 		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
 	}
 
+	for tc, count := range refColumns {
+		if count <= 1 {
+			continue
+		}
+		key := TableKey(tc.BaseID, tc.TableName)
+		reusedColumnIndex, ok := qc.ReusedColumns[key]
+		if !ok {
+			reusedColumnIndex = make(map[string]int)
+			qc.ReusedColumns[key] = reusedColumnIndex
+		}
+
+		if _, ok := reusedColumnIndex[tc.ColumnKey]; !ok {
+			reusedColumnIndex[tc.ColumnKey] = len(reusedColumnIndex)
+		}
+	}
+
 	for tc := range filterColumns {
 		key := TableKey(tc.BaseID, tc.TableName)
 		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
@@ -1093,7 +1113,7 @@ func extractRefColumns(qc *queryContext, stmt *ast.SelectStmt) error {
 	return nil
 }
 
-func extractRefColumnsFromExpr(qc *queryContext, tcs map[TableColumn]struct{}, node ast.ExprNode) {
+func extractRefColumnsFromExpr(qc *queryContext, tcs map[TableColumn]int, node ast.ExprNode) {
 	if node == nil {
 		return
 	}
@@ -1106,7 +1126,11 @@ func extractRefColumnsFromExpr(qc *queryContext, tcs map[TableColumn]struct{}, n
 					TableName: expr.Table,
 					ColumnKey: expr.Key,
 				}
-				tcs[tc] = struct{}{}
+				if index, ok := tcs[tc]; ok {
+					tcs[tc] = index + 1
+				} else {
+					tcs[tc] = 1
+				}
 				expr.JoinIndex = qc.tableJoinIndex[TableKey(expr.BaseID, expr.TableID)]
 			}
 		case *formulaAST.SQLColumnExpr:
@@ -1115,7 +1139,11 @@ func extractRefColumnsFromExpr(qc *queryContext, tcs map[TableColumn]struct{}, n
 				TableName: expr.TableName,
 				ColumnKey: expr.Key,
 			}
-			tcs[tc] = struct{}{}
+			if index, ok := tcs[tc]; ok {
+				tcs[tc] = index + 1
+			} else {
+				tcs[tc] = 1
+			}
 			expr.JoinIndex = qc.tableJoinIndex[TableKey(expr.BaseID, expr.TableID)]
 		}
 		return true
@@ -1320,7 +1348,7 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 		}
 	}
 
-	refColumns := make(map[TableColumn]struct{})
+	refColumns := make(map[TableColumn]int)
 	extractRefColumnsFromExpr(qc, refColumns, stmt.Where)
 	for tc := range refColumns {
 		key := TableKey(qc.kvBase.ID, tc.TableName)
@@ -1376,7 +1404,7 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 		}
 	}
 
-	refColumns := make(map[TableColumn]struct{})
+	refColumns := make(map[TableColumn]int)
 	extractRefColumnsFromExpr(qc, refColumns, stmt.Where)
 	for tc := range refColumns {
 		key := TableKey(qc.kvBase.ID, tc.TableName)

@@ -58,7 +58,7 @@ func (table *Table) getSampleRows(tx fkv.Txn, size int) (int64, []*sqltypes.KVRo
 		rows  []*sqltypes.KVRow
 	)
 
-	it := table.ScanKVRows(false, tx)
+	it := table.ScanKVRows(nil, tx)
 	for row := range it.Range() {
 		count++
 

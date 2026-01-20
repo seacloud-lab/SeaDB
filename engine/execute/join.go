@@ -86,13 +86,7 @@ func (op *LoopJoinOp) start() {
 			break
 		}
 
-		outerRow, ok := row.(*sqltypes.JointRow)
-		if !ok {
-			op.err = fmt.Errorf("loop join operator: invalid row type: %T", row)
-			return
-		}
-
-		err = op.scanInners(outerRow)
+		err = op.scanInners(row)
 		if err != nil {
 			op.err = fmt.Errorf("loop join operator: failed to scan inners: %w", err)
 			return
@@ -100,7 +94,7 @@ func (op *LoopJoinOp) start() {
 	}
 }
 
-func (op *LoopJoinOp) scanInners(outerRow *sqltypes.JointRow) error {
+func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow) error {
 	if op.plan.IsLeftJoin() {
 		return op.scanLeftJoinInners(outerRow)
 	}
@@ -141,8 +135,8 @@ func (op *LoopJoinOp) scanInners(outerRow *sqltypes.JointRow) error {
 	return nil
 }
 
-func (op *LoopJoinOp) fetchRows(outerRow *sqltypes.JointRow, pkeys []uint64) error {
-	innerRows, err := op.kvTable.ReadRows(pkeys, true, op.tx)
+func (op *LoopJoinOp) fetchRows(outerRow sqltypes.SQLRow, pkeys []uint64) error {
+	innerRows, err := op.kvTable.ReadRows(pkeys, op.queryColumns.ReusedColumnIndex, op.tx)
 	if err != nil {
 		return fmt.Errorf("failed to read rows: %w", err)
 	}
@@ -152,7 +146,6 @@ func (op *LoopJoinOp) fetchRows(outerRow *sqltypes.JointRow, pkeys []uint64) err
 			continue
 		}
 
-		innerRow.Set("_pk", float64(innerRow.PrimaryKey()))
 		if op.cal != nil {
 			op.cal.Calc(innerRow, nil, formula.FilterMode)
 		}
@@ -181,7 +174,7 @@ func (op *LoopJoinOp) fetchRows(outerRow *sqltypes.JointRow, pkeys []uint64) err
 	return nil
 }
 
-func (op *LoopJoinOp) scanLeftJoinInners(outerRow *sqltypes.JointRow) error {
+func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow) error {
 	v1 := outerRow.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
 	if sqltypes.IsNull(v1) {
 		if !op.satisfy(op.plan.MultiTableFilter, outerRow) {
@@ -247,8 +240,8 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow *sqltypes.JointRow) error {
 	return nil
 }
 
-func (op *LoopJoinOp) fetchLeftJoinRows(outerRow *sqltypes.JointRow, pkeys []uint64) (int, error) {
-	innerRows, err := op.kvTable.ReadRows(pkeys, true, op.tx)
+func (op *LoopJoinOp) fetchLeftJoinRows(outerRow sqltypes.SQLRow, pkeys []uint64) (int, error) {
+	innerRows, err := op.kvTable.ReadRows(pkeys, op.queryColumns.ReusedColumnIndex, op.tx)
 	if err != nil {
 		return 0, fmt.Errorf("failed to read rows: %w", err)
 	}
@@ -259,7 +252,6 @@ func (op *LoopJoinOp) fetchLeftJoinRows(outerRow *sqltypes.JointRow, pkeys []uin
 			continue
 		}
 
-		innerRow.Set("_pk", float64(innerRow.PrimaryKey()))
 		if op.cal != nil {
 			op.cal.Calc(innerRow, nil, formula.FilterMode)
 		}
@@ -320,10 +312,18 @@ func (op *LoopJoinOp) initIndexIter() error {
 	return nil
 }
 
-func (op *LoopJoinOp) joinRow(outerRow *sqltypes.JointRow, innerRow sqltypes.SQLRow) *sqltypes.JointRow {
-	row := outerRow.Clone()
-	row.AddChild(op.plan.InnerJoinIndex, innerRow)
-	return row
+func (op *LoopJoinOp) joinRow(outerRow sqltypes.SQLRow, innerRow sqltypes.SQLRow) *sqltypes.JointRow {
+	switch out := outerRow.(type) {
+	case *sqltypes.JointRow:
+		row := out.Clone()
+		row.AddChild(op.plan.InnerJoinIndex, innerRow)
+		return row
+	default:
+		row := sqltypes.NewJointRow()
+		row.AddChild(op.plan.OuterJoinIndex, outerRow)
+		row.AddChild(op.plan.InnerJoinIndex, innerRow)
+		return row
+	}
 }
 
 // MergeJoinOp implements the merge join algorithm.
@@ -368,16 +368,8 @@ func (op *MergeJoinOp) start() {
 	it2.Next()
 
 	for it1.Item() != nil && it2.Item() != nil {
-		row1, ok := it1.Item().(*sqltypes.JointRow)
-		if !ok {
-			op.err = fmt.Errorf("merge join operator: invalid row type: %T", it1.Item())
-			return
-		}
-		row2, ok := it2.Item().(*sqltypes.JointRow)
-		if !ok {
-			op.err = fmt.Errorf("merge join operator: invalid row type: %T", it2.Item())
-			return
-		}
+		row1 := it1.Item()
+		row2 := it2.Item()
 
 		v1 := row1.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
 		v2 := row2.Gets(op.plan.InnerJoinIndex, op.plan.InnerColumnKey)
@@ -403,11 +395,7 @@ func (op *MergeJoinOp) start() {
 
 	if op.plan.IsLeftJoin() && it1.Item() != nil {
 		for it1.Item() != nil {
-			row, ok := it1.Item().(*sqltypes.JointRow)
-			if !ok {
-				op.err = fmt.Errorf("merge join operator: invalid row type: %T", it1.Item())
-				return
-			}
+			row := it1.Item()
 			err := op.mergeLeftJoinRow(row)
 			if err != nil {
 				op.err = err
@@ -432,10 +420,7 @@ func (op *MergeJoinOp) mergeInner(v interface{}, it1, it2 *inputIterator) error 
 	defer buf.Close()
 
 	for ; it2.Item() != nil; it2.Next() {
-		innerRow, ok := it2.Item().(*sqltypes.JointRow)
-		if !ok {
-			return fmt.Errorf("invalid inner row type: %T", it2.Item())
-		}
+		innerRow := it2.Item()
 
 		v2 := innerRow.Gets(op.plan.InnerJoinIndex, op.plan.InnerColumnKey)
 		if op.cmp(v2, v) != 0 {
@@ -452,10 +437,7 @@ func (op *MergeJoinOp) mergeInner(v interface{}, it1, it2 *inputIterator) error 
 	}
 
 	for ; it1.Item() != nil; it1.Next() {
-		outerRow, ok := it1.Item().(*sqltypes.JointRow)
-		if !ok {
-			return fmt.Errorf("invalid outer row type: %T", it1.Item())
-		}
+		outerRow := it1.Item()
 
 		v1 := outerRow.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
 		if op.cmp(v1, v) != 0 {
@@ -476,10 +458,7 @@ func (op *MergeJoinOp) mergeInner(v interface{}, it1, it2 *inputIterator) error 
 				break
 			}
 
-			innerRow, ok := item.(*sqltypes.JointRow)
-			if !ok {
-				return fmt.Errorf("invalid inner row type: %T", item)
-			}
+			innerRow := item
 
 			row := op.joinRow(outerRow, innerRow)
 
@@ -509,7 +488,7 @@ func (op *MergeJoinOp) mergeInner(v interface{}, it1, it2 *inputIterator) error 
 	return nil
 }
 
-func (op *MergeJoinOp) mergeLeftJoinRow(outerRow *sqltypes.JointRow) error {
+func (op *MergeJoinOp) mergeLeftJoinRow(outerRow sqltypes.SQLRow) error {
 	if !op.plan.IsLeftJoin() {
 		return nil
 	}
@@ -528,9 +507,28 @@ func (op *MergeJoinOp) mergeLeftJoinRow(outerRow *sqltypes.JointRow) error {
 	return nil
 }
 
-func (op *MergeJoinOp) joinRow(outerRow, innerRow *sqltypes.JointRow) *sqltypes.JointRow {
-	row := outerRow.Clone()
-	row.AddChildren(innerRow)
-	// innerRow.Cache is not copied because it should be empty.
-	return row
+func (op *MergeJoinOp) joinRow(outerRow, innerRow sqltypes.SQLRow) *sqltypes.JointRow {
+	switch out := outerRow.(type) {
+	case *sqltypes.JointRow:
+		row := out.Clone()
+		switch in := innerRow.(type) {
+		case *sqltypes.JointRow:
+			row.AddChildren(in)
+			return row
+		default:
+			row.AddChild(op.plan.InnerJoinIndex, innerRow)
+			return row
+		}
+	default:
+		row := sqltypes.NewJointRow()
+		row.AddChild(op.plan.OuterJoinIndex, outerRow)
+		switch in := innerRow.(type) {
+		case *sqltypes.JointRow:
+			row.AddChildren(in)
+			return row
+		default:
+			row.AddChild(op.plan.InnerJoinIndex, innerRow)
+			return row
+		}
+	}
 }

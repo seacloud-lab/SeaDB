@@ -579,14 +579,16 @@ func ResultTypeToKind(t string) Kind {
 }
 
 type QueryColumns struct {
-	RefColumns    []string
-	FilterColumns []string
+	RefColumns        []string
+	FilterColumns     []string
+	ReusedColumnIndex map[string]int
 }
 
-func NewQueryColumns(refColumns, filterColumns []string) *QueryColumns {
+func NewQueryColumns(refColumns, filterColumns []string, reusedColumnIndex map[string]int) *QueryColumns {
 	columns := new(QueryColumns)
 	columns.RefColumns = refColumns
 	columns.FilterColumns = filterColumns
+	columns.ReusedColumnIndex = reusedColumnIndex
 
 	return columns
 }
