@@ -55,6 +55,8 @@ node ast.Node
     exactly "EXACTLY"
     begin "BEGIN"
     commit "COMMIT"
+    join "JOIN"
+    on "ON"
 
     abs "ABS"
     add "ADD"
@@ -235,6 +237,7 @@ node ast.Node
     TableRefs
     TableRef
     TableName
+    JoinTable
     ExpressionList
     AggFuncExpr
     MathFuncExpr
@@ -318,8 +321,13 @@ COMMITStmt:
 InsertStmt:
     "INSERT" "INTO" TableRef InsertClause
     {
+        tbl,ok := $3.(*ast.TableRef)
+        if !ok {
+            yylex.Error("invalid table set")
+            return -1
+        }
         st := &ast.InsertStmt{
-            Table: $3.(*ast.TableRef),
+            Table: tbl,
             Insert: $4.(*ast.InsertClause),
             }
         $$ = st
@@ -345,8 +353,13 @@ InsertClause:
 ReplaceStmt:
     "REPLACE" "INTO" TableRef ReplaceClause
     {
+        tbl,ok := $3.(*ast.TableRef)
+        if !ok {
+            yylex.Error("invalid table set")
+            return -1
+        }
         st := &ast.InsertStmt{
-            Table: $3.(*ast.TableRef),
+            Table: tbl,
             Insert: $4.(*ast.InsertClause),
             Replace: true,
             }
@@ -384,8 +397,13 @@ UpdateStmt:
 UpdateStmtBasic:
     "UPDATE" TableRef "SET" SetClause
     {
+        tbl,ok := $2.(*ast.TableRef)
+        if !ok {
+            yylex.Error("invalid table set")
+            return -1
+        }
         st := &ast.UpdateStmt{
-            Table: $2.(*ast.TableRef),
+            Table: tbl,
             Set: $4.(*ast.SetClause),
             }
         $$ = st
@@ -479,8 +497,13 @@ DeleteStmt:
 DeleteStmtBasic:
     "DELETE" "FROM" TableRef
     {
+        tbl,ok := $3.(*ast.TableRef)
+        if !ok {
+            yylex.Error("invalid table set")
+            return -1
+        }
         st := &ast.DeleteStmt{
-            Table: $3.(*ast.TableRef),
+            Table: tbl,
             }
         $$ = st
     }
@@ -815,14 +838,14 @@ FromTableRefsClause:
 TableRefs:
     TableRef
     {
-        item := []*ast.TableRef{$1.(*ast.TableRef)}
+        item := []ast.ResultSet{$1.(ast.ResultSet)}
         $$ = &ast.TableRefs{List: item}
     }
 |   TableRefs ',' TableRef
     {
         items := $1.(*ast.TableRefs)
         list := items.List
-        item := $3.(*ast.TableRef)
+        item := $3.(ast.ResultSet)
         items.List = append(list, item)
         $$ = items
     }
@@ -840,6 +863,14 @@ TableRef:
     {
         $$ = &ast.TableRef{Name: $1.(*ast.TableName), AsName: $2}
     }
+|   JoinTable
+    {
+        $$ = $1
+    }
+|   '(' JoinTable ')'
+    {
+        $$ = $2
+    }
 
 TableName:
     Identifier
@@ -849,6 +880,12 @@ TableName:
 |   Identifier '.' Identifier
     {
         $$ = &ast.TableName{Schema: $1, Name: $3}
+    }
+
+JoinTable:
+    TableRef "LEFT" "JOIN" TableRef "ON" Expression
+    {
+        $$ = &ast.JoinTable{Left: $1.(ast.ResultSet), Right: $4.(ast.ResultSet), On: $6.(ast.ExprNode)}
     }
 
 WhereClause:

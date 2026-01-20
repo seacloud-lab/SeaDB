@@ -101,6 +101,9 @@ func (op *LoopJoinOp) start() {
 }
 
 func (op *LoopJoinOp) scanInners(outerRow *sqltypes.JointRow) error {
+	if op.plan.IsLeftJoin() {
+		return op.scanLeftJoinInners(outerRow)
+	}
 	v1 := outerRow.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
 	// skip matching NULL values
 	if sqltypes.IsNull(v1) {
@@ -176,6 +179,118 @@ func (op *LoopJoinOp) fetchRows(outerRow *sqltypes.JointRow, pkeys []uint64) err
 	}
 
 	return nil
+}
+
+func (op *LoopJoinOp) scanLeftJoinInners(outerRow *sqltypes.JointRow) error {
+	v1 := outerRow.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
+	if sqltypes.IsNull(v1) {
+		if !op.satisfy(op.plan.MultiTableFilter, outerRow) {
+			return nil
+		}
+		row := op.joinRow(outerRow, sqltypes.NewJointRow())
+		evalExprs(row, op.plan.SelectList)
+		err := op.writeRow(row)
+		if err != nil {
+			return err
+		}
+		return nil
+	}
+
+	matched := false
+	var pkeys []uint64
+	it := op.kvIndex.Scan([]any{v1}, false, op.tx)
+	for item := range it.Range() {
+		v3 := item.Value[op.plan.InnerColumnKey]
+		if op.cmp(v3, v1) != 0 {
+			break
+		}
+		pkeys = append(pkeys, item.Key)
+
+		if len(pkeys) >= vectorizedFetchRows {
+			n, err := op.fetchLeftJoinRows(outerRow, pkeys)
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				matched = true
+			}
+			pkeys = nil
+		}
+	}
+	if it.Error() != nil {
+		return fmt.Errorf("failed to scan index: %w", it.Error())
+	}
+
+	if len(pkeys) > 0 {
+		n, err := op.fetchLeftJoinRows(outerRow, pkeys)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			matched = true
+		}
+	}
+
+	if !matched {
+		if !op.satisfy(op.plan.MultiTableFilter, outerRow) {
+			return nil
+		}
+		row := op.joinRow(outerRow, sqltypes.NewJointRow())
+		evalExprs(row, op.plan.SelectList)
+		err := op.writeRow(row)
+		if err != nil {
+			return err
+		}
+		return nil
+	}
+
+	return nil
+}
+
+func (op *LoopJoinOp) fetchLeftJoinRows(outerRow *sqltypes.JointRow, pkeys []uint64) (int, error) {
+	innerRows, err := op.kvTable.ReadRows(pkeys, true, op.tx)
+	if err != nil {
+		return 0, fmt.Errorf("failed to read rows: %w", err)
+	}
+
+	matched := 0
+	for _, innerRow := range innerRows {
+		if innerRow == nil {
+			continue
+		}
+
+		innerRow.Set("_pk", float64(innerRow.PrimaryKey()))
+		if op.cal != nil {
+			op.cal.Calc(innerRow, nil, formula.FilterMode)
+		}
+
+		if !op.satisfy(op.plan.InnerTableFilter, innerRow) {
+			continue
+		}
+
+		if op.cal != nil {
+			op.cal.Calc(innerRow, nil, formula.CalculateMode)
+		}
+
+		row := op.joinRow(outerRow, innerRow)
+
+		if !op.satisfy(op.plan.OnFilter, row) {
+			continue
+		}
+		matched++
+
+		if !op.satisfy(op.plan.MultiTableFilter, row) {
+			continue
+		}
+
+		evalExprs(row, op.plan.SelectList)
+		err = op.writeRow(row)
+		if err != nil {
+			return 0, err
+		}
+	}
+
+	return matched, nil
 }
 
 // initIndexIter inits the index iterator if there are imported rows.
@@ -267,6 +382,11 @@ func (op *MergeJoinOp) start() {
 		v1 := row1.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
 		v2 := row2.Gets(op.plan.InnerJoinIndex, op.plan.InnerColumnKey)
 		if c := op.cmp(v1, v2); c < 0 {
+			err := op.mergeLeftJoinRow(row1)
+			if err != nil {
+				op.err = err
+				return
+			}
 			it1.Next()
 			continue
 		} else if c > 0 {
@@ -278,6 +398,22 @@ func (op *MergeJoinOp) start() {
 		if err != nil {
 			op.err = fmt.Errorf("merge join operator: %w", err)
 			return
+		}
+	}
+
+	if op.plan.IsLeftJoin() && it1.Item() != nil {
+		for it1.Item() != nil {
+			row, ok := it1.Item().(*sqltypes.JointRow)
+			if !ok {
+				op.err = fmt.Errorf("merge join operator: invalid row type: %T", it1.Item())
+				return
+			}
+			err := op.mergeLeftJoinRow(row)
+			if err != nil {
+				op.err = err
+				return
+			}
+			it1.Next()
 		}
 	}
 
@@ -331,6 +467,7 @@ func (op *MergeJoinOp) mergeInner(v interface{}, it1, it2 *inputIterator) error 
 			return fmt.Errorf("failed to rewind buffer: %w", err)
 		}
 
+		matched := false
 		for {
 			item, err := buf.Pop()
 			if err != nil {
@@ -346,6 +483,11 @@ func (op *MergeJoinOp) mergeInner(v interface{}, it1, it2 *inputIterator) error 
 
 			row := op.joinRow(outerRow, innerRow)
 
+			if !op.satisfy(op.plan.OnFilter, row) {
+				continue
+			}
+			matched = true
+
 			if !op.satisfy(op.plan.Filter, row) {
 				continue
 			}
@@ -356,6 +498,31 @@ func (op *MergeJoinOp) mergeInner(v interface{}, it1, it2 *inputIterator) error 
 				return err
 			}
 		}
+		if !matched {
+			err := op.mergeLeftJoinRow(outerRow)
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func (op *MergeJoinOp) mergeLeftJoinRow(outerRow *sqltypes.JointRow) error {
+	if !op.plan.IsLeftJoin() {
+		return nil
+	}
+
+	row := op.joinRow(outerRow, sqltypes.NewJointRow())
+	if !op.satisfy(op.plan.Filter, row) {
+		return nil
+	}
+
+	evalExprs(row, op.plan.SelectList)
+	err := op.writeRow(row)
+	if err != nil {
+		return err
 	}
 
 	return nil

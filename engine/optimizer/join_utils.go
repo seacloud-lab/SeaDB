@@ -63,6 +63,50 @@ func (tree *JoinTree) Find(elements ...*TableElement) (*TableSet, bool) {
 	return nil, false
 }
 
+type LeftJoinTree struct {
+	root *LeftJoinNode
+}
+
+type LeftJoinNode struct {
+	left  *LeftJoinNode
+	right *LeftJoinNode
+
+	elements           []*TableElement
+	onExpr             ast.ExprNode
+	leftJoinConditions []JoinCondition
+
+	predicates           []ast.ExprNode
+	plans                *PlanGroup
+	tableRows            float64
+	predicateSelectivity float64
+}
+
+func (tree *LeftJoinTree) FindLeftmost(elements ...*TableElement) (*LeftJoinNode, bool) {
+	if len(elements) == 0 {
+		return nil, false
+	}
+
+	sort.Slice(elements, func(i, j int) bool {
+		v1 := TableKey(elements[i].baseID, elements[i].tableID)
+		v2 := TableKey(elements[j].baseID, elements[j].tableID)
+		return v1 < v2
+	})
+
+	// When pushing down WHERE conditions, they are only pushed to the left branch.
+	// This is because if they are pushed to the right branch, then when the condition
+	// is not satisfied, the LEFT JOIN would still output the left-branch row with NULLs
+	// on the right, whereas in reality this row should be filtered out.
+	node := tree.root
+	for node != nil {
+		if reflect.DeepEqual(node.elements, elements) {
+			return node, true
+		}
+		node = node.left
+	}
+
+	return nil, false
+}
+
 type TableSet struct {
 	// tableElems is a sorted slice of table elements.
 	tableElems []*TableElement
@@ -84,6 +128,11 @@ type TableSet struct {
 
 	// predicatesSelectivity is the selectivity of predicates.
 	predicateSelectivity float64
+
+	// leftJoinTree is a left join tree structure created based on the JoinTable.
+	// If leftJoinTree is not nil, then all other fields in TableSet are empty,
+	// and tableElms contains only the first table of the left join as a representative.
+	leftJoinTree *LeftJoinTree
 }
 
 type TableElement struct {

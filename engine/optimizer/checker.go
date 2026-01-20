@@ -159,12 +159,18 @@ func CheckRefBaseList(node ast.Node, accessIDs []string) (map[string]struct{}, e
 			return idMap, nil
 		}
 		for _, ref := range x.From.Refs.List {
-			baseID := ref.Name.Schema
-			if baseID == "" {
-				continue
-			}
-			if _, ok := idMap[baseID]; !ok {
-				return nil, fmt.Errorf("inaccessible base %s", baseID)
+			err := walkTableRefs(ref, func(x *ast.TableRef) error {
+				baseID := x.Name.Schema
+				if baseID == "" {
+					return nil
+				}
+				if _, ok := idMap[baseID]; !ok {
+					return fmt.Errorf("inaccessible base %s", baseID)
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, err
 			}
 		}
 	case *ast.ExplainStmt:
@@ -172,12 +178,18 @@ func CheckRefBaseList(node ast.Node, accessIDs []string) (map[string]struct{}, e
 			return idMap, nil
 		}
 		for _, ref := range x.Select.From.Refs.List {
-			baseID := ref.Name.Schema
-			if baseID == "" {
-				continue
-			}
-			if _, ok := idMap[baseID]; !ok {
-				return nil, fmt.Errorf("inaccessible base %s", baseID)
+			err := walkTableRefs(ref, func(x *ast.TableRef) error {
+				baseID := x.Name.Schema
+				if baseID == "" {
+					return nil
+				}
+				if _, ok := idMap[baseID]; !ok {
+					return fmt.Errorf("inaccessible base %s", baseID)
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, err
 			}
 		}
 	default:
@@ -200,7 +212,7 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{
 		return err
 	}
 
-	err = checkSQLFrom(qc, stmt.From)
+	err = checkSQLFrom(qc, stmt.From, params)
 	if err != nil {
 		return err
 	}
@@ -309,6 +321,19 @@ func fillParamsInSelectStmt(stmt *ast.SelectStmt, params []interface{}) error {
 			return err
 		}
 	}
+	if stmt.From != nil {
+		for _, ref := range stmt.From.Refs.List {
+			err = walkJoinTables(ref, func(node *ast.JoinTable) error {
+				if params, err = fillParams(node.On, params); err != nil {
+					return err
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
 	if params, err = fillParams(stmt.Where, params); err != nil {
 		return err
 	}
@@ -410,48 +435,69 @@ func parameterKind(val interface{}) (sqltypes.Kind, interface{}, error) {
 	return sqltypes.KindError, nil, fmt.Errorf("invalid parameter type: %T", val)
 }
 
-func checkSQLFrom(qc *queryContext, from *ast.TableRefsClause) error {
+func checkSQLFrom(qc *queryContext, from *ast.TableRefsClause, params []any) error {
 	if from == nil {
 		return nil
 	}
 
 	var err error
-	for i, ref := range from.Refs.List {
-		baseID := ref.Name.Schema
-		if baseID == "" {
-			baseID, err = tableInBase(ref.Name.Name, qc.bases)
-			if err != nil {
-				return err
-			}
-			// set the schema to the baseID
-			ref.Name.Schema = baseID
-		}
-		kvBase := qc.bases.KV[baseID]
-		if kvBase == nil {
-			return fmt.Errorf("no such base: %s", baseID)
-		}
-		name := ref.Name.Name
-		table, err := kvBase.GetTableByName(name, false, qc.tx)
+	joinIndex := 0
+	for _, ref := range from.Refs.List {
+		err = walkTableRefs(ref, func(x *ast.TableRef) error {
+			return checkTableRef(qc, x, &joinIndex)
+		})
 		if err != nil {
-			return fmt.Errorf("no such table: %s: %w", name, err)
+			return err
 		}
+	}
 
-		if i == 0 {
-			qc.kvTable = table
-			qc.TableName = name
+	for _, ref := range from.Refs.List {
+		_, _, err := checkJoinOnExpr(qc, ref)
+		if err != nil {
+			return err
 		}
+	}
 
-		qc.tableJoinIndex[TableKey(baseID, table.Id)] = i
+	return nil
+}
 
-		qc.tblCols[TableKey(baseID, name)] = table.ColumnsByName
-		if ref.AsName != "" {
-			qc.tblRefs[ref.AsName] = &ast.TableNameRef{
-				BaseID: baseID, ID: table.Id, Name: table.Name,
-			}
-		} else {
-			qc.tblRefs[TableKey(baseID, name)] = &ast.TableNameRef{
-				BaseID: baseID, ID: table.Id, Name: table.Name,
-			}
+func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
+	var err error
+	baseID := ref.Name.Schema
+	if baseID == "" {
+		baseID, err = tableInBase(ref.Name.Name, qc.bases)
+		if err != nil {
+			return err
+		}
+		// set the schema to the baseID
+		ref.Name.Schema = baseID
+	}
+	kvBase := qc.bases.KV[baseID]
+	if kvBase == nil {
+		return fmt.Errorf("no such base: %s", baseID)
+	}
+	name := ref.Name.Name
+	table, err := kvBase.GetTableByName(name, false, qc.tx)
+	if err != nil {
+		return fmt.Errorf("no such table: %s: %w", name, err)
+	}
+
+	if *joinIndex == 0 {
+		qc.kvTable = table
+		qc.TableName = name
+	}
+
+	qc.tableJoinIndex[TableKey(baseID, table.Id)] = *joinIndex
+	(*joinIndex)++
+
+	qc.tblCols[TableKey(baseID, name)] = table.ColumnsByName
+	if ref.AsName != "" {
+		qc.tblRefs[ref.AsName] = &ast.TableNameRef{
+			BaseID: baseID, ID: table.Id, Name: table.Name,
+		}
+	} else {
+		qc.tblRefs[TableKey(baseID, name)] = &ast.TableNameRef{
+			BaseID: baseID, ID: table.Id, Name: table.Name,
 		}
 	}
 
@@ -478,6 +524,53 @@ func tableInBase(name string, bases *Bases) (string, error) {
 	return baseID, nil
 }
 
+func checkJoinOnExpr(qc *queryContext, rs ast.ResultSet) ([]string, []string, error) {
+	if rs == nil {
+		return nil, nil, nil
+	}
+	switch x := rs.(type) {
+	case *ast.JoinTable:
+		leftTableNames, leftColNames, err := checkJoinOnExpr(qc, x.Left)
+		if err != nil {
+			return nil, nil, err
+		}
+		rightTableNames, rightColNames, err := checkJoinOnExpr(qc, x.Right)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		tableNames := append(leftTableNames, rightTableNames...)
+		colNames := append(leftColNames, rightColNames...)
+
+		// Columns referenced in the LEFT JOIN ON clause only appear in the tables on either side of the join.
+		tblRefs := make(map[string]*ast.TableNameRef)
+		tblCols := make(map[string]sqltypes.Columns)
+		for _, tblName := range tableNames {
+			tblRefs[tblName] = qc.tblRefs[tblName]
+		}
+		for _, colName := range colNames {
+			tblCols[colName] = qc.tblCols[colName]
+		}
+		_, _, err = x.On.Check(tblRefs, tblCols, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		return tableNames, colNames, nil
+	case *ast.TableRef:
+		var tableName string
+		baseID := x.Name.Schema
+		name := x.Name.Name
+		colName := TableKey(baseID, name)
+		if x.AsName != "" {
+			tableName = x.AsName
+		} else {
+			tableName = TableKey(baseID, name)
+		}
+		return []string{tableName}, []string{colName}, nil
+	}
+	return nil, nil, nil
+}
+
 func checkSQLSelectList(qc *queryContext, stmt *ast.SelectStmt, convertKeys, convertLink bool, convertDate bool) error {
 	var err error
 	qc.selectList, err = expandAsteriskField(qc, stmt)
@@ -491,10 +584,10 @@ func checkSQLSelectList(qc *queryContext, stmt *ast.SelectStmt, convertKeys, con
 			return err
 		}
 
-		isJoinStmt := stmt.From != nil && len(stmt.From.Refs.List) > 1
-		qc.metadata.IsJoinStmt = isJoinStmt
+		isJoin := isJoinStmt(stmt)
+		qc.metadata.IsJoinStmt = isJoin
 
-		column := produceOutputColumn(qc, i, field, kind, eKind, isJoinStmt, convertKeys)
+		column := produceOutputColumn(qc, i, field, kind, eKind, isJoin, convertKeys)
 		qc.metadata.Columns = append(qc.metadata.Columns, column)
 
 		projection := produceProjection(qc, i, field.Expr, convertKeys, convertLink, convertDate)
@@ -502,6 +595,25 @@ func checkSQLSelectList(qc *queryContext, stmt *ast.SelectStmt, convertKeys, con
 	}
 
 	return nil
+}
+
+func isJoinStmt(stmt *ast.SelectStmt) bool {
+	if stmt.From == nil {
+		return false
+	}
+
+	if len(stmt.From.Refs.List) > 1 {
+		return true
+	}
+
+	for _, ref := range stmt.From.Refs.List {
+		if _, ok := ref.(*ast.JoinTable); ok {
+			return true
+		}
+	}
+
+	return false
+
 }
 
 func expandAsteriskField(qc *queryContext, stmt *ast.SelectStmt) ([]*ast.SelectField, error) {
@@ -536,9 +648,12 @@ func expandAsteriskField(qc *queryContext, stmt *ast.SelectStmt) ([]*ast.SelectF
 			return nil, fmt.Errorf("no tables used for asterisk field")
 		} else {
 			for _, ref := range stmt.From.Refs.List {
-				baseID := ref.Name.Schema
-				baseIDs = append(baseIDs, baseID)
-				tableNames = append(tableNames, ref.Name.Name)
+				walkTableRefs(ref, func(x *ast.TableRef) error {
+					baseID := x.Name.Schema
+					baseIDs = append(baseIDs, baseID)
+					tableNames = append(tableNames, x.Name.Name)
+					return nil
+				})
 			}
 		}
 
@@ -939,6 +1054,16 @@ func extractRefColumns(qc *queryContext, stmt *ast.SelectStmt) error {
 	for _, field := range qc.selectList {
 		extractRefColumnsFromExpr(qc, refColumns, field.Expr)
 	}
+
+	if stmt.From != nil {
+		for _, ref := range stmt.From.Refs.List {
+			walkJoinTables(ref, func(node *ast.JoinTable) error {
+				extractRefColumnsFromExpr(qc, refColumns, node.On)
+				return nil
+			})
+		}
+	}
+
 	extractRefColumnsFromExpr(qc, refColumns, stmt.Where)
 	extractRefColumnsFromExpr(qc, filterColumns, stmt.Where)
 	if stmt.GroupBy != nil {
@@ -1002,7 +1127,7 @@ func extractAndCheckJoinConditions(qc *queryContext, stmt *ast.SelectStmt) error
 		return nil
 	}
 
-	extractJoinConditions(qc, stmt.Where)
+	qc.joinConditions = extractJoinConditions(qc, stmt.Where)
 	err := checkJoinConditions(qc, stmt.From.Refs.List)
 	if err != nil {
 		return err
@@ -1011,7 +1136,8 @@ func extractAndCheckJoinConditions(qc *queryContext, stmt *ast.SelectStmt) error
 	return nil
 }
 
-func extractJoinConditions(qc *queryContext, node ast.ExprNode) {
+func extractJoinConditions(qc *queryContext, node ast.ExprNode) []JoinCondition {
+	var conds []JoinCondition
 	switch x := node.(type) {
 	case *ast.ParenthesesExpr:
 		extractJoinConditions(qc, x.Expr)
@@ -1020,7 +1146,10 @@ func extractJoinConditions(qc *queryContext, node ast.ExprNode) {
 			break
 		}
 		for _, arg := range x.Args {
-			extractJoinConditions(qc, arg)
+			andConds := extractJoinConditions(qc, arg)
+			if len(andConds) > 0 {
+				conds = append(conds, andConds...)
+			}
 		}
 	case *ast.BinaryOpExpr:
 		if x.Op != ast.EQ {
@@ -1056,8 +1185,10 @@ func extractJoinConditions(qc *queryContext, node ast.ExprNode) {
 			break
 		}
 
-		qc.joinConditions = append(qc.joinConditions, condition)
+		conds = append(conds, condition)
 	}
+
+	return conds
 }
 
 func checkJoinColumn(qc *queryContext, baseID, tableID, columnKey string) string {
@@ -1081,15 +1212,23 @@ func checkJoinColumn(qc *queryContext, baseID, tableID, columnKey string) string
 
 // checkJoinConditions checks if all tables in the query are connected together
 // by at least one join condition.
-func checkJoinConditions(qc *queryContext, refs []*ast.TableRef) error {
-	exploredTables := make(map[string]struct{})
-	baseID := refs[0].Name.Schema
-	traverseJoinTables(qc, baseID, refs[0].Name.Name, exploredTables)
+func checkJoinConditions(qc *queryContext, refs []ast.ResultSet) error {
+	tblRefs := []*ast.TableRef{}
+	walkTableRefs(refs[0], func(x *ast.TableRef) error {
+		tblRefs = append(tblRefs, x)
+		return nil
+	})
 
-	if len(exploredTables) < len(refs) {
-		return fmt.Errorf("requires join condition on all referenced tables")
+	for _, ref := range tblRefs {
+		exploredTables := make(map[string]struct{})
+		baseID := ref.Name.Schema
+		traverseJoinTables(qc, baseID, ref.Name.Name, exploredTables)
+
+		if len(exploredTables) >= len(refs) {
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf("requires join condition on all referenced tables")
 }
 
 func traverseJoinTables(qc *queryContext, baseID, tableName string, exploredTables map[string]struct{}) {
