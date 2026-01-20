@@ -2830,6 +2830,9 @@ func Example_left_join_2() {
 	// "WT6Ze2UtS1Wh-_UJ7QIHHg" | 4 | null | null
 }
 
+// Conditions in the ON clause of a LEFT JOIN only affect matchability
+// against the right table. They do not eliminate rows from the left table.
+// Therefore, rows with `tb_name.sum <= 2` are preserved with NULLs on the right side.
 func Example_left_join_3() {
 	run("SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name left join tb on tb_name.sum = tb.size AND tb_name.sum > 2")
 	// Unordered output:
