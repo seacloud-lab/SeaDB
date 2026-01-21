@@ -160,6 +160,10 @@ func (op *LoopJoinOp) fetchRows(outerRow sqltypes.SQLRow, pkeys []uint64) error 
 
 		row := op.joinRow(outerRow, innerRow)
 
+		if !op.satisfy(op.plan.OnFilter, row) {
+			continue
+		}
+
 		if !op.satisfy(op.plan.MultiTableFilter, row) {
 			continue
 		}

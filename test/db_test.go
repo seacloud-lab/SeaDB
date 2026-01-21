@@ -2929,6 +2929,131 @@ func Example_left_join_12() {
 	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | 3 | null
 }
 
+func Example_inner_join_1() {
+	run("SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name inner join tb on tb_name.sum = tb.size")
+	// Unordered output:
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// 2 | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 4 | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+}
+
+func Example_inner_join_2() {
+	run("SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name join tb on tb_name.sum = tb.size")
+	// Unordered output:
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// 2 | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 4 | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+}
+
+func Example_inner_join_3() {
+	run("SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name inner join tb on tb_name.sum = tb.size AND tb.size > 2")
+	// Unordered output:
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+}
+
+func Example_inner_join_4() {
+	run("SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name join tb on tb_name.sum = tb.size AND tb_name.sum > 2")
+	// Unordered output:
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+}
+
+func Example_inner_join_5() {
+	run("SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name join tb on tb_name.sum = tb.size WHERE tb_name.sum > 2")
+	// Unordered output:
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+}
+
+func Example_inner_join_6() {
+	run("SELECT tb_name.sum, count(*) FROM tb_name join tb on tb_name.sum = tb.size GROUP BY tb_name.sum")
+	// Unordered output:
+	// 1 | 2
+	// 2 | 2
+	// 3 | 2
+}
+
+func Example_inner_join_7() {
+	run("SELECT tb_name.sum FROM tb_name inner join tb on tb_name.sum = tb.size ORDER BY tb_name.sum")
+	// Output:
+	// 1
+	// 1
+	// 2
+	// 2
+	// 3
+	// 3
+}
+
+func Example_inner_join_8() {
+	run("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size inner join formula_table1 c on c._pk = b._pk")
+	// Unordered output:
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+}
+
+func Example_inner_join_9() {
+	run("SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk")
+	// Unordered output:
+	// 1 | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2 | 1
+	// 1 | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2 | 1
+	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2
+	// 3 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1 | 3
+	// 3 | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1 | 3
+}
+
+func Example_inner_join_10() {
+	run("SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk and a.sum > 2")
+	// Unordered output:
+	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2
+}
+
+func Example_inner_join_11() {
+	run("SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk and b.size > 2")
+	// Unordered output:
+	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2
+}
+
+func Example_inner_join_12() {
+	run("SELECT a._pk, a.sum, b.row_id, b.size, c._pk, c.age FROM tb_name a inner join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk and c.age = 18")
+	// Unordered output:
+	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2 | 18
+}
+
+func Example_inner_join_13() {
+	run("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join (tb b inner join formula_table1 c on c._pk = b._pk) on b.size = a.sum")
+	// Unordered output:
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+}
+
+func Example_inner_join_14() {
+	run("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join tb b on b.size = a.sum left join formula_table1 c on c._pk = b._pk")
+	// Unordered output:
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | 2 | null
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | 3 | null
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | 3 | null
+}
+
+func Example_inner_join_15() {
+	run("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join tb b on b.size = a.sum inner join formula_table1 c on c._pk = b._pk")
+	// Unordered output:
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+}
+
 func Example_m_select() {
 	runLarge("SELECT `multi` FROM explain_table_1 WHERE `multi` HAS ALL OF ('foo','bar','baz') LIMIT 1;")
 	// Unordered Output:

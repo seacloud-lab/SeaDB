@@ -9,7 +9,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 )
 
-// JoinTree contains TableSet structures, which represent all basic tables of
+// JoinPlans contains TableSet structures, which represent all basic tables of
 // a query, as well as all possible intermediate join tables.
 // For example, if there are 3 tables, the join tree is:
 //
@@ -17,24 +17,24 @@ import (
 //	level 1: [t1, t2], [t1, t3], [t2, t3]
 //	level 2: [t1, t2, t3]
 //
-// The planner will use the JoinTree to search all possible join paths.
-type JoinTree struct {
+// The planner will use the JoinPlans to search all possible join paths.
+type JoinPlans struct {
 	levels [][]*TableSet
 }
 
-func (tree *JoinTree) Height() int {
+func (tree *JoinPlans) Height() int {
 	return len(tree.levels)
 }
 
-func (tree *JoinTree) Level(l int) []*TableSet {
+func (tree *JoinPlans) Level(l int) []*TableSet {
 	return tree.levels[l]
 }
 
-func (tree *JoinTree) Get(level, index int) *TableSet {
+func (tree *JoinPlans) Get(level, index int) *TableSet {
 	return tree.levels[level][index]
 }
 
-func (tree *JoinTree) Set(level, index int, tableSet *TableSet) {
+func (tree *JoinPlans) Set(level, index int, tableSet *TableSet) {
 	for i := len(tree.levels); i <= level; i++ {
 		tree.levels = append(tree.levels, []*TableSet{})
 	}
@@ -44,7 +44,7 @@ func (tree *JoinTree) Set(level, index int, tableSet *TableSet) {
 	tree.levels[level][index] = tableSet
 }
 
-func (tree *JoinTree) Find(elements ...*TableElement) (*TableSet, bool) {
+func (tree *JoinPlans) Find(elements ...*TableElement) (*TableSet, bool) {
 	if len(elements) == 0 || len(elements) > tree.Height() {
 		return nil, false
 	}
@@ -63,17 +63,19 @@ func (tree *JoinTree) Find(elements ...*TableElement) (*TableSet, bool) {
 	return nil, false
 }
 
-type LeftJoinTree struct {
-	root *LeftJoinNode
+type JoinTree struct {
+	root *JoinNode
 }
 
-type LeftJoinNode struct {
-	left  *LeftJoinNode
-	right *LeftJoinNode
+type JoinNode struct {
+	joinType ast.JoinType
 
-	elements           []*TableElement
-	onExpr             ast.ExprNode
-	leftJoinConditions []JoinCondition
+	left  *JoinNode
+	right *JoinNode
+
+	elements       []*TableElement
+	onExpr         ast.ExprNode
+	joinConditions []JoinCondition
 
 	predicates           []ast.ExprNode
 	plans                *PlanGroup
@@ -81,7 +83,7 @@ type LeftJoinNode struct {
 	predicateSelectivity float64
 }
 
-func (tree *LeftJoinTree) FindLeftmost(elements ...*TableElement) (*LeftJoinNode, bool) {
+func (tree *JoinTree) Find(elements ...*TableElement) (*JoinNode, bool) {
 	if len(elements) == 0 {
 		return nil, false
 	}
@@ -92,19 +94,36 @@ func (tree *LeftJoinTree) FindLeftmost(elements ...*TableElement) (*LeftJoinNode
 		return v1 < v2
 	})
 
-	// When pushing down WHERE conditions, they are only pushed to the left branch.
+	// When pushing down WHERE conditions to LEFT JOIN, they are only pushed to the left branch.
 	// This is because if they are pushed to the right branch, then when the condition
 	// is not satisfied, the LEFT JOIN would still output the left-branch row with NULLs
 	// on the right, whereas in reality this row should be filtered out.
-	node := tree.root
-	for node != nil {
+	var dfs func(node *JoinNode) (*JoinNode, bool)
+	dfs = func(node *JoinNode) (*JoinNode, bool) {
+		if node == nil {
+			return nil, false
+		}
+
 		if reflect.DeepEqual(node.elements, elements) {
 			return node, true
 		}
-		node = node.left
+
+		// Always check left branch
+		if n, ok := dfs(node.left); ok {
+			return n, true
+		}
+
+		// Only INNER JOIN is allowed to search right branch
+		if node.joinType == ast.InnerJoin {
+			if n, ok := dfs(node.right); ok {
+				return n, true
+			}
+		}
+
+		return nil, false
 	}
 
-	return nil, false
+	return dfs(tree.root)
 }
 
 type TableSet struct {
@@ -115,7 +134,7 @@ type TableSet struct {
 	// by AND operators.
 	// Planner simply not push down predicates if there are more than one
 	// table involved. So it will be empty unless the TableSet sits at the top
-	// or bottom level of JoinTree.
+	// or bottom level of JoinPlans.
 	predicates []ast.ExprNode
 
 	// plans store best possible plans.
@@ -129,10 +148,10 @@ type TableSet struct {
 	// predicatesSelectivity is the selectivity of predicates.
 	predicateSelectivity float64
 
-	// leftJoinTree is a left join tree structure created based on the JoinTable.
-	// If leftJoinTree is not nil, then all other fields in TableSet are empty,
+	// joinTree is a left join tree structure created based on the JoinTable.
+	// If joinTree is not nil, then all other fields in TableSet are empty,
 	// and tableElms contains only the first table of the left join as a representative.
-	leftJoinTree *LeftJoinTree
+	joinTree *JoinTree
 }
 
 type TableElement struct {

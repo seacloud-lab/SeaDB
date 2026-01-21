@@ -36,6 +36,14 @@ const (
 	EQ
 )
 
+const (
+	NoJoin JoinType = iota
+	InnerJoin
+	LeftJoin
+)
+
+type JoinType int
+
 /*
 var (
 	_ Node = &SelectStmt{}
@@ -204,6 +212,7 @@ type TableRefsClause struct {
 
 type JoinTable struct {
 	node
+	Type  JoinType
 	Left  ResultSet
 	Right ResultSet
 	On    ExprNode
