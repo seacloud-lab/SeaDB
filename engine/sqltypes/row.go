@@ -2,7 +2,6 @@ package sqltypes
 
 import (
 	"fmt"
-	"sync"
 	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
@@ -17,8 +16,10 @@ const (
 
 // SQLRow defines the interface used in SQL execution.
 type SQLRow interface {
-	Get(key string) interface{}
-	Set(key string, val interface{})
+	Get(key string) any
+	GetWithoutCache(key string) any
+	Gets(index int, column string) any
+	Set(key string, val any)
 	Exist(key string) bool
 	PrimaryKey() int64
 	Size() int
@@ -26,17 +27,13 @@ type SQLRow interface {
 
 // document is an alias for map[string]interface{}, it should not be confused
 // with the Row struct, which implements the SQLRow interface.
-type document map[string]interface{}
-
-type syncmap struct {
-	sync.Map
-}
+type document map[string]any
 
 func (doc *document) UnmarshalBSON(data []byte) error {
 	if data == nil {
 		return nil
 	}
-	var item map[string]interface{}
+	var item map[string]any
 	err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, data, &item)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal document: %w", err)
@@ -48,148 +45,163 @@ func (doc *document) UnmarshalBSON(data []byte) error {
 	return nil
 }
 
-func (v *syncmap) MarshalBSON() ([]byte, error) {
-	doc := make(map[string]interface{})
-	v.Range(func(key, val interface{}) bool {
-		k, _ := key.(string)
-		doc[k] = val
-		return true
-	})
-	return bson.MarshalWithRegistry(DefaultBSONRegistry, doc)
-}
-
-func (v *syncmap) UnmarshalBSON(data []byte) error {
-	var item map[string]interface{}
-	err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, data, &item)
-	if err != nil {
-		return fmt.Errorf("failed to unmarshal document: %w", err)
-	}
-	for key, val := range item {
-		val = fixUnmarshalledValue(key, val)
-		v.Store(key, val)
-	}
-
-	return nil
-}
-
 // KVRow is a SQLRow implementation that stores data from the KV storage.
-// It is designed to avoid full decoding of the bson.Raw data.
-// JoinCache is only used for join statement.
-// When KVRow is used for join, KVRow may be shared by more than one operator,
-// we should use sync.Map to handle concurrent writes to the cache.
+// It is designed to avoid full decoding of the protobuf data.
+// ExprValues is used to cache the values of expressions set on the row.
+// ColumnCache is used to cache the values of columns that are repeatedly accessed in the row.
+// CachedColumnMarks is used to mark whether a column’s value has already been cached.
+// To retrieve a cached value, first use ReusedColumnIndex to obtain the column index in ColumnCache,
+// then check CachedColumnMarks to determine whether the column has already been cached.
+// If it has, access the cached value via ColumnCache[columnIndex].
+// Only columns that are accessed repeatedly are cached.
 type KVRow struct {
-	Raw        []byte                         `bson:"data"`
-	PKey       uint64                         `bson:"pkey"`
-	Cache      document                       `bson:"cache"`
-	JoinCache  syncmap                        `bson:"joincache"`
-	ForJoin    bool                           `bson:"forjoin"`
-	Descriptor protoreflect.MessageDescriptor `bson:"-"`
+	Raw        []byte     `bson:"data"`
+	PKey       uint64     `bson:"pkey"`
+	ExprValues document   `bson:"cache"`
+	meta       *KVRowMeta `bson:"-"`
+
+	ColumnCache       []any  `bson:"-"`
+	CachedColumnMarks []bool `bson:"-"`
 }
 
-func NewKVRow(descriptor protoreflect.MessageDescriptor, pkey uint64, raw []byte, forJoin bool) *KVRow {
-	if forJoin {
-		return &KVRow{
-			Raw:        raw,
-			PKey:       pkey,
-			ForJoin:    true,
-			Descriptor: descriptor,
-		}
-	}
+type KVRowMeta struct {
+	Descriptor protoreflect.MessageDescriptor
+	// ReusedColumnIndex records the mapping from repeatedly accessed columns
+	// to their corresponding indices in KVRow.ColumnCache.
+	ReusedColumnIndex map[string]int
+}
 
+func NewKVRow(pkey uint64, raw []byte, meta *KVRowMeta) *KVRow {
 	return &KVRow{
-		Raw:        raw,
-		PKey:       pkey,
-		Cache:      make(document),
-		ForJoin:    false,
-		Descriptor: descriptor,
+		Raw:               raw,
+		PKey:              pkey,
+		ColumnCache:       make([]any, len(meta.ReusedColumnIndex)),
+		CachedColumnMarks: make([]bool, len(meta.ReusedColumnIndex)),
+		meta:              meta,
 	}
 }
 
-func (row *KVRow) Get(key string) interface{} {
-	if row.ForJoin {
-		value, ok := row.JoinCache.Load(key)
+func NewKVRowMeta(descriptor protoreflect.MessageDescriptor, reusedColumnIndex map[string]int) *KVRowMeta {
+	return &KVRowMeta{
+		Descriptor:        descriptor,
+		ReusedColumnIndex: reusedColumnIndex,
+	}
+}
+
+func (row *KVRow) Get(key string) any {
+	if key == "_pk" {
+		return float64(row.PKey)
+	}
+
+	if row.ExprValues != nil {
+		val, ok := row.ExprValues[key]
 		if ok {
-			return value
-		}
-	} else {
-		value, ok := row.Cache[key]
-		if ok {
-			return value
+			return val
 		}
 	}
 
-	if row.Descriptor == nil {
+	if row.meta == nil {
+		return nil
+	}
+
+	columnIndex, reused := row.meta.ReusedColumnIndex[key]
+	if reused {
+		if row.CachedColumnMarks[columnIndex] {
+			return row.ColumnCache[columnIndex]
+		}
+	}
+
+	if row.meta.Descriptor == nil {
 		return nil
 	}
 
 	fieldName := protoreflect.Name("_" + key)
-	v := UnmarshalValue(row.Raw, row.Descriptor, fieldName)
+	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
 
-	if row.ForJoin {
-		row.JoinCache.Store(key, v)
-	} else {
-		row.Cache[key] = v
+	if reused {
+		row.CachedColumnMarks[columnIndex] = true
+		row.ColumnCache[columnIndex] = v
 	}
+
 	return v
 }
 
-func (row *KVRow) GetWithoutCache(key string) interface{} {
-	if row.ForJoin {
-		value, ok := row.JoinCache.Load(key)
+func (row *KVRow) GetWithoutCache(key string) any {
+	if key == "_pk" {
+		return float64(row.PKey)
+	}
+
+	if row.ExprValues != nil {
+		val, ok := row.ExprValues[key]
 		if ok {
-			return value
-		}
-	} else {
-		value, ok := row.Cache[key]
-		if ok {
-			return value
+			return val
 		}
 	}
 
-	if row.Descriptor == nil {
+	if row.meta == nil {
+		return nil
+	}
+
+	if columnIndex, reused := row.meta.ReusedColumnIndex[key]; reused {
+		if row.CachedColumnMarks[columnIndex] {
+			return row.ColumnCache[columnIndex]
+		}
+	}
+
+	if row.meta.Descriptor == nil {
 		return nil
 	}
 
 	fieldName := protoreflect.Name("_" + key)
-	v := UnmarshalValue(row.Raw, row.Descriptor, fieldName)
+	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
 
 	return v
 }
 
-func (row *KVRow) Set(key string, val interface{}) {
-	if row.ForJoin {
-		row.JoinCache.Store(key, val)
-	} else {
-		row.Cache[key] = val
+func (row *KVRow) Gets(index int, column string) any {
+	return row.Get(column)
+}
+
+func (row *KVRow) Set(key string, val any) {
+	if row.ExprValues == nil {
+		row.ExprValues = make(document)
 	}
+	row.ExprValues[key] = val
 }
 
 func (row *KVRow) Exist(key string) bool {
-	if row.ForJoin {
-		_, ok := row.JoinCache.Load(key)
-		if ok {
-			return true
-		}
-	} else {
-		_, ok := row.Cache[key]
-		if ok {
-			return true
-		}
+	if key == "_pk" {
+		return true
+	}
 
+	if row.ExprValues != nil {
+		_, ok := row.ExprValues[key]
+		if ok {
+			return true
+		}
+	}
+
+	if row.meta == nil {
+		return false
+	}
+
+	columnIndex, reused := row.meta.ReusedColumnIndex[key]
+	if reused {
+		if row.CachedColumnMarks[columnIndex] {
+			return row.ColumnCache[columnIndex] != nil
+		}
 	}
 
 	fieldName := protoreflect.Name("_" + key)
-	if row.Descriptor.Fields().ByName(fieldName) == nil {
+	if row.meta.Descriptor.Fields().ByName(fieldName) == nil {
 		return false
 	}
-	v := UnmarshalValue(row.Raw, row.Descriptor, fieldName)
+	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
 
-	if row.ForJoin {
-		row.JoinCache.Store(key, v)
-	} else {
-		row.Cache[key] = v
+	if reused {
+		row.CachedColumnMarks[columnIndex] = true
+		row.ColumnCache[columnIndex] = v
 	}
-
 	return v != nil
 }
 
@@ -203,25 +215,25 @@ func (row *KVRow) Size() int {
 	size += len(row.Raw)
 	size += sizeOfPKey
 
-	if row.ForJoin {
-		row.JoinCache.Range(func(key, val interface{}) bool {
-			size += SizeOf(key)
-			size += SizeOf(val)
-			return true
-		})
-	} else {
-		for key, val := range row.Cache {
-			size += SizeOf(key)
-			size += SizeOf(val)
-		}
+	for key, val := range row.ExprValues {
+		size += SizeOf(key)
+		size += SizeOf(val)
+	}
+
+	for _, val := range row.ColumnCache {
+		size += SizeOf(val)
+	}
+
+	for _, val := range row.CachedColumnMarks {
+		size += SizeOf(val)
 	}
 
 	return size
 }
 
-func (row *KVRow) FillDescriptors(descriptors map[int]protoreflect.MessageDescriptor) {
-	if _, ok := descriptors[-1]; !ok {
-		descriptors[-1] = row.Descriptor
+func (row *KVRow) FillRowMetas(metas map[int]*KVRowMeta) {
+	if _, ok := metas[-1]; !ok {
+		metas[-1] = row.meta
 	}
 }
 
@@ -238,6 +250,14 @@ func NewDocRow(data Row) *DocRow {
 
 func (row DocRow) Get(key string) any {
 	return row.Cache[key]
+}
+
+func (row DocRow) GetWithoutCache(key string) any {
+	return row.Get(key)
+}
+
+func (row DocRow) Gets(index int, column string) any {
+	return row.Get(column)
 }
 
 func (row DocRow) Set(key string, val any) {
@@ -267,13 +287,21 @@ func (row DocRow) Delete(key string) {
 }
 
 // Row is the simplest implementation of SQLRow.
-type Row map[string]interface{}
+type Row map[string]any
 
-func (row Row) Get(key string) interface{} {
+func (row Row) Get(key string) any {
 	return row[key]
 }
 
-func (row Row) Set(key string, val interface{}) {
+func (row Row) GetWithoutCache(key string) any {
+	return row.Get(key)
+}
+
+func (row Row) Gets(index int, column string) any {
+	return row.Get(column)
+}
+
+func (row Row) Set(key string, val any) {
 	row[key] = val
 }
 
@@ -314,15 +342,19 @@ func NewJointRow() *JointRow {
 	}
 }
 
-func (row *JointRow) Get(key string) interface{} {
+func (row *JointRow) Get(key string) any {
 	return row.Cache[key]
 }
 
-func (row *JointRow) Set(key string, val interface{}) {
+func (row *JointRow) GetWithoutCache(key string) any {
+	return row.Get(key)
+}
+
+func (row *JointRow) Set(key string, val any) {
 	row.Cache[key] = val
 }
 
-func (row *JointRow) Sets(key string, val interface{}) {
+func (row *JointRow) Sets(key string, val any) {
 	row.Cache[key] = val
 }
 
@@ -331,12 +363,12 @@ func (row *JointRow) Exist(key string) bool {
 	return ok
 }
 
-func (row *JointRow) Gets(index int, column string) interface{} {
+func (row *JointRow) Gets(index int, column string) any {
 	child := row.children[index]
 	if child == nil {
 		return nil
 	}
-	return child.Get(column)
+	return child.GetWithoutCache(column)
 }
 
 func (row *JointRow) GetChild(index int) SQLRow {
@@ -388,14 +420,14 @@ func (row *JointRow) Clone() *JointRow {
 	return newRow
 }
 
-func (row *JointRow) FillDescriptors(descriptors map[int]protoreflect.MessageDescriptor) {
+func (row *JointRow) FillRowMetas(metas map[int]*KVRowMeta) {
 	for i, child := range row.children {
 		kvRow, ok := child.(*KVRow)
 		if !ok {
 			continue
 		}
-		if _, ok := descriptors[i]; !ok {
-			descriptors[i] = kvRow.Descriptor
+		if _, ok := metas[i]; !ok {
+			metas[i] = kvRow.meta
 		}
 	}
 }
@@ -446,13 +478,17 @@ func MarshalSQLRow(buf []byte, row SQLRow) ([]byte, error) {
 	return buf, nil
 }
 
-func UnmarshalSQLRow(descriptors map[int]protoreflect.MessageDescriptor, data []byte) (SQLRow, error) {
+func UnmarshalSQLRow(metas map[int]*KVRowMeta, data []byte) (SQLRow, error) {
 	if len(data) == 0 {
 		return nil, fmt.Errorf("empty data")
 	} else if data[0] == typeKVRow {
 		row := new(KVRow)
 		err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, data[1:], row)
-		row.Descriptor = descriptors[-1]
+		row.meta = metas[-1]
+		if row.meta != nil {
+			row.ColumnCache = make([]any, len(row.meta.ReusedColumnIndex))
+			row.CachedColumnMarks = make([]bool, len(row.meta.ReusedColumnIndex))
+		}
 		return row, err
 	}
 	data = data[1:]
@@ -484,7 +520,11 @@ func UnmarshalSQLRow(descriptors map[int]protoreflect.MessageDescriptor, data []
 		if err != nil {
 			return nil, err
 		}
-		child.Descriptor = descriptors[int(index)]
+		child.meta = metas[int(index)]
+		if child.meta != nil {
+			child.ColumnCache = make([]any, len(child.meta.ReusedColumnIndex))
+			child.CachedColumnMarks = make([]bool, len(child.meta.ReusedColumnIndex))
+		}
 		row.children[int(index)] = child
 	}
 
@@ -501,11 +541,11 @@ func UnmarshalSQLRow(descriptors map[int]protoreflect.MessageDescriptor, data []
 	return row, nil
 }
 
-func fixUnmarshalledValue(key string, val interface{}) interface{} {
+func fixUnmarshalledValue(key string, val any) any {
 	switch x := val.(type) {
 	case time.Time:
 		return x.Local()
-	case []interface{}:
+	case []any:
 		if len(x) == 0 {
 			return &SQLSlice{}
 		} else if _, ok := x[0].(string); ok {
@@ -520,14 +560,14 @@ func fixUnmarshalledValue(key string, val interface{}) interface{} {
 			}
 		}
 	// When marshaling intermediate data by sort, group, join op, SQLSlice and sqltypes.Time will be marshaled as map.
-	case map[string]interface{}:
+	case map[string]any:
 		return fixUnmarshalledMaps(x)
 	default:
 		return val
 	}
 }
 
-func fixUnmarshalledMaps(value map[string]interface{}) interface{} {
+func fixUnmarshalledMaps(value map[string]any) any {
 	time, ok2 := value["time"].(time.Time)
 	fmtStr, ok1 := value["formatstr"].(string)
 	// this is a sqltypes.Time
@@ -547,9 +587,9 @@ func fixUnmarshalledMaps(value map[string]interface{}) interface{} {
 	displayValKind, _ := value["displayvalkind"].(int32)
 	slice.DisplayValKind = Kind(displayValKind)
 
-	elements, _ := value["elements"].([]interface{})
+	elements, _ := value["elements"].([]any)
 	for _, ele := range elements {
-		if v, ok := ele.(map[string]interface{}); ok {
+		if v, ok := ele.(map[string]any); ok {
 			ele = fixUnmarshalledLinkedRow(v)
 		}
 		slice.Elements = append(slice.Elements, ele)
@@ -558,7 +598,7 @@ func fixUnmarshalledMaps(value map[string]interface{}) interface{} {
 	return slice
 }
 
-func fixUnmarshalledLinkedRow(value map[string]interface{}) interface{} {
+func fixUnmarshalledLinkedRow(value map[string]any) any {
 	if _, ok := value["displayvalue"]; !ok {
 		return value
 	}
@@ -569,7 +609,7 @@ func fixUnmarshalledLinkedRow(value map[string]interface{}) interface{} {
 	linkedRow.Ctime, _ = value["ctime"].(int64)
 
 	displayValue := value["displayvalue"]
-	if d, ok := displayValue.(map[string]interface{}); ok {
+	if d, ok := displayValue.(map[string]any); ok {
 		displayValue = fixUnmarshalledMaps(d)
 	}
 	linkedRow.DisplayValue = displayValue

@@ -76,7 +76,7 @@ func (op *TableScanOp) start() {
 		return
 	}
 
-	it := kvTable.ScanKVRows(true, op.tx)
+	it := kvTable.ScanKVRows(op.queryColumns.ReusedColumnIndex, op.tx)
 	for kvRow := range it.Range() {
 		if skippedCount < op.plan.Offset {
 			skippedCount++
@@ -84,7 +84,6 @@ func (op *TableScanOp) start() {
 		}
 
 		row := sqltypes.SQLRow(kvRow)
-		row.Set("_pk", float64(row.PrimaryKey()))
 
 		if cal != nil {
 			cal.Calc(row, nil, formula.FilterMode)
@@ -96,10 +95,6 @@ func (op *TableScanOp) start() {
 		if cal != nil {
 			cal.Calc(row, nil, formula.CalculateMode)
 		}
-
-		jointRow := sqltypes.NewJointRow()
-		jointRow.AddChild(op.plan.JoinIndex, row)
-		row = jointRow
 
 		evalExprs(row, op.plan.SelectList)
 		err = op.writeRow(row)
@@ -380,7 +375,7 @@ func (op *IndexScanOp) compareValues(item *bm.IndexItem, values []any) int {
 }
 
 func (op *IndexScanOp) fetchRows(pkeys []uint64) error {
-	kvRows, err := op.kvTable.ReadRows(pkeys, true, op.tx)
+	kvRows, err := op.kvTable.ReadRows(pkeys, op.queryColumns.ReusedColumnIndex, op.tx)
 	if err != nil {
 		return fmt.Errorf("failed to read row: %w", err)
 	}
@@ -391,7 +386,6 @@ func (op *IndexScanOp) fetchRows(pkeys []uint64) error {
 		}
 
 		row := sqltypes.SQLRow(kvRow)
-		row.Set("_pk", float64(row.PrimaryKey()))
 
 		if op.cal != nil {
 			op.cal.Calc(row, nil, formula.FilterMode)
@@ -403,10 +397,6 @@ func (op *IndexScanOp) fetchRows(pkeys []uint64) error {
 		if op.cal != nil {
 			op.cal.Calc(row, nil, formula.CalculateMode)
 		}
-
-		jointRow := sqltypes.NewJointRow()
-		jointRow.AddChild(op.plan.JoinIndex, row)
-		row = jointRow
 
 		evalExprs(row, op.plan.SelectList)
 		err = op.writeRow(row)

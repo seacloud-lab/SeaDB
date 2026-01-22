@@ -20,7 +20,6 @@ import (
 
 	"github.com/google/uuid"
 	log "github.com/sirupsen/logrus"
-	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 var (
@@ -188,12 +187,12 @@ type fifoBuffer struct {
 		atEnd  bool
 	}
 
-	descriptors map[int]protoreflect.MessageDescriptor
+	metas map[int]*sqltypes.KVRowMeta
 }
 
 func newFifoBuffer(maxSize int) *fifoBuffer {
 	return &fifoBuffer{maxSize: maxSize,
-		descriptors: make(map[int]protoreflect.MessageDescriptor),
+		metas: make(map[int]*sqltypes.KVRowMeta),
 	}
 }
 
@@ -267,7 +266,7 @@ func (fb *fifoBuffer) flush(force bool) error {
 	}
 
 	for _, row := range fb.buf {
-		err := writeSQLRow(fb.descriptors, fb.external.writer, row)
+		err := writeSQLRow(fb.metas, fb.external.writer, row)
 		if err != nil {
 			fb.external.err = fmt.Errorf("failed to write sqlrow: %w", err)
 			return fb.external.err
@@ -292,7 +291,7 @@ func (fb *fifoBuffer) fetch() (sqltypes.SQLRow, error) {
 		return nil, fb.external.err
 	}
 
-	row, err := readSQLRow(fb.descriptors, fb.external.reader)
+	row, err := readSQLRow(fb.metas, fb.external.reader)
 	if err != nil && !errors.Is(err, io.EOF) {
 		fb.external.err = fmt.Errorf("failed to read sqlrow: %w", err)
 		return nil, fb.external.err
@@ -318,11 +317,11 @@ func (fb *fifoBuffer) seek(whence int) error {
 }
 
 type bufferController struct {
-	rc          rowComparator
-	buf         []sqltypes.SQLRow
-	heap        []*externalRows
-	bufSize     int
-	descriptors map[int]protoreflect.MessageDescriptor
+	rc      rowComparator
+	buf     []sqltypes.SQLRow
+	heap    []*externalRows
+	bufSize int
+	metas   map[int]*sqltypes.KVRowMeta
 }
 
 type rowComparator interface {
@@ -338,7 +337,7 @@ type externalRows struct {
 
 func newBufferController(rc rowComparator) *bufferController {
 	return &bufferController{rc: rc,
-		descriptors: make(map[int]protoreflect.MessageDescriptor),
+		metas: make(map[int]*sqltypes.KVRowMeta),
 	}
 }
 
@@ -388,7 +387,7 @@ func (bc *bufferController) SwapOut() error {
 		return fmt.Errorf("failed to swap out: %w", err)
 	}
 	for _, row := range bc.buf {
-		if err = writeSQLRow(bc.descriptors, w, row); err != nil {
+		if err = writeSQLRow(bc.metas, w, row); err != nil {
 			return fmt.Errorf("failed to write sqlrow: %w", err)
 		}
 	}
@@ -434,7 +433,7 @@ func (bc *bufferController) InitHeap() error {
 			return fmt.Errorf("failed to init heap: %w", err)
 		}
 		item.count = int(binary.BigEndian.Uint64(b))
-		item.row, err = readSQLRow(bc.descriptors, item.reader)
+		item.row, err = readSQLRow(bc.metas, item.reader)
 		if err != nil {
 			return fmt.Errorf("failed to read sqlrow: %w", err)
 		}
@@ -457,7 +456,7 @@ func (bc *bufferController) PopHeap() (sqltypes.SQLRow, error) {
 	}
 
 	var err error
-	bc.heap[0].row, err = readSQLRow(bc.descriptors, bc.heap[0].reader)
+	bc.heap[0].row, err = readSQLRow(bc.metas, bc.heap[0].reader)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read sqlrow: %w", err)
 	}
@@ -467,11 +466,11 @@ func (bc *bufferController) PopHeap() (sqltypes.SQLRow, error) {
 	return row, nil
 }
 
-func writeSQLRow(descriptors map[int]protoreflect.MessageDescriptor, w io.Writer, row sqltypes.SQLRow) error {
+func writeSQLRow(metas map[int]*sqltypes.KVRowMeta, w io.Writer, row sqltypes.SQLRow) error {
 	if kvRow, ok := row.(*sqltypes.KVRow); ok {
-		kvRow.FillDescriptors(descriptors)
+		kvRow.FillRowMetas(metas)
 	} else if jointRow, ok := row.(*sqltypes.JointRow); ok {
-		jointRow.FillDescriptors(descriptors)
+		jointRow.FillRowMetas(metas)
 	}
 	data, err := sqltypes.MarshalSQLRow(nil, row)
 	if err != nil {
@@ -488,7 +487,7 @@ func writeSQLRow(descriptors map[int]protoreflect.MessageDescriptor, w io.Writer
 	return nil
 }
 
-func readSQLRow(descriptors map[int]protoreflect.MessageDescriptor, r io.Reader) (sqltypes.SQLRow, error) {
+func readSQLRow(metas map[int]*sqltypes.KVRowMeta, r io.Reader) (sqltypes.SQLRow, error) {
 	var length uint64
 	err := binary.Read(r, binary.LittleEndian, &length)
 	if err != nil {
@@ -499,7 +498,7 @@ func readSQLRow(descriptors map[int]protoreflect.MessageDescriptor, r io.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read data: %w", err)
 	}
-	row, err := sqltypes.UnmarshalSQLRow(descriptors, data)
+	row, err := sqltypes.UnmarshalSQLRow(metas, data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal sqlrow: %w", err)
 	}
