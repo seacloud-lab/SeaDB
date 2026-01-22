@@ -46,13 +46,14 @@ func (doc *document) UnmarshalBSON(data []byte) error {
 }
 
 // KVRow is a SQLRow implementation that stores data from the KV storage.
-// It is designed to avoid full decoding of the bson.Raw data.
+// It is designed to avoid full decoding of the protobuf data.
 // ExprValues is used to cache the values of expressions set on the row.
 // ColumnCache is used to cache the values of columns that are repeatedly accessed in the row.
 // CachedColumnMarks is used to mark whether a column’s value has already been cached.
 // To retrieve a cached value, first use ReusedColumnIndex to obtain the column index in ColumnCache,
 // then check CachedColumnMarks to determine whether the column has already been cached.
 // If it has, access the cached value via ColumnCache[columnIndex].
+// Only columns that are accessed repeatedly are cached.
 type KVRow struct {
 	Raw        []byte     `bson:"data"`
 	PKey       uint64     `bson:"pkey"`
