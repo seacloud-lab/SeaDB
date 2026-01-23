@@ -126,6 +126,26 @@ func (tree *JoinTree) Find(elements ...*TableElement) (*JoinNode, bool) {
 	return dfs(tree.root)
 }
 
+func (node *JoinNode) includeLeftJoin() bool {
+	if node == nil {
+		return false
+	}
+
+	if node.joinType == ast.LeftJoin {
+		return true
+	}
+
+	if node.left.includeLeftJoin() {
+		return true
+	}
+
+	if node.right.includeLeftJoin() {
+		return true
+	}
+
+	return false
+}
+
 type TableSet struct {
 	// tableElems is a sorted slice of table elements.
 	tableElems []*TableElement

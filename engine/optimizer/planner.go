@@ -791,25 +791,36 @@ func (planner *SelectPlanner) buildJoinScanPlans(ts *TableSet) {
 	root := ts.joinTree.root
 	planner.buildJoinNodePlans(root)
 
-	var sItem PlanGroupItem
-	var oItem PlanGroupItem
-
-	for i, item := range root.plans.OItems() {
-		if i == 0 {
-			sItem = item
-			oItem = item
-			continue
-		}
-		if item.Plan.Cost.StartUpCost < sItem.Plan.Cost.StartUpCost {
-			sItem = item
-		}
-		if item.Plan.Cost.OverallCost < oItem.Plan.Cost.OverallCost {
-			oItem = item
-		}
+	if len(root.plans.OItems()) == 0 {
+		return
 	}
 
-	ts.plans.SetSPlan(sItem.Key, sItem.Plan)
-	ts.plans.SetOPlan(oItem.Key, oItem.Plan)
+	if root.includeLeftJoin() {
+		var sItem PlanGroupItem
+		var oItem PlanGroupItem
+
+		for i, item := range root.plans.OItems() {
+			if i == 0 {
+				sItem = item
+				oItem = item
+				continue
+			}
+			if item.Plan.Cost.StartUpCost < sItem.Plan.Cost.StartUpCost {
+				sItem = item
+			}
+			if item.Plan.Cost.OverallCost < oItem.Plan.Cost.OverallCost {
+				oItem = item
+			}
+		}
+
+		ts.plans.SetSPlan(sItem.Key, sItem.Plan)
+		ts.plans.SetOPlan(oItem.Key, oItem.Plan)
+	} else {
+		for _, item := range root.plans.OItems() {
+			ts.plans.SetSPlan(item.Key, item.Plan)
+			ts.plans.SetOPlan(item.Key, item.Plan)
+		}
+	}
 }
 
 func (planner *SelectPlanner) buildJoinNodePlans(root *JoinNode) {
