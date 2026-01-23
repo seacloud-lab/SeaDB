@@ -867,33 +867,45 @@ func (planner *SelectPlanner) searchJoinNodeLoopJoinPlans(root *JoinNode) {
 		} else {
 			continue
 		}
-		indexID := checkJoinColumn(planner.qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
-		if indexID == "" {
-			continue
+
+		planner.buildJoinNodeLoopJoinPlans(root, root.left, root.right, &cond)
+		if root.joinType == ast.InnerJoin {
+			if len(root.left.elements) > 1 {
+				continue
+			}
+			cond.SwapT1T2()
+			planner.buildJoinNodeLoopJoinPlans(root, root.right, root.left, &cond)
 		}
 
-		outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
-		innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+	}
+}
 
-		outerTable := root.left
-		for _, item := range outerTable.plans.OItems() {
-			overallCost := costLoopJoins(planner.qc, item.Plan, indexID, &cond, planner.tableStats)
+func (planner *SelectPlanner) buildJoinNodeLoopJoinPlans(root, outerTable, innerTable *JoinNode, cond *JoinCondition) {
+	indexID := checkJoinColumn(planner.qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
+	if indexID == "" {
+		return
+	}
 
-			plan := plans.NewLoopJoinPlan(
-				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, nil, mixPredicates(root.predicates), root.joinType, root.onExpr,
-			).AddChild(item.Plan)
-			plan.Cost.StartUpCost = item.Plan.Cost.StartUpCost
-			plan.Cost.OverallCost = overallCost
-			plan.Cost.OutputRows = root.tableRows * root.predicateSelectivity
+	outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
+	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
 
-			// The generated plan is compared with existing plan of same presorted
-			// key, and the cheaper one is kept.
-			if p := root.plans.GetSPlan(item.Key); p == nil || plan.Cost.StartUpCost < p.Cost.StartUpCost {
-				root.plans.SetSPlan(item.Key, plan)
-			}
-			if p := root.plans.GetOPlan(item.Key); p == nil || plan.Cost.OverallCost < p.Cost.OverallCost {
-				root.plans.SetOPlan(item.Key, plan)
-			}
+	for _, item := range outerTable.plans.OItems() {
+		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, cond, planner.tableStats)
+
+		plan := plans.NewLoopJoinPlan(
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, nil, mixPredicates(root.predicates), root.joinType, root.onExpr,
+		).AddChild(item.Plan)
+		plan.Cost.StartUpCost = item.Plan.Cost.StartUpCost
+		plan.Cost.OverallCost = overallCost
+		plan.Cost.OutputRows = root.tableRows * root.predicateSelectivity
+
+		// The generated plan is compared with existing plan of same presorted
+		// key, and the cheaper one is kept.
+		if p := root.plans.GetSPlan(item.Key); p == nil || plan.Cost.StartUpCost < p.Cost.StartUpCost {
+			root.plans.SetSPlan(item.Key, plan)
+		}
+		if p := root.plans.GetOPlan(item.Key); p == nil || plan.Cost.OverallCost < p.Cost.OverallCost {
+			root.plans.SetOPlan(item.Key, plan)
 		}
 	}
 }
@@ -915,6 +927,10 @@ func (planner *SelectPlanner) searchJoinNodeMergeJoinPlans(root *JoinNode) {
 			continue
 		}
 		planner.buildJoinNodeMergeJoinPlans(root, root.left, root.right, &cond, root.onExpr)
+		if root.joinType == ast.InnerJoin {
+			cond.SwapT1T2()
+			planner.buildJoinNodeMergeJoinPlans(root, root.right, root.left, &cond, root.onExpr)
+		}
 	}
 }
 
