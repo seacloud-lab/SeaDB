@@ -914,10 +914,6 @@ func (planner *SelectPlanner) searchJoinNodeLoopJoinPlans(root *JoinNode) {
 			continue
 		}
 
-		if len(root.right.elements) > 1 {
-			continue
-		}
-
 		if contains(root.left.elements, t1Key) && contains(root.right.elements, t2Key) {
 			// do nothing
 		} else if contains(root.right.elements, t1Key) && contains(root.left.elements, t2Key) {
@@ -926,15 +922,17 @@ func (planner *SelectPlanner) searchJoinNodeLoopJoinPlans(root *JoinNode) {
 			continue
 		}
 
-		planner.buildJoinNodeLoopJoinPlans(root, root.left, root.right, &cond)
-		if root.joinType == ast.InnerJoin {
-			if len(root.left.elements) > 1 {
-				continue
+		if root.joinType == ast.LeftJoin && len(root.right.elements) == 1 {
+			planner.buildJoinNodeLoopJoinPlans(root, root.left, root.right, &cond)
+		} else if root.joinType == ast.InnerJoin {
+			if len(root.right.elements) == 1 {
+				planner.buildJoinNodeLoopJoinPlans(root, root.left, root.right, &cond)
 			}
-			cond.SwapT1T2()
-			planner.buildJoinNodeLoopJoinPlans(root, root.right, root.left, &cond)
+			if len(root.left.elements) == 1 {
+				cond.SwapT1T2()
+				planner.buildJoinNodeLoopJoinPlans(root, root.right, root.left, &cond)
+			}
 		}
-
 	}
 }
 
