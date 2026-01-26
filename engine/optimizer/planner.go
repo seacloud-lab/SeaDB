@@ -89,7 +89,8 @@ func (planner *SelectPlanner) buildJoinPlans() error {
 	}
 
 	// For the first level, we add the basic tables and join tables.
-	for i, ref := range planner.stmt.From.Refs.List {
+	index := 0
+	for _, ref := range planner.stmt.From.Refs.List {
 		switch x := ref.(type) {
 		case *ast.TableRef:
 			baseID := x.Name.Schema
@@ -102,13 +103,13 @@ func (planner *SelectPlanner) buildJoinPlans() error {
 				return fmt.Errorf("failed to get dc table %s: %w", x.Name.Name, err)
 			}
 			ts := newTableSet(&TableElement{kvBase.ID, table.Id})
-			planner.tree.Set(0, i, ts)
+			planner.tree.Set(0, index, ts)
+			index++
 		case *ast.JoinTable:
-			ts, err := planner.buildJoinTree(x)
+			err := planner.buildJoinTableSets(x, &index)
 			if err != nil {
 				return err
 			}
-			planner.tree.Set(0, i, ts)
 		}
 	}
 
@@ -130,11 +131,79 @@ func (planner *SelectPlanner) buildJoinPlans() error {
 	return nil
 }
 
-// buildJoinTree builds a JoinTree from a JoinTable node.
+// buildJoinTableSets constructs TableSets from a JOIN AST node.
+//
+// The construction rule is:
+//
+//   - If joinNode represents a LEFT JOIN:
+//
+//   - The entire LEFT JOIN subtree is treated as a single TableSet
+//
+//   - buildLeftJoinNode is used to build a LeftJoinTree
+//
+//   - One TableSet is created to wrap the whole LEFT JOIN
+//
+//   - Otherwise (INNER JOIN or base table):
+//
+//   - No JoinTree is constructed here
+//
+//   - All child nodes are recursively traversed
+//
+//   - Each base table is built into an individual TableSet
+//
+// The generated TableSets are inserted into planner.tree in order,
+// using the shared index pointer.
+func (planner *SelectPlanner) buildJoinTableSets(joinNode ast.ResultSet, index *int) error {
+	switch node := joinNode.(type) {
+	case *ast.TableRef:
+		baseID := node.Name.Schema
+		base, ok := planner.qc.bases.KV[baseID]
+		if !ok {
+			return fmt.Errorf("failed to get base %s", node.Name.Schema)
+		}
+		table, err := base.GetTableByName(node.Name.Name, false, nil)
+		if err != nil {
+			return fmt.Errorf("failed to get dc table %s: %w", node.Name.Name, err)
+		}
+		ts := newTableSet(&TableElement{base.ID, table.Id})
+		planner.tree.Set(0, *index, ts)
+		(*index)++
+		return nil
+	case *ast.JoinTable:
+		if node.Type == ast.LeftJoin {
+			root, err := planner.buildLeftJoinNode(joinNode)
+			if err != nil {
+				return err
+			}
+			if len(root.elements) < 2 {
+				return fmt.Errorf("left join must contain at least two table elements")
+			}
+
+			ts := newTableSet(root.elements[0])
+			ts.leftJoinTree = new(JoinTree)
+			ts.leftJoinTree.root = root
+			planner.tree.Set(0, *index, ts)
+			(*index)++
+			return nil
+		}
+		err := planner.buildJoinTableSets(node.Left, index)
+		if err != nil {
+			return err
+		}
+		err = planner.buildJoinTableSets(node.Right, index)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// buildLeftJoinNode builds a JoinTree from a JoinTable node.
 //
 // This function is responsible for parsing JOIN statements like:
 //
-//	a [INNER] JOIN b ON a.id = b.id left join c on c.id=b.id
+//	a left join b ON a.id = b.id left join c on c.id=b.id
 //
 // It recursively traverses the join AST and constructs a binary tree
 // (JoinTree), where each internal node represents a JOIN
@@ -152,23 +221,7 @@ func (planner *SelectPlanner) buildJoinPlans() error {
 // The returned TableSet contains the first table element as the base
 // table and holds the constructed LeftJoinTree for later planning
 // stages (e.g. predicate pushdown, join reordering restrictions).
-func (planner *SelectPlanner) buildJoinTree(join *ast.JoinTable) (*TableSet, error) {
-	root, err := planner.buildJoinNode(join)
-	if err != nil {
-		return nil, err
-	}
-	if len(root.elements) < 2 {
-		return nil, fmt.Errorf("left join must contain at least two table elements")
-	}
-
-	ts := newTableSet(root.elements[0])
-	ts.joinTree = new(JoinTree)
-	ts.joinTree.root = root
-
-	return ts, nil
-}
-
-func (planner *SelectPlanner) buildJoinNode(joinNode ast.ResultSet) (*JoinNode, error) {
+func (planner *SelectPlanner) buildLeftJoinNode(joinNode ast.ResultSet) (*JoinNode, error) {
 	if joinNode == nil {
 		return nil, nil
 	}
@@ -192,13 +245,13 @@ func (planner *SelectPlanner) buildJoinNode(joinNode ast.ResultSet) (*JoinNode, 
 	case *ast.JoinTable:
 		var elements []*TableElement
 
-		left, err := planner.buildJoinNode(node.Left)
+		left, err := planner.buildLeftJoinNode(node.Left)
 		if err != nil {
 			return nil, err
 		}
 		root.left = left
 		elements = append(elements, left.elements...)
-		right, err := planner.buildJoinNode(node.Right)
+		right, err := planner.buildLeftJoinNode(node.Right)
 		if err != nil {
 			return nil, err
 		}
@@ -245,13 +298,25 @@ func (planner *SelectPlanner) combinations(start, end, size int, stack []int, re
 }
 
 func (planner *SelectPlanner) preprocessPredicates() {
-	if planner.stmt.Where == nil {
+	if planner.stmt.From == nil && planner.stmt.Where == nil {
 		return
 	}
+	if planner.stmt.Where != nil {
+		node := eliminateParenthesesExpr(planner.stmt.Where)
+		node = distributeNotOp(node)
+		planner.pushdownPredicates(node)
+	}
 
-	node := eliminateParenthesesExpr(planner.stmt.Where)
-	node = distributeNotOp(node)
-	planner.pushdownPredicates(node)
+	if planner.stmt.From != nil {
+		for _, ref := range planner.stmt.From.Refs.List {
+			walkInnerJoinTables(ref, func(x *ast.JoinTable) error {
+				node := eliminateParenthesesExpr(x.On)
+				node = distributeNotOp(node)
+				planner.pushdownPredicates(node)
+				return nil
+			})
+		}
+	}
 }
 
 func (planner *SelectPlanner) pushdownPredicates(node ast.ExprNode) {
@@ -277,7 +342,7 @@ func (planner *SelectPlanner) pushdownPredicates(node ast.ExprNode) {
 	})
 
 	ts, ok := planner.tree.Find(elements...)
-	if !ok || ts.joinTree != nil {
+	if !ok || ts.leftJoinTree != nil {
 		planner.pushdownJoinPredicates(elements, node)
 	} else if len(elements) != 1 {
 		ts = planner.tree.Get(planner.tree.Height()-1, 0)
@@ -289,36 +354,36 @@ func (planner *SelectPlanner) pushdownPredicates(node ast.ExprNode) {
 
 // pushdownJoinPredicates pushes the node down into the join tree.
 func (planner *SelectPlanner) pushdownJoinPredicates(elements []*TableElement, node ast.ExprNode) {
-	var joinTree *JoinTree
+	var leftJoinTree *JoinTree
 	for _, ts := range planner.tree.Level(0) {
-		if ts.joinTree == nil {
+		if ts.leftJoinTree == nil {
 			continue
 		}
 
-		if !containElements(ts.joinTree.root.elements, elements) {
+		if !containElements(ts.leftJoinTree.root.elements, elements) {
 			continue
 		}
 
-		joinTree = ts.joinTree
+		leftJoinTree = ts.leftJoinTree
 		break
 	}
 
-	if joinTree != nil {
-		joinNode, ok := joinTree.Find(elements...)
+	if leftJoinTree != nil {
+		joinNode, ok := leftJoinTree.Find(elements...)
 		if ok {
 			joinNode.predicates = append(joinNode.predicates, node)
 			return
 		}
-		root := joinTree.root
+		root := leftJoinTree.root
 		root.predicates = append(root.predicates, node)
 		return
 	} else {
 		ts := planner.tree.Get(planner.tree.Height()-1, 0)
 		// If the FROM list contains only a single LEFT JOIN and no other tables, then the LeftJoinTree will be at the top level.
-		if ts.joinTree == nil {
+		if ts.leftJoinTree == nil {
 			ts.predicates = append(ts.predicates, node)
 		} else {
-			root := ts.joinTree.root
+			root := ts.leftJoinTree.root
 			root.predicates = append(root.predicates, node)
 		}
 	}
@@ -371,8 +436,8 @@ func (planner *SelectPlanner) attachStatistics() error {
 	}
 
 	for _, ts := range planner.tree.Level(0) {
-		if ts.joinTree != nil {
-			root := ts.joinTree.root
+		if ts.leftJoinTree != nil {
+			root := ts.leftJoinTree.root
 			planner.calculateJoinRows(root)
 			ts.tableRows = root.tableRows
 			ts.predicateSelectivity = root.predicateSelectivity
@@ -565,8 +630,8 @@ func (planner *SelectPlanner) searchPrimitivePlans() {
 		return
 	}
 	for _, ts := range planner.tree.Level(0) {
-		if ts.joinTree != nil {
-			planner.buildJoinScanPlans(ts)
+		if ts.leftJoinTree != nil {
+			planner.buildLeftJoinScanPlans(ts)
 		} else {
 			planner.buildTableScanPlans(ts)
 			planner.buildIndexScanPlans(ts)
@@ -786,41 +851,34 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, table *bm.Tabl
 	}
 }
 
-// buildJoinScanPlans builds execution plans for JOIN based on the join tree.
-func (planner *SelectPlanner) buildJoinScanPlans(ts *TableSet) {
-	root := ts.joinTree.root
+// buildLeftJoinScanPlans builds execution plans for LEFT JOIN based on the join tree.
+func (planner *SelectPlanner) buildLeftJoinScanPlans(ts *TableSet) {
+	root := ts.leftJoinTree.root
 	planner.buildJoinNodePlans(root)
 
 	if len(root.plans.OItems()) == 0 {
 		return
 	}
 
-	if root.includeLeftJoin() {
-		var sItem PlanGroupItem
-		var oItem PlanGroupItem
+	var sItem PlanGroupItem
+	var oItem PlanGroupItem
 
-		for i, item := range root.plans.OItems() {
-			if i == 0 {
-				sItem = item
-				oItem = item
-				continue
-			}
-			if item.Plan.Cost.StartUpCost < sItem.Plan.Cost.StartUpCost {
-				sItem = item
-			}
-			if item.Plan.Cost.OverallCost < oItem.Plan.Cost.OverallCost {
-				oItem = item
-			}
+	for i, item := range root.plans.OItems() {
+		if i == 0 {
+			sItem = item
+			oItem = item
+			continue
 		}
-
-		ts.plans.SetSPlan(sItem.Key, sItem.Plan)
-		ts.plans.SetOPlan(oItem.Key, oItem.Plan)
-	} else {
-		for _, item := range root.plans.OItems() {
-			ts.plans.SetSPlan(item.Key, item.Plan)
-			ts.plans.SetOPlan(item.Key, item.Plan)
+		if item.Plan.Cost.StartUpCost < sItem.Plan.Cost.StartUpCost {
+			sItem = item
+		}
+		if item.Plan.Cost.OverallCost < oItem.Plan.Cost.OverallCost {
+			oItem = item
 		}
 	}
+
+	ts.plans.SetSPlan(sItem.Key, sItem.Plan)
+	ts.plans.SetOPlan(oItem.Key, oItem.Plan)
 }
 
 func (planner *SelectPlanner) buildJoinNodePlans(root *JoinNode) {
@@ -1073,7 +1131,7 @@ func (planner *SelectPlanner) searchLoopJoinPlans(ts *TableSet) {
 		}
 		innerTable, _ := planner.tree.Find(innerTableElem)
 		// left join can't be inner table
-		if innerTable.joinTree != nil {
+		if innerTable.leftJoinTree != nil {
 			continue
 		}
 
@@ -1106,10 +1164,10 @@ func (planner *SelectPlanner) joinContains(elements []*TableElement, key string)
 	}
 	for _, element := range elements {
 		ts, _ := planner.tree.Find(element)
-		if ts.joinTree == nil {
+		if ts.leftJoinTree == nil {
 			continue
 		}
-		if contains(ts.joinTree.root.elements, key) {
+		if contains(ts.leftJoinTree.root.elements, key) {
 			return true
 		}
 	}

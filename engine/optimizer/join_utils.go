@@ -126,26 +126,6 @@ func (tree *JoinTree) Find(elements ...*TableElement) (*JoinNode, bool) {
 	return dfs(tree.root)
 }
 
-func (node *JoinNode) includeLeftJoin() bool {
-	if node == nil {
-		return false
-	}
-
-	if node.joinType == ast.LeftJoin {
-		return true
-	}
-
-	if node.left.includeLeftJoin() {
-		return true
-	}
-
-	if node.right.includeLeftJoin() {
-		return true
-	}
-
-	return false
-}
-
 type TableSet struct {
 	// tableElems is a sorted slice of table elements.
 	tableElems []*TableElement
@@ -168,10 +148,10 @@ type TableSet struct {
 	// predicatesSelectivity is the selectivity of predicates.
 	predicateSelectivity float64
 
-	// joinTree is a left join tree structure created based on the JoinTable.
-	// If joinTree is not nil, then all other fields in TableSet are empty,
+	// leftJoinTree is a left join tree structure created based on the JoinTable.
+	// If leftJoinTree is not nil, then all other fields in TableSet are empty,
 	// and tableElms contains only the first table of the left join as a representative.
-	joinTree *JoinTree
+	leftJoinTree *JoinTree
 }
 
 type TableElement struct {

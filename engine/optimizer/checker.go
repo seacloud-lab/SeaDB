@@ -1175,20 +1175,32 @@ func extractInnerJoinConditions(qc *queryContext, stmt *ast.SelectStmt) error {
 	}
 
 	for _, ref := range stmt.From.Refs.List {
-		err := walkJoinTables(ref, func(node *ast.JoinTable) error {
-			if node.Type == ast.InnerJoin {
-				conds := extractJoinConditions(qc, node.On)
-				if len(conds) > 0 {
-					qc.joinConditions = append(qc.joinConditions, conds...)
-				}
+		walkInnerJoinTables(ref, func(node *ast.JoinTable) error {
+			conds := extractJoinConditions(qc, node.On)
+			if len(conds) > 0 {
+				qc.joinConditions = append(qc.joinConditions, conds...)
 			}
 			return nil
 		})
-		if err != nil {
-			return err
-		}
 	}
 	return nil
+}
+
+// walkInnerJoinTables traverses an INNER JOIN subtree and invokes the callback
+// for each INNER JOIN node.
+func walkInnerJoinTables(rs ast.ResultSet, cb func(*ast.JoinTable) error) {
+	if rs == nil {
+		return
+	}
+	switch x := rs.(type) {
+	case *ast.JoinTable:
+		if x.Type != ast.InnerJoin {
+			return
+		}
+		walkInnerJoinTables(x.Left, cb)
+		walkInnerJoinTables(x.Right, cb)
+		cb(x)
+	}
 }
 
 func extractJoinConditions(qc *queryContext, node ast.ExprNode) []JoinCondition {
