@@ -8,13 +8,6 @@ import (
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
-const (
-	InnerJoin JoinType = iota
-	LeftJoin
-)
-
-type JoinType int
-
 // PlanNode is the node of a logical plan tree.
 type PlanNode struct {
 	Children []*PlanNode
@@ -230,14 +223,14 @@ type LoopJoinOp struct {
 	// When used in a LEFT JOIN, if the OnFilter condition is not satisfied, it is treated
 	// as having no matching row, which is fundamentally different from MultiTableFilter.
 	OnFilter ast.ExprNode
-	joinType JoinType
+	joinType ast.JoinType
 
 	// SelectList is empty unless current operator is the root operator of a
 	// JOIN tree.
 	SelectList []*ast.SelectField
 }
 
-func NewLoopJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTableID, outerTableName, outerColumnKey, outerColumnName, innerBaseID, innerTableID, innerTableName, innerColumnKey, innerColumnName, indexID string, innerTableFilter, multiTableFilter ast.ExprNode, joinType JoinType, onFilter ast.ExprNode) *PlanNode {
+func NewLoopJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTableID, outerTableName, outerColumnKey, outerColumnName, innerBaseID, innerTableID, innerTableName, innerColumnKey, innerColumnName, indexID string, innerTableFilter, multiTableFilter ast.ExprNode, joinType ast.JoinType, onFilter ast.ExprNode) *PlanNode {
 	op := new(LoopJoinOp)
 	op.OuterBaseID = outerBaseID
 	op.OuterTableID = outerTableID
@@ -270,7 +263,7 @@ func (op *LoopJoinOp) explain(buf *bytes.Buffer) {
 }
 
 func (op *LoopJoinOp) IsLeftJoin() bool {
-	return op.joinType == LeftJoin
+	return op.joinType == ast.LeftJoin
 }
 
 type MergeJoinOp struct {
@@ -294,14 +287,14 @@ type MergeJoinOp struct {
 	// When used in a LEFT JOIN, if the OnFilter condition is not satisfied, it is treated
 	// as having no matching row, which is fundamentally different from MultiTableFilter.
 	OnFilter ast.ExprNode
-	joinType JoinType
+	joinType ast.JoinType
 
 	// SelectList is empty unless current operator is the root operator of a
 	// JOIN tree.
 	SelectList []*ast.SelectField
 }
 
-func NewMergeJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTableID, outerTableName, outerColumnKey, outerColumnName, innerBaseID, innerTableID, innerTableName, innerColumnKey, innerColumnName string, filter ast.ExprNode, joinType JoinType, onFilter ast.ExprNode) *PlanNode {
+func NewMergeJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTableID, outerTableName, outerColumnKey, outerColumnName, innerBaseID, innerTableID, innerTableName, innerColumnKey, innerColumnName string, filter ast.ExprNode, joinType ast.JoinType, onFilter ast.ExprNode) *PlanNode {
 	op := new(MergeJoinOp)
 	op.OuterBaseID = outerBaseID
 	op.OuterTableID = outerTableID
@@ -331,7 +324,7 @@ func (op *MergeJoinOp) explain(buf *bytes.Buffer) {
 }
 
 func (op *MergeJoinOp) IsLeftJoin() bool {
-	return op.joinType == LeftJoin
+	return op.joinType == ast.LeftJoin
 }
 
 type SortGroupOp struct {

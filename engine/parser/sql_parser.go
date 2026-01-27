@@ -241,6 +241,7 @@ var tokenMap = map[string]int{
 	"OF":       of,
 	"EXACTLY":  exactly,
 	"LEFT":     left,
+	"INNER":    inner,
 	"JOIN":     join,
 	"ON":       on,
 }

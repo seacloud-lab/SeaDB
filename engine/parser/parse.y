@@ -57,6 +57,7 @@ node ast.Node
     commit "COMMIT"
     join "JOIN"
     on "ON"
+    inner "INNER"
 
     abs "ABS"
     add "ADD"
@@ -885,7 +886,15 @@ TableName:
 JoinTable:
     TableRef "LEFT" "JOIN" TableRef "ON" Expression
     {
-        $$ = &ast.JoinTable{Left: $1.(ast.ResultSet), Right: $4.(ast.ResultSet), On: $6.(ast.ExprNode)}
+        $$ = &ast.JoinTable{Type: ast.LeftJoin, Left: $1.(ast.ResultSet), Right: $4.(ast.ResultSet), On: $6.(ast.ExprNode)}
+    }
+|   TableRef "INNER" "JOIN" TableRef "ON" Expression
+    {
+        $$ = &ast.JoinTable{Type: ast.InnerJoin, Left: $1.(ast.ResultSet), Right: $4.(ast.ResultSet), On: $6.(ast.ExprNode)}
+    }
+|   TableRef "JOIN" TableRef "ON" Expression
+    {
+        $$ = &ast.JoinTable{Type: ast.InnerJoin, Left: $1.(ast.ResultSet), Right: $3.(ast.ResultSet), On: $5.(ast.ExprNode)}
     }
 
 WhereClause:

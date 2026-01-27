@@ -26,7 +26,7 @@ var (
 type SelectPlanner struct {
 	qc   *queryContext
 	stmt *ast.SelectStmt
-	tree *JoinTree
+	tree *JoinPlans
 
 	tableStats map[string]*plans.TableStats
 
@@ -37,7 +37,7 @@ type SelectPlanner struct {
 func newPlanner(qc *queryContext) *SelectPlanner {
 	planner := new(SelectPlanner)
 	planner.qc = qc
-	planner.tree = new(JoinTree)
+	planner.tree = new(JoinPlans)
 	planner.tableStats = make(map[string]*plans.TableStats)
 	return planner
 }
@@ -57,7 +57,7 @@ func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.Plan
 		planner.qc.txById[kvBase.ID] = rtx
 	}
 
-	err := planner.buildJoinTree()
+	err := planner.buildJoinPlans()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build join tree: %w", err)
 	}
@@ -83,13 +83,14 @@ func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.Plan
 	return plan, nil
 }
 
-func (planner *SelectPlanner) buildJoinTree() error {
+func (planner *SelectPlanner) buildJoinPlans() error {
 	if planner.stmt.From == nil {
 		return nil
 	}
 
 	// For the first level, we add the basic tables and join tables.
-	for i, ref := range planner.stmt.From.Refs.List {
+	index := 0
+	for _, ref := range planner.stmt.From.Refs.List {
 		switch x := ref.(type) {
 		case *ast.TableRef:
 			baseID := x.Name.Schema
@@ -102,13 +103,13 @@ func (planner *SelectPlanner) buildJoinTree() error {
 				return fmt.Errorf("failed to get dc table %s: %w", x.Name.Name, err)
 			}
 			ts := newTableSet(&TableElement{kvBase.ID, table.Id})
-			planner.tree.Set(0, i, ts)
+			planner.tree.Set(0, index, ts)
+			index++
 		case *ast.JoinTable:
-			ts, err := planner.buildLeftJoinTree(x)
+			err := planner.buildJoinTableSets(x, &index)
 			if err != nil {
 				return err
 			}
-			planner.tree.Set(0, i, ts)
 		}
 	}
 
@@ -130,20 +131,88 @@ func (planner *SelectPlanner) buildJoinTree() error {
 	return nil
 }
 
-// buildLeftJoinTree builds a LeftJoinTree from a JoinTable node.
+// buildJoinTableSets constructs TableSets from a JOIN AST node.
 //
-// This function is responsible for parsing LEFT JOIN statements like:
+// The construction rule is:
 //
-//	a LEFT JOIN b ON a.id = b.id left join c on c.id=b.id
+//   - If joinNode represents a LEFT JOIN:
+//
+//   - The entire LEFT JOIN subtree is treated as a single TableSet
+//
+//   - buildLeftJoinNode is used to build a LeftJoinTree
+//
+//   - One TableSet is created to wrap the whole LEFT JOIN
+//
+//   - Otherwise (INNER JOIN or base table):
+//
+//   - No JoinTree is constructed here
+//
+//   - All child nodes are recursively traversed
+//
+//   - Each base table is built into an individual TableSet
+//
+// The generated TableSets are inserted into planner.tree in order,
+// using the shared index pointer.
+func (planner *SelectPlanner) buildJoinTableSets(joinNode ast.ResultSet, index *int) error {
+	switch node := joinNode.(type) {
+	case *ast.TableRef:
+		baseID := node.Name.Schema
+		base, ok := planner.qc.bases.KV[baseID]
+		if !ok {
+			return fmt.Errorf("failed to get base %s", node.Name.Schema)
+		}
+		table, err := base.GetTableByName(node.Name.Name, false, nil)
+		if err != nil {
+			return fmt.Errorf("failed to get dc table %s: %w", node.Name.Name, err)
+		}
+		ts := newTableSet(&TableElement{base.ID, table.Id})
+		planner.tree.Set(0, *index, ts)
+		(*index)++
+		return nil
+	case *ast.JoinTable:
+		if node.Type == ast.LeftJoin {
+			root, err := planner.buildLeftJoinNode(joinNode)
+			if err != nil {
+				return err
+			}
+			if len(root.elements) < 2 {
+				return fmt.Errorf("left join must contain at least two table elements")
+			}
+
+			ts := newTableSet(root.elements[0])
+			ts.leftJoinTree = new(JoinTree)
+			ts.leftJoinTree.root = root
+			planner.tree.Set(0, *index, ts)
+			(*index)++
+			return nil
+		}
+		err := planner.buildJoinTableSets(node.Left, index)
+		if err != nil {
+			return err
+		}
+		err = planner.buildJoinTableSets(node.Right, index)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// buildLeftJoinNode builds a JoinTree from a JoinTable node.
+//
+// This function is responsible for parsing JOIN statements like:
+//
+//	a left join b ON a.id = b.id left join c on c.id=b.id
 //
 // It recursively traverses the join AST and constructs a binary tree
-// (LeftJoinTree), where each internal node represents a LEFT JOIN
+// (JoinTree), where each internal node represents a JOIN
 // operation and each leaf node represents a base table.
 //
 // The resulting tree node contains:
 //   - left / right child nodes representing join operands
 //   - elements: all tables involved in the subtree
-//   - leftJoinConditions: join conditions extracted from the ON clause
+//   - joinConditions: join conditions extracted from the ON clause
 //
 // Constraints enforced during construction:
 //  1. Each JOIN must have valid ON conditions.
@@ -152,28 +221,12 @@ func (planner *SelectPlanner) buildJoinTree() error {
 // The returned TableSet contains the first table element as the base
 // table and holds the constructed LeftJoinTree for later planning
 // stages (e.g. predicate pushdown, join reordering restrictions).
-func (planner *SelectPlanner) buildLeftJoinTree(join *ast.JoinTable) (*TableSet, error) {
-	root, err := planner.buildLeftJoinNode(join)
-	if err != nil {
-		return nil, err
-	}
-	if len(root.elements) < 2 {
-		return nil, fmt.Errorf("left join must contain at least two table elements")
-	}
-
-	ts := newTableSet(root.elements[0])
-	ts.leftJoinTree = new(LeftJoinTree)
-	ts.leftJoinTree.root = root
-
-	return ts, nil
-}
-
-func (planner *SelectPlanner) buildLeftJoinNode(joinNode ast.ResultSet) (*LeftJoinNode, error) {
+func (planner *SelectPlanner) buildLeftJoinNode(joinNode ast.ResultSet) (*JoinNode, error) {
 	if joinNode == nil {
 		return nil, nil
 	}
 
-	root := new(LeftJoinNode)
+	root := new(JoinNode)
 	switch node := joinNode.(type) {
 	case *ast.TableRef:
 		baseID := node.Name.Schema
@@ -187,6 +240,7 @@ func (planner *SelectPlanner) buildLeftJoinNode(joinNode ast.ResultSet) (*LeftJo
 		}
 		root.elements = []*TableElement{{base.ID, table.Id}}
 		root.plans = newPlanGroup()
+		root.joinType = ast.NoJoin
 		return root, nil
 	case *ast.JoinTable:
 		var elements []*TableElement
@@ -205,8 +259,8 @@ func (planner *SelectPlanner) buildLeftJoinNode(joinNode ast.ResultSet) (*LeftJo
 		elements = append(elements, right.elements...)
 
 		root.onExpr = node.On
-		root.leftJoinConditions = extractJoinConditions(planner.qc, node.On)
-		if len(root.leftJoinConditions) == 0 {
+		root.joinConditions = extractJoinConditions(planner.qc, node.On)
+		if len(root.joinConditions) == 0 {
 			return nil, fmt.Errorf("requires join condition on all referenced tables")
 		}
 		sort.Slice(elements, func(i, j int) bool {
@@ -216,6 +270,7 @@ func (planner *SelectPlanner) buildLeftJoinNode(joinNode ast.ResultSet) (*LeftJo
 		})
 		root.elements = elements
 		root.plans = newPlanGroup()
+		root.joinType = node.Type
 
 		return root, nil
 	}
@@ -243,13 +298,25 @@ func (planner *SelectPlanner) combinations(start, end, size int, stack []int, re
 }
 
 func (planner *SelectPlanner) preprocessPredicates() {
-	if planner.stmt.Where == nil {
+	if planner.stmt.From == nil && planner.stmt.Where == nil {
 		return
 	}
+	if planner.stmt.Where != nil {
+		node := eliminateParenthesesExpr(planner.stmt.Where)
+		node = distributeNotOp(node)
+		planner.pushdownPredicates(node)
+	}
 
-	node := eliminateParenthesesExpr(planner.stmt.Where)
-	node = distributeNotOp(node)
-	planner.pushdownPredicates(node)
+	if planner.stmt.From != nil {
+		for _, ref := range planner.stmt.From.Refs.List {
+			walkInnerJoinTables(ref, func(x *ast.JoinTable) error {
+				node := eliminateParenthesesExpr(x.On)
+				node = distributeNotOp(node)
+				planner.pushdownPredicates(node)
+				return nil
+			})
+		}
+	}
 }
 
 func (planner *SelectPlanner) pushdownPredicates(node ast.ExprNode) {
@@ -276,7 +343,7 @@ func (planner *SelectPlanner) pushdownPredicates(node ast.ExprNode) {
 
 	ts, ok := planner.tree.Find(elements...)
 	if !ok || ts.leftJoinTree != nil {
-		planner.pushdownLeftJoinPredicates(elements, node)
+		planner.pushdownJoinPredicates(elements, node)
 	} else if len(elements) != 1 {
 		ts = planner.tree.Get(planner.tree.Height()-1, 0)
 		ts.predicates = append(ts.predicates, node)
@@ -285,9 +352,9 @@ func (planner *SelectPlanner) pushdownPredicates(node ast.ExprNode) {
 	}
 }
 
-// pushdownLeftJoinPredicates pushes the node down into the left join tree.
-func (planner *SelectPlanner) pushdownLeftJoinPredicates(elements []*TableElement, node ast.ExprNode) {
-	var joinTree *LeftJoinTree
+// pushdownJoinPredicates pushes the node down into the join tree.
+func (planner *SelectPlanner) pushdownJoinPredicates(elements []*TableElement, node ast.ExprNode) {
+	var leftJoinTree *JoinTree
 	for _, ts := range planner.tree.Level(0) {
 		if ts.leftJoinTree == nil {
 			continue
@@ -297,17 +364,17 @@ func (planner *SelectPlanner) pushdownLeftJoinPredicates(elements []*TableElemen
 			continue
 		}
 
-		joinTree = ts.leftJoinTree
+		leftJoinTree = ts.leftJoinTree
 		break
 	}
 
-	if joinTree != nil {
-		joinNode, ok := joinTree.FindLeftmost(elements...)
+	if leftJoinTree != nil {
+		joinNode, ok := leftJoinTree.Find(elements...)
 		if ok {
 			joinNode.predicates = append(joinNode.predicates, node)
 			return
 		}
-		root := joinTree.root
+		root := leftJoinTree.root
 		root.predicates = append(root.predicates, node)
 		return
 	} else {
@@ -371,7 +438,7 @@ func (planner *SelectPlanner) attachStatistics() error {
 	for _, ts := range planner.tree.Level(0) {
 		if ts.leftJoinTree != nil {
 			root := ts.leftJoinTree.root
-			planner.calculateLeftJoinRows(root)
+			planner.calculateJoinRows(root)
 			ts.tableRows = root.tableRows
 			ts.predicateSelectivity = root.predicateSelectivity
 			continue
@@ -391,27 +458,29 @@ func (planner *SelectPlanner) attachStatistics() error {
 	return nil
 }
 
-func (planner *SelectPlanner) calculateLeftJoinRows(root *LeftJoinNode) {
+func (planner *SelectPlanner) calculateJoinRows(root *JoinNode) {
 	if root == nil {
 		return
 	}
 
 	left := root.left
 	right := root.right
-	planner.calculateLeftJoinRows(left)
-	planner.calculateLeftJoinRows(right)
+	planner.calculateJoinRows(left)
+	planner.calculateJoinRows(right)
 
 	root.predicateSelectivity = estimateSelectivity(planner.qc, mixPredicates(root.predicates))
 	if len(root.elements) > 1 {
 		var rows float64
 		leftRows := left.tableRows * left.predicateSelectivity
-		if right.tableRows == 0 {
+		if right.tableRows == 0 && root.joinType == ast.InnerJoin {
+			rows = 0
+		} else if right.tableRows == 0 {
 			rows = leftRows
 		} else {
 			rows = leftRows * right.tableRows * right.predicateSelectivity
 		}
 
-		for _, cond := range root.leftJoinConditions {
+		for _, cond := range root.joinConditions {
 			if !contains(root.elements, TableKey(cond.Base1ID, cond.Table1ID)) ||
 				!contains(root.elements, TableKey(cond.Base2ID, cond.Table2ID)) {
 				continue
@@ -438,7 +507,11 @@ func (planner *SelectPlanner) calculateLeftJoinRows(root *LeftJoinNode) {
 			}
 		}
 
-		root.tableRows = max(rows, leftRows)
+		if root.joinType == ast.InnerJoin {
+			root.tableRows = max(rows, 0)
+		} else {
+			root.tableRows = max(rows, leftRows)
+		}
 	} else if len(root.elements) == 1 {
 		element := root.elements[0]
 		root.tableRows = float64(planner.tableStats[TableKey(element.baseID, element.tableID)].RowCount)
@@ -558,7 +631,7 @@ func (planner *SelectPlanner) searchPrimitivePlans() {
 	}
 	for _, ts := range planner.tree.Level(0) {
 		if ts.leftJoinTree != nil {
-			planner.buildLeftJoinPlans(ts)
+			planner.buildLeftJoinScanPlans(ts)
 		} else {
 			planner.buildTableScanPlans(ts)
 			planner.buildIndexScanPlans(ts)
@@ -778,10 +851,14 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, table *bm.Tabl
 	}
 }
 
-// buildLeftJoinPlans builds execution plans for LEFT JOIN based on the left join tree.
-func (planner *SelectPlanner) buildLeftJoinPlans(ts *TableSet) {
+// buildLeftJoinScanPlans builds execution plans for LEFT JOIN based on the join tree.
+func (planner *SelectPlanner) buildLeftJoinScanPlans(ts *TableSet) {
 	root := ts.leftJoinTree.root
-	planner.buildLeftJoinNodePlans(root)
+	planner.buildJoinNodePlans(root)
+
+	if len(root.plans.OItems()) == 0 {
+		return
+	}
 
 	var sItem PlanGroupItem
 	var oItem PlanGroupItem
@@ -804,17 +881,17 @@ func (planner *SelectPlanner) buildLeftJoinPlans(ts *TableSet) {
 	ts.plans.SetOPlan(oItem.Key, oItem.Plan)
 }
 
-func (planner *SelectPlanner) buildLeftJoinNodePlans(root *LeftJoinNode) {
+func (planner *SelectPlanner) buildJoinNodePlans(root *JoinNode) {
 	if root == nil {
 		return
 	}
 
-	planner.buildLeftJoinNodePlans(root.left)
-	planner.buildLeftJoinNodePlans(root.right)
+	planner.buildJoinNodePlans(root.left)
+	planner.buildJoinNodePlans(root.right)
 
 	if len(root.elements) > 1 {
-		planner.searchLeftLoopJoinPlans(root)
-		planner.searchLeftMergeJoinPlans(root)
+		planner.searchJoinNodeLoopJoinPlans(root)
+		planner.searchJoinNodeMergeJoinPlans(root)
 	} else if len(root.elements) == 1 {
 		// Build a TableSet to generate the execution plan for a single table.
 		ts := new(TableSet)
@@ -828,59 +905,8 @@ func (planner *SelectPlanner) buildLeftJoinNodePlans(root *LeftJoinNode) {
 	}
 }
 
-func (planner *SelectPlanner) searchLeftLoopJoinPlans(root *LeftJoinNode) {
-	for _, cond := range root.leftJoinConditions {
-		t1Key := TableKey(cond.Base1ID, cond.Table1ID)
-		t2Key := TableKey(cond.Base2ID, cond.Table2ID)
-		if !contains(root.elements, t1Key) ||
-			!contains(root.elements, t2Key) {
-			continue
-		}
-
-		if len(root.right.elements) > 1 {
-			continue
-		}
-
-		if contains(root.left.elements, t1Key) && contains(root.right.elements, t2Key) {
-			// do nothing
-		} else if contains(root.right.elements, t1Key) && contains(root.left.elements, t2Key) {
-			cond.SwapT1T2()
-		} else {
-			continue
-		}
-		indexID := checkJoinColumn(planner.qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
-		if indexID == "" {
-			continue
-		}
-
-		outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
-		innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
-
-		outerTable := root.left
-		for _, item := range outerTable.plans.OItems() {
-			overallCost := costLoopJoins(planner.qc, item.Plan, indexID, &cond, planner.tableStats)
-
-			plan := plans.NewLoopJoinPlan(
-				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, nil, mixPredicates(root.predicates), plans.LeftJoin, root.onExpr,
-			).AddChild(item.Plan)
-			plan.Cost.StartUpCost = item.Plan.Cost.StartUpCost
-			plan.Cost.OverallCost = overallCost
-			plan.Cost.OutputRows = root.tableRows * root.predicateSelectivity
-
-			// The generated plan is compared with existing plan of same presorted
-			// key, and the cheaper one is kept.
-			if p := root.plans.GetSPlan(item.Key); p == nil || plan.Cost.StartUpCost < p.Cost.StartUpCost {
-				root.plans.SetSPlan(item.Key, plan)
-			}
-			if p := root.plans.GetOPlan(item.Key); p == nil || plan.Cost.OverallCost < p.Cost.OverallCost {
-				root.plans.SetOPlan(item.Key, plan)
-			}
-		}
-	}
-}
-
-func (planner *SelectPlanner) searchLeftMergeJoinPlans(root *LeftJoinNode) {
-	for _, cond := range root.leftJoinConditions {
+func (planner *SelectPlanner) searchJoinNodeLoopJoinPlans(root *JoinNode) {
+	for _, cond := range root.joinConditions {
 		t1Key := TableKey(cond.Base1ID, cond.Table1ID)
 		t2Key := TableKey(cond.Base2ID, cond.Table2ID)
 		if !contains(root.elements, t1Key) ||
@@ -895,11 +921,76 @@ func (planner *SelectPlanner) searchLeftMergeJoinPlans(root *LeftJoinNode) {
 		} else {
 			continue
 		}
-		planner.buildLeftMergeJoinPlans(root, root.left, root.right, &cond, root.onExpr)
+
+		if root.joinType == ast.LeftJoin && len(root.right.elements) == 1 {
+			planner.buildJoinNodeLoopJoinPlans(root, root.left, root.right, &cond)
+		} else if root.joinType == ast.InnerJoin {
+			if len(root.right.elements) == 1 {
+				planner.buildJoinNodeLoopJoinPlans(root, root.left, root.right, &cond)
+			}
+			if len(root.left.elements) == 1 {
+				cond.SwapT1T2()
+				planner.buildJoinNodeLoopJoinPlans(root, root.right, root.left, &cond)
+			}
+		}
 	}
 }
 
-func (planner *SelectPlanner) buildLeftMergeJoinPlans(root, outerTable, innerTable *LeftJoinNode, cond *JoinCondition, onExpr ast.ExprNode) {
+func (planner *SelectPlanner) buildJoinNodeLoopJoinPlans(root, outerTable, innerTable *JoinNode, cond *JoinCondition) {
+	indexID := checkJoinColumn(planner.qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
+	if indexID == "" {
+		return
+	}
+
+	outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
+	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+
+	for _, item := range outerTable.plans.OItems() {
+		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, cond, planner.tableStats)
+
+		plan := plans.NewLoopJoinPlan(
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, nil, mixPredicates(root.predicates), root.joinType, root.onExpr,
+		).AddChild(item.Plan)
+		plan.Cost.StartUpCost = item.Plan.Cost.StartUpCost
+		plan.Cost.OverallCost = overallCost
+		plan.Cost.OutputRows = root.tableRows * root.predicateSelectivity
+
+		// The generated plan is compared with existing plan of same presorted
+		// key, and the cheaper one is kept.
+		if p := root.plans.GetSPlan(item.Key); p == nil || plan.Cost.StartUpCost < p.Cost.StartUpCost {
+			root.plans.SetSPlan(item.Key, plan)
+		}
+		if p := root.plans.GetOPlan(item.Key); p == nil || plan.Cost.OverallCost < p.Cost.OverallCost {
+			root.plans.SetOPlan(item.Key, plan)
+		}
+	}
+}
+
+func (planner *SelectPlanner) searchJoinNodeMergeJoinPlans(root *JoinNode) {
+	for _, cond := range root.joinConditions {
+		t1Key := TableKey(cond.Base1ID, cond.Table1ID)
+		t2Key := TableKey(cond.Base2ID, cond.Table2ID)
+		if !contains(root.elements, t1Key) ||
+			!contains(root.elements, t2Key) {
+			continue
+		}
+
+		if contains(root.left.elements, t1Key) && contains(root.right.elements, t2Key) {
+			// do nothing
+		} else if contains(root.right.elements, t1Key) && contains(root.left.elements, t2Key) {
+			cond.SwapT1T2()
+		} else {
+			continue
+		}
+		planner.buildJoinNodeMergeJoinPlans(root, root.left, root.right, &cond, root.onExpr)
+		if root.joinType == ast.InnerJoin {
+			cond.SwapT1T2()
+			planner.buildJoinNodeMergeJoinPlans(root, root.right, root.left, &cond, root.onExpr)
+		}
+	}
+}
+
+func (planner *SelectPlanner) buildJoinNodeMergeJoinPlans(root, outerTable, innerTable *JoinNode, cond *JoinCondition, onExpr ast.ExprNode) {
 	var (
 		key1 = TableKey(cond.Base1ID, cond.Table1ID, cond.Column1Key)
 		key2 = TableKey(cond.Base2ID, cond.Table2ID, cond.Column2Key)
@@ -989,7 +1080,7 @@ func (planner *SelectPlanner) buildLeftMergeJoinPlans(root, outerTable, innerTab
 			innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
 
 			plan := plans.NewMergeJoinPlan(
-				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), plans.LeftJoin, onExpr,
+				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), root.joinType, onExpr,
 			).AddChild(splan1, splan2)
 			plan.Cost.StartUpCost = startupCost
 			plan.Cost.OverallCost = splan1.Cost.OverallCost + splan2.Cost.OverallCost
@@ -1005,7 +1096,7 @@ func (planner *SelectPlanner) buildLeftMergeJoinPlans(root, outerTable, innerTab
 			innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
 
 			plan := plans.NewMergeJoinPlan(
-				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), plans.LeftJoin, onExpr,
+				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), root.joinType, onExpr,
 			).AddChild(oplan1, oplan2)
 			plan.Cost.StartUpCost = oplan1.Cost.StartUpCost + oplan2.Cost.StartUpCost
 			plan.Cost.OverallCost = overallCost
@@ -1091,7 +1182,7 @@ func (planner *SelectPlanner) buildLoopJoinPlans(ts, outerTable, innerTable *Tab
 		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, cond, planner.tableStats)
 
 		plan := plans.NewLoopJoinPlan(
-			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, mixPredicates(innerTable.predicates), mixPredicates(ts.predicates), plans.InnerJoin, nil,
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, mixPredicates(innerTable.predicates), mixPredicates(ts.predicates), ast.InnerJoin, nil,
 		).AddChild(item.Plan)
 		plan.Cost.StartUpCost = item.Plan.Cost.StartUpCost
 		plan.Cost.OverallCost = overallCost
@@ -1245,7 +1336,7 @@ func (planner *SelectPlanner) buildMergeJoinPlans(ts, outerTable, innerTable *Ta
 			innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
 
 			plan := plans.NewMergeJoinPlan(
-				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), plans.InnerJoin, nil,
+				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), ast.InnerJoin, nil,
 			).AddChild(splan1, splan2)
 			plan.Cost.StartUpCost = startupCost
 			plan.Cost.OverallCost = splan1.Cost.OverallCost + splan2.Cost.OverallCost
@@ -1261,7 +1352,7 @@ func (planner *SelectPlanner) buildMergeJoinPlans(ts, outerTable, innerTable *Ta
 			innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
 
 			plan := plans.NewMergeJoinPlan(
-				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), plans.InnerJoin, nil,
+				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), ast.InnerJoin, nil,
 			).AddChild(oplan1, oplan2)
 			plan.Cost.StartUpCost = oplan1.Cost.StartUpCost + oplan2.Cost.StartUpCost
 			plan.Cost.OverallCost = overallCost
