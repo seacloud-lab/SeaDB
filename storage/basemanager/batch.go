@@ -25,6 +25,7 @@ type BatchWriterWithUniqueIndex struct {
 	flushed       bool
 	rowCountDelta int
 	ops           []*DMLOperation
+	dmlLog        *DMLLog
 
 	err error
 }
@@ -58,9 +59,10 @@ type DeleteIndexOp struct {
 	item  *Item
 }
 
-func (table *Table) NewBatchWriterWithUniqueIndex() *BatchWriterWithUniqueIndex {
+func (table *Table) NewBatchWriterWithUniqueIndex(dmlLog *DMLLog) *BatchWriterWithUniqueIndex {
 	bw := &BatchWriterWithUniqueIndex{
-		table: table,
+		table:  table,
+		dmlLog: dmlLog,
 	}
 	return bw
 }
@@ -193,8 +195,10 @@ func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx *fkv.WTX) error {
 		bw.rowCountDelta++
 	}
 
-	op := newDMLOperation(opTypeInsert, items, nil)
-	bw.ops = append(bw.ops, op)
+	if bw.HasIndexTask() {
+		op := newDMLOperation(opTypeInsert, items, nil)
+		bw.ops = append(bw.ops, op)
+	}
 
 	return nil
 }
@@ -217,8 +221,10 @@ func (bw *BatchWriterWithUniqueIndex) handleDeleteRow(wtx *fkv.WTX) error {
 		}
 	}
 
-	op := newDMLOperation(opTypeDelete, items, nil)
-	bw.ops = append(bw.ops, op)
+	if bw.HasIndexTask() {
+		op := newDMLOperation(opTypeDelete, items, nil)
+		bw.ops = append(bw.ops, op)
+	}
 
 	return nil
 }
@@ -242,8 +248,10 @@ func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx *fkv.WTX) error {
 		}
 	}
 
-	op := newDMLOperation(opTypeUpdate, oldItems, newItems)
-	bw.ops = append(bw.ops, op)
+	if bw.HasIndexTask() {
+		op := newDMLOperation(opTypeUpdate, oldItems, newItems)
+		bw.ops = append(bw.ops, op)
+	}
 
 	return nil
 }
@@ -268,8 +276,10 @@ func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx *fkv.WTX) error {
 		newItems = append(newItems, newItem)
 	}
 
-	op := newDMLOperation(opTypeReplace, oldItems, newItems)
-	bw.ops = append(bw.ops, op)
+	if bw.HasIndexTask() {
+		op := newDMLOperation(opTypeReplace, oldItems, newItems)
+		bw.ops = append(bw.ops, op)
+	}
 
 	return nil
 }
@@ -322,4 +332,11 @@ func (bw *BatchWriterWithUniqueIndex) getRowCountDelta() int {
 
 func (bw *BatchWriterWithUniqueIndex) dmlOps() []*DMLOperation {
 	return bw.ops
+}
+
+func (bw *BatchWriterWithUniqueIndex) HasIndexTask() bool {
+	if bw.dmlLog == nil {
+		return false
+	}
+	return bw.dmlLog.HasIndexTask()
 }

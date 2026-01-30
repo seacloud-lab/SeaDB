@@ -972,13 +972,15 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx *f
 			}
 		}
 
-		op := newDMLOperation(opTypeInsert, items, nil)
-		dmlLog.Record(op)
+		if dmlLog.HasIndexTask() {
+			op := newDMLOperation(opTypeInsert, items, nil)
+			dmlLog.Record(op)
+		}
 
 		return pks, nil
 	}
 
-	bw := table.NewBatchWriterWithUniqueIndex()
+	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
 
 	for _, row := range inputRows {
 		primaryKey, err := pkCache.getPrimaryKey()
@@ -1079,13 +1081,15 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx *fkv.WTX)
 			default:
 			}
 		}
-		op := newDMLOperation(opTypeUpdate, oldItems, newItems)
-		dmlLog.Record(op)
+		if dmlLog.HasIndexTask() {
+			op := newDMLOperation(opTypeUpdate, oldItems, newItems)
+			dmlLog.Record(op)
+		}
 
 		return nil
 	}
 
-	bw := table.NewBatchWriterWithUniqueIndex()
+	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
 
 	for _, row := range rows {
 		bw.updateRow(row.PKey, row.Data)
@@ -1220,13 +1224,15 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx *fkv.W
 			}
 		}
 
-		op := newDMLOperation(opTypeDelete, items, nil)
-		dmlLog.Record(op)
+		if dmlLog.HasIndexTask() {
+			op := newDMLOperation(opTypeDelete, items, nil)
+			dmlLog.Record(op)
+		}
 
 		return nil
 	}
 
-	bw := table.NewBatchWriterWithUniqueIndex()
+	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
 
 	for _, key := range primaryKeys {
 		bw.deleteRow(key)
@@ -1331,13 +1337,15 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx *
 			}
 		}
 
-		op := newDMLOperation(opTypeReplace, oldItems, newItems)
-		dmlLog.Record(op)
+		if dmlLog.HasIndexTask() {
+			op := newDMLOperation(opTypeReplace, oldItems, newItems)
+			dmlLog.Record(op)
+		}
 
 		return pks, nil
 	}
 
-	bw := table.NewBatchWriterWithUniqueIndex()
+	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
 
 	for _, row := range inputRows {
 		primaryKey, err := pkCache.getPrimaryKey()

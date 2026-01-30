@@ -102,11 +102,14 @@ func (table *Table) CreateIndex(ctx context.Context, unique bool, columnNames []
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
 
+	dmlLog.Lock()
 	for _, task := range dmlLog.taskById {
 		if slices.Compare(task.index.ColumnKeys, toColumnKeys(columns)) == 0 {
+			dmlLog.Unlock()
 			return ErrIndexDuplicated
 		}
 	}
+	dmlLog.Unlock()
 
 	index, rtx, err := table.prepareBuildIndex(dmlLog, unique, columns...)
 	if err != nil {
@@ -188,7 +191,7 @@ func (table *Table) prepareBuildIndex(dmlLog *DMLLog, unique bool, columns ...*s
 }
 
 func (table *Table) buildIndex(ctx context.Context, index *Index, rtx fkv.Txn) error {
-	bw := table.NewBatchWriterWithUniqueIndex()
+	bw := table.NewBatchWriterWithUniqueIndex(nil)
 
 	it := table.scanRowItems(rtx)
 	for item := range it.Range() {
@@ -224,7 +227,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 		dmlLog.Unlock()
 	}()
 
-	bw := table.NewBatchWriterWithUniqueIndex()
+	bw := table.NewBatchWriterWithUniqueIndex(nil)
 
 	// Since the write lock of DMLLog has been acquired, there are no DML operations in progress at this moment,
 	// and all accesses to ops are valid.

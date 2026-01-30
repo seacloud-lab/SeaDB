@@ -33,6 +33,10 @@ func (dmlLog *DMLLog) Record(op *DMLOperation) {
 	}
 }
 
+func (dmlLog *DMLLog) HasIndexTask() bool {
+	return len(dmlLog.taskById) != 0
+}
+
 type IndexTask struct {
 	ops   *DMLQueue[*DMLOperation]
 	index *Index
