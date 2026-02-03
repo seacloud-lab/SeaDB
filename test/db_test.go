@@ -138,27 +138,29 @@ func execOnBase(name, sql string, params []interface{}, flags optimizer.Flags) (
 	}
 
 	var (
-		ctx  = context.Background()
-		wg   sync.WaitGroup
-		meta *sqltypes.OutputMetadata
-		exec *execute.ExecPlanNode
+		ctx     = context.Background()
+		wg      sync.WaitGroup
+		meta    *sqltypes.OutputMetadata
+		exec    *execute.ExecPlanNode
+		memSize int64
 	)
 	bases := optimizer.NewBases()
 	bases.KV[kvBase.ID] = kvBase
 	switch x := node.(type) {
 	case *ast.SelectStmt:
-		meta, exec, err = optimizer.OptimizeSelectStmt(ctx, &wg, x, params, bases, flags, nil)
+		meta, exec, memSize, err = optimizer.OptimizeSelectStmt(ctx, &wg, x, params, bases, flags, nil)
 	case *ast.ExplainStmt:
 		meta, exec, err = optimizer.OptimizeExplainStmt(ctx, &wg, x, params, bases, flags)
 	case *ast.InsertStmt:
 		exec, err = optimizer.OptimizeInsertStmt(ctx, &wg, x, params, kvBase, true, "", "", nil)
 	case *ast.UpdateStmt:
-		exec, err = optimizer.OptimizeUpdateStmt(ctx, &wg, x, params, kvBase, "", "", nil)
+		exec, memSize, err = optimizer.OptimizeUpdateStmt(ctx, &wg, x, params, kvBase, "", "", nil)
 	case *ast.DeleteStmt:
-		exec, err = optimizer.OptimizeDeleteStmt(ctx, &wg, x, params, kvBase, "", nil)
+		exec, memSize, err = optimizer.OptimizeDeleteStmt(ctx, &wg, x, params, kvBase, "", nil)
 	default:
 		err = fmt.Errorf("unsupported statement: %T", node)
 	}
+	defer optimizer.ReleaseHashJoinMemory(memSize)
 	if err != nil {
 		err := fmt.Errorf("failed to generate exec plan: %s: %v", sql, err)
 		return nil, nil, err

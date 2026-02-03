@@ -80,7 +80,8 @@ func executeQuery(kvBase *bm.Base, sql string) ([]sqltypes.Row, error) {
 	flags := optimizer.Flags{ConvertKeys: true}
 	bases := optimizer.NewBases()
 	bases.KV[kvBase.ID] = kvBase
-	_, plan, err := optimizer.OptimizeSelectStmt(ctx, &wg, selectStmt, nil, bases, flags, nil)
+	_, plan, memSize, err := optimizer.OptimizeSelectStmt(ctx, &wg, selectStmt, nil, bases, flags, nil)
+	defer optimizer.ReleaseHashJoinMemory(memSize)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +140,8 @@ func executeUpdate(kvBase *bm.Base, sql string) error {
 
 	var wg sync.WaitGroup
 	ctx := context.Background()
-	plan, err := optimizer.OptimizeUpdateStmt(ctx, &wg, updateStmt, nil, kvBase, "", "", nil)
+	plan, memSize, err := optimizer.OptimizeUpdateStmt(ctx, &wg, updateStmt, nil, kvBase, "", "", nil)
+	defer optimizer.ReleaseHashJoinMemory(memSize)
 	if err != nil {
 		return err
 	}
@@ -169,7 +171,8 @@ func executeDelete(kvBase *bm.Base, sql string) error {
 
 	var wg sync.WaitGroup
 	ctx := context.Background()
-	plan, err := optimizer.OptimizeDeleteStmt(ctx, &wg, deleteStmt, nil, kvBase, "", nil)
+	plan, memSize, err := optimizer.OptimizeDeleteStmt(ctx, &wg, deleteStmt, nil, kvBase, "", nil)
+	defer optimizer.ReleaseHashJoinMemory(memSize)
 	if err != nil {
 		return fmt.Errorf("failed to optimize delete stmt: %w", err)
 	}

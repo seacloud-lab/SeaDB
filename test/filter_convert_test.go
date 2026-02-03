@@ -848,7 +848,8 @@ func checkWithDbSql(base *bm.Base, tableId string, want []string, filter string)
 	if !ok {
 		return fmt.Errorf("invalid sql: %s", sql)
 	}
-	_, exec, err := optimizer.OptimizeSelectStmt(context.Background(), &wg, s, nil, bases, optimizer.Flags{}, nil)
+	_, exec, memSize, err := optimizer.OptimizeSelectStmt(context.Background(), &wg, s, nil, bases, optimizer.Flags{}, nil)
+	defer optimizer.ReleaseHashJoinMemory(memSize)
 	if err != nil {
 		return err
 	}

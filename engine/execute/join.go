@@ -536,3 +536,210 @@ func (op *MergeJoinOp) joinRow(outerRow, innerRow sqltypes.SQLRow) *sqltypes.Joi
 		}
 	}
 }
+
+// HashJoinOp implements the hash join algorithm.
+type HashJoinOp struct {
+	basicOperator
+	plan   *plan.HashJoinOp
+	inputs [2]<-chan sqltypes.SQLRow
+
+	base *bm.Base
+	tx   fkv.Txn
+
+	ht HashTableIface
+}
+
+func NewHashJoinOp(plan *plan.HashJoinOp, ctx context.Context, wg *sync.WaitGroup, base *bm.Base, tx fkv.Txn) *HashJoinOp {
+	op := new(HashJoinOp)
+	op.initBasicOperator(ctx, wg)
+	op.plan = plan
+	op.base = base
+	return op
+}
+
+func (op *HashJoinOp) SetInput(i int, c <-chan sqltypes.SQLRow) {
+	if i < 0 || i > 1 {
+		panic("invalid input index")
+	}
+	op.inputs[i] = c
+}
+
+func (op *HashJoinOp) Start() {
+	op.wg.Add(1)
+	go op.start()
+}
+
+func (op *HashJoinOp) start() {
+	defer op.close("hash join operator")
+
+	err := op.build()
+	if err != nil {
+		op.err = fmt.Errorf("failed to build hash table: %v", err)
+		return
+	}
+
+	it := newInputIterator(op.ctx, op.inputs[0])
+	it.Next()
+
+	for it.Item() != nil {
+		outerRow := it.Item()
+
+		err := op.getInner(outerRow)
+		if err != nil {
+			op.err = err
+			return
+		}
+		it.Next()
+	}
+
+	if it.Error() != nil {
+		op.err = fmt.Errorf("hash join operator: %w", it.Error())
+		return
+	}
+}
+
+func (op *HashJoinOp) build() error {
+	var err error
+	if op.tx == nil {
+		op.tx, err = op.base.NewReadTx()
+		if err != nil {
+			return fmt.Errorf("failed to start read tx: %w", err)
+		}
+		defer op.tx.Close()
+	}
+
+	table, err := op.base.GetTableByID(op.plan.InnerTableID, false, op.tx)
+	if err != nil {
+		return fmt.Errorf("table %s not found: %w", op.plan.InnerTableID, err)
+	}
+	column, ok := table.ColumnsByKey[op.plan.InnerColumnKey]
+	if !ok {
+		return fmt.Errorf("no such column %s", op.plan.InnerColumnKey)
+	}
+
+	op.ht = NewHashTable(column.Kind)
+
+	it := newInputIterator(op.ctx, op.inputs[1])
+	it.Next()
+
+	for it.Item() != nil {
+		row := it.Item()
+		value := row.Gets(op.plan.InnerJoinIndex, op.plan.InnerColumnKey)
+		op.ht.Set(value, row)
+		it.Next()
+	}
+	if it.Error() != nil {
+		return fmt.Errorf("failed to scah inner table: %w", it.Error())
+	}
+
+	return nil
+}
+
+func (op *HashJoinOp) getInner(outerRow sqltypes.SQLRow) error {
+	if op.plan.IsLeftJoin() {
+		return op.getLeftJoinInner(outerRow)
+	}
+	v := outerRow.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
+	if sqltypes.IsNull(v) {
+		return nil
+	}
+
+	rows := op.ht.Get(v)
+	for _, innerRow := range rows {
+		row := op.joinRow(outerRow, innerRow)
+
+		if !op.satisfy(op.plan.OnFilter, row) {
+			continue
+		}
+
+		if !op.satisfy(op.plan.Filter, row) {
+			continue
+		}
+
+		evalExprs(row, op.plan.SelectList)
+		err := op.writeRow(row)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow) error {
+	v := outerRow.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
+	if sqltypes.IsNull(v) {
+		if !op.satisfy(op.plan.Filter, outerRow) {
+			return nil
+		}
+		row := op.joinRow(outerRow, sqltypes.NewJointRow())
+		evalExprs(row, op.plan.SelectList)
+		err := op.writeRow(row)
+		if err != nil {
+			return err
+		}
+		return nil
+	}
+
+	matched := false
+	rows := op.ht.Get(v)
+
+	for _, innerRow := range rows {
+		row := op.joinRow(outerRow, innerRow)
+
+		if !op.satisfy(op.plan.OnFilter, row) {
+			continue
+		}
+		matched = true
+
+		if !op.satisfy(op.plan.Filter, row) {
+			continue
+		}
+
+		evalExprs(row, op.plan.SelectList)
+		err := op.writeRow(row)
+		if err != nil {
+			return err
+		}
+	}
+	if !matched {
+		row := op.joinRow(outerRow, sqltypes.NewJointRow())
+		if !op.satisfy(op.plan.Filter, row) {
+			return nil
+		}
+
+		evalExprs(row, op.plan.SelectList)
+		err := op.writeRow(row)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (op *HashJoinOp) joinRow(outerRow, innerRow sqltypes.SQLRow) *sqltypes.JointRow {
+	switch out := outerRow.(type) {
+	case *sqltypes.JointRow:
+		row := out.Clone()
+		switch in := innerRow.(type) {
+		case *sqltypes.JointRow:
+			row.AddChildren(in)
+			return row
+		default:
+			row.AddChild(op.plan.InnerJoinIndex, innerRow)
+			return row
+		}
+	default:
+		row := sqltypes.NewJointRow()
+		row.AddChild(op.plan.OuterJoinIndex, outerRow)
+		switch in := innerRow.(type) {
+		case *sqltypes.JointRow:
+			row.AddChildren(in)
+			return row
+		default:
+			row.AddChild(op.plan.InnerJoinIndex, innerRow)
+			return row
+		}
+	}
+}

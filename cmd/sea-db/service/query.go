@@ -502,10 +502,12 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 		plan    *execute.ExecPlanNode
 		flags   = optimizer.Flags{ConvertKeys: req.ConvertKeys, ConvertLink: req.convertLink, ConvertDate: req.convertDateColumn}
 		sqlType = "sql select"
+		memSize int64
 	)
 	switch x := node.(type) {
 	case *ast.SelectStmt:
-		meta, plan, err = optimizer.OptimizeSelectStmt(ctx, &wg, x, req.Params, bases, flags, tx)
+		meta, plan, memSize, err = optimizer.OptimizeSelectStmt(ctx, &wg, x, req.Params, bases, flags, tx)
+		defer optimizer.ReleaseHashJoinMemory(memSize)
 	case *ast.ExplainStmt:
 		meta, plan, err = optimizer.OptimizeExplainStmt(ctx, &wg, x, req.Params, bases, flags)
 	default:
@@ -583,7 +585,8 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 
 func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateStmt, params []interface{}, token, uid string, tx fkv.Txn) error {
 	var queryWg sync.WaitGroup
-	plan, err := optimizer.OptimizeUpdateStmt(ctx, &queryWg, stmt, params, kvBase, uid, token, tx)
+	plan, memSize, err := optimizer.OptimizeUpdateStmt(ctx, &queryWg, stmt, params, kvBase, uid, token, tx)
+	defer optimizer.ReleaseHashJoinMemory(memSize)
 	if err != nil {
 		return err
 	}
@@ -603,7 +606,8 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 
 func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteStmt, params []interface{}, token string, tx fkv.Txn) error {
 	var queryWg sync.WaitGroup
-	plan, err := optimizer.OptimizeDeleteStmt(ctx, &queryWg, stmt, params, kvBase, token, tx)
+	plan, memSize, err := optimizer.OptimizeDeleteStmt(ctx, &queryWg, stmt, params, kvBase, token, tx)
+	defer optimizer.ReleaseHashJoinMemory(memSize)
 	if err != nil {
 		return err
 	}

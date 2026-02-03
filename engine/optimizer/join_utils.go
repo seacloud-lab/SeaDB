@@ -81,6 +81,7 @@ type JoinNode struct {
 	plans                *PlanGroup
 	tableRows            float64
 	predicateSelectivity float64
+	sizePerRow           float64
 }
 
 func (tree *JoinTree) Find(elements ...*TableElement) (*JoinNode, bool) {
@@ -147,6 +148,9 @@ type TableSet struct {
 
 	// predicatesSelectivity is the selectivity of predicates.
 	predicateSelectivity float64
+
+	// sizePerRow is the size of per row in table set.
+	sizePerRow float64
 
 	// leftJoinTree is a left join tree structure created based on the JoinTable.
 	// If leftJoinTree is not nil, then all other fields in TableSet are empty,
