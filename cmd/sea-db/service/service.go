@@ -188,6 +188,7 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/tables{stash:\/?}`).Handler(newAppHandler("CREATE TABLE", createTableCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/tables{stash:\/?}`).Handler(newAppHandler("DELETE TABLE", deleteTableCB))
 	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/tables{stash:\/?}`).Handler(newAppHandler("UPDATE TABLE", updateTableCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/tables/update-row-count{stash:\/?}`).Handler(newAppHandler("UPDATE TABLE ROW COUNT", updateRowCountCB))
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/columns{stash:\/?}`).Handler(newAppHandler("CREATE COLUMN", createColumnCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/columns{stash:\/?}`).Handler(newAppHandler("DELETE COLUMN", deleteColumnCB))
 	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/columns{stash:\/?}`).Handler(newAppHandler("UPDATE COLUMN", updateColumnCB))

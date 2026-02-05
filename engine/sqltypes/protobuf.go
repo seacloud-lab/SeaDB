@@ -146,7 +146,7 @@ func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor) (any, i
 			return nil, -1
 		}
 		offset += n
-		var out []any
+		out := make([]any, 0, len(b))
 		for len(b) > 0 {
 			v, n := protowire.ConsumeVarint(b)
 			if n < 0 {
@@ -163,7 +163,7 @@ func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor) (any, i
 			return nil, -1
 		}
 		offset += n
-		var out []any
+		out := make([]any, 0, len(b)/2)
 		for len(b) > 0 {
 			v, n := protowire.ConsumeVarint(b)
 			if n < 0 {
@@ -180,7 +180,7 @@ func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor) (any, i
 			return nil, -1
 		}
 		offset += n
-		var out []any
+		out := make([]any, 0, len(b)/2)
 		for len(b) > 0 {
 			v, n := protowire.ConsumeVarint(b)
 			if n < 0 {
@@ -200,7 +200,7 @@ func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor) (any, i
 			return nil, -1
 		}
 		offset += n
-		var out []any
+		out := make([]any, 0, len(b)/8)
 		for len(b) > 0 {
 			v, n := protowire.ConsumeFixed64(b)
 			if n < 0 {
@@ -220,7 +220,7 @@ func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor) (any, i
 			return nil, -1
 		}
 		offset += n
-		var out []any
+		out := make([]any, 0, len(b)/4)
 		for len(b) > 0 {
 			v, n := protowire.ConsumeFixed32(b)
 			if n < 0 {

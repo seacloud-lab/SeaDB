@@ -170,3 +170,66 @@ func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	return nil
 }
+
+type UpdateRowCountRequest struct {
+	TableId   string `json:"table_id"`
+	TableName string `json:"table_name"`
+}
+
+type UpdateRowCountResponse struct {
+	Success bool `json:"success"`
+}
+
+func updateRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	uuid := mux.Vars(r)["dtable-uuid"]
+	jwtToken := utils.GetAuthorizationToken(r.Header)
+	_, err := tokenVerifier.Verify(jwtToken, uuid)
+	if err != nil {
+		return &appError{
+			Message: "invalid token",
+			Code:    http.StatusForbidden,
+		}
+	}
+
+	req := UpdateRowCountRequest{}
+	res := UpdateRowCountResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	err = json.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	base, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, true)
+	if appErr != nil {
+		return appErr
+	}
+
+	basemanager.RecalculateRowCountChannel <- &basemanager.UpdateRowCountTask{BaseId: uuid, TableId: table.Id}
+
+	res.Success = true
+	rsp.Write(encodeJSON(res))
+
+	return nil
+}
