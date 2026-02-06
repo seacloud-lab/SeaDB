@@ -45,6 +45,7 @@ func Shutdown() {
 type ExecPlanNode struct {
 	Op       Operator
 	Children []*ExecPlanNode
+	MemSize  int64
 }
 
 // Execute executes all operator.

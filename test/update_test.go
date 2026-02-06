@@ -224,15 +224,13 @@ func optimizeUpdateDB(ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, 
 		}
 		return plan, nil
 	} else if updateStmt != nil {
-		plan, memSize, err := optimizer.OptimizeUpdateStmt(ctx, wg, updateStmt, nil, kvBase, "", "", nil)
-		defer optimizer.ReleaseHashJoinMemory(memSize)
+		plan, err := optimizer.OptimizeUpdateStmt(ctx, wg, updateStmt, nil, kvBase, "", "", nil)
 		if err != nil {
 			return nil, err
 		}
 		return plan, nil
 	} else if deleteStmt != nil {
-		plan, memSize, err := optimizer.OptimizeDeleteStmt(ctx, wg, deleteStmt, nil, kvBase, "", nil)
-		defer optimizer.ReleaseHashJoinMemory(memSize)
+		plan, err := optimizer.OptimizeDeleteStmt(ctx, wg, deleteStmt, nil, kvBase, "", nil)
 		if err != nil {
 			return nil, err
 		}

@@ -33,8 +33,7 @@ type SelectPlanner struct {
 	// interestingOrders is a map from table ID to a list of column keys.
 	interestingOrders map[string][]string
 
-	startUpMemSize int64
-	overallMemSize int64
+	totalMemSize int64
 }
 
 type BuildJoinPlanFunc func(
@@ -52,7 +51,7 @@ func newPlanner(qc *queryContext) *SelectPlanner {
 	return planner
 }
 
-func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.PlanNode, int64, error) {
+func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.PlanNode, error) {
 	planner.stmt = stmt
 
 	for _, kvBase := range planner.qc.bases.KV {
@@ -61,7 +60,7 @@ func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.Plan
 		}
 		rtx, err := kvBase.NewReadTx()
 		if err != nil {
-			return nil, 0, fmt.Errorf("failed to start read tx: %w", err)
+			return nil, fmt.Errorf("failed to start read tx: %w", err)
 		}
 		defer rtx.Close()
 		planner.qc.txById[kvBase.ID] = rtx
@@ -69,29 +68,29 @@ func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.Plan
 
 	err := planner.buildJoinPlans()
 	if err != nil {
-		return nil, 0, fmt.Errorf("failed to build join tree: %w", err)
+		return nil, fmt.Errorf("failed to build join tree: %w", err)
 	}
 	planner.preprocessPredicates()
 	err = planner.attachStatistics()
 	if err != nil {
-		return nil, 0, fmt.Errorf("failed to attach property and stats: %w", err)
+		return nil, fmt.Errorf("failed to attach property and stats: %w", err)
 	}
 	planner.findInterestingSortOrders()
 
 	node, ok := planner.optimizeCountingTable()
 	if ok {
-		return node, 0, nil
+		return node, nil
 	}
 
 	planner.searchPrimitivePlans()
 	planner.searchIntermediatePlans()
 	plan, err := planner.searchAggregationPlans()
-	memSize := max(planner.startUpMemSize, planner.overallMemSize)
 	if err != nil {
-		return nil, memSize, err
+		hjMemTracker.Release(planner.totalMemSize)
+		return nil, err
 	}
 
-	return plan, memSize, nil
+	return plan, nil
 }
 
 func (planner *SelectPlanner) buildJoinPlans() error {
@@ -1198,15 +1197,17 @@ func (planner *SelectPlanner) buildJoinNodeHashJoinPlans(root, outerTable, inner
 	outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
 	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
 
+	// The memSize is calculated based on the average size per row and the total output rows.
+	// Since rows are stored in protocol buffer format and loaded into memory without format conversion,
+	// the in-memory size is expected to be close to the on-disk size.
+	// An extra factor (*2) is applied to account for GC overhead and runtime memory management.
 	memSize := int64(oplan2.Plan.Cost.SizePerRow * oplan2.Plan.Cost.OutputRows * 2)
+	if hjMemTracker.CheckExceed(memSize) {
+		return
+	}
+	planner.totalMemSize += memSize
+	hjMemTracker.Consume(memSize)
 	if p := root.plans.GetSPlan(splan1.Key); p == nil || startupCost < p.Cost.StartUpCost {
-		if hjMemTracker.CheckExceed(memSize) {
-			return
-		}
-		planner.startUpMemSize += memSize
-		if planner.startUpMemSize > planner.overallMemSize {
-			hjMemTracker.Consume(planner.startUpMemSize - planner.overallMemSize)
-		}
 		plan := plans.NewHashJoinPlan(
 			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), root.joinType, onExpr,
 		).AddChild(splan1.Plan, splan2.Plan)
@@ -1219,13 +1220,6 @@ func (planner *SelectPlanner) buildJoinNodeHashJoinPlans(root, outerTable, inner
 	}
 
 	if p := root.plans.GetOPlan(oplan1.Key); p == nil || overallCost < p.Cost.OverallCost {
-		if hjMemTracker.CheckExceed(memSize) {
-			return
-		}
-		planner.overallMemSize += memSize
-		if planner.overallMemSize > planner.startUpMemSize {
-			hjMemTracker.Consume(planner.overallMemSize - planner.startUpMemSize)
-		}
 		plan := plans.NewHashJoinPlan(
 			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), root.joinType, onExpr,
 		).AddChild(oplan1.Plan, oplan2.Plan)
@@ -1542,14 +1536,13 @@ func (planner *SelectPlanner) buildHashJoinPlans(ts, outerTable, innerTable *Tab
 	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
 
 	memSize := int64(oplan2.Plan.Cost.SizePerRow * oplan2.Plan.Cost.OutputRows * 2)
+	if hjMemTracker.CheckExceed(memSize) {
+		return
+	}
+	planner.totalMemSize += memSize
+	hjMemTracker.Consume(memSize)
+
 	if p := ts.plans.GetSPlan(splan1.Key); p == nil || startupCost < p.Cost.StartUpCost {
-		if hjMemTracker.CheckExceed(memSize) {
-			return
-		}
-		planner.startUpMemSize += memSize
-		if planner.startUpMemSize > planner.overallMemSize {
-			hjMemTracker.Consume(planner.startUpMemSize - planner.overallMemSize)
-		}
 		plan := plans.NewHashJoinPlan(
 			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), ast.InnerJoin, nil,
 		).AddChild(splan1.Plan, splan2.Plan)
@@ -1562,13 +1555,6 @@ func (planner *SelectPlanner) buildHashJoinPlans(ts, outerTable, innerTable *Tab
 	}
 
 	if p := ts.plans.GetOPlan(oplan1.Key); p == nil || overallCost < p.Cost.OverallCost {
-		if hjMemTracker.CheckExceed(memSize) {
-			return
-		}
-		planner.overallMemSize += memSize
-		if planner.overallMemSize > planner.startUpMemSize {
-			hjMemTracker.Consume(planner.overallMemSize - planner.startUpMemSize)
-		}
 		plan := plans.NewHashJoinPlan(
 			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), ast.InnerJoin, nil,
 		).AddChild(oplan1.Plan, oplan2.Plan)
@@ -1927,24 +1913,26 @@ func (err *PlanError) Unwrap() error {
 	return err.Err
 }
 
-func buildSelectPlan(qc *queryContext, stmt *ast.SelectStmt) (*plans.PlanNode, int64, error) {
+func buildSelectPlan(qc *queryContext, stmt *ast.SelectStmt) (*plans.PlanNode, error) {
 	planner := newPlanner(qc)
 
-	plan, memSize, err := planner.buildSelectPlan(stmt)
+	plan, err := planner.buildSelectPlan(stmt)
 	if err != nil {
-		return nil, memSize, err
+		return nil, err
 	}
 
 	final := plans.NewSelectPlan(qc.projections).AddChild(plan)
 	final.Cost.StartUpCost = plan.Cost.OverallCost
 	final.Cost.OverallCost = plan.Cost.OverallCost
 	final.Cost.OutputRows = plan.Cost.OutputRows
+	final.MemSize = planner.totalMemSize
 
 	if SQLConfig.ExecCostHardLimit != 0 && final.Cost.OverallCost > SQLConfig.ExecCostHardLimit {
-		return nil, memSize, &PlanError{Err: ErrExecCostExceeded, Explain: final.Explain()}
+		hjMemTracker.Release(planner.totalMemSize)
+		return final, &PlanError{Err: ErrExecCostExceeded, Explain: final.Explain()}
 	}
 
-	return final, memSize, nil
+	return final, nil
 }
 
 func buildInsertPlan(qc *queryContext, stmt *ast.InsertStmt, kv bool, uid, token string, replace bool) (*plans.PlanNode, error) {
@@ -1979,20 +1967,21 @@ func buildInsertPlan(qc *queryContext, stmt *ast.InsertStmt, kv bool, uid, token
 	return plan, nil
 }
 
-func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) (*plans.PlanNode, int64, error) {
+func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) (*plans.PlanNode, error) {
 	subquery := new(ast.SelectStmt)
 	subquery.From = &ast.TableRefsClause{Refs: &ast.TableRefs{List: []ast.ResultSet{&ast.TableRef{Name: &ast.TableName{Schema: qc.kvBase.ID, Name: stmt.Table.Name.Name}}}}}
 	subquery.Where = stmt.Where
 
 	planner := newPlanner(qc)
-	plan, memSize, err := planner.buildSelectPlan(subquery)
+	plan, err := planner.buildSelectPlan(subquery)
 	if err != nil {
-		return nil, memSize, err
+		return nil, err
 	}
 
 	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.tx)
 	if err != nil {
-		return nil, memSize, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
+		hjMemTracker.Release(planner.totalMemSize)
+		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
 	row := make(sqltypes.Row)
 	for i, key := range stmt.Set.ColumnKeys {
@@ -2000,34 +1989,38 @@ func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) 
 	}
 
 	plan = plans.NewUpdatePlan(kvTable.Id, row, uid, token).AddChild(plan)
-	return plan, memSize, nil
+	plan.MemSize = planner.totalMemSize
+	return plan, nil
 }
 
-func buildDeletePlan(qc *queryContext, stmt *ast.DeleteStmt, token string) (*plans.PlanNode, int64, error) {
+func buildDeletePlan(qc *queryContext, stmt *ast.DeleteStmt, token string) (*plans.PlanNode, error) {
 	subquery := new(ast.SelectStmt)
 	subquery.From = &ast.TableRefsClause{Refs: &ast.TableRefs{List: []ast.ResultSet{&ast.TableRef{Name: &ast.TableName{Schema: qc.kvBase.ID, Name: stmt.Table.Name.Name}}}}}
 	subquery.Where = stmt.Where
 
 	planner := newPlanner(qc)
-	plan, memSize, err := planner.buildSelectPlan(subquery)
+	plan, err := planner.buildSelectPlan(subquery)
 	if err != nil {
-		return nil, memSize, err
+		return nil, err
 	}
 
 	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.tx)
 	if err != nil {
-		return nil, memSize, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
+		hjMemTracker.Release(planner.totalMemSize)
+		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
 	plan = plans.NewDeletePlan(kvTable.Id, token).AddChild(plan)
-	return plan, memSize, nil
+	plan.MemSize = planner.totalMemSize
+	return plan, nil
 }
 
 func buildExplainPlan(qc *queryContext, stmt *ast.ExplainStmt) (*plans.PlanNode, error) {
-	plan, memSize, err := buildSelectPlan(qc, stmt.Select)
-	defer hjMemTracker.Release(memSize)
+	plan, err := buildSelectPlan(qc, stmt.Select)
 	if err != nil && !errors.Is(err, ErrExecCostExceeded) {
 		return nil, err
 	}
+	hjMemTracker.Release(plan.MemSize)
+	plan.MemSize = 0
 
 	qc.metadata.Columns = []sqltypes.OutputColumn{{
 		ID:   "0001",

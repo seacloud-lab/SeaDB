@@ -502,12 +502,10 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 		plan    *execute.ExecPlanNode
 		flags   = optimizer.Flags{ConvertKeys: req.ConvertKeys, ConvertLink: req.convertLink, ConvertDate: req.convertDateColumn}
 		sqlType = "sql select"
-		memSize int64
 	)
 	switch x := node.(type) {
 	case *ast.SelectStmt:
-		meta, plan, memSize, err = optimizer.OptimizeSelectStmt(ctx, &wg, x, req.Params, bases, flags, tx)
-		defer optimizer.ReleaseHashJoinMemory(memSize)
+		meta, plan, err = optimizer.OptimizeSelectStmt(ctx, &wg, x, req.Params, bases, flags, tx)
 	case *ast.ExplainStmt:
 		meta, plan, err = optimizer.OptimizeExplainStmt(ctx, &wg, x, req.Params, bases, flags)
 	default:
@@ -516,6 +514,7 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 	if err != nil {
 		return nil, nil, err
 	}
+	defer optimizer.ReleaseHashJoinMemory(plan.MemSize)
 
 	execPlan := func() ([]byte, error) {
 		op, err := execute.Execute(plan)
@@ -585,11 +584,11 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 
 func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateStmt, params []interface{}, token, uid string, tx fkv.Txn) error {
 	var queryWg sync.WaitGroup
-	plan, memSize, err := optimizer.OptimizeUpdateStmt(ctx, &queryWg, stmt, params, kvBase, uid, token, tx)
-	defer optimizer.ReleaseHashJoinMemory(memSize)
+	plan, err := optimizer.OptimizeUpdateStmt(ctx, &queryWg, stmt, params, kvBase, uid, token, tx)
 	if err != nil {
 		return err
 	}
+	defer optimizer.ReleaseHashJoinMemory(plan.MemSize)
 
 	_, err = execute.Execute(plan)
 	if err != nil {
@@ -606,11 +605,11 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 
 func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteStmt, params []interface{}, token string, tx fkv.Txn) error {
 	var queryWg sync.WaitGroup
-	plan, memSize, err := optimizer.OptimizeDeleteStmt(ctx, &queryWg, stmt, params, kvBase, token, tx)
-	defer optimizer.ReleaseHashJoinMemory(memSize)
+	plan, err := optimizer.OptimizeDeleteStmt(ctx, &queryWg, stmt, params, kvBase, token, tx)
 	if err != nil {
 		return err
 	}
+	defer optimizer.ReleaseHashJoinMemory(plan.MemSize)
 
 	_, err = execute.Execute(plan)
 	if err != nil {

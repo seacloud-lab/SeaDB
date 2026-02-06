@@ -31,6 +31,9 @@ func Init(config option.SQLConfig) {
 }
 
 func ReleaseHashJoinMemory(b int64) {
+	if b == 0 {
+		return
+	}
 	hjMemTracker.Release(b)
 }
 
@@ -69,19 +72,19 @@ func TableKey(elements ...string) string {
 // Planner generates several logical plans from the SELECT statement and
 // returns the best one.
 // Finally, the physical plan is generated from the logical plan.
-func OptimizeSelectStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.SelectStmt, params []interface{}, bases *Bases, flags Flags, tx fkv.Txn) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, int64, error) {
+func OptimizeSelectStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.SelectStmt, params []interface{}, bases *Bases, flags Flags, tx fkv.Txn) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
 	qc := NewQueryContext(ctx, wg, bases)
 	err := CheckSelectStmt(qc, stmt, params, flags.ConvertKeys, flags.ConvertLink, flags.ConvertDate)
 	if err != nil {
-		return nil, nil, 0, CheckError{err: err}
+		return nil, nil, CheckError{err: err}
 	}
 
-	plan, memSize, err := buildSelectPlan(qc, stmt)
+	plan, err := buildSelectPlan(qc, stmt)
 	if err != nil {
-		return nil, nil, memSize, fmt.Errorf("failed to plan select statement: %w", err)
+		return nil, nil, fmt.Errorf("failed to plan select statement: %w", err)
 	}
 	execNode := buildPhysicalPlan(qc, plan, tx)
-	return qc.metadata, execNode, memSize, nil
+	return qc.metadata, execNode, nil
 }
 
 // OptimizeInsertStmt checks the INSERT and Replace statement and returns a execute plan.
@@ -102,37 +105,37 @@ func OptimizeInsertStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.Inser
 }
 
 // OptimizeUpdateStmt checks the UPDATE statement and returns a execute plan.
-func OptimizeUpdateStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.UpdateStmt, params []interface{}, kvBase *bm.Base, uid, token string, tx fkv.Txn) (*execute.ExecPlanNode, int64, error) {
+func OptimizeUpdateStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.UpdateStmt, params []interface{}, kvBase *bm.Base, uid, token string, tx fkv.Txn) (*execute.ExecPlanNode, error) {
 	bases := NewBases()
 	bases.KV[kvBase.ID] = kvBase
 	qc := NewQueryContext(ctx, wg, bases)
 	err := checkUpdateStmt(qc, stmt, params)
 	if err != nil {
-		return nil, 0, CheckError{err: err}
+		return nil, CheckError{err: err}
 	}
-	plan, memSize, err := buildUpdatePlan(qc, stmt, uid, token)
+	plan, err := buildUpdatePlan(qc, stmt, uid, token)
 	if err != nil {
-		return nil, memSize, fmt.Errorf("failed to plan update statement: %w", err)
+		return nil, fmt.Errorf("failed to plan update statement: %w", err)
 	}
 	execNode := buildPhysicalPlan(qc, plan, tx)
-	return execNode, memSize, nil
+	return execNode, nil
 }
 
 // OptimizeDeleteStmt checks the DELETE statement and returns a execute plan.
-func OptimizeDeleteStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.DeleteStmt, params []interface{}, kvBase *bm.Base, token string, tx fkv.Txn) (*execute.ExecPlanNode, int64, error) {
+func OptimizeDeleteStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.DeleteStmt, params []interface{}, kvBase *bm.Base, token string, tx fkv.Txn) (*execute.ExecPlanNode, error) {
 	bases := NewBases()
 	bases.KV[kvBase.ID] = kvBase
 	qc := NewQueryContext(ctx, wg, bases)
 	err := checkDeleteStmt(qc, stmt, params)
 	if err != nil {
-		return nil, 0, CheckError{err: err}
+		return nil, CheckError{err: err}
 	}
-	plan, memSize, err := buildDeletePlan(qc, stmt, token)
+	plan, err := buildDeletePlan(qc, stmt, token)
 	if err != nil {
-		return nil, memSize, fmt.Errorf("failed to plan delete statement: %w", err)
+		return nil, fmt.Errorf("failed to plan delete statement: %w", err)
 	}
 	execNode := buildPhysicalPlan(qc, plan, tx)
-	return execNode, memSize, nil
+	return execNode, nil
 }
 
 func OptimizeExplainStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.ExplainStmt, params []interface{}, bases *Bases, flags Flags) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
@@ -152,6 +155,7 @@ func OptimizeExplainStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.Expl
 
 func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx fkv.Txn) *execute.ExecPlanNode {
 	execNode := new(execute.ExecPlanNode)
+	execNode.MemSize = node.MemSize
 	for _, child := range node.Children {
 		execNode.Children = append(execNode.Children, buildPhysicalPlan(qc, child, tx))
 	}

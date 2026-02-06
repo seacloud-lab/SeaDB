@@ -17,6 +17,8 @@ type PlanNode struct {
 	// SortKeys stores current sort keys of the plan. It is used to compatible
 	// with old planner, and only functions at searchAggregationPlans().
 	SortKeys []SortKey
+
+	MemSize int64
 }
 
 // PlanCost represents the cost of current plan tree. Cost of children should
