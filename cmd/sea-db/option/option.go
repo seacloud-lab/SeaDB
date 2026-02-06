@@ -83,6 +83,7 @@ type SQLConfig struct {
 	DefaultResultRows   int     `envconfig:"SEADB_DEFAULT_RESULT_ROWS" default:"100"`
 	ResultRowsHardLimit int     `envconfig:"SEADB_RESULT_ROWS_HARD_LIMIT" default:"10000"`
 	ExecCostHardLimit   float64 `envconfig:"SEADB_EXEC_COST_HARD_LIMIT" default:"5000000"`
+	HashJoinMemLimit    int64   `envconfig:"SEADB_HASH_JOIN_MEM_LIMIT" default:"1073741824"`
 }
 
 func GetDefaultSQLOptions() SQLConfig {
@@ -90,6 +91,7 @@ func GetDefaultSQLOptions() SQLConfig {
 	sql.DefaultResultRows = 100
 	sql.ResultRowsHardLimit = 10000
 	sql.ExecCostHardLimit = 5000000
+	sql.HashJoinMemLimit = 1 << 30
 	return sql
 }
 
@@ -117,6 +119,9 @@ func LoadOptions() error {
 	// validate sql section
 	if config.SQL.ExecCostHardLimit < 0 {
 		config.SQL.ExecCostHardLimit = 0
+	}
+	if config.SQL.HashJoinMemLimit < 0 {
+		config.SQL.HashJoinMemLimit = 0
 	}
 
 	// validate backup section

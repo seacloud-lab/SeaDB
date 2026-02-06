@@ -17,6 +17,8 @@ type PlanNode struct {
 	// SortKeys stores current sort keys of the plan. It is used to compatible
 	// with old planner, and only functions at searchAggregationPlans().
 	SortKeys []SortKey
+
+	MemSize int64
 }
 
 // PlanCost represents the cost of current plan tree. Cost of children should
@@ -28,6 +30,7 @@ type PlanCost struct {
 	StartUpCost float64
 	OverallCost float64
 	OutputRows  float64
+	SizePerRow  float64
 }
 
 type PlanOp interface {
@@ -324,6 +327,66 @@ func (op *MergeJoinOp) explain(buf *bytes.Buffer) {
 }
 
 func (op *MergeJoinOp) IsLeftJoin() bool {
+	return op.joinType == ast.LeftJoin
+}
+
+type HashJoinOp struct {
+	OuterBaseID     string
+	OuterTableID    string
+	OuterTableName  string
+	OuterJoinIndex  int
+	OuterColumnKey  string
+	OuterColumnName string
+	InnerBaseID     string
+	InnerTableID    string
+	InnerTableName  string
+	InnerJoinIndex  int
+	InnerColumnKey  string
+	InnerColumnName string
+
+	Filter ast.ExprNode
+
+	// The OnFilter is used to check whether the outer table and the inner table match.
+	// When used in a LEFT JOIN, if the OnFilter condition is not satisfied, it is treated
+	// as having no matching row, which is fundamentally different from MultiTableFilter.
+	OnFilter ast.ExprNode
+	joinType ast.JoinType
+
+	// SelectList is empty unless current operator is the root operator of a
+	// JOIN tree.
+	SelectList []*ast.SelectField
+}
+
+func NewHashJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTableID, outerTableName, outerColumnKey, outerColumnName, innerBaseID, innerTableID, innerTableName, innerColumnKey, innerColumnName string, filter ast.ExprNode, joinType ast.JoinType, onFilter ast.ExprNode) *PlanNode {
+	op := new(HashJoinOp)
+	op.OuterBaseID = outerBaseID
+	op.OuterTableID = outerTableID
+	op.OuterTableName = outerTableName
+	op.OuterJoinIndex = outerJoinIndex
+	op.OuterColumnKey = outerColumnKey
+	op.OuterColumnName = outerColumnName
+	op.InnerBaseID = innerBaseID
+	op.InnerTableID = innerTableID
+	op.InnerTableName = innerTableName
+	op.InnerJoinIndex = innerJoinIndex
+	op.InnerColumnKey = innerColumnKey
+	op.InnerColumnName = innerColumnName
+	op.Filter = filter
+	op.joinType = joinType
+	op.OnFilter = onFilter
+	return newPlanNode(op)
+}
+
+func (op *HashJoinOp) explain(buf *bytes.Buffer) {
+	fmt.Fprintf(buf, "Hash Join on %s.%s = %s.%s",
+		op.OuterTableName,
+		op.OuterColumnName,
+		op.InnerTableName,
+		op.InnerColumnName,
+	)
+}
+
+func (op *HashJoinOp) IsLeftJoin() bool {
 	return op.joinType == ast.LeftJoin
 }
 

@@ -2,6 +2,7 @@ package optimizer
 
 import (
 	"strings"
+	"time"
 
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
@@ -319,4 +320,29 @@ func getColumnStats(qc *queryContext, baseID, tableID, columnKey string) (*sqlty
 		return ht, false
 	}
 	return ht, true
+}
+
+// estimateRowSizeByColumns is used to estimate row size based on columns of table.
+func estimateRowSizeByColumns(columns []*sqltypes.Column) float64 {
+	rowSize := 0
+	for _, column := range columns {
+		switch column.Kind {
+		case sqltypes.KindBool:
+			rowSize += sqltypes.SizeOf(true)
+		case sqltypes.KindFloat64:
+			rowSize += sqltypes.SizeOf(float64(0))
+		case sqltypes.KindFloat32:
+			rowSize += sqltypes.SizeOf(float32(0))
+		case sqltypes.KindInt:
+			rowSize += sqltypes.SizeOf(int64(0))
+		case sqltypes.KindString:
+			rowSize += sqltypes.SizeOf("")
+		case sqltypes.KindTime:
+			rowSize += sqltypes.SizeOf(time.Time{})
+		case sqltypes.KindSlice:
+			rowSize += sqltypes.SizeOf(sqltypes.NewSQLSlice(column.ElmtKind))
+		}
+	}
+
+	return float64(rowSize)
 }

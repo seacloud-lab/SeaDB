@@ -32,7 +32,16 @@ type SelectPlanner struct {
 
 	// interestingOrders is a map from table ID to a list of column keys.
 	interestingOrders map[string][]string
+
+	totalMemSize int64
 }
+
+type BuildJoinPlanFunc func(
+	ts *TableSet,
+	outerTable *TableSet,
+	innerTable *TableSet,
+	cond *JoinCondition,
+)
 
 func newPlanner(qc *queryContext) *SelectPlanner {
 	planner := new(SelectPlanner)
@@ -77,6 +86,7 @@ func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.Plan
 	planner.searchIntermediatePlans()
 	plan, err := planner.searchAggregationPlans()
 	if err != nil {
+		hjMemTracker.Release(planner.totalMemSize)
 		return nil, err
 	}
 
@@ -427,6 +437,9 @@ func (planner *SelectPlanner) attachStatistics() error {
 					tableStats.SizePerItem[indexID] = float64(indexSize) / float64(stats.RowCount)
 				}
 			}
+			if tableStats.SizePerRow == 0 {
+				tableStats.SizePerRow = estimateRowSizeByColumns(table.Columns)
+			}
 			planner.tableStats[TableKey(kvBase.ID, table.Id)] = &tableStats
 		}
 	}
@@ -441,11 +454,13 @@ func (planner *SelectPlanner) attachStatistics() error {
 			planner.calculateJoinRows(root)
 			ts.tableRows = root.tableRows
 			ts.predicateSelectivity = root.predicateSelectivity
+			ts.sizePerRow = root.sizePerRow
 			continue
 		}
 		element := ts.tableElems[0]
 		ts.tableRows = float64(planner.tableStats[TableKey(element.baseID, element.tableID)].RowCount)
 		ts.predicateSelectivity = estimateSelectivity(planner.qc, mixPredicates(ts.predicates))
+		ts.sizePerRow = planner.tableStats[TableKey(element.baseID, element.tableID)].SizePerRow
 	}
 
 	for i := 1; i < planner.tree.Height(); i++ {
@@ -472,6 +487,7 @@ func (planner *SelectPlanner) calculateJoinRows(root *JoinNode) {
 	if len(root.elements) > 1 {
 		var rows float64
 		leftRows := left.tableRows * left.predicateSelectivity
+		sizePerRow := left.sizePerRow + right.sizePerRow
 		if right.tableRows == 0 && root.joinType == ast.InnerJoin {
 			rows = 0
 		} else if right.tableRows == 0 {
@@ -512,18 +528,22 @@ func (planner *SelectPlanner) calculateJoinRows(root *JoinNode) {
 		} else {
 			root.tableRows = max(rows, leftRows)
 		}
+		root.sizePerRow = sizePerRow
 	} else if len(root.elements) == 1 {
 		element := root.elements[0]
 		root.tableRows = float64(planner.tableStats[TableKey(element.baseID, element.tableID)].RowCount)
+		root.sizePerRow = float64(planner.tableStats[TableKey(element.baseID, element.tableID)].SizePerRow)
 	}
 }
 
 func (planner *SelectPlanner) calculateIntermediateRows(ts *TableSet) {
 	var rows float64 = 1.0
+	var sizePerRow float64
 
 	for _, te := range ts.tableElems {
 		t, _ := planner.tree.Find(te)
 		rows *= t.tableRows * t.predicateSelectivity
+		sizePerRow += t.sizePerRow
 	}
 
 	for _, cond := range planner.qc.joinConditions {
@@ -554,6 +574,7 @@ func (planner *SelectPlanner) calculateIntermediateRows(ts *TableSet) {
 	}
 
 	ts.tableRows = max(rows, 0)
+	ts.sizePerRow = sizePerRow
 }
 
 func (planner *SelectPlanner) findInterestingSortOrders() {
@@ -653,6 +674,7 @@ func (planner *SelectPlanner) buildTableScanPlans(ts *TableSet) {
 	plan.Cost.StartUpCost = 0
 	plan.Cost.OverallCost = costTableScan(stats)
 	plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
+	plan.Cost.SizePerRow = ts.sizePerRow
 
 	ts.plans.SetSPlan("", plan)
 	ts.plans.SetOPlan("", plan)
@@ -693,6 +715,7 @@ func (planner *SelectPlanner) buildIndexScanPlans(ts *TableSet) {
 			plan.Cost.StartUpCost = 0
 			plan.Cost.OverallCost = costIndexScan(index.Id, stats, 1)
 			plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
+			plan.Cost.SizePerRow = ts.sizePerRow
 
 			ts.plans.SetSPlan(TableKey(baseID, tableID, columnKey), plan)
 			ts.plans.SetOPlan(TableKey(baseID, tableID, columnKey), plan)
@@ -892,6 +915,7 @@ func (planner *SelectPlanner) buildJoinNodePlans(root *JoinNode) {
 	if len(root.elements) > 1 {
 		planner.searchJoinNodeLoopJoinPlans(root)
 		planner.searchJoinNodeMergeJoinPlans(root)
+		planner.searchJoinNodeHashJoinPlans(root)
 	} else if len(root.elements) == 1 {
 		// Build a TableSet to generate the execution plan for a single table.
 		ts := new(TableSet)
@@ -954,6 +978,7 @@ func (planner *SelectPlanner) buildJoinNodeLoopJoinPlans(root, outerTable, inner
 		plan.Cost.StartUpCost = item.Plan.Cost.StartUpCost
 		plan.Cost.OverallCost = overallCost
 		plan.Cost.OutputRows = root.tableRows * root.predicateSelectivity
+		plan.Cost.SizePerRow = outerTable.sizePerRow + innerTable.sizePerRow
 
 		// The generated plan is compared with existing plan of same presorted
 		// key, and the cheaper one is kept.
@@ -1023,6 +1048,7 @@ func (planner *SelectPlanner) buildJoinNodeMergeJoinPlans(root, outerTable, inne
 		plan.Cost.StartUpCost = cheapest.Plan.Cost.OverallCost + costSorting(cheapest.Plan.Cost.OutputRows)
 		plan.Cost.OverallCost = plan.Cost.StartUpCost
 		plan.Cost.OutputRows = cheapest.Plan.Cost.OutputRows
+		plan.Cost.SizePerRow = outerTable.sizePerRow
 
 		// If the presorted plan is cheaper than the explicit sort plan, we use
 		// the presorted one.
@@ -1056,6 +1082,7 @@ func (planner *SelectPlanner) buildJoinNodeMergeJoinPlans(root, outerTable, inne
 		plan.Cost.StartUpCost = cheapest.Plan.Cost.OverallCost + costSorting(cheapest.Plan.Cost.OutputRows)
 		plan.Cost.OverallCost = plan.Cost.StartUpCost
 		plan.Cost.OutputRows = cheapest.Plan.Cost.OutputRows
+		plan.Cost.SizePerRow = innerTable.sizePerRow
 
 		if p := innerTable.plans.GetOPlan(key2); p == nil || plan.Cost.OverallCost < p.Cost.OverallCost {
 			oplan2 = plan
@@ -1085,6 +1112,7 @@ func (planner *SelectPlanner) buildJoinNodeMergeJoinPlans(root, outerTable, inne
 			plan.Cost.StartUpCost = startupCost
 			plan.Cost.OverallCost = splan1.Cost.OverallCost + splan2.Cost.OverallCost
 			plan.Cost.OutputRows = root.tableRows * root.predicateSelectivity
+			plan.Cost.SizePerRow = outerTable.sizePerRow + innerTable.sizePerRow
 
 			root.plans.SetSPlan(key, plan)
 		}
@@ -1101,9 +1129,106 @@ func (planner *SelectPlanner) buildJoinNodeMergeJoinPlans(root, outerTable, inne
 			plan.Cost.StartUpCost = oplan1.Cost.StartUpCost + oplan2.Cost.StartUpCost
 			plan.Cost.OverallCost = overallCost
 			plan.Cost.OutputRows = root.tableRows * root.predicateSelectivity
+			plan.Cost.SizePerRow = outerTable.sizePerRow + innerTable.sizePerRow
 
 			root.plans.SetOPlan(key, plan)
 		}
+	}
+}
+
+func (planner *SelectPlanner) searchJoinNodeHashJoinPlans(root *JoinNode) {
+	for _, cond := range root.joinConditions {
+		t1Key := TableKey(cond.Base1ID, cond.Table1ID)
+		t2Key := TableKey(cond.Base2ID, cond.Table2ID)
+		if !contains(root.elements, t1Key) ||
+			!contains(root.elements, t2Key) {
+			continue
+		}
+
+		if contains(root.left.elements, t1Key) && contains(root.right.elements, t2Key) {
+			// do nothing
+		} else if contains(root.right.elements, t1Key) && contains(root.left.elements, t2Key) {
+			cond.SwapT1T2()
+		} else {
+			continue
+		}
+		planner.buildJoinNodeHashJoinPlans(root, root.left, root.right, &cond, root.onExpr)
+	}
+}
+
+func (planner *SelectPlanner) buildJoinNodeHashJoinPlans(root, outerTable, innerTable *JoinNode, cond *JoinCondition, onExpr ast.ExprNode) {
+	var (
+		splan1 PlanGroupItem
+		oplan1 PlanGroupItem
+		splan2 PlanGroupItem
+		oplan2 PlanGroupItem
+	)
+
+	for i, item := range outerTable.plans.OItems() {
+		if i == 0 || item.Plan.Cost.OverallCost < oplan1.Plan.Cost.OverallCost {
+			oplan1 = item
+		}
+
+		if i == 0 || item.Plan.Cost.StartUpCost < splan1.Plan.Cost.StartUpCost {
+			splan1 = item
+		}
+	}
+
+	for i, item := range innerTable.plans.OItems() {
+		if i == 0 || item.Plan.Cost.OverallCost < oplan2.Plan.Cost.OverallCost {
+			oplan2 = item
+		}
+
+		if i == 0 || item.Plan.Cost.StartUpCost < splan2.Plan.Cost.StartUpCost {
+			splan2 = item
+		}
+	}
+
+	// Choose the table with the smallest size to build the hash table.
+	if oplan1.Plan.Cost.SizePerRow*oplan1.Plan.Cost.OutputRows < oplan2.Plan.Cost.SizePerRow*oplan2.Plan.Cost.OutputRows && root.joinType == ast.InnerJoin {
+		oplan1, oplan2 = oplan2, oplan1
+		splan1, splan2 = splan2, splan1
+		cond.SwapT1T2()
+	}
+
+	splan2 = oplan2
+	startupCost := splan1.Plan.Cost.StartUpCost + splan2.Plan.Cost.OverallCost + costHash(splan2.Plan.Cost.OutputRows)
+	overallCost := oplan1.Plan.Cost.OverallCost + oplan2.Plan.Cost.OverallCost + costHash(oplan2.Plan.Cost.OutputRows)
+	outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
+	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+
+	// The memSize is calculated based on the average size per row and the total output rows.
+	// Since rows are stored in protocol buffer format and loaded into memory without format conversion,
+	// the in-memory size is expected to be close to the on-disk size.
+	// An extra factor (*2) is applied to account for GC overhead and runtime memory management.
+	memSize := int64(oplan2.Plan.Cost.SizePerRow * oplan2.Plan.Cost.OutputRows * 2)
+	if hjMemTracker.CheckExceed(memSize) {
+		return
+	}
+	planner.totalMemSize += memSize
+	hjMemTracker.Consume(memSize)
+	if p := root.plans.GetSPlan(splan1.Key); p == nil || startupCost < p.Cost.StartUpCost {
+		plan := plans.NewHashJoinPlan(
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), root.joinType, onExpr,
+		).AddChild(splan1.Plan, splan2.Plan)
+		plan.Cost.StartUpCost = startupCost
+		plan.Cost.OverallCost = splan1.Plan.Cost.OverallCost + splan2.Plan.Cost.OverallCost + costHash(splan2.Plan.Cost.OutputRows)
+		plan.Cost.OutputRows = root.tableRows * root.predicateSelectivity
+		plan.Cost.SizePerRow = outerTable.sizePerRow + innerTable.sizePerRow
+
+		root.plans.SetSPlan(splan1.Key, plan)
+	}
+
+	if p := root.plans.GetOPlan(oplan1.Key); p == nil || overallCost < p.Cost.OverallCost {
+		plan := plans.NewHashJoinPlan(
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), root.joinType, onExpr,
+		).AddChild(oplan1.Plan, oplan2.Plan)
+		plan.Cost.StartUpCost = oplan1.Plan.Cost.StartUpCost + oplan2.Plan.Cost.OverallCost + costHash(oplan2.Plan.Cost.OutputRows)
+		plan.Cost.OverallCost = overallCost
+		plan.Cost.OutputRows = root.tableRows * root.predicateSelectivity
+		plan.Cost.SizePerRow = outerTable.sizePerRow + innerTable.sizePerRow
+
+		root.plans.SetOPlan(oplan1.Key, plan)
 	}
 }
 
@@ -1111,7 +1236,8 @@ func (planner *SelectPlanner) searchIntermediatePlans() {
 	for i := 1; i < planner.tree.Height(); i++ {
 		for _, ts := range planner.tree.Level(i) {
 			planner.searchLoopJoinPlans(ts)
-			planner.searchMergeJoinPlans(ts)
+			planner.searchJoinPlans(ts, planner.buildMergeJoinPlans)
+			planner.searchJoinPlans(ts, planner.buildHashJoinPlans)
 		}
 	}
 }
@@ -1187,6 +1313,7 @@ func (planner *SelectPlanner) buildLoopJoinPlans(ts, outerTable, innerTable *Tab
 		plan.Cost.StartUpCost = item.Plan.Cost.StartUpCost
 		plan.Cost.OverallCost = overallCost
 		plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
+		plan.Cost.SizePerRow = outerTable.sizePerRow + innerTable.sizePerRow
 
 		// The generated plan is compared with existing plan of same presorted
 		// key, and the cheaper one is kept.
@@ -1199,7 +1326,7 @@ func (planner *SelectPlanner) buildLoopJoinPlans(ts, outerTable, innerTable *Tab
 	}
 }
 
-func (planner *SelectPlanner) searchMergeJoinPlans(ts *TableSet) {
+func (planner *SelectPlanner) searchJoinPlans(ts *TableSet, buildPlans BuildJoinPlanFunc) {
 	// We generate a special list of combination numbers, that the n'th element
 	// and the (len(cbs)-n-1)'th element are complementary. For example:
 	// [[0], [1], [2], [0 1], [0 2], [1 2]] for a 3 table ts.
@@ -1241,7 +1368,7 @@ func (planner *SelectPlanner) searchMergeJoinPlans(ts *TableSet) {
 				continue
 			}
 
-			planner.buildMergeJoinPlans(ts, outerTable, innerTable, &condition)
+			buildPlans(ts, outerTable, innerTable, &condition)
 		}
 	}
 }
@@ -1279,6 +1406,7 @@ func (planner *SelectPlanner) buildMergeJoinPlans(ts, outerTable, innerTable *Ta
 		plan.Cost.StartUpCost = cheapest.Plan.Cost.OverallCost + costSorting(cheapest.Plan.Cost.OutputRows)
 		plan.Cost.OverallCost = plan.Cost.StartUpCost
 		plan.Cost.OutputRows = cheapest.Plan.Cost.OutputRows
+		plan.Cost.SizePerRow = outerTable.sizePerRow
 
 		// If the presorted plan is cheaper than the explicit sort plan, we use
 		// the presorted one.
@@ -1312,6 +1440,7 @@ func (planner *SelectPlanner) buildMergeJoinPlans(ts, outerTable, innerTable *Ta
 		plan.Cost.StartUpCost = cheapest.Plan.Cost.OverallCost + costSorting(cheapest.Plan.Cost.OutputRows)
 		plan.Cost.OverallCost = plan.Cost.StartUpCost
 		plan.Cost.OutputRows = cheapest.Plan.Cost.OutputRows
+		plan.Cost.SizePerRow = innerTable.sizePerRow
 
 		if p := innerTable.plans.GetOPlan(key2); p == nil || plan.Cost.OverallCost < p.Cost.OverallCost {
 			oplan2 = plan
@@ -1341,6 +1470,7 @@ func (planner *SelectPlanner) buildMergeJoinPlans(ts, outerTable, innerTable *Ta
 			plan.Cost.StartUpCost = startupCost
 			plan.Cost.OverallCost = splan1.Cost.OverallCost + splan2.Cost.OverallCost
 			plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
+			plan.Cost.SizePerRow = outerTable.sizePerRow + innerTable.sizePerRow
 
 			ts.plans.SetSPlan(key, plan)
 		}
@@ -1357,9 +1487,83 @@ func (planner *SelectPlanner) buildMergeJoinPlans(ts, outerTable, innerTable *Ta
 			plan.Cost.StartUpCost = oplan1.Cost.StartUpCost + oplan2.Cost.StartUpCost
 			plan.Cost.OverallCost = overallCost
 			plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
+			plan.Cost.SizePerRow = outerTable.sizePerRow + innerTable.sizePerRow
 
 			ts.plans.SetOPlan(key, plan)
 		}
+	}
+}
+
+func (planner *SelectPlanner) buildHashJoinPlans(ts, outerTable, innerTable *TableSet, cond *JoinCondition) {
+	var (
+		splan1 PlanGroupItem
+		oplan1 PlanGroupItem
+		splan2 PlanGroupItem
+		oplan2 PlanGroupItem
+	)
+
+	for i, item := range outerTable.plans.OItems() {
+		if i == 0 || item.Plan.Cost.OverallCost < oplan1.Plan.Cost.OverallCost {
+			oplan1 = item
+		}
+
+		if i == 0 || item.Plan.Cost.StartUpCost < splan1.Plan.Cost.StartUpCost {
+			splan1 = item
+		}
+	}
+
+	for i, item := range innerTable.plans.OItems() {
+		if i == 0 || item.Plan.Cost.OverallCost < oplan2.Plan.Cost.OverallCost {
+			oplan2 = item
+		}
+
+		if i == 0 || item.Plan.Cost.StartUpCost < splan2.Plan.Cost.StartUpCost {
+			splan2 = item
+		}
+	}
+
+	// Choose the table with the smallest size to build the hash table.
+	if oplan1.Plan.Cost.SizePerRow*oplan1.Plan.Cost.OutputRows < oplan2.Plan.Cost.SizePerRow*oplan2.Plan.Cost.OutputRows {
+		oplan1, oplan2 = oplan2, oplan1
+		splan1, splan2 = splan2, splan1
+		cond.SwapT1T2()
+	}
+
+	splan2 = oplan2
+	startupCost := splan1.Plan.Cost.StartUpCost + splan2.Plan.Cost.OverallCost + costHash(splan2.Plan.Cost.OutputRows)
+	overallCost := oplan1.Plan.Cost.OverallCost + oplan2.Plan.Cost.OverallCost + costHash(oplan2.Plan.Cost.OutputRows)
+	outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
+	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+
+	memSize := int64(oplan2.Plan.Cost.SizePerRow * oplan2.Plan.Cost.OutputRows * 2)
+	if hjMemTracker.CheckExceed(memSize) {
+		return
+	}
+	planner.totalMemSize += memSize
+	hjMemTracker.Consume(memSize)
+
+	if p := ts.plans.GetSPlan(splan1.Key); p == nil || startupCost < p.Cost.StartUpCost {
+		plan := plans.NewHashJoinPlan(
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), ast.InnerJoin, nil,
+		).AddChild(splan1.Plan, splan2.Plan)
+		plan.Cost.StartUpCost = startupCost
+		plan.Cost.OverallCost = splan1.Plan.Cost.OverallCost + splan2.Plan.Cost.OverallCost + costHash(splan2.Plan.Cost.OutputRows)
+		plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
+		plan.Cost.SizePerRow = outerTable.sizePerRow + innerTable.sizePerRow
+
+		ts.plans.SetSPlan(splan1.Key, plan)
+	}
+
+	if p := ts.plans.GetOPlan(oplan1.Key); p == nil || overallCost < p.Cost.OverallCost {
+		plan := plans.NewHashJoinPlan(
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), ast.InnerJoin, nil,
+		).AddChild(oplan1.Plan, oplan2.Plan)
+		plan.Cost.StartUpCost = oplan1.Plan.Cost.StartUpCost + oplan2.Plan.Cost.OverallCost + costHash(oplan2.Plan.Cost.OutputRows)
+		plan.Cost.OverallCost = overallCost
+		plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
+		plan.Cost.SizePerRow = outerTable.sizePerRow + innerTable.sizePerRow
+
+		ts.plans.SetOPlan(oplan1.Key, plan)
 	}
 }
 
@@ -1383,6 +1587,8 @@ func (planner *SelectPlanner) searchAggregationPlans() (*plans.PlanNode, error) 
 		case *plans.LoopJoinOp:
 			x.SelectList = planner.qc.selectList
 		case *plans.MergeJoinOp:
+			x.SelectList = planner.qc.selectList
+		case *plans.HashJoinOp:
 			x.SelectList = planner.qc.selectList
 		default:
 			return nil, fmt.Errorf("failed to set select list")
@@ -1611,6 +1817,9 @@ func (planner *SelectPlanner) setDescendings(node *plans.PlanNode) {
 		x.Descending = true
 		planner.setDescendings(node.Children[0])
 		planner.setDescendings(node.Children[1])
+	case *plans.HashJoinOp:
+		planner.setDescendings(node.Children[0])
+		planner.setDescendings(node.Children[1])
 	case *plans.LoopJoinOp:
 		planner.setDescendings(node.Children[0])
 	case *plans.IndexScanOp:
@@ -1716,9 +1925,11 @@ func buildSelectPlan(qc *queryContext, stmt *ast.SelectStmt) (*plans.PlanNode, e
 	final.Cost.StartUpCost = plan.Cost.OverallCost
 	final.Cost.OverallCost = plan.Cost.OverallCost
 	final.Cost.OutputRows = plan.Cost.OutputRows
+	final.MemSize = planner.totalMemSize
 
 	if SQLConfig.ExecCostHardLimit != 0 && final.Cost.OverallCost > SQLConfig.ExecCostHardLimit {
-		return nil, &PlanError{Err: ErrExecCostExceeded, Explain: final.Explain()}
+		hjMemTracker.Release(planner.totalMemSize)
+		return final, &PlanError{Err: ErrExecCostExceeded, Explain: final.Explain()}
 	}
 
 	return final, nil
@@ -1761,13 +1972,15 @@ func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) 
 	subquery.From = &ast.TableRefsClause{Refs: &ast.TableRefs{List: []ast.ResultSet{&ast.TableRef{Name: &ast.TableName{Schema: qc.kvBase.ID, Name: stmt.Table.Name.Name}}}}}
 	subquery.Where = stmt.Where
 
-	plan, err := newPlanner(qc).buildSelectPlan(subquery)
+	planner := newPlanner(qc)
+	plan, err := planner.buildSelectPlan(subquery)
 	if err != nil {
 		return nil, err
 	}
 
 	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.tx)
 	if err != nil {
+		hjMemTracker.Release(planner.totalMemSize)
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
 	row := make(sqltypes.Row)
@@ -1776,6 +1989,7 @@ func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) 
 	}
 
 	plan = plans.NewUpdatePlan(kvTable.Id, row, uid, token).AddChild(plan)
+	plan.MemSize = planner.totalMemSize
 	return plan, nil
 }
 
@@ -1784,16 +1998,19 @@ func buildDeletePlan(qc *queryContext, stmt *ast.DeleteStmt, token string) (*pla
 	subquery.From = &ast.TableRefsClause{Refs: &ast.TableRefs{List: []ast.ResultSet{&ast.TableRef{Name: &ast.TableName{Schema: qc.kvBase.ID, Name: stmt.Table.Name.Name}}}}}
 	subquery.Where = stmt.Where
 
-	plan, err := newPlanner(qc).buildSelectPlan(subquery)
+	planner := newPlanner(qc)
+	plan, err := planner.buildSelectPlan(subquery)
 	if err != nil {
 		return nil, err
 	}
 
 	kvTable, err := qc.kvBase.GetTableByName(stmt.Table.Name.Name, false, qc.tx)
 	if err != nil {
+		hjMemTracker.Release(planner.totalMemSize)
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
 	plan = plans.NewDeletePlan(kvTable.Id, token).AddChild(plan)
+	plan.MemSize = planner.totalMemSize
 	return plan, nil
 }
 
@@ -1802,6 +2019,8 @@ func buildExplainPlan(qc *queryContext, stmt *ast.ExplainStmt) (*plans.PlanNode,
 	if err != nil && !errors.Is(err, ErrExecCostExceeded) {
 		return nil, err
 	}
+	hjMemTracker.Release(plan.MemSize)
+	plan.MemSize = 0
 
 	qc.metadata.Columns = []sqltypes.OutputColumn{{
 		ID:   "0001",

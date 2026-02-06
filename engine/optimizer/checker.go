@@ -1247,11 +1247,6 @@ func extractJoinConditions(qc *queryContext, node ast.ExprNode) []JoinCondition 
 			Expr:        x,
 		}
 
-		// At least one join column should have being indexed.
-		if checkJoinColumn(qc, condition.Base1ID, condition.Table1ID, condition.Column1Key) == "" && checkJoinColumn(qc, condition.Base2ID, condition.Table2ID, condition.Column2Key) == "" {
-			break
-		}
-
 		conds = append(conds, condition)
 	}
 

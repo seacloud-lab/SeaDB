@@ -514,6 +514,7 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 	if err != nil {
 		return nil, nil, err
 	}
+	defer optimizer.ReleaseHashJoinMemory(plan.MemSize)
 
 	execPlan := func() ([]byte, error) {
 		op, err := execute.Execute(plan)
@@ -587,6 +588,7 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 	if err != nil {
 		return err
 	}
+	defer optimizer.ReleaseHashJoinMemory(plan.MemSize)
 
 	_, err = execute.Execute(plan)
 	if err != nil {
@@ -607,6 +609,7 @@ func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteSt
 	if err != nil {
 		return err
 	}
+	defer optimizer.ReleaseHashJoinMemory(plan.MemSize)
 
 	_, err = execute.Execute(plan)
 	if err != nil {

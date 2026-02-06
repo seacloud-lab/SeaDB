@@ -16,6 +16,7 @@ import (
 )
 
 var SQLConfig option.SQLConfig
+var hjMemTracker *MemTracker
 
 func Init(config option.SQLConfig) {
 	SQLConfig = config
@@ -25,6 +26,15 @@ func Init(config option.SQLConfig) {
 	RandIOCost = 4.0
 	BufferCost = 0.2
 	HashGroupCost = 0.002
+
+	hjMemTracker = newHashJoinMemTracker()
+}
+
+func ReleaseHashJoinMemory(b int64) {
+	if b == 0 {
+		return
+	}
+	hjMemTracker.Release(b)
 }
 
 type Flags struct {
@@ -145,6 +155,7 @@ func OptimizeExplainStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.Expl
 
 func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx fkv.Txn) *execute.ExecPlanNode {
 	execNode := new(execute.ExecPlanNode)
+	execNode.MemSize = node.MemSize
 	for _, child := range node.Children {
 		execNode.Children = append(execNode.Children, buildPhysicalPlan(qc, child, tx))
 	}
@@ -169,6 +180,9 @@ func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx fkv.Txn) *exec
 		execNode.Op = execute.NewLoopJoinOp(x, qc.ctx, qc.wg, kvBase, queryColumns, tx)
 	case *plans.MergeJoinOp:
 		execNode.Op = execute.NewMergeJoinOp(x, qc.ctx, qc.wg)
+	case *plans.HashJoinOp:
+		kvBase := qc.bases.KV[x.InnerBaseID]
+		execNode.Op = execute.NewHashJoinOp(x, qc.ctx, qc.wg, kvBase, tx)
 	case *plans.SortGroupOp:
 		execNode.Op = execute.NewSortGroupOp(x, qc.ctx, qc.wg)
 	case *plans.HashGroupOp:

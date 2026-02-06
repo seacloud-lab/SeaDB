@@ -163,6 +163,7 @@ func execOnBase(name, sql string, params []interface{}, flags optimizer.Flags) (
 		err := fmt.Errorf("failed to generate exec plan: %s: %v", sql, err)
 		return nil, nil, err
 	}
+	defer optimizer.ReleaseHashJoinMemory(exec.MemSize)
 
 	op, err := execute.Execute(exec)
 	if err != nil {
