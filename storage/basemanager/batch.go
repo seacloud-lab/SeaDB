@@ -176,6 +176,8 @@ func (bw *BatchWriterWithUniqueIndex) flush(force bool) error {
 
 	bw.opCount = 0
 
+	bw.flushed = true
+
 	return nil
 }
 
