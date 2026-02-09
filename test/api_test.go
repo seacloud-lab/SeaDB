@@ -264,7 +264,7 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 		if err != nil {
 			return fmt.Errorf("test insert case[%d] error: %w", i, err)
 		}
-		wantBody := fmt.Sprintf(`{"inserted_row_count":%d, "pks":%s}`, len(c.Rows), wantPKs[i])
+		wantBody := fmt.Sprintf(`{"error_message":"", "inserted_row_count":%d, "pks":%s}`, len(c.Rows), wantPKs[i])
 		apitest.New("insertRowsCB-POST-test").
 			Handler(handler).
 			Post(url).
@@ -385,7 +385,7 @@ func replaceRowsTest(t *testing.T, handler *mux.Router) error {
 		if err != nil {
 			return fmt.Errorf("test insert case[%d] error: %w", i, err)
 		}
-		wantBody := fmt.Sprintf(`{"inserted_row_count":%d, "pks":%s}`, len(c.Rows), wantPKs[i])
+		wantBody := fmt.Sprintf(`{"error_message":"", "inserted_row_count":%d, "pks":%s}`, len(c.Rows), wantPKs[i])
 		apitest.New("insertRowsCB-POST-test").
 			Handler(handler).
 			Post(url).
