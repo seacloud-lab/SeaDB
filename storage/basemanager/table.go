@@ -949,6 +949,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx *f
 	dmlLog := meta.GetDMLLog(table.Id)
 
 	pks := make([]uint64, 0, len(inputRows))
+	flushedPKs := make([]uint64, 0, len(inputRows))
 
 	if wtx != nil {
 		items := make([]*Item, 0, len(inputRows))
@@ -985,7 +986,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx *f
 	for _, row := range inputRows {
 		primaryKey, err := pkCache.getPrimaryKey()
 		if err != nil {
-			return nil, fmt.Errorf("failed to get next sequence: %w", err)
+			return flushedPKs, fmt.Errorf("failed to get next sequence: %w", err)
 		}
 		pks = append(pks, primaryKey)
 		bw.insertRow(primaryKey, row)
@@ -996,22 +997,23 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx *f
 				dmlLog.Record(op)
 			}
 			bw.resetFlushed()
+			flushedPKs = append(flushedPKs, pks...)
 		}
 		err = bw.Error()
 		if err != nil {
-			return nil, fmt.Errorf("failed to write rows: %w", err)
+			return flushedPKs, fmt.Errorf("failed to write rows: %w", err)
 		}
 
 		select {
 		case <-ctx.Done():
-			return nil, context.Canceled
+			return flushedPKs, context.Canceled
 		default:
 		}
 	}
 
 	err := bw.Flush()
 	if err != nil {
-		return nil, fmt.Errorf("failed to commit rows: %w", err)
+		return flushedPKs, fmt.Errorf("failed to commit rows: %w", err)
 	}
 	count += bw.getRowCountDelta()
 	for _, op := range bw.dmlOps() {
@@ -1310,6 +1312,7 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx *
 	dmlLog := meta.GetDMLLog(table.Id)
 
 	pks := make([]uint64, 0, len(inputRows))
+	flushedPKs := make([]uint64, 0, len(inputRows))
 
 	if wtx != nil {
 		oldItems := make([]*Item, 0, len(inputRows))
@@ -1350,7 +1353,7 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx *
 	for _, row := range inputRows {
 		primaryKey, err := pkCache.getPrimaryKey()
 		if err != nil {
-			return nil, fmt.Errorf("failed to get next sequence: %w", err)
+			return flushedPKs, fmt.Errorf("failed to get next sequence: %w", err)
 		}
 		pks = append(pks, primaryKey)
 		bw.replaceRow(primaryKey, row)
@@ -1361,17 +1364,22 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx *
 				dmlLog.Record(op)
 			}
 			bw.resetFlushed()
+			flushedPKs = append(flushedPKs, pks...)
+		}
+		err = bw.Error()
+		if err != nil {
+			return flushedPKs, fmt.Errorf("failed to write rows: %w", err)
 		}
 
 		select {
 		case <-ctx.Done():
-			return nil, context.Canceled
+			return flushedPKs, context.Canceled
 		default:
 		}
 	}
 
 	if err := bw.Flush(); err != nil {
-		return nil, fmt.Errorf("failed to commit rows: %w", err)
+		return flushedPKs, fmt.Errorf("failed to commit rows: %w", err)
 	}
 	count += bw.getRowCountDelta()
 	for _, op := range bw.dmlOps() {

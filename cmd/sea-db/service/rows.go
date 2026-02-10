@@ -24,8 +24,9 @@ type InsertRowsRequest struct {
 }
 
 type InsertRowsResponse struct {
-	PrimaryKeys []uint64 `json:"pks"`
-	RowCount    int      `json:"inserted_row_count"`
+	PrimaryKeys  []uint64 `json:"pks"`
+	RowCount     int      `json:"inserted_row_count"`
+	ErrorMessage string   `json:"error_message"`
 }
 
 func insertRowsCB(w http.ResponseWriter, r *http.Request) *appError {
@@ -49,6 +50,10 @@ func insertRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 
 	pks, count, appErr := insertRows(r.Context(), user.UserName, uuid, req.TableId, req.TableName, jwtToken, req.Rows, applyDefault, req.Replace)
 	if appErr != nil {
+		rsp.PrimaryKeys = pks
+		rsp.RowCount = count
+		rsp.ErrorMessage = appErr.Message
+		appErr.Message = string(encodeJSON(rsp))
 		return appErr
 	}
 
@@ -98,7 +103,7 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 	if !replace {
 		pks, err := kvTable.Insert(ctx, rows, nil)
 		if err != nil {
-			return nil, 0, &appError{
+			return pks, len(pks), &appError{
 				Error:   fmt.Errorf("failed to insert rows to base %s: %w", uuid, err),
 				Message: "internal server error",
 				Code:    http.StatusInternalServerError,
@@ -109,7 +114,7 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 	} else {
 		pks, err := kvTable.Replace(ctx, rows, nil)
 		if err != nil {
-			return nil, 0, &appError{
+			return pks, len(pks), &appError{
 				Error:   fmt.Errorf("failed to replace rows to base %s: %w", uuid, err),
 				Message: "internal server error",
 				Code:    http.StatusInternalServerError,
