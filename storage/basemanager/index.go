@@ -42,6 +42,9 @@ type Index struct {
 	IsDeleted bool `json:"is_deleted"` // only accessed within basemanager
 
 	Unique bool `json:"unique"`
+
+	isPrimaryKey bool
+	table        *Table
 }
 
 type IndexMatchMode int
@@ -49,24 +52,11 @@ type IndexMatchMode int
 func (table *Table) GetIndexes(mode IndexMatchMode, columnKeys ...string) []*Index {
 	var indexes []*Index
 	for _, index := range table.Indexes {
-		switch mode {
-		case IndexMatchExact:
-			if slices.Compare(index.ColumnKeys, columnKeys) == 0 {
-				indexes = append(indexes, index)
-			}
-		case IndexMatchPrefix:
-			n := min(len(index.ColumnKeys), len(columnKeys))
-			keys := index.ColumnKeys[:n]
-			if slices.Compare(keys, columnKeys) == 0 {
-				indexes = append(indexes, index)
-			}
-		case IndexMatchContains:
-			for _, key := range columnKeys {
-				if slices.Contains(index.ColumnKeys, key) {
-					indexes = append(indexes, index)
-					break
-				}
-			}
+		if len(index.ColumnKeys) == 1 && index.ColumnKeys[0] == "_pk" && index.Id != "_pk" {
+			continue
+		}
+		if index.Match(mode, columnKeys...) {
+			indexes = append(indexes, index)
 		}
 	}
 	return indexes
@@ -87,6 +77,10 @@ func (table *Table) CreateIndex(ctx context.Context, unique bool, columnNames []
 		if columns[i].Kind == sqltypes.KindSlice && unique {
 			return fmt.Errorf("cannot create unique index for list types")
 		}
+	}
+
+	if len(columnNames) == 1 && columnNames[0] == "_pk" {
+		return fmt.Errorf("don't need to create index for _pk")
 	}
 
 	// In order not to create duplicated indexe when the kind of columns changes, there is no need to check kinds when creating an index.
@@ -136,6 +130,10 @@ func (table *Table) CreateIndex(ctx context.Context, unique bool, columnNames []
 }
 
 func (table *Table) DeleteIndex(indexID string) error {
+	if indexID == "_pk" {
+		return fmt.Errorf("can't delete index for _pk")
+	}
+
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
@@ -357,6 +355,33 @@ const (
 	delIndex IndexModification = 1
 )
 
+func (index *Index) Match(mode IndexMatchMode, columnKeys ...string) bool {
+	switch mode {
+	case IndexMatchExact:
+		if slices.Compare(index.ColumnKeys, columnKeys) == 0 {
+			return true
+		}
+	case IndexMatchPrefix:
+		n := min(len(index.ColumnKeys), len(columnKeys))
+		keys := index.ColumnKeys[:n]
+		if slices.Compare(keys, columnKeys) == 0 {
+			return true
+		}
+	case IndexMatchContains:
+		for _, key := range columnKeys {
+			if slices.Contains(index.ColumnKeys, key) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func (index *Index) IsPrimaryKey() bool {
+	return index.isPrimaryKey
+}
+
 func (index *Index) isKindMatched() bool {
 	if len(index.ColumnKinds) != len(index.columns) {
 		return false
@@ -386,6 +411,9 @@ func (index *Index) delete(item *Item, wtx *fkv.WTX) error {
 }
 
 func (index *Index) updateExpanded(item *Item, values []interface{}, wtx *fkv.WTX, im IndexModification) error {
+	if index.IsPrimaryKey() {
+		return nil
+	}
 	if len(values) < len(index.columns) {
 		col := index.columns[len(values)]
 		if col.Key == "_pk" {
@@ -607,8 +635,44 @@ func (index *Index) Scan(startValues []any, reverse bool, tx fkv.Txn) *utils.Ite
 	})
 }
 
+func (index *Index) ScanPrimaryKey(reusedColumnIndex map[string]int, startValues []any, reverse bool, tx fkv.Txn) *utils.Iter[*sqltypes.KVRow] {
+	return utils.NewIter(func(yield func(*sqltypes.KVRow) bool) error {
+		table := index.table
+		descriptor := table.rowSchema.Messages().ByName("Row")
+		meta := sqltypes.NewKVRowMeta(descriptor, reusedColumnIndex)
+		prefix := append([]byte{rowKeyFlag}, table.Id...)
+
+		var start []byte
+		if len(startValues) == 1 {
+			buf := make([]byte, 8)
+			pk, ok := sqltypes.ToInt64(startValues[0])
+			if ok {
+				binary.BigEndian.PutUint64(buf, uint64(pk))
+				start = append(prefix, buf...)
+			}
+		}
+
+		it := tx.Scan(prefix, start, reverse)
+		for key, val := range it.Range() {
+			pkey := binary.BigEndian.Uint64(key[5:])
+			kvRow := sqltypes.NewKVRow(pkey, val, meta)
+			if !yield(kvRow) {
+				return nil
+			}
+		}
+		if it.Error() != nil {
+			return fmt.Errorf("failed to scan: %w", it.Error())
+		}
+
+		return nil
+	})
+}
+
 // ScanUniqueKey is used to query the unique key for a given prefix, rather than scanning the range of keys with that prefix.
 func (index *Index) ScanUniqueKey(startValues []any, wtx *fkv.WTX) (*IndexItem, error) {
+	if index.IsPrimaryKey() {
+		return index.scanUniquePrimaryKey(startValues, wtx)
+	}
 	var buf bytes.Buffer
 	buf.WriteByte(indexKeyFlag)
 	buf.WriteString(index.Id)
@@ -635,4 +699,31 @@ func (index *Index) ScanUniqueKey(startValues []any, wtx *fkv.WTX) (*IndexItem, 
 	}
 
 	return item, nil
+}
+
+func (index *Index) scanUniquePrimaryKey(startValues []any, wtx *fkv.WTX) (*IndexItem, error) {
+	if len(startValues) != 1 {
+		return nil, nil
+	}
+	var buf bytes.Buffer
+	pk, ok := sqltypes.ToInt64(startValues[0])
+	if !ok {
+		return nil, nil
+	}
+	buf.WriteByte(rowKeyFlag)
+	buf.WriteString(index.table.Id)
+	b := make([]byte, 8)
+	binary.BigEndian.PutUint64(b, uint64(pk))
+	buf.Write(b)
+	_, err := wtx.Get(buf.Bytes())
+	if errors.Is(err, fkv.ErrKeyNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	item := IndexItem{}
+	item.Value = make(map[string]interface{})
+	item.Key = uint64(pk)
+	return &item, nil
 }

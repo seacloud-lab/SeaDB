@@ -300,7 +300,10 @@ func costTableScan(stats *plan.TableStats) float64 {
 	return float64(stats.RowCount) * (SeqGetCost + stats.SizePerRow/100*SeqIOCost)
 }
 
-func costIndexScan(indexID string, stats *plan.TableStats, selectivity float64) float64 {
+func costIndexScan(indexID string, isPrimaryKey bool, stats *plan.TableStats, selectivity float64) float64 {
+	if isPrimaryKey {
+		return float64(stats.RowCount) * selectivity * (SeqGetCost + stats.SizePerRow/100*SeqIOCost)
+	}
 	return float64(stats.RowCount) * selectivity * (SeqGetCost + stats.SizePerItem[indexID]/100*SeqIOCost + RandGetCost + stats.SizePerRow/100*RandIOCost)
 }
 

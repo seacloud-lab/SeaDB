@@ -202,11 +202,6 @@ func CreateTable(baseID, tableName string) (string, error) {
 
 	base.meta.Unlock()
 
-	err = table.CreateIndex(context.Background(), true, []string{"_pk"})
-	if err != nil {
-		log.Errorf("failed to create _pk index: %v", err)
-	}
-
 	return tableId, nil
 }
 
@@ -569,6 +564,7 @@ func initializeTable(base *Base, table *Table, tx fkv.Txn) error {
 		return fmt.Errorf("failed to initialize columns for table %s in base %s: %w", table.Id, base.ID, err)
 	}
 
+	table.initialzePrimaryKeyIndex()
 	err = initializeIndexKinds(table)
 	if err != nil {
 		return fmt.Errorf("failed to initialize index column kinds for table %s in base %s: %w", table.Id, base.ID, err)
@@ -618,8 +614,32 @@ func (table *Table) initializeDeletedIndex() {
 		if index.IsDeleted {
 			delete(table.Indexes, key)
 			table.DeletedIndexes = append(table.DeletedIndexes, key)
+			continue
+		}
+		if len(index.ColumnKeys) == 1 && index.ColumnKeys[0] == "_pk" && index.Id != "_pk" {
+			delete(table.Indexes, key)
+			table.DeletedIndexes = append(table.DeletedIndexes, key)
 		}
 	}
+}
+
+func (table *Table) initialzePrimaryKeyIndex() {
+	if index, ok := table.Indexes["_pk"]; ok {
+		index.isPrimaryKey = true
+		index.table = table
+		return
+	}
+	column := table.ColumnsByKey["_pk"]
+	index := &Index{
+		Id:           "_pk",
+		ColumnKeys:   []string{"_pk"},
+		ColumnKinds:  []sqltypes.Kind{column.Kind},
+		columns:      []*sqltypes.Column{column},
+		Unique:       true,
+		isPrimaryKey: true,
+		table:        table,
+	}
+	table.Indexes["_pk"] = index
 }
 
 // initializeColumns initialize data structures in a column.

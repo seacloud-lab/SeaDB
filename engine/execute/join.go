@@ -104,6 +104,25 @@ func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow) error {
 		return nil
 	}
 
+	if op.kvIndex.IsPrimaryKey() {
+		it := op.kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, []any{v1}, false, op.tx)
+		for row := range it.Range() {
+			v3 := row.Get(op.plan.InnerColumnKey)
+			if op.cmp(v3, v1) != 0 {
+				break
+			}
+			err := op.writeInnerRow(outerRow, row)
+			if err != nil {
+				return err
+			}
+		}
+		if it.Error() != nil {
+			return fmt.Errorf("failed to scan index values: %w", it.Error())
+		}
+
+		return nil
+	}
+
 	var pkeys []uint64
 	it := op.kvIndex.Scan([]any{v1}, false, op.tx)
 	for item := range it.Range() {
@@ -142,37 +161,46 @@ func (op *LoopJoinOp) fetchRows(outerRow sqltypes.SQLRow, pkeys []uint64) error 
 	}
 
 	for _, innerRow := range innerRows {
-		if innerRow == nil {
-			continue
-		}
-
-		if op.cal != nil {
-			op.cal.Calc(innerRow, nil, formula.FilterMode)
-		}
-
-		if !op.satisfy(op.plan.InnerTableFilter, innerRow) {
-			continue
-		}
-
-		if op.cal != nil {
-			op.cal.Calc(innerRow, nil, formula.CalculateMode)
-		}
-
-		row := op.joinRow(outerRow, innerRow)
-
-		if !op.satisfy(op.plan.OnFilter, row) {
-			continue
-		}
-
-		if !op.satisfy(op.plan.MultiTableFilter, row) {
-			continue
-		}
-
-		evalExprs(row, op.plan.SelectList)
-		err = op.writeRow(row)
+		err := op.writeInnerRow(outerRow, innerRow)
 		if err != nil {
 			return err
 		}
+	}
+
+	return nil
+}
+
+func (op *LoopJoinOp) writeInnerRow(outerRow sqltypes.SQLRow, innerRow *sqltypes.KVRow) error {
+	if innerRow == nil {
+		return nil
+	}
+
+	if op.cal != nil {
+		op.cal.Calc(innerRow, nil, formula.FilterMode)
+	}
+
+	if !op.satisfy(op.plan.InnerTableFilter, innerRow) {
+		return nil
+	}
+
+	if op.cal != nil {
+		op.cal.Calc(innerRow, nil, formula.CalculateMode)
+	}
+
+	row := op.joinRow(outerRow, innerRow)
+
+	if !op.satisfy(op.plan.OnFilter, row) {
+		return nil
+	}
+
+	if !op.satisfy(op.plan.MultiTableFilter, row) {
+		return nil
+	}
+
+	evalExprs(row, op.plan.SelectList)
+	err := op.writeRow(row)
+	if err != nil {
+		return err
 	}
 
 	return nil
@@ -194,16 +222,50 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow) error {
 	}
 
 	matched := false
-	var pkeys []uint64
-	it := op.kvIndex.Scan([]any{v1}, false, op.tx)
-	for item := range it.Range() {
-		v3 := item.Value[op.plan.InnerColumnKey]
-		if op.cmp(v3, v1) != 0 {
-			break
+	if op.kvIndex.IsPrimaryKey() {
+		it := op.kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, []any{v1}, false, op.tx)
+		for row := range it.Range() {
+			v3 := row.Get(op.plan.InnerColumnKey)
+			if op.cmp(v3, v1) != 0 {
+				break
+			}
+			n, err := op.writeLeftJoinInnerRow(outerRow, row)
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				matched = true
+			}
 		}
-		pkeys = append(pkeys, item.Key)
+		if it.Error() != nil {
+			return fmt.Errorf("failed to scan index values: %w", it.Error())
+		}
+	} else {
+		var pkeys []uint64
+		it := op.kvIndex.Scan([]any{v1}, false, op.tx)
+		for item := range it.Range() {
+			v3 := item.Value[op.plan.InnerColumnKey]
+			if op.cmp(v3, v1) != 0 {
+				break
+			}
+			pkeys = append(pkeys, item.Key)
 
-		if len(pkeys) >= vectorizedFetchRows {
+			if len(pkeys) >= vectorizedFetchRows {
+				n, err := op.fetchLeftJoinRows(outerRow, pkeys)
+				if err != nil {
+					return err
+				}
+				if n > 0 {
+					matched = true
+				}
+				pkeys = nil
+			}
+		}
+		if it.Error() != nil {
+			return fmt.Errorf("failed to scan index: %w", it.Error())
+		}
+
+		if len(pkeys) > 0 {
 			n, err := op.fetchLeftJoinRows(outerRow, pkeys)
 			if err != nil {
 				return err
@@ -211,20 +273,6 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow) error {
 			if n > 0 {
 				matched = true
 			}
-			pkeys = nil
-		}
-	}
-	if it.Error() != nil {
-		return fmt.Errorf("failed to scan index: %w", it.Error())
-	}
-
-	if len(pkeys) > 0 {
-		n, err := op.fetchLeftJoinRows(outerRow, pkeys)
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			matched = true
 		}
 	}
 
@@ -252,41 +300,49 @@ func (op *LoopJoinOp) fetchLeftJoinRows(outerRow sqltypes.SQLRow, pkeys []uint64
 
 	matched := 0
 	for _, innerRow := range innerRows {
-		if innerRow == nil {
-			continue
-		}
-
-		if op.cal != nil {
-			op.cal.Calc(innerRow, nil, formula.FilterMode)
-		}
-
-		if !op.satisfy(op.plan.InnerTableFilter, innerRow) {
-			continue
-		}
-
-		if op.cal != nil {
-			op.cal.Calc(innerRow, nil, formula.CalculateMode)
-		}
-
-		row := op.joinRow(outerRow, innerRow)
-
-		if !op.satisfy(op.plan.OnFilter, row) {
-			continue
-		}
-		matched++
-
-		if !op.satisfy(op.plan.MultiTableFilter, row) {
-			continue
-		}
-
-		evalExprs(row, op.plan.SelectList)
-		err = op.writeRow(row)
+		n, err := op.writeLeftJoinInnerRow(outerRow, innerRow)
 		if err != nil {
 			return 0, err
 		}
+		matched += n
 	}
 
 	return matched, nil
+}
+
+func (op *LoopJoinOp) writeLeftJoinInnerRow(outerRow sqltypes.SQLRow, innerRow *sqltypes.KVRow) (int, error) {
+	if innerRow == nil {
+		return 0, nil
+	}
+
+	if op.cal != nil {
+		op.cal.Calc(innerRow, nil, formula.FilterMode)
+	}
+
+	if !op.satisfy(op.plan.InnerTableFilter, innerRow) {
+		return 0, nil
+	}
+
+	if op.cal != nil {
+		op.cal.Calc(innerRow, nil, formula.CalculateMode)
+	}
+
+	row := op.joinRow(outerRow, innerRow)
+	if !op.satisfy(op.plan.OnFilter, row) {
+		return 0, nil
+	}
+
+	if !op.satisfy(op.plan.MultiTableFilter, row) {
+		return 1, nil
+	}
+
+	evalExprs(row, op.plan.SelectList)
+	err := op.writeRow(row)
+	if err != nil {
+		return 0, err
+	}
+
+	return 1, nil
 }
 
 // initIndexIter inits the index iterator if there are imported rows.

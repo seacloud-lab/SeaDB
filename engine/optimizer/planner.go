@@ -713,7 +713,7 @@ func (planner *SelectPlanner) buildIndexScanPlans(ts *TableSet) {
 
 			plan := plans.NewIndexScanPlan(joinIndex, baseID, table.Id, table.Name, index.Id, []string{column.Key}, []string{column.Name}, quals, predicates)
 			plan.Cost.StartUpCost = 0
-			plan.Cost.OverallCost = costIndexScan(index.Id, stats, 1)
+			plan.Cost.OverallCost = costIndexScan(index.Id, index.IsPrimaryKey(), stats, 1)
 			plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
 			plan.Cost.SizePerRow = ts.sizePerRow
 
@@ -857,7 +857,7 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, table *bm.Tabl
 		}
 	}
 
-	overallCost := costIndexScan(index.Id, tableStats, selectivities)
+	overallCost := costIndexScan(index.Id, index.IsPrimaryKey(), tableStats, selectivities)
 	if ts.plans.GetOPlan(planKey) == nil || overallCost < ts.plans.GetOPlan(planKey).Cost.OverallCost {
 		var names []string
 		for _, colKey := range index.ColumnKeys {
