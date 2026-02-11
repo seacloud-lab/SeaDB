@@ -714,6 +714,9 @@ func SetBase(uuid string, jsonData []byte) error {
 		}
 
 		for _, col := range table.Columns {
+			if col.Key == "_pk" {
+				continue
+			}
 			if col.NeedToIndex() {
 				if len(table.GetIndexes(IndexMatchExact, col.Key)) == 0 {
 					unique := false

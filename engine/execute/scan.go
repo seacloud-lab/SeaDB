@@ -215,23 +215,39 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 	case *plan.EqualQual:
 		for _, value := range x.Values {
 			startValues := append(prefixValues, value)
-			it := kvIndex.Scan(startValues, false, op.tx)
-			for item := range it.Range() {
-				if op.compareValues(item, startValues) != 0 {
-					break
+			if kvIndex.IsPrimaryKey() {
+				it := kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, startValues, false, op.tx)
+				for row := range it.Range() {
+					if op.cmp(value, row.PrimaryKey()) != 0 {
+						break
+					}
+					err := op.writeKVRow(row)
+					if err != nil {
+						return err
+					}
 				}
-				pkeys = append(pkeys, item.Key)
-			}
-			if it.Error() != nil {
-				return fmt.Errorf("failed to scan index values: %w", it.Error())
-			}
+				if it.Error() != nil {
+					return fmt.Errorf("failed to scan index values: %w", it.Error())
+				}
+			} else {
+				it := kvIndex.Scan(startValues, false, op.tx)
+				for item := range it.Range() {
+					if op.compareValues(item, startValues) != 0 {
+						break
+					}
+					pkeys = append(pkeys, item.Key)
+				}
+				if it.Error() != nil {
+					return fmt.Errorf("failed to scan index values: %w", it.Error())
+				}
 
-			if len(pkeys) >= vectorizedFetchRows {
-				err := op.fetchRows(pkeys)
-				if err != nil {
-					return err
+				if len(pkeys) >= vectorizedFetchRows {
+					err := op.fetchRows(pkeys)
+					if err != nil {
+						return err
+					}
+					pkeys = nil
 				}
-				pkeys = nil
 			}
 		}
 		if len(pkeys) > 0 {
@@ -256,33 +272,49 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 			startValues = append(startValues, start)
 		}
 
-		it := kvIndex.Scan(startValues, op.plan.Descending, op.tx)
-		for item := range it.Range() {
-			if op.compareValues(item, prefixValues) != 0 {
-				break
+		if kvIndex.IsPrimaryKey() {
+			it := kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, startValues, op.plan.Descending, op.tx)
+			for row := range it.Range() {
+				if end != nil && op.cmp(row.PrimaryKey(), end) > 0 {
+					break
+				}
+				err := op.writeKVRow(row)
+				if err != nil {
+					return err
+				}
 			}
-			i := len(op.plan.ColumnKeys) - 1
-			v := item.Value[op.plan.ColumnKeys[i]]
-			if end != nil && op.cmp(v, end) > 0 {
-				break
+			if it.Error() != nil {
+				return fmt.Errorf("failed to scan index values: %w", it.Error())
 			}
-			pkeys = append(pkeys, item.Key)
+		} else {
+			it := kvIndex.Scan(startValues, op.plan.Descending, op.tx)
+			for item := range it.Range() {
+				if op.compareValues(item, prefixValues) != 0 {
+					break
+				}
+				i := len(op.plan.ColumnKeys) - 1
+				v := item.Value[op.plan.ColumnKeys[i]]
+				if end != nil && op.cmp(v, end) > 0 {
+					break
+				}
+				pkeys = append(pkeys, item.Key)
 
-			if len(pkeys) >= vectorizedFetchRows {
+				if len(pkeys) >= vectorizedFetchRows {
+					err := op.fetchRows(pkeys)
+					if err != nil {
+						return err
+					}
+					pkeys = nil
+				}
+			}
+			if it.Error() != nil {
+				return fmt.Errorf("failed to scan index: %w", it.Error())
+			}
+			if len(pkeys) > 0 {
 				err := op.fetchRows(pkeys)
 				if err != nil {
 					return err
 				}
-				pkeys = nil
-			}
-		}
-		if it.Error() != nil {
-			return fmt.Errorf("failed to scan index: %w", it.Error())
-		}
-		if len(pkeys) > 0 {
-			err := op.fetchRows(pkeys)
-			if err != nil {
-				return err
 			}
 		}
 
@@ -381,28 +413,37 @@ func (op *IndexScanOp) fetchRows(pkeys []uint64) error {
 	}
 
 	for _, kvRow := range kvRows {
-		if kvRow == nil {
-			continue
-		}
-
-		row := sqltypes.SQLRow(kvRow)
-
-		if op.cal != nil {
-			op.cal.Calc(row, nil, formula.FilterMode)
-		}
-		if !op.satisfy(op.plan.Filter, row) {
-			continue
-		}
-
-		if op.cal != nil {
-			op.cal.Calc(row, nil, formula.CalculateMode)
-		}
-
-		evalExprs(row, op.plan.SelectList)
-		err = op.writeRow(row)
+		err := op.writeKVRow(kvRow)
 		if err != nil {
 			return err
 		}
+	}
+
+	return nil
+}
+
+func (op *IndexScanOp) writeKVRow(kvRow *sqltypes.KVRow) error {
+	if kvRow == nil {
+		return nil
+	}
+
+	row := sqltypes.SQLRow(kvRow)
+
+	if op.cal != nil {
+		op.cal.Calc(row, nil, formula.FilterMode)
+	}
+	if !op.satisfy(op.plan.Filter, row) {
+		return nil
+	}
+
+	if op.cal != nil {
+		op.cal.Calc(row, nil, formula.CalculateMode)
+	}
+
+	evalExprs(row, op.plan.SelectList)
+	err := op.writeRow(row)
+	if err != nil {
+		return err
 	}
 
 	return nil

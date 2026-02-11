@@ -300,11 +300,14 @@ func costTableScan(stats *plan.TableStats) float64 {
 	return float64(stats.RowCount) * (SeqGetCost + stats.SizePerRow/100*SeqIOCost)
 }
 
-func costIndexScan(indexID string, stats *plan.TableStats, selectivity float64) float64 {
+func costIndexScan(indexID string, isPrimaryKey bool, stats *plan.TableStats, selectivity float64) float64 {
+	if isPrimaryKey {
+		return float64(stats.RowCount) * selectivity * (SeqGetCost + stats.SizePerRow/100*SeqIOCost)
+	}
 	return float64(stats.RowCount) * selectivity * (SeqGetCost + stats.SizePerItem[indexID]/100*SeqIOCost + RandGetCost + stats.SizePerRow/100*RandIOCost)
 }
 
-func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, indexID string, cond *JoinCondition, tableStats map[string]*plan.TableStats) float64 {
+func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, indexID string, isPrimaryKey bool, cond *JoinCondition, tableStats map[string]*plan.TableStats) float64 {
 	var (
 		cardinality      float64
 		joinsPerOuterRow float64
@@ -342,9 +345,13 @@ func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, indexID string, c
 		totalJoins = min(totalJoins, innerTableRowCount)
 	}
 
-	overallCost := outerPlan.Cost.OverallCost + totalJoins*(RandGetCost+innerIndexSizePerItem/100*RandIOCost+RandGetCost+innerTableSizePerRow/100*RandIOCost)
-
-	return overallCost
+	if isPrimaryKey {
+		overallCost := outerPlan.Cost.OverallCost + totalJoins*(RandGetCost+innerTableSizePerRow/100*RandIOCost)
+		return overallCost
+	} else {
+		overallCost := outerPlan.Cost.OverallCost + totalJoins*(RandGetCost+innerIndexSizePerItem/100*RandIOCost+RandGetCost+innerTableSizePerRow/100*RandIOCost)
+		return overallCost
+	}
 }
 
 func contains(list []*TableElement, str string) bool {
