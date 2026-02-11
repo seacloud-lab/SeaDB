@@ -121,37 +121,37 @@ func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow) error {
 		}
 
 		return nil
-	}
+	} else {
+		var pkeys []uint64
+		it := op.kvIndex.Scan([]any{v1}, false, op.tx)
+		for item := range it.Range() {
+			v3 := item.Value[op.plan.InnerColumnKey]
+			if op.cmp(v3, v1) != 0 {
+				break
+			}
+			pkeys = append(pkeys, item.Key)
 
-	var pkeys []uint64
-	it := op.kvIndex.Scan([]any{v1}, false, op.tx)
-	for item := range it.Range() {
-		v3 := item.Value[op.plan.InnerColumnKey]
-		if op.cmp(v3, v1) != 0 {
-			break
+			if len(pkeys) >= vectorizedFetchRows {
+				err := op.fetchRows(outerRow, pkeys)
+				if err != nil {
+					return err
+				}
+				pkeys = nil
+			}
 		}
-		pkeys = append(pkeys, item.Key)
+		if it.Error() != nil {
+			return fmt.Errorf("failed to scan index: %w", it.Error())
+		}
 
-		if len(pkeys) >= vectorizedFetchRows {
+		if len(pkeys) > 0 {
 			err := op.fetchRows(outerRow, pkeys)
 			if err != nil {
 				return err
 			}
-			pkeys = nil
 		}
-	}
-	if it.Error() != nil {
-		return fmt.Errorf("failed to scan index: %w", it.Error())
-	}
 
-	if len(pkeys) > 0 {
-		err := op.fetchRows(outerRow, pkeys)
-		if err != nil {
-			return err
-		}
+		return nil
 	}
-
-	return nil
 }
 
 func (op *LoopJoinOp) fetchRows(outerRow sqltypes.SQLRow, pkeys []uint64) error {

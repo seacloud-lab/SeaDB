@@ -1253,23 +1253,23 @@ func extractJoinConditions(qc *queryContext, node ast.ExprNode) []JoinCondition 
 	return conds
 }
 
-func checkJoinColumn(qc *queryContext, baseID, tableID, columnKey string) string {
+func checkJoinColumn(qc *queryContext, baseID, tableID, columnKey string) (string, bool) {
 	kvBase := qc.bases.KV[baseID]
 	if kvBase == nil {
-		return ""
+		return "", false
 	}
 
 	table, err := kvBase.GetTableByID(tableID, false, nil)
 	if err != nil {
-		return ""
+		return "", false
 	}
 
 	indexes := table.GetIndexes(bm.IndexMatchExact, columnKey)
 	if len(indexes) == 0 {
-		return ""
+		return "", false
 	}
 
-	return indexes[0].Id
+	return indexes[0].Id, indexes[0].IsPrimaryKey()
 }
 
 // checkJoinConditions checks if all tables in the query are connected together

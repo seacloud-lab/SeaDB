@@ -616,7 +616,7 @@ func (table *Table) initializeDeletedIndex() {
 			table.DeletedIndexes = append(table.DeletedIndexes, key)
 			continue
 		}
-		if len(index.ColumnKeys) == 1 && index.ColumnKeys[0] == "_pk" && index.Id != "_pk" {
+		if index.isObsoletePKIndex() {
 			delete(table.Indexes, key)
 			table.DeletedIndexes = append(table.DeletedIndexes, key)
 		}

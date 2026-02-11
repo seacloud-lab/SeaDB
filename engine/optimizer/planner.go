@@ -961,7 +961,7 @@ func (planner *SelectPlanner) searchJoinNodeLoopJoinPlans(root *JoinNode) {
 }
 
 func (planner *SelectPlanner) buildJoinNodeLoopJoinPlans(root, outerTable, innerTable *JoinNode, cond *JoinCondition) {
-	indexID := checkJoinColumn(planner.qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
+	indexID, isPrimaryKey := checkJoinColumn(planner.qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
 	if indexID == "" {
 		return
 	}
@@ -970,7 +970,7 @@ func (planner *SelectPlanner) buildJoinNodeLoopJoinPlans(root, outerTable, inner
 	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
 
 	for _, item := range outerTable.plans.OItems() {
-		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, cond, planner.tableStats)
+		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, isPrimaryKey, cond, planner.tableStats)
 
 		plan := plans.NewLoopJoinPlan(
 			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, nil, mixPredicates(root.predicates), root.joinType, root.onExpr,
@@ -1272,11 +1272,11 @@ func (planner *SelectPlanner) searchLoopJoinPlans(ts *TableSet) {
 				continue
 			}
 
-			indexID := checkJoinColumn(planner.qc, condition.Base2ID, condition.Table2ID, condition.Column2Key)
+			indexID, isPrimaryKey := checkJoinColumn(planner.qc, condition.Base2ID, condition.Table2ID, condition.Column2Key)
 			if indexID == "" {
 				continue
 			}
-			planner.buildLoopJoinPlans(ts, outerTable, innerTable, indexID, &condition)
+			planner.buildLoopJoinPlans(ts, outerTable, innerTable, indexID, isPrimaryKey, &condition)
 		}
 	}
 }
@@ -1298,14 +1298,14 @@ func (planner *SelectPlanner) joinContains(elements []*TableElement, key string)
 	return false
 }
 
-func (planner *SelectPlanner) buildLoopJoinPlans(ts, outerTable, innerTable *TableSet, indexID string, cond *JoinCondition) {
+func (planner *SelectPlanner) buildLoopJoinPlans(ts, outerTable, innerTable *TableSet, indexID string, isPrimaryKey bool, cond *JoinCondition) {
 	outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
 	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
 
 	// Presorting is not required for loop joins. So we only consider the
 	// minimum overall-cost plans.
 	for _, item := range outerTable.plans.OItems() {
-		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, cond, planner.tableStats)
+		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, isPrimaryKey, cond, planner.tableStats)
 
 		plan := plans.NewLoopJoinPlan(
 			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, mixPredicates(innerTable.predicates), mixPredicates(ts.predicates), ast.InnerJoin, nil,

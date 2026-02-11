@@ -52,7 +52,7 @@ type IndexMatchMode int
 func (table *Table) GetIndexes(mode IndexMatchMode, columnKeys ...string) []*Index {
 	var indexes []*Index
 	for _, index := range table.Indexes {
-		if len(index.ColumnKeys) == 1 && index.ColumnKeys[0] == "_pk" && index.Id != "_pk" {
+		if index.isObsoletePKIndex() {
 			continue
 		}
 		if index.Match(mode, columnKeys...) {
@@ -355,6 +355,12 @@ const (
 	delIndex IndexModification = 1
 )
 
+// Since the _pk itself is ordered, there is no need to create a separate index for it.
+// Instead, it can be used as a special type of index, so the old index was removed.
+func (index *Index) isObsoletePKIndex() bool {
+	return len(index.ColumnKeys) == 1 && index.ColumnKeys[0] == "_pk" && index.Id != "_pk"
+}
+
 func (index *Index) Match(mode IndexMatchMode, columnKeys ...string) bool {
 	switch mode {
 	case IndexMatchExact:
@@ -635,8 +641,13 @@ func (index *Index) Scan(startValues []any, reverse bool, tx fkv.Txn) *utils.Ite
 	})
 }
 
+// ScanPrimaryKey returns an iterator that scans the rows incrementally.
+// Since the primary key itself is ordered, the row can be retrieved directly based on the primary key during scanning.
 func (index *Index) ScanPrimaryKey(reusedColumnIndex map[string]int, startValues []any, reverse bool, tx fkv.Txn) *utils.Iter[*sqltypes.KVRow] {
 	return utils.NewIter(func(yield func(*sqltypes.KVRow) bool) error {
+		if !index.IsPrimaryKey() {
+			return fmt.Errorf("index is not primary key index")
+		}
 		table := index.table
 		descriptor := table.rowSchema.Messages().ByName("Row")
 		meta := sqltypes.NewKVRowMeta(descriptor, reusedColumnIndex)

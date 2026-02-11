@@ -229,25 +229,25 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 				if it.Error() != nil {
 					return fmt.Errorf("failed to scan index values: %w", it.Error())
 				}
-				continue
-			}
-			it := kvIndex.Scan(startValues, false, op.tx)
-			for item := range it.Range() {
-				if op.compareValues(item, startValues) != 0 {
-					break
+			} else {
+				it := kvIndex.Scan(startValues, false, op.tx)
+				for item := range it.Range() {
+					if op.compareValues(item, startValues) != 0 {
+						break
+					}
+					pkeys = append(pkeys, item.Key)
 				}
-				pkeys = append(pkeys, item.Key)
-			}
-			if it.Error() != nil {
-				return fmt.Errorf("failed to scan index values: %w", it.Error())
-			}
+				if it.Error() != nil {
+					return fmt.Errorf("failed to scan index values: %w", it.Error())
+				}
 
-			if len(pkeys) >= vectorizedFetchRows {
-				err := op.fetchRows(pkeys)
-				if err != nil {
-					return err
+				if len(pkeys) >= vectorizedFetchRows {
+					err := op.fetchRows(pkeys)
+					if err != nil {
+						return err
+					}
+					pkeys = nil
 				}
-				pkeys = nil
 			}
 		}
 		if len(pkeys) > 0 {
@@ -286,36 +286,35 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 			if it.Error() != nil {
 				return fmt.Errorf("failed to scan index values: %w", it.Error())
 			}
-			return nil
-		}
+		} else {
+			it := kvIndex.Scan(startValues, op.plan.Descending, op.tx)
+			for item := range it.Range() {
+				if op.compareValues(item, prefixValues) != 0 {
+					break
+				}
+				i := len(op.plan.ColumnKeys) - 1
+				v := item.Value[op.plan.ColumnKeys[i]]
+				if end != nil && op.cmp(v, end) > 0 {
+					break
+				}
+				pkeys = append(pkeys, item.Key)
 
-		it := kvIndex.Scan(startValues, op.plan.Descending, op.tx)
-		for item := range it.Range() {
-			if op.compareValues(item, prefixValues) != 0 {
-				break
+				if len(pkeys) >= vectorizedFetchRows {
+					err := op.fetchRows(pkeys)
+					if err != nil {
+						return err
+					}
+					pkeys = nil
+				}
 			}
-			i := len(op.plan.ColumnKeys) - 1
-			v := item.Value[op.plan.ColumnKeys[i]]
-			if end != nil && op.cmp(v, end) > 0 {
-				break
+			if it.Error() != nil {
+				return fmt.Errorf("failed to scan index: %w", it.Error())
 			}
-			pkeys = append(pkeys, item.Key)
-
-			if len(pkeys) >= vectorizedFetchRows {
+			if len(pkeys) > 0 {
 				err := op.fetchRows(pkeys)
 				if err != nil {
 					return err
 				}
-				pkeys = nil
-			}
-		}
-		if it.Error() != nil {
-			return fmt.Errorf("failed to scan index: %w", it.Error())
-		}
-		if len(pkeys) > 0 {
-			err := op.fetchRows(pkeys)
-			if err != nil {
-				return err
 			}
 		}
 
