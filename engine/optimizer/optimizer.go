@@ -46,6 +46,10 @@ type Flags struct {
 	ConvertLink bool
 
 	ConvertDate bool
+
+	OnlyLoopJoin  bool
+	OnlyMergeJoin bool
+	OnlyHashJoin  bool
 }
 
 type Bases struct {
@@ -79,7 +83,7 @@ func OptimizeSelectStmt(ctx context.Context, wg *sync.WaitGroup, stmt *ast.Selec
 		return nil, nil, CheckError{err: err}
 	}
 
-	plan, err := buildSelectPlan(qc, stmt)
+	plan, err := buildSelectPlan(qc, stmt, flags)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to plan select statement: %w", err)
 	}

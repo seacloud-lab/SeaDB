@@ -34,6 +34,10 @@ type SelectPlanner struct {
 	interestingOrders map[string][]string
 
 	totalMemSize int64
+
+	onlyLoopJoin  bool
+	onlyMergeJoin bool
+	onlyHashJoin  bool
 }
 
 type BuildJoinPlanFunc func(
@@ -43,11 +47,14 @@ type BuildJoinPlanFunc func(
 	cond *JoinCondition,
 )
 
-func newPlanner(qc *queryContext) *SelectPlanner {
+func newPlanner(qc *queryContext, flags Flags) *SelectPlanner {
 	planner := new(SelectPlanner)
 	planner.qc = qc
 	planner.tree = new(JoinPlans)
 	planner.tableStats = make(map[string]*plans.TableStats)
+	planner.onlyLoopJoin = flags.OnlyLoopJoin
+	planner.onlyMergeJoin = flags.OnlyMergeJoin
+	planner.onlyHashJoin = flags.OnlyHashJoin
 	return planner
 }
 
@@ -913,9 +920,17 @@ func (planner *SelectPlanner) buildJoinNodePlans(root *JoinNode) {
 	planner.buildJoinNodePlans(root.right)
 
 	if len(root.elements) > 1 {
-		planner.searchJoinNodeLoopJoinPlans(root)
-		planner.searchJoinNodeMergeJoinPlans(root)
-		planner.searchJoinNodeHashJoinPlans(root)
+		if planner.onlyLoopJoin {
+			planner.searchJoinNodeLoopJoinPlans(root)
+		} else if planner.onlyMergeJoin {
+			planner.searchJoinNodeMergeJoinPlans(root)
+		} else if planner.onlyHashJoin {
+			planner.searchJoinNodeHashJoinPlans(root)
+		} else {
+			planner.searchJoinNodeLoopJoinPlans(root)
+			planner.searchJoinNodeMergeJoinPlans(root)
+			planner.searchJoinNodeHashJoinPlans(root)
+		}
 	} else if len(root.elements) == 1 {
 		// Build a TableSet to generate the execution plan for a single table.
 		ts := new(TableSet)
@@ -1235,9 +1250,17 @@ func (planner *SelectPlanner) buildJoinNodeHashJoinPlans(root, outerTable, inner
 func (planner *SelectPlanner) searchIntermediatePlans() {
 	for i := 1; i < planner.tree.Height(); i++ {
 		for _, ts := range planner.tree.Level(i) {
-			planner.searchLoopJoinPlans(ts)
-			planner.searchJoinPlans(ts, planner.buildMergeJoinPlans)
-			planner.searchJoinPlans(ts, planner.buildHashJoinPlans)
+			if planner.onlyLoopJoin {
+				planner.searchLoopJoinPlans(ts)
+			} else if planner.onlyMergeJoin {
+				planner.searchJoinPlans(ts, planner.buildMergeJoinPlans)
+			} else if planner.onlyHashJoin {
+				planner.searchJoinPlans(ts, planner.buildHashJoinPlans)
+			} else {
+				planner.searchLoopJoinPlans(ts)
+				planner.searchJoinPlans(ts, planner.buildMergeJoinPlans)
+				planner.searchJoinPlans(ts, planner.buildHashJoinPlans)
+			}
 		}
 	}
 }
@@ -1913,8 +1936,8 @@ func (err *PlanError) Unwrap() error {
 	return err.Err
 }
 
-func buildSelectPlan(qc *queryContext, stmt *ast.SelectStmt) (*plans.PlanNode, error) {
-	planner := newPlanner(qc)
+func buildSelectPlan(qc *queryContext, stmt *ast.SelectStmt, flags Flags) (*plans.PlanNode, error) {
+	planner := newPlanner(qc, flags)
 
 	plan, err := planner.buildSelectPlan(stmt)
 	if err != nil {
@@ -1972,7 +1995,7 @@ func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) 
 	subquery.From = &ast.TableRefsClause{Refs: &ast.TableRefs{List: []ast.ResultSet{&ast.TableRef{Name: &ast.TableName{Schema: qc.kvBase.ID, Name: stmt.Table.Name.Name}}}}}
 	subquery.Where = stmt.Where
 
-	planner := newPlanner(qc)
+	planner := newPlanner(qc, Flags{})
 	plan, err := planner.buildSelectPlan(subquery)
 	if err != nil {
 		return nil, err
@@ -1998,7 +2021,7 @@ func buildDeletePlan(qc *queryContext, stmt *ast.DeleteStmt, token string) (*pla
 	subquery.From = &ast.TableRefsClause{Refs: &ast.TableRefs{List: []ast.ResultSet{&ast.TableRef{Name: &ast.TableName{Schema: qc.kvBase.ID, Name: stmt.Table.Name.Name}}}}}
 	subquery.Where = stmt.Where
 
-	planner := newPlanner(qc)
+	planner := newPlanner(qc, Flags{})
 	plan, err := planner.buildSelectPlan(subquery)
 	if err != nil {
 		return nil, err
@@ -2015,7 +2038,7 @@ func buildDeletePlan(qc *queryContext, stmt *ast.DeleteStmt, token string) (*pla
 }
 
 func buildExplainPlan(qc *queryContext, stmt *ast.ExplainStmt) (*plans.PlanNode, error) {
-	plan, err := buildSelectPlan(qc, stmt.Select)
+	plan, err := buildSelectPlan(qc, stmt.Select, Flags{})
 	if err != nil && !errors.Is(err, ErrExecCostExceeded) {
 		return nil, err
 	}
