@@ -143,7 +143,7 @@ func (table *Table) updateColumnStats(tx fkv.Txn, count int64, rows []*sqltypes.
 		stats.RowCount = count
 
 		if count > 0 {
-			stats.NullFreq, stats.Buckets = table.generateHistogram(col, rows)
+			stats.NullFreq, stats.ElementsCount, stats.Buckets = table.generateHistogram(col, rows)
 		}
 
 		data, err := json.Marshal(stats)
@@ -159,7 +159,8 @@ func (table *Table) updateColumnStats(tx fkv.Txn, count int64, rows []*sqltypes.
 	return nil
 }
 
-func (table *Table) generateHistogram(col *sqltypes.Column, rows []*sqltypes.KVRow) (float64, []sqltypes.Bucket) {
+func (table *Table) generateHistogram(col *sqltypes.Column, rows []*sqltypes.KVRow) (float64, float64, []sqltypes.Bucket) {
+	var elementsCountPerRow float64 = 1
 	var values []any
 	if col.Key == "_pk" {
 		values = make([]any, len(rows))
@@ -167,9 +168,14 @@ func (table *Table) generateHistogram(col *sqltypes.Column, rows []*sqltypes.KVR
 			values[i] = int64(row.PKey)
 		}
 	} else if col.Kind == sqltypes.KindSlice {
+		elementsCountPerRow = 0
+		totalElementsCount := 0
+		rowCount := 0
 		for _, row := range rows {
+			rowCount++
 			slice, _ := row.GetWithoutCache(col.Key).(*sqltypes.SQLSlice)
 			if slice != nil {
+				totalElementsCount += len(slice.Elements)
 				values = append(values, slice.Elements...)
 			} else {
 				values = append(values, nil)
@@ -177,6 +183,9 @@ func (table *Table) generateHistogram(col *sqltypes.Column, rows []*sqltypes.KVR
 			if len(values) > SampleSliceLimit {
 				break
 			}
+		}
+		if rowCount > 0 {
+			elementsCountPerRow = float64(totalElementsCount) / float64(rowCount)
 		}
 	} else {
 		values = make([]any, len(rows))
@@ -231,7 +240,7 @@ func (table *Table) generateHistogram(col *sqltypes.Column, rows []*sqltypes.KVR
 		buckets = append(buckets, bucket)
 	}
 
-	return nullFreq, buckets
+	return nullFreq, elementsCountPerRow, buckets
 }
 
 func (table *Table) GetTableStats() (*sqltypes.TableStats, error) {

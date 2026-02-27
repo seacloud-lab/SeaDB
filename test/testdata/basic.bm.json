@@ -178,7 +178,8 @@
                         "333"
                     ],
                     "a002": [
-                        333.0
+                        333.0,
+                        1.0
                     ],
                     "a003": [
                         333
@@ -1350,6 +1351,7 @@
                     ],
                     "B0Sp": "2021-05-25 10:30",
                     "VKEP": 1,
+                    "f001": 111.1,
                     "2ysY": "111"
                 },
                 {
@@ -1366,6 +1368,7 @@
                     ],
                     "B0Sp": "2021-05-26 10:00",
                     "VKEP": 1,
+                    "f001": 222.2,
                     "2ysY": "222"
                 },
                 {
@@ -1382,6 +1385,7 @@
                     "0000": "c",
                     "B0Sp": "2021-05-26 08:30",
                     "VKEP": 2,
+                    "f001": 333,
                     "2ysY": "333"
                 },
                 {
@@ -1398,6 +1402,7 @@
                     "0000": "d",
                     "B0Sp": "2021-05-26 11:30",
                     "VKEP": 2,
+                    "f001": 444.1,
                     "2ysY": "444"
                 },
                 {
@@ -1518,6 +1523,25 @@
                     "draggable": true,
                     "data": {
                         "format": "YYYY-MM-DD HH:mm"
+                    },
+                    "permission_type": "",
+                    "permitted_users": []
+                },
+                {
+                    "key": "f001",
+                    "type": "float64",
+                    "name": "float",
+                    "editable": true,
+                    "width": 200,
+                    "resizable": true,
+                    "draggable": true,
+                    "data": {
+                        "format": "number",
+                        "precision": 2,
+                        "enable_precision": false,
+                        "enable_fill_default_value": false,
+                        "decimal": "dot",
+                        "thousands": "no"
                     },
                     "permission_type": "",
                     "permitted_users": []

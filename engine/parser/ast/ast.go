@@ -1697,9 +1697,10 @@ func (expr *PatternLikeExpr) Walk(walker parser.Walker) {
 }
 
 type PatternInExpr struct {
-	Expr ExprNode
-	Not  bool
-	List *ExprList
+	Expr       ExprNode
+	Not        bool
+	List       *ExprList
+	ListColumn ExprNode
 
 	valuesCache map[string]struct{} // temp map avoid duplicate linear scans when there are many const string values like many _ids
 	linearScan  bool
@@ -1717,11 +1718,18 @@ func (expr *PatternInExpr) Translate(info *parser.TranslationInfo, buf *bytes.Bu
 		return kind, err
 	}
 	buf.WriteString(" IN (")
-	for i, e := range expr.List.List {
-		if i > 0 {
-			buf.WriteString(", ")
+	if expr.List != nil {
+		for i, e := range expr.List.List {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			kind, err := e.Translate(info, buf)
+			if err != nil {
+				return kind, err
+			}
 		}
-		kind, err := e.Translate(info, buf)
+	} else {
+		kind, err := expr.ListColumn.Translate(info, buf)
 		if err != nil {
 			return kind, err
 		}
@@ -1759,33 +1767,50 @@ func (expr *PatternInExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}
 		}
 	}
 
-	list := expr.List.List
-	for _, e := range list {
-		_, v1, _ := e.Eval(row)
-		if kind == sqltypes.KindSlice {
-			if sqlSlice == nil && v1 == nil {
+	if expr.List != nil {
+		list := expr.List.List
+		for _, e := range list {
+			_, v1, _ := e.Eval(row)
+			if kind == sqltypes.KindSlice {
+				if sqlSlice == nil && v1 == nil {
+					if !expr.Not {
+						return sqltypes.KindBool, true, nil
+					}
+					return sqltypes.KindBool, false, nil
+				}
+
+				if sqlSlice == nil {
+					if !expr.Not {
+						return sqltypes.KindBool, false, nil
+					}
+					return sqltypes.KindBool, true, nil
+				}
+				ret, _ := sqlSlice.Has(v1)
+				if ret && !expr.Not {
+					return sqltypes.KindBool, true, nil
+				} else if ret && expr.Not {
+					return sqltypes.KindBool, false, nil
+				}
+			} else if sqltypes.CompareAscNF(v, v1) == 0 {
 				if !expr.Not {
 					return sqltypes.KindBool, true, nil
 				}
 				return sqltypes.KindBool, false, nil
 			}
-
-			if sqlSlice == nil {
-				if !expr.Not {
-					return sqltypes.KindBool, false, nil
-				}
+		}
+	} else {
+		_, v1, _ := expr.ListColumn.Eval(row)
+		slice, _ := v1.(*sqltypes.SQLSlice)
+		if v1 == nil || slice == nil {
+			if expr.Not {
 				return sqltypes.KindBool, true, nil
 			}
-			ret, _ := sqlSlice.Has(v1)
-			if ret && !expr.Not {
-				return sqltypes.KindBool, true, nil
-			} else if ret && expr.Not {
-				return sqltypes.KindBool, false, nil
-			}
-		} else if sqltypes.CompareAscNF(v, v1) == 0 {
-			if !expr.Not {
-				return sqltypes.KindBool, true, nil
-			}
+			return sqltypes.KindBool, false, nil
+		}
+		ret, _ := slice.Has(v)
+		if ret && !expr.Not {
+			return sqltypes.KindBool, true, nil
+		} else if ret && expr.Not {
 			return sqltypes.KindBool, false, nil
 		}
 	}
@@ -1798,15 +1823,45 @@ func (expr *PatternInExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}
 }
 
 func (expr *PatternInExpr) Check(refs map[string]*TableNameRef, tableCols map[string]sqltypes.Columns, alias map[string]AliasInfo) (sqltypes.Kind, sqltypes.Kind, error) {
-	_, elmKind, err := expr.Expr.Check(refs, tableCols, alias)
+	kind, elmKind, err := expr.Expr.Check(refs, tableCols, alias)
 	if err != nil {
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
 	expr.valuesCache = make(map[string]struct{})
 	expr.linearScan = false
 
+	if expr.List != nil {
+		k, e, err := expr.checkList(refs, tableCols, alias, expr.List, elmKind)
+		if err != nil {
+			return k, e, err
+		}
+	} else {
+		k, e, err := expr.ListColumn.Check(refs, tableCols, alias)
+		if err != nil {
+			return k, e, err
+		}
+		column, ok := expr.ListColumn.(*ColumnNameExpr)
+		if !ok {
+			err := fmt.Errorf("type mismatch: %v", expr.Text())
+			return sqltypes.KindError, sqltypes.KindError, err
+		}
+		if kind == sqltypes.KindSlice || column.Type != "list" {
+			err := fmt.Errorf("type mismatch: %v", expr.Text())
+			return sqltypes.KindError, sqltypes.KindError, err
+		}
+		if e != elmKind {
+			err := fmt.Errorf("type mismatch: %v", expr.Text())
+			return sqltypes.KindError, sqltypes.KindError, err
+		}
+	}
+
+	return sqltypes.KindBool, sqltypes.KindBool, nil
+}
+
+func (expr *PatternInExpr) checkList(refs map[string]*TableNameRef, tableCols map[string]sqltypes.Columns, alias map[string]AliasInfo,
+	list *ExprList, elmtKind sqltypes.Kind) (sqltypes.Kind, sqltypes.Kind, error) {
 	kind := sqltypes.KindDefault
-	for _, e := range expr.List.List {
+	for _, e := range list.List {
 		k, _, err := e.Check(refs, tableCols, alias)
 		if err != nil {
 			return sqltypes.KindError, sqltypes.KindError, err
@@ -1820,9 +1875,9 @@ func (expr *PatternInExpr) Check(refs map[string]*TableNameRef, tableCols map[st
 		}
 	}
 
-	switch elmKind {
+	switch elmtKind {
 	case sqltypes.KindTime:
-		for _, e := range expr.List.List {
+		for _, e := range list.List {
 			k2, _, err := e.Check(refs, tableCols, alias)
 			if err != nil {
 				return sqltypes.KindError, sqltypes.KindError, err
@@ -1847,7 +1902,7 @@ func (expr *PatternInExpr) Check(refs map[string]*TableNameRef, tableCols map[st
 		}
 
 	default:
-		for _, e := range expr.List.List {
+		for _, e := range list.List {
 			k2, _, err := e.Check(refs, tableCols, alias)
 			if err != nil {
 				return sqltypes.KindError, sqltypes.KindError, err
@@ -1885,7 +1940,7 @@ func (expr *PatternInExpr) Check(refs map[string]*TableNameRef, tableCols map[st
 				expr.linearScan = true
 			}
 
-			if elmKind != k2 && !checkColumnKindMatch(elmKind, k2) {
+			if elmtKind != k2 && !checkColumnKindMatch(elmtKind, k2) {
 				err := fmt.Errorf("type mismatch: %v", expr.Text())
 				return sqltypes.KindError, sqltypes.KindError, err
 			}
@@ -1908,6 +1963,8 @@ func (expr *PatternInExpr) Walk(walker parser.Walker) {
 				e.Walk(walker)
 			}
 		}
+	} else {
+		expr.ListColumn.Walk(walker)
 	}
 }
 

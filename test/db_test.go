@@ -305,11 +305,11 @@ func Example_fields_4() {
 func Example_fields_5() {
 	run("SELECT * FROM tb;")
 	// Unordered output:
-	// 1 | "a" | "PTWVbJU5QuKbuExroCscLQ" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z"
-	// 2 | "b" | "ScvauIjZTp2DExQdQV4EAw" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z"
-	// 3 | "c" | "LrBys4mDTA-WT4GAMUJJnA" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z"
-	// 4 | "d" | "RQSKRydKTlKVZ7NXkzK0Gg" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z"
-	// 5 | "e" | "BWjw4_q9RRCAZAzynqgFlA" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z"
+	// 1 | "a" | "PTWVbJU5QuKbuExroCscLQ" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z" | 111.1
+	// 2 | "b" | "ScvauIjZTp2DExQdQV4EAw" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z" | 222.2
+	// 3 | "c" | "LrBys4mDTA-WT4GAMUJJnA" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z" | 333
+	// 4 | "d" | "RQSKRydKTlKVZ7NXkzK0Gg" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z" | 444.1
+	// 5 | "e" | "BWjw4_q9RRCAZAzynqgFlA" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z" | null
 }
 
 func Example_fields_6() {
@@ -1148,7 +1148,7 @@ func Example_where_66() {
 	run("SELECT * FROM tb_name as t1 where t1.sum = 3 OR sum = 2;")
 	// Unordered output:
 	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
-	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null | ["333"] | [333] | [333] | ["2025-08-07T10:01:11Z"] | [true]
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
 	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null | ["111"] | null | null | null | [false]
 }
 
@@ -1156,7 +1156,7 @@ func Example_where_67() {
 	run("SELECT list_int,list_float,list_bool,list_time,list_text FROM tb_name;")
 	// Unordered output:
 	// [111,222,333] | [111.1,222.2,345.678,555] | [true,false] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | ["111","222"]
-	// [333] | [333] | [true] | ["2025-08-07T10:01:11Z"] | ["333"]
+	// [333] | [333,1] | [true] | ["2025-08-07T10:01:11Z"] | ["333"]
 	// [111,222] | [111.1,222.2] | [true] | null | null
 	// null | null | [false] | null | ["111"]
 	// null | null | null | null | null
@@ -1303,7 +1303,7 @@ func Example_where_int_12() {
 	run("SELECT * FROM tb_name as t1 where t1.sum_int = 3 OR sum_int = 2;")
 	// Unordered output:
 	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
-	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null | ["333"] | [333] | [333] | ["2025-08-07T10:01:11Z"] | [true]
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
 	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null | ["111"] | null | null | null | [false]
 }
 
@@ -1468,7 +1468,7 @@ func Example_where_float_12() {
 	run("SELECT * FROM tb_name as t1 where t1.sum_float32 = 3 OR sum_float32 = 2;")
 	// Unordered output:
 	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
-	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null | ["333"] | [333] | [333] | ["2025-08-07T10:01:11Z"] | [true]
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
 	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null | ["111"] | null | null | null | [false]
 }
 
@@ -1682,11 +1682,11 @@ func Example_where_list_14() {
 func Example_distinct_1() {
 	run("SELECT DISTINCT * FROM tb;")
 	// Unordered output:
-	// 1 | "a" | "PTWVbJU5QuKbuExroCscLQ" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z"
-	// 2 | "b" | "ScvauIjZTp2DExQdQV4EAw" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z"
-	// 3 | "c" | "LrBys4mDTA-WT4GAMUJJnA" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z"
-	// 4 | "d" | "RQSKRydKTlKVZ7NXkzK0Gg" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z"
-	// 5 | "e" | "BWjw4_q9RRCAZAzynqgFlA" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z"
+	// 1 | "a" | "PTWVbJU5QuKbuExroCscLQ" | "111" | 1 | ["260574","367038"] | "2021-05-25T10:30:00Z" | 111.1
+	// 2 | "b" | "ScvauIjZTp2DExQdQV4EAw" | "222" | 1 | ["110234","633493"] | "2021-05-26T10:00:00Z" | 222.2
+	// 3 | "c" | "LrBys4mDTA-WT4GAMUJJnA" | "333" | 2 | ["260574","367038"] | "2021-05-26T08:30:00Z" | 333
+	// 4 | "d" | "RQSKRydKTlKVZ7NXkzK0Gg" | "444" | 2 | ["110234","633493"] | "2021-05-26T11:30:00Z" | 444.1
+	// 5 | "e" | "BWjw4_q9RRCAZAzynqgFlA" | "555" | 3 | ["260574","367038"] | "2021-05-26T12:00:00Z" | null
 }
 
 func Example_distinct_2() {
@@ -2766,6 +2766,46 @@ func Example_join_4() {
 	// 3
 }
 
+func Example_join_5() {
+	run("SELECT tb_name.list_float, tb.float, tb_name.sum FROM tb_name, tb WHERE tb.float in tb_name.list_float")
+	// Unordered output:
+	// [111.1,222.2,345.678,555] | 111.1 | 2
+	// [111.1,222.2,345.678,555] | 222.2 | 2
+	// [333,1] | 333 | 3
+	// [111.1,222.2] | 111.1 | 1
+	// [111.1,222.2] | 222.2 | 1
+}
+
+func Example_join_6() {
+	run("SELECT tb_name.list_float, tb.float FROM tb_name, tb WHERE tb.float in tb_name.list_float AND tb_name.sum > 2")
+	// Unordered output:
+	// [333,1] | 333
+}
+
+func Example_join_7() {
+	run("SELECT tb.float, count(*) FROM tb_name, tb WHERE tb.float in tb_name.list_float GROUP BY tb.float")
+	// Unordered output:
+	// 111.1 | 2
+	// 222.2 | 2
+	// 333 | 1
+}
+
+func Example_join_8() {
+	run("SELECT tb_name.list_float, tb.float FROM tb_name, tb WHERE tb.float in tb_name.list_float ORDER BY tb.float")
+	// Output:
+	// [111.1,222.2,345.678,555] | 111.1
+	// [111.1,222.2] | 111.1
+	// [111.1,222.2,345.678,555] | 222.2
+	// [111.1,222.2] | 222.2
+	// [333,1] | 333
+}
+
+func Example_join_9() {
+	run("SELECT tb_name.list_float, tb._pk FROM tb_name, tb WHERE tb._pk in tb_name.list_float")
+	// Output:
+	// [333,1] | 1
+}
+
 func Example_join_int_1() {
 	run("SELECT tb_name.row_id, tb_name.sum_int, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum_int = tb.size")
 	// Unordered output:
@@ -3055,6 +3095,31 @@ func Example_left_join_12() {
 	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | 3 | null
 }
 
+func Example_left_join_13() {
+	run("SELECT a.list_float, a.sum,b.float FROM tb_name a left join tb b on b.float in a.list_float")
+	// Unordered output:
+	// [111.1,222.2,345.678,555] | 2 | 111.1
+	// [111.1,222.2,345.678,555] | 2 | 222.2
+	// [333,1] | 3 | 333
+	// [111.1,222.2] | 1 | 111.1
+	// [111.1,222.2] | 1 | 222.2
+	// null | 3 | null
+	// null | 4 | null
+	// null | null | null
+}
+
+func Example_left_join_14() {
+	run("SELECT a.list_float, a.sum,b.float FROM tb b left join tb_name a on b.float in a.list_float")
+	// Unordered output:
+	// [111.1,222.2,345.678,555] | 2 | 111.1
+	// [111.1,222.2] | 1 | 111.1
+	// [111.1,222.2,345.678,555] | 2 | 222.2
+	// [111.1,222.2] | 1 | 222.2
+	// [333,1] | 3 | 333
+	// null | null | 444.1
+	// null | null | null
+}
+
 func Example_inner_join_1() {
 	run("SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name inner join tb on tb_name.sum = tb.size")
 	runLoopJoin("SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name inner join tb on tb_name.sum = tb.size")
@@ -3274,6 +3339,16 @@ func Example_inner_join_15() {
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
 	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+}
+
+func Example_inner_join_16() {
+	run("SELECT a.list_float, a.sum,b.float FROM tb_name a inner join tb b on b.float in a.list_float")
+	// Unordered output:
+	// [111.1,222.2,345.678,555] | 2 | 111.1
+	// [111.1,222.2,345.678,555] | 2 | 222.2
+	// [333,1] | 3 | 333
+	// [111.1,222.2] | 1 | 111.1
+	// [111.1,222.2] | 1 | 222.2
 }
 
 func Example_m_select() {
@@ -3714,11 +3789,11 @@ func TestExplain_pk_index_1(t *testing.T) {
 func Example_convert_1() {
 	runConvertKeys("SELECT * FROM tb;")
 	// Unordered output:
-	// 1 | "a" | "PTWVbJU5QuKbuExroCscLQ" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z"
-	// 2 | "b" | "ScvauIjZTp2DExQdQV4EAw" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z"
-	// 3 | "c" | "LrBys4mDTA-WT4GAMUJJnA" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z"
-	// 4 | "d" | "RQSKRydKTlKVZ7NXkzK0Gg" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z"
-	// 5 | "e" | "BWjw4_q9RRCAZAzynqgFlA" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z"
+	// 1 | "a" | "PTWVbJU5QuKbuExroCscLQ" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z" | 111.1
+	// 2 | "b" | "ScvauIjZTp2DExQdQV4EAw" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z" | 222.2
+	// 3 | "c" | "LrBys4mDTA-WT4GAMUJJnA" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z" | 333
+	// 4 | "d" | "RQSKRydKTlKVZ7NXkzK0Gg" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z" | 444.1
+	// 5 | "e" | "BWjw4_q9RRCAZAzynqgFlA" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z" | null
 }
 
 func Example_convert_2() {
@@ -3732,11 +3807,11 @@ func Example_convert_2() {
 func Example_convert_3() {
 	runConvertKeys("SELECT DISTINCT * FROM tb;")
 	// Unordered output:
-	// 1 | "a" | "PTWVbJU5QuKbuExroCscLQ" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z"
-	// 2 | "b" | "ScvauIjZTp2DExQdQV4EAw" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z"
-	// 3 | "c" | "LrBys4mDTA-WT4GAMUJJnA" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z"
-	// 4 | "d" | "RQSKRydKTlKVZ7NXkzK0Gg" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z"
-	// 5 | "e" | "BWjw4_q9RRCAZAzynqgFlA" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z"
+	// 1 | "a" | "PTWVbJU5QuKbuExroCscLQ" | "111" | 1 | ["222","111"] | "2021-05-25T10:30:00Z" | 111.1
+	// 2 | "b" | "ScvauIjZTp2DExQdQV4EAw" | "222" | 1 | ["444","333"] | "2021-05-26T10:00:00Z" | 222.2
+	// 3 | "c" | "LrBys4mDTA-WT4GAMUJJnA" | "333" | 2 | ["222","111"] | "2021-05-26T08:30:00Z" | 333
+	// 4 | "d" | "RQSKRydKTlKVZ7NXkzK0Gg" | "444" | 2 | ["444","333"] | "2021-05-26T11:30:00Z" | 444.1
+	// 5 | "e" | "BWjw4_q9RRCAZAzynqgFlA" | "555" | 3 | ["222","111"] | "2021-05-26T12:00:00Z" | null
 }
 
 func Example_convert_4() {

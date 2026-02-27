@@ -8,6 +8,13 @@ import (
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
+type JoinOpType string
+
+const (
+	JoinOpEqual JoinOpType = "equal"
+	JoinOpIn    JoinOpType = "in"
+)
+
 // PlanNode is the node of a logical plan tree.
 type PlanNode struct {
 	Children []*PlanNode
@@ -228,12 +235,14 @@ type LoopJoinOp struct {
 	OnFilter ast.ExprNode
 	joinType ast.JoinType
 
+	OpType JoinOpType
+
 	// SelectList is empty unless current operator is the root operator of a
 	// JOIN tree.
 	SelectList []*ast.SelectField
 }
 
-func NewLoopJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTableID, outerTableName, outerColumnKey, outerColumnName, innerBaseID, innerTableID, innerTableName, innerColumnKey, innerColumnName, indexID string, innerTableFilter, multiTableFilter ast.ExprNode, joinType ast.JoinType, onFilter ast.ExprNode) *PlanNode {
+func NewLoopJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTableID, outerTableName, outerColumnKey, outerColumnName, innerBaseID, innerTableID, innerTableName, innerColumnKey, innerColumnName, indexID string, innerTableFilter, multiTableFilter ast.ExprNode, joinType ast.JoinType, onFilter ast.ExprNode, opType JoinOpType) *PlanNode {
 	op := new(LoopJoinOp)
 	op.OuterBaseID = outerBaseID
 	op.OuterTableID = outerTableID
@@ -252,6 +261,7 @@ func NewLoopJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTable
 	op.MultiTableFilter = multiTableFilter
 	op.joinType = joinType
 	op.OnFilter = onFilter
+	op.OpType = opType
 	return newPlanNode(op)
 }
 
@@ -352,12 +362,14 @@ type HashJoinOp struct {
 	OnFilter ast.ExprNode
 	joinType ast.JoinType
 
+	OpType JoinOpType
+
 	// SelectList is empty unless current operator is the root operator of a
 	// JOIN tree.
 	SelectList []*ast.SelectField
 }
 
-func NewHashJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTableID, outerTableName, outerColumnKey, outerColumnName, innerBaseID, innerTableID, innerTableName, innerColumnKey, innerColumnName string, filter ast.ExprNode, joinType ast.JoinType, onFilter ast.ExprNode) *PlanNode {
+func NewHashJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTableID, outerTableName, outerColumnKey, outerColumnName, innerBaseID, innerTableID, innerTableName, innerColumnKey, innerColumnName string, filter ast.ExprNode, joinType ast.JoinType, onFilter ast.ExprNode, opType JoinOpType) *PlanNode {
 	op := new(HashJoinOp)
 	op.OuterBaseID = outerBaseID
 	op.OuterTableID = outerTableID
@@ -374,6 +386,7 @@ func NewHashJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTable
 	op.Filter = filter
 	op.joinType = joinType
 	op.OnFilter = onFilter
+	op.OpType = opType
 	return newPlanNode(op)
 }
 

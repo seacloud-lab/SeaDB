@@ -259,7 +259,7 @@ func resolveBetweenExpr(expr *ast.BetweenExpr, conds map[string]*columnConds) bo
 }
 
 func resolveInExpr(expr *ast.PatternInExpr, conds map[string]*columnConds) {
-	if expr.Not {
+	if expr.Not || expr.List == nil {
 		return
 	}
 
@@ -492,6 +492,19 @@ func getCardinality(qc *queryContext, baseID, tableID, columnKey string) (float6
 		cardinality += bucket.Dist
 	}
 	return float64(cardinality), true
+}
+
+func getElementsCount(qc *queryContext, baseID, tableID, columnKey string) float64 {
+	stats, ok := getColumnStats(qc, baseID, tableID, columnKey)
+	if !ok {
+		return 1
+	}
+
+	if stats.ElementsCount > 0 {
+		return stats.ElementsCount
+	}
+
+	return 1
 }
 
 func getCartesianProduct(qc *queryContext, keys []plans.SortKey) float64 {

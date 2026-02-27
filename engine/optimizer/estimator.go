@@ -254,12 +254,16 @@ func selectByPatternInExpr(qc *queryContext, expr *ast.PatternInExpr) float64 {
 		return DEFAULT_SEL
 	}
 	var selectivity float64
-	for _, item := range expr.List.List {
-		if value, ok := item.(*ast.ValueExpr); ok {
-			selectivity += selectByEqual(qc, cname, value.V)
-		} else {
-			selectivity += DEFAULT_SEL
+	if expr.List != nil {
+		for _, item := range expr.List.List {
+			if value, ok := item.(*ast.ValueExpr); ok {
+				selectivity += selectByEqual(qc, cname, value.V)
+			} else {
+				selectivity += DEFAULT_SEL
+			}
 		}
+	} else {
+		selectivity = DEFAULT_SEL
 	}
 	if selectivity > 1 {
 		selectivity = 1

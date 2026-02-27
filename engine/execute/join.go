@@ -29,6 +29,7 @@ type LoopJoinOp struct {
 	shouldDiscardTx bool // if the tx is a temp, we should discard the tx after read completely
 	kvTable         *bm.Table
 	kvIndex         *bm.Index
+	isListColumn    bool
 	cal             *formula.Calculator
 	cmp             func(v1, v2 interface{}) int
 	user            *utils.UserInfo
@@ -104,11 +105,29 @@ func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow) error {
 		return nil
 	}
 
+	if op.plan.OpType == plan.JoinOpIn && !op.isListColumn {
+		slice, ok := v1.(*sqltypes.SQLSlice)
+		if !ok || len(slice.Elements) == 0 {
+			return nil
+		}
+		for _, v := range slice.Elements {
+			err := op.scanInnersByValue(outerRow, v)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	} else {
+		return op.scanInnersByValue(outerRow, v1)
+	}
+}
+
+func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any) error {
 	if op.kvIndex.IsPrimaryKey() {
-		it := op.kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, []any{v1}, false, op.tx)
+		it := op.kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, []any{v}, false, op.tx)
 		for row := range it.Range() {
 			v3 := row.Get(op.plan.InnerColumnKey)
-			if op.cmp(v3, v1) != 0 {
+			if op.cmp(v3, v) != 0 {
 				break
 			}
 			err := op.writeInnerRow(outerRow, row)
@@ -123,10 +142,10 @@ func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow) error {
 		return nil
 	} else {
 		var pkeys []uint64
-		it := op.kvIndex.Scan([]any{v1}, false, op.tx)
+		it := op.kvIndex.Scan([]any{v}, false, op.tx)
 		for item := range it.Range() {
 			v3 := item.Value[op.plan.InnerColumnKey]
-			if op.cmp(v3, v1) != 0 {
+			if op.cmp(v3, v) != 0 {
 				break
 			}
 			pkeys = append(pkeys, item.Key)
@@ -222,57 +241,26 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow) error {
 	}
 
 	matched := false
-	if op.kvIndex.IsPrimaryKey() {
-		it := op.kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, []any{v1}, false, op.tx)
-		for row := range it.Range() {
-			v3 := row.Get(op.plan.InnerColumnKey)
-			if op.cmp(v3, v1) != 0 {
-				break
-			}
-			n, err := op.writeLeftJoinInnerRow(outerRow, row)
-			if err != nil {
-				return err
-			}
-			if n > 0 {
-				matched = true
-			}
-		}
-		if it.Error() != nil {
-			return fmt.Errorf("failed to scan index values: %w", it.Error())
-		}
-	} else {
-		var pkeys []uint64
-		it := op.kvIndex.Scan([]any{v1}, false, op.tx)
-		for item := range it.Range() {
-			v3 := item.Value[op.plan.InnerColumnKey]
-			if op.cmp(v3, v1) != 0 {
-				break
-			}
-			pkeys = append(pkeys, item.Key)
-
-			if len(pkeys) >= vectorizedFetchRows {
-				n, err := op.fetchLeftJoinRows(outerRow, pkeys)
+	if op.plan.OpType == plan.JoinOpIn && !op.isListColumn {
+		slice, ok := v1.(*sqltypes.SQLSlice)
+		if ok {
+			for _, v := range slice.Elements {
+				n, err := op.scanLeftJoinInnersByValue(outerRow, v)
 				if err != nil {
 					return err
 				}
-				if n > 0 {
+				if n {
 					matched = true
 				}
-				pkeys = nil
 			}
 		}
-		if it.Error() != nil {
-			return fmt.Errorf("failed to scan index: %w", it.Error())
+	} else {
+		n, err := op.scanLeftJoinInnersByValue(outerRow, v1)
+		if err != nil {
+			return err
 		}
-
-		if len(pkeys) > 0 {
-			n, err := op.fetchLeftJoinRows(outerRow, pkeys)
-			if err != nil {
-				return err
-			}
-			if n > 0 {
-				matched = true
-			}
+		if n {
+			matched = true
 		}
 	}
 
@@ -290,6 +278,65 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow) error {
 	}
 
 	return nil
+}
+
+func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any) (bool, error) {
+	matched := false
+	if op.kvIndex.IsPrimaryKey() {
+		it := op.kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, []any{v}, false, op.tx)
+		for row := range it.Range() {
+			v3 := row.Get(op.plan.InnerColumnKey)
+			if op.cmp(v3, v) != 0 {
+				break
+			}
+			n, err := op.writeLeftJoinInnerRow(outerRow, row)
+			if err != nil {
+				return matched, err
+			}
+			if n > 0 {
+				matched = true
+			}
+		}
+		if it.Error() != nil {
+			return matched, fmt.Errorf("failed to scan index values: %w", it.Error())
+		}
+	} else {
+		var pkeys []uint64
+		it := op.kvIndex.Scan([]any{v}, false, op.tx)
+		for item := range it.Range() {
+			v3 := item.Value[op.plan.InnerColumnKey]
+			if op.cmp(v3, v) != 0 {
+				break
+			}
+			pkeys = append(pkeys, item.Key)
+
+			if len(pkeys) >= vectorizedFetchRows {
+				n, err := op.fetchLeftJoinRows(outerRow, pkeys)
+				if err != nil {
+					return matched, err
+				}
+				if n > 0 {
+					matched = true
+				}
+				pkeys = nil
+			}
+		}
+		if it.Error() != nil {
+			return matched, fmt.Errorf("failed to scan index: %w", it.Error())
+		}
+
+		if len(pkeys) > 0 {
+			n, err := op.fetchLeftJoinRows(outerRow, pkeys)
+			if err != nil {
+				return matched, err
+			}
+			if n > 0 {
+				matched = true
+			}
+		}
+	}
+
+	return matched, nil
 }
 
 func (op *LoopJoinOp) fetchLeftJoinRows(outerRow sqltypes.SQLRow, pkeys []uint64) (int, error) {
@@ -362,6 +409,14 @@ func (op *LoopJoinOp) initIndexIter() error {
 		return fmt.Errorf("kv table %s not found: %w", op.plan.InnerTableID, err)
 	}
 	op.kvTable = kvTable
+
+	column, ok := kvTable.ColumnsByKey[op.plan.InnerColumnKey]
+	if !ok {
+		return fmt.Errorf("no such column %s", op.plan.InnerColumnKey)
+	}
+	if column.Kind == sqltypes.KindSlice {
+		op.isListColumn = true
+	}
 
 	index, ok := kvTable.Indexes[op.plan.IndexID]
 	if !ok {
@@ -700,6 +755,24 @@ func (op *HashJoinOp) getInner(outerRow sqltypes.SQLRow) error {
 		return nil
 	}
 
+	if op.plan.OpType == plan.JoinOpIn {
+		slice, ok := v.(*sqltypes.SQLSlice)
+		if !ok {
+			return nil
+		}
+		for _, e := range slice.Elements {
+			err := op.getInnerByValue(outerRow, e)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	} else {
+		return op.getInnerByValue(outerRow, v)
+	}
+}
+
+func (op *HashJoinOp) getInnerByValue(outerRow sqltypes.SQLRow, v any) error {
 	rows := op.ht.Get(v)
 	for _, innerRow := range rows {
 		row := op.joinRow(outerRow, innerRow)
@@ -738,8 +811,50 @@ func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow) error {
 	}
 
 	matched := false
-	rows := op.ht.Get(v)
 
+	if op.plan.OpType == plan.JoinOpIn {
+		slice, ok := v.(*sqltypes.SQLSlice)
+		if ok {
+			for _, e := range slice.Elements {
+				n, err := op.getLeftJoinInnerByValue(outerRow, e)
+				if err != nil {
+					return err
+				}
+				if n {
+					matched = true
+				}
+			}
+		}
+	} else {
+		n, err := op.getLeftJoinInnerByValue(outerRow, v)
+		if err != nil {
+			return err
+		}
+		if n {
+			matched = true
+		}
+	}
+
+	if !matched {
+		row := op.joinRow(outerRow, sqltypes.NewJointRow())
+		if !op.satisfy(op.plan.Filter, row) {
+			return nil
+		}
+
+		evalExprs(row, op.plan.SelectList)
+		err := op.writeRow(row)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (op *HashJoinOp) getLeftJoinInnerByValue(outerRow sqltypes.SQLRow, v any) (bool, error) {
+	matched := false
+
+	rows := op.ht.Get(v)
 	for _, innerRow := range rows {
 		row := op.joinRow(outerRow, innerRow)
 
@@ -755,23 +870,11 @@ func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow) error {
 		evalExprs(row, op.plan.SelectList)
 		err := op.writeRow(row)
 		if err != nil {
-			return err
-		}
-	}
-	if !matched {
-		row := op.joinRow(outerRow, sqltypes.NewJointRow())
-		if !op.satisfy(op.plan.Filter, row) {
-			return nil
-		}
-
-		evalExprs(row, op.plan.SelectList)
-		err := op.writeRow(row)
-		if err != nil {
-			return err
+			return matched, err
 		}
 	}
 
-	return nil
+	return matched, nil
 }
 
 func (op *HashJoinOp) joinRow(outerRow, innerRow sqltypes.SQLRow) *sqltypes.JointRow {

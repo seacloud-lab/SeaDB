@@ -232,9 +232,7 @@ func NeedToIndex(colKey, colType string, elmtKind Kind) bool {
 		"multiple-select":
 		return true
 	case "list":
-		if elmtKind == KindString {
-			return true
-		}
+		return true
 	}
 	return false
 }
