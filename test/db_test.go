@@ -195,8 +195,20 @@ func run(sql string) {
 	runOnBase("basic", sql, optimizer.Flags{})
 }
 
-func runExplains(sql string) string {
-	rows, meta, err := execOnBase("large", sql, nil, optimizer.Flags{})
+func runLoopJoin(sql string) {
+	runOnBase("basic", sql, optimizer.Flags{OnlyLoopJoin: true})
+}
+
+func runMergeJoin(sql string) {
+	runOnBase("basic", sql, optimizer.Flags{OnlyMergeJoin: true})
+}
+
+func runHashJoin(sql string) {
+	runOnBase("basic", sql, optimizer.Flags{OnlyHashJoin: true})
+}
+
+func runExplains(name, sql string) string {
+	rows, meta, err := execOnBase(name, sql, nil, optimizer.Flags{})
 	if err != nil {
 		return fmt.Sprintln("error: ", err)
 	}
@@ -2698,7 +2710,28 @@ func Example_order_by_float_6() {
 
 func Example_join_1() {
 	run("SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum = tb.size")
+	runLoopJoin("SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum = tb.size")
+	runMergeJoin("SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum = tb.size")
+	runHashJoin("SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum = tb.size")
 	// Unordered output:
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1
 	// "RuPGfYmCQEa6foFIxvhthw" | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2
@@ -2809,7 +2842,34 @@ func Example_join_float_4() {
 
 func Example_left_join_1() {
 	run("SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name left join tb on tb_name.sum = tb.size")
+	runLoopJoin("SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name left join tb on tb_name.sum = tb.size")
+	runMergeJoin("SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name left join tb on tb_name.sum = tb.size")
+	runHashJoin("SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name left join tb on tb_name.sum = tb.size")
 	// Unordered output:
+	// 6 | "WT6Ze2UtS1Wh-_UJ7QIHzz" | null | null | null | null
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// 2 | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 4 | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 5 | "WT6Ze2UtS1Wh-_UJ7QIHHg" | 4 | null | null | null
+	// 6 | "WT6Ze2UtS1Wh-_UJ7QIHzz" | null | null | null | null
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// 2 | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 4 | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 5 | "WT6Ze2UtS1Wh-_UJ7QIHHg" | 4 | null | null | null
+	// 6 | "WT6Ze2UtS1Wh-_UJ7QIHzz" | null | null | null | null
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// 2 | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 4 | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 5 | "WT6Ze2UtS1Wh-_UJ7QIHHg" | 4 | null | null | null
 	// 6 | "WT6Ze2UtS1Wh-_UJ7QIHzz" | null | null | null | null
 	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
 	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | "ScvauIjZTp2DExQdQV4EAw" | 1
@@ -2878,7 +2938,34 @@ func Example_left_join_6() {
 
 func Example_left_join_7() {
 	run("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join tb b on a.sum = b.size left join formula_table1 c on c._pk = b._pk")
+	runLoopJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join tb b on a.sum = b.size left join formula_table1 c on c._pk = b._pk")
+	runMergeJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join tb b on a.sum = b.size left join formula_table1 c on c._pk = b._pk")
+	runHashJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join tb b on a.sum = b.size left join formula_table1 c on c._pk = b._pk")
 	// Unordered output:
+	// "WT6Ze2UtS1Wh-_UJ7QIHzz" | null | null | null | null
+	// "WT6Ze2UtS1Wh-_UJ7QIHHg" | 4 | null | null | null
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | 2 | null
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | 3 | null
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | 3 | null
+	// "WT6Ze2UtS1Wh-_UJ7QIHzz" | null | null | null | null
+	// "WT6Ze2UtS1Wh-_UJ7QIHHg" | 4 | null | null | null
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | 2 | null
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | 3 | null
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | 3 | null
+	// "WT6Ze2UtS1Wh-_UJ7QIHzz" | null | null | null | null
+	// "WT6Ze2UtS1Wh-_UJ7QIHHg" | 4 | null | null | null
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | 2 | null
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | 3 | null
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | 3 | null
 	// "WT6Ze2UtS1Wh-_UJ7QIHzz" | null | null | null | null
 	// "WT6Ze2UtS1Wh-_UJ7QIHHg" | 4 | null | null | null
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
@@ -2891,7 +2978,25 @@ func Example_left_join_7() {
 
 func Example_left_join_8() {
 	run("SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a left join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk")
+	runLoopJoin("SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a left join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk")
+	runMergeJoin("SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a left join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk")
+	runHashJoin("SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a left join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk")
 	// Unordered output:
+	// 1 | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2 | 1
+	// 1 | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2 | 1
+	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2
+	// 3 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1 | 3
+	// 3 | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1 | 3
+	// 1 | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2 | 1
+	// 1 | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2 | 1
+	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2
+	// 3 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1 | 3
+	// 3 | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1 | 3
+	// 1 | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2 | 1
+	// 1 | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2 | 1
+	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2
+	// 3 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1 | 3
+	// 3 | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1 | 3
 	// 1 | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2 | 1
 	// 1 | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2 | 1
 	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2
@@ -2919,7 +3024,27 @@ func Example_left_join_11() {
 
 func Example_left_join_12() {
 	run("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join (tb b left join formula_table1 c on c._pk = b._pk) on b.size = a.sum")
+	// This query cannot be executed using only a loop join, because the inner table is an intermediate result set that does not have any indexes.
+	//runLoopJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join (tb b left join formula_table1 c on c._pk = b._pk) on b.size = a.sum")
+	runMergeJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join (tb b left join formula_table1 c on c._pk = b._pk) on b.size = a.sum")
+	runHashJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join (tb b left join formula_table1 c on c._pk = b._pk) on b.size = a.sum")
 	// Unordered output:
+	// "WT6Ze2UtS1Wh-_UJ7QIHzz" | null | null | null | null
+	// "WT6Ze2UtS1Wh-_UJ7QIHHg" | 4 | null | null | null
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | 2 | null
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | 3 | null
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | 3 | null
+	// "WT6Ze2UtS1Wh-_UJ7QIHzz" | null | null | null | null
+	// "WT6Ze2UtS1Wh-_UJ7QIHHg" | 4 | null | null | null
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | 2 | null
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | 3 | null
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | 3 | null
 	// "WT6Ze2UtS1Wh-_UJ7QIHzz" | null | null | null | null
 	// "WT6Ze2UtS1Wh-_UJ7QIHHg" | 4 | null | null | null
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
@@ -2932,7 +3057,28 @@ func Example_left_join_12() {
 
 func Example_inner_join_1() {
 	run("SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name inner join tb on tb_name.sum = tb.size")
+	runLoopJoin("SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name inner join tb on tb_name.sum = tb.size")
+	runMergeJoin("SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name inner join tb on tb_name.sum = tb.size")
+	runHashJoin("SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name inner join tb on tb_name.sum = tb.size")
 	// Unordered output:
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// 2 | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 4 | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// 2 | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 4 | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
+	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | "ScvauIjZTp2DExQdQV4EAw" | 1
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | "LrBys4mDTA-WT4GAMUJJnA" | 2
+	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2
+	// 2 | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
+	// 4 | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | "BWjw4_q9RRCAZAzynqgFlA" | 3
 	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1
 	// 3 | "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | "ScvauIjZTp2DExQdQV4EAw" | 1
 	// 1 | "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | "LrBys4mDTA-WT4GAMUJJnA" | 2
@@ -2994,7 +3140,19 @@ func Example_inner_join_7() {
 
 func Example_inner_join_8() {
 	run("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size inner join formula_table1 c on c._pk = b._pk")
+	runLoopJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size inner join formula_table1 c on c._pk = b._pk")
+	runMergeJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size inner join formula_table1 c on c._pk = b._pk")
+	runHashJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size inner join formula_table1 c on c._pk = b._pk")
 	// Unordered output:
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
 	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
@@ -3002,7 +3160,25 @@ func Example_inner_join_8() {
 
 func Example_inner_join_9() {
 	run("SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk")
+	runLoopJoin("SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk")
+	runMergeJoin("SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk")
+	runHashJoin("SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk")
 	// Unordered output:
+	// 1 | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2 | 1
+	// 1 | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2 | 1
+	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2
+	// 3 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1 | 3
+	// 3 | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1 | 3
+	// 1 | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2 | 1
+	// 1 | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2 | 1
+	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2
+	// 3 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1 | 3
+	// 3 | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1 | 3
+	// 1 | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2 | 1
+	// 1 | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2 | 1
+	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2
+	// 3 | 1 | "PTWVbJU5QuKbuExroCscLQ" | 1 | 3
+	// 3 | 1 | "ScvauIjZTp2DExQdQV4EAw" | 1 | 3
 	// 1 | 2 | "LrBys4mDTA-WT4GAMUJJnA" | 2 | 1
 	// 1 | 2 | "RQSKRydKTlKVZ7NXkzK0Gg" | 2 | 1
 	// 2 | 3 | "BWjw4_q9RRCAZAzynqgFlA" | 3 | 2
@@ -3030,7 +3206,19 @@ func Example_inner_join_12() {
 
 func Example_inner_join_13() {
 	run("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join (tb b inner join formula_table1 c on c._pk = b._pk) on b.size = a.sum")
+	runLoopJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join (tb b inner join formula_table1 c on c._pk = b._pk) on b.size = a.sum")
+	runMergeJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join (tb b inner join formula_table1 c on c._pk = b._pk) on b.size = a.sum")
+	runHashJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join (tb b inner join formula_table1 c on c._pk = b._pk) on b.size = a.sum")
 	// Unordered output:
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
 	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
@@ -3038,7 +3226,28 @@ func Example_inner_join_13() {
 
 func Example_inner_join_14() {
 	run("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join tb b on b.size = a.sum left join formula_table1 c on c._pk = b._pk")
+	runLoopJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join tb b on b.size = a.sum left join formula_table1 c on c._pk = b._pk")
+	runMergeJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join tb b on b.size = a.sum left join formula_table1 c on c._pk = b._pk")
+	runHashJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join tb b on b.size = a.sum left join formula_table1 c on c._pk = b._pk")
 	// Unordered output:
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | 2 | null
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | 3 | null
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | 3 | null
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | 2 | null
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | 3 | null
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | 3 | null
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 4 | 2 | null
+	// "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 5 | 3 | null
+	// "awV3uGiDSHKFPVLi8PMIcA" | 3 | 5 | 3 | null
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
 	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
@@ -3049,7 +3258,19 @@ func Example_inner_join_14() {
 
 func Example_inner_join_15() {
 	run("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join tb b on b.size = a.sum inner join formula_table1 c on c._pk = b._pk")
+	runLoopJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join tb b on b.size = a.sum inner join formula_table1 c on c._pk = b._pk")
+	runMergeJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join tb b on b.size = a.sum inner join formula_table1 c on c._pk = b._pk")
+	runHashJoin("SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join tb b on b.size = a.sum inner join formula_table1 c on c._pk = b._pk")
 	// Unordered output:
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
+	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
+	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 1 | 1 | 1
 	// "RWuo2QFaSZeudFV-M2Sx_g" | 1 | 2 | 1 | 2
 	// "RuPGfYmCQEa6foFIxvhthw" | 2 | 3 | 2 | 3
@@ -3224,30 +3445,269 @@ func TestSQLError(t *testing.T) {
 }
 
 func TestExplain_1(t *testing.T) {
-	str := runExplains("EXPLAIN SELECT * FROM explain_table_1;")
+	str := runExplains("large", "EXPLAIN SELECT * FROM explain_table_1;")
 	if !strings.Contains(str, "Table Scan") {
 		t.Errorf("expected Table Scan but got %v", str)
 	}
 }
 
 func TestExplain_3(t *testing.T) {
-	str := runExplains("EXPLAIN SELECT * FROM explain_table_1 WHERE num > 10;")
+	str := runExplains("large", "EXPLAIN SELECT * FROM explain_table_1 WHERE num > 10;")
 	if !strings.Contains(str, "Table Scan") {
 		t.Errorf("expected Table Scan but got %v", str)
 	}
 }
 
 func TestExplain_6(t *testing.T) {
-	str := runExplains("EXPLAIN SELECT * FROM explain_table_1 WHERE num != 10;")
+	str := runExplains("large", "EXPLAIN SELECT * FROM explain_table_1 WHERE num != 10;")
 	if !strings.Contains(str, "Table Scan") {
 		t.Errorf("expected Table Scan but got %v", str)
 	}
 }
 
 func TestExplain_21(t *testing.T) {
-	str := runExplains("EXPLAIN SELECT * FROM explain_table_1 WHERE num < 10 OR num > 10;")
+	str := runExplains("large", "EXPLAIN SELECT * FROM explain_table_1 WHERE num < 10 OR num > 10;")
 	if !strings.Contains(str, "Table Scan") {
 		t.Errorf("expected Table Scan but got %v", str)
+	}
+}
+
+func TestExplain_join_1(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum = tb.size")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_join_2(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name, tb WHERE tb_name.sum = tb.size AND tb_name.sum > 2")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_join_3(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.sum, count(*) FROM tb_name, tb WHERE tb_name.sum = tb.size GROUP BY tb_name.sum")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_join_4(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.sum FROM tb_name, tb WHERE tb_name.sum = tb.size ORDER BY tb_name.sum")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_left_join_1(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name left join tb on tb_name.sum = tb.size")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_left_join_2(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name left join tb on tb_name.sum = tb.size AND tb.size > 2")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_left_join_3(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name left join tb on tb_name.sum = tb.size AND tb_name.sum > 2")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_left_join_4(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name left join tb on tb_name.sum = tb.size WHERE tb_name.sum > 2")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_left_join_5(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.sum, count(*) FROM tb_name left join tb on tb_name.sum = tb.size GROUP BY tb_name.sum")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_left_join_6(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.sum FROM tb_name left join tb on tb_name.sum = tb.size ORDER BY tb_name.sum")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_left_join_7(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join tb b on a.sum = b.size left join formula_table1 c on c._pk = b._pk")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_left_join_8(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a left join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_left_join_9(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a left join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk and a.sum > 2")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_left_join_10(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a left join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk and b.size > 2")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_left_join_11(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a._pk, a.sum, b.row_id, b.size, c._pk, c.age FROM tb_name a left join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk and c.age = 18")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_left_join_12(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a left join (tb b left join formula_table1 c on c._pk = b._pk) on b.size = a.sum")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_1(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name inner join tb on tb_name.sum = tb.size")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_2(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name._pk, tb_name.row_id, tb_name.sum, tb._pk, tb.row_id, tb.size FROM tb_name join tb on tb_name.sum = tb.size")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_3(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name inner join tb on tb_name.sum = tb.size AND tb.size > 2")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_4(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name join tb on tb_name.sum = tb.size AND tb_name.sum > 2")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_5(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.row_id, tb_name.sum, tb.row_id, tb.size FROM tb_name join tb on tb_name.sum = tb.size WHERE tb_name.sum > 2")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_6(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.sum, count(*) FROM tb_name join tb on tb_name.sum = tb.size GROUP BY tb_name.sum")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_7(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT tb_name.sum FROM tb_name inner join tb on tb_name.sum = tb.size ORDER BY tb_name.sum")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_8(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size inner join formula_table1 c on c._pk = b._pk")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+	if !strings.Contains(str, "Merge Join") {
+		t.Errorf("expected Merge Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_9(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+	if !strings.Contains(str, "Merge Join") {
+		t.Errorf("expected Merge Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_10(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk and a.sum > 2")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+	if !strings.Contains(str, "Merge Join") {
+		t.Errorf("expected Merge Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_11(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a._pk, a.sum, b.row_id, b.size, c._pk FROM tb_name a inner join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk and b.size > 2")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+	if !strings.Contains(str, "Merge Join") {
+		t.Errorf("expected Merge Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_12(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a._pk, a.sum, b.row_id, b.size, c._pk, c.age FROM tb_name a inner join tb b on a.sum = b.size, formula_table1 c where c._pk = a._pk and c.age = 18")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_13(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join (tb b inner join formula_table1 c on c._pk = b._pk) on b.size = a.sum")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+	if !strings.Contains(str, "Merge Join") {
+		t.Errorf("expected Merge Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_14(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a.row_id, a.sum, b._pk, b.size, c._pk FROM tb_name a inner join tb b on b.size = a.sum left join formula_table1 c on c._pk = b._pk")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_inner_join_15(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN SELECT a.row_id, a.sum, b._pk, b.size, c._pk from tb_name a left join tb b on b.size = a.sum inner join formula_table1 c on c._pk = b._pk")
+	if !strings.Contains(str, "Hash Join") {
+		t.Errorf("expected Hash Join but got %v", str)
+	}
+}
+
+func TestExplain_pk_index_1(t *testing.T) {
+	str := runExplains("basic", "EXPLAIN select a._pk from tb_name a where a._pk = 1")
+	if !strings.Contains(str, "Index Scan on tb_name with _pk") {
+		t.Errorf("expected Index Scan on tb_name with _pk but got %v", str)
 	}
 }
 
