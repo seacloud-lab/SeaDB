@@ -55,17 +55,23 @@ func (doc *document) UnmarshalBSON(data []byte) error {
 // If it has, access the cached value via ColumnCache[columnIndex].
 // Only columns that are accessed repeatedly are cached.
 type KVRow struct {
-	Raw        []byte     `bson:"data"`
-	PKey       uint64     `bson:"pkey"`
-	ExprValues document   `bson:"cache"`
-	meta       *KVRowMeta `bson:"-"`
+	Raw        []byte   `bson:"data"`
+	PKey       uint64   `bson:"pkey"`
+	ExprValues document `bson:"cache"`
 
-	ColumnCache       []any  `bson:"-"`
-	CachedColumnMarks []bool `bson:"-"`
+	Values []KVValue  `bson:"-"`
+	meta   *KVRowMeta `bson:"-"`
+}
+
+type KVValue struct {
+	Valid bool
+	Value any
 }
 
 type KVRowMeta struct {
 	Descriptor protoreflect.MessageDescriptor
+	// FieldNames map column keys to its field names. (i.e. foo -> _foo)
+	FieldNames map[string]protoreflect.Name
 	// ReusedColumnIndex records the mapping from repeatedly accessed columns
 	// to their corresponding indices in KVRow.ColumnCache.
 	ReusedColumnIndex map[string]int
@@ -73,19 +79,24 @@ type KVRowMeta struct {
 
 func NewKVRow(pkey uint64, raw []byte, meta *KVRowMeta) *KVRow {
 	return &KVRow{
-		Raw:               raw,
-		PKey:              pkey,
-		ColumnCache:       make([]any, len(meta.ReusedColumnIndex)),
-		CachedColumnMarks: make([]bool, len(meta.ReusedColumnIndex)),
-		meta:              meta,
+		Raw:    raw,
+		PKey:   pkey,
+		Values: make([]KVValue, len(meta.ReusedColumnIndex)),
+		meta:   meta,
 	}
 }
 
-func NewKVRowMeta(descriptor protoreflect.MessageDescriptor, reusedColumnIndex map[string]int) *KVRowMeta {
-	return &KVRowMeta{
-		Descriptor:        descriptor,
-		ReusedColumnIndex: reusedColumnIndex,
+func NewKVRowMeta(descriptor protoreflect.MessageDescriptor, keys []string, reusedColumnIndex map[string]int) *KVRowMeta {
+	var meta KVRowMeta
+	meta.Descriptor = descriptor
+	meta.FieldNames = make(map[string]protoreflect.Name)
+	meta.ReusedColumnIndex = reusedColumnIndex
+
+	for _, key := range keys {
+		meta.FieldNames[key] = protoreflect.Name("_" + key)
 	}
+
+	return &meta
 }
 
 func (row *KVRow) Get(key string) any {
@@ -106,8 +117,8 @@ func (row *KVRow) Get(key string) any {
 
 	columnIndex, reused := row.meta.ReusedColumnIndex[key]
 	if reused {
-		if row.CachedColumnMarks[columnIndex] {
-			return row.ColumnCache[columnIndex]
+		if row.Values[columnIndex].Valid {
+			return row.Values[columnIndex].Value
 		}
 	}
 
@@ -115,12 +126,14 @@ func (row *KVRow) Get(key string) any {
 		return nil
 	}
 
-	fieldName := protoreflect.Name("_" + key)
+	fieldName := row.meta.FieldNames[key]
 	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
 
 	if reused {
-		row.CachedColumnMarks[columnIndex] = true
-		row.ColumnCache[columnIndex] = v
+		row.Values[columnIndex] = KVValue{
+			Valid: true,
+			Value: v,
+		}
 	}
 
 	return v
@@ -143,8 +156,8 @@ func (row *KVRow) GetWithoutCache(key string) any {
 	}
 
 	if columnIndex, reused := row.meta.ReusedColumnIndex[key]; reused {
-		if row.CachedColumnMarks[columnIndex] {
-			return row.ColumnCache[columnIndex]
+		if row.Values[columnIndex].Valid {
+			return row.Values[columnIndex].Value
 		}
 	}
 
@@ -152,7 +165,7 @@ func (row *KVRow) GetWithoutCache(key string) any {
 		return nil
 	}
 
-	fieldName := protoreflect.Name("_" + key)
+	fieldName := row.meta.FieldNames[key]
 	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
 
 	return v
@@ -187,21 +200,24 @@ func (row *KVRow) Exist(key string) bool {
 
 	columnIndex, reused := row.meta.ReusedColumnIndex[key]
 	if reused {
-		if row.CachedColumnMarks[columnIndex] {
-			return row.ColumnCache[columnIndex] != nil
+		if row.Values[columnIndex].Valid {
+			return row.Values[columnIndex].Value != nil
 		}
 	}
 
-	fieldName := protoreflect.Name("_" + key)
+	fieldName := row.meta.FieldNames[key]
 	if row.meta.Descriptor.Fields().ByName(fieldName) == nil {
 		return false
 	}
 	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
 
 	if reused {
-		row.CachedColumnMarks[columnIndex] = true
-		row.ColumnCache[columnIndex] = v
+		row.Values[columnIndex] = KVValue{
+			Valid: true,
+			Value: v,
+		}
 	}
+
 	return v != nil
 }
 
@@ -220,12 +236,8 @@ func (row *KVRow) Size() int {
 		size += SizeOf(val)
 	}
 
-	for _, val := range row.ColumnCache {
-		size += SizeOf(val)
-	}
-
-	for _, val := range row.CachedColumnMarks {
-		size += SizeOf(val)
+	for _, v := range row.Values {
+		size += SizeOf(v.Value)
 	}
 
 	return size
@@ -486,8 +498,7 @@ func UnmarshalSQLRow(metas map[int]*KVRowMeta, data []byte) (SQLRow, error) {
 		err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, data[1:], row)
 		row.meta = metas[-1]
 		if row.meta != nil {
-			row.ColumnCache = make([]any, len(row.meta.ReusedColumnIndex))
-			row.CachedColumnMarks = make([]bool, len(row.meta.ReusedColumnIndex))
+			row.Values = make([]KVValue, len(row.meta.ReusedColumnIndex))
 		}
 		return row, err
 	}
@@ -522,8 +533,7 @@ func UnmarshalSQLRow(metas map[int]*KVRowMeta, data []byte) (SQLRow, error) {
 		}
 		child.meta = metas[int(index)]
 		if child.meta != nil {
-			child.ColumnCache = make([]any, len(child.meta.ReusedColumnIndex))
-			child.CachedColumnMarks = make([]bool, len(child.meta.ReusedColumnIndex))
+			child.Values = make([]KVValue, len(child.meta.ReusedColumnIndex))
 		}
 		row.children[int(index)] = child
 	}
