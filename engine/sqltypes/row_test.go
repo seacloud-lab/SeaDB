@@ -118,7 +118,7 @@ func createKVRow(forJoin bool) *KVRow {
 		panic(err)
 	}
 
-	meta := NewKVRowMeta(rowDesc, map[string]int{"foo": 0})
+	meta := NewKVRowMeta(rowDesc, []string{"foo"}, map[string]int{"foo": 0})
 	row := NewKVRow(1, raw, meta)
 	row.Set("bar", "bar")
 	return row
@@ -157,6 +157,7 @@ func createDescriptor() protoreflect.MessageDescriptor {
 func createRowMeta(rowDesc protoreflect.MessageDescriptor) *KVRowMeta {
 	meta := new(KVRowMeta)
 	meta.Descriptor = rowDesc
+	meta.FieldNames = map[string]protoreflect.Name{"foo": "_foo"}
 	meta.ReusedColumnIndex = map[string]int{"foo": 0}
 
 	return meta

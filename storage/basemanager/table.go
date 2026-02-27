@@ -802,7 +802,8 @@ func (table *Table) ReadRow(key uint64, reusedColumnIndex map[string]int, tx fkv
 		return nil, fmt.Errorf("failed to get db item: %w", err)
 	}
 	descriptor := table.rowSchema.Messages().ByName("Row")
-	meta := sqltypes.NewKVRowMeta(descriptor, reusedColumnIndex)
+	keys := slices.Collect(maps.Keys(table.ColumnsByKey))
+	meta := sqltypes.NewKVRowMeta(descriptor, keys, reusedColumnIndex)
 	row := sqltypes.NewKVRow(key, value, meta)
 	return row, nil
 }
@@ -817,21 +818,22 @@ func (table *Table) ReadRows(pkeys []uint64, reusedColumnIndex map[string]int, t
 		defer tx.Close()
 	}
 
-	var keys [][]byte
+	var colKeys [][]byte
 	for _, pkey := range pkeys {
 		var key []byte
 		key = append(key, rowKeyFlag)
 		key = append(key, table.Id...)
 		key = binary.BigEndian.AppendUint64(key, pkey)
-		keys = append(keys, key)
+		colKeys = append(colKeys, key)
 	}
-	vals, err := tx.GetValues(keys)
+	vals, err := tx.GetValues(colKeys)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get db item: %w", err)
 	}
 
 	descriptor := table.rowSchema.Messages().ByName("Row")
-	meta := sqltypes.NewKVRowMeta(descriptor, reusedColumnIndex)
+	keys := slices.Collect(maps.Keys(table.ColumnsByKey))
+	meta := sqltypes.NewKVRowMeta(descriptor, keys, reusedColumnIndex)
 	var rows []*sqltypes.KVRow
 	for i, val := range vals {
 		if val == nil {
@@ -870,7 +872,8 @@ func (table *Table) readRow(key uint64, tx fkv.Txn) (sqltypes.Row, error) {
 func (table *Table) ScanKVRows(reusedColumnIndex map[string]int, tx fkv.Txn) *utils.Iter[*sqltypes.KVRow] {
 	return utils.NewIter(func(yield func(*sqltypes.KVRow) bool) error {
 		descriptor := table.rowSchema.Messages().ByName("Row")
-		meta := sqltypes.NewKVRowMeta(descriptor, reusedColumnIndex)
+		keys := slices.Collect(maps.Keys(table.ColumnsByKey))
+		meta := sqltypes.NewKVRowMeta(descriptor, keys, reusedColumnIndex)
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
 		it := tx.Scan(prefix, nil, false)
 		for key, val := range it.Range() {

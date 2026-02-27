@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 	"sync/atomic"
@@ -650,7 +651,8 @@ func (index *Index) ScanPrimaryKey(reusedColumnIndex map[string]int, startValues
 		}
 		table := index.table
 		descriptor := table.rowSchema.Messages().ByName("Row")
-		meta := sqltypes.NewKVRowMeta(descriptor, reusedColumnIndex)
+		keys := slices.Collect(maps.Keys(table.ColumnsByKey))
+		meta := sqltypes.NewKVRowMeta(descriptor, keys, reusedColumnIndex)
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
 
 		var start []byte
