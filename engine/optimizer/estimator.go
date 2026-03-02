@@ -263,6 +263,7 @@ func selectByPatternInExpr(qc *queryContext, expr *ast.PatternInExpr) float64 {
 			}
 		}
 	} else {
+		// When a regular column is used with a list column in an IN expression, expr.List is nil.
 		selectivity = DEFAULT_SEL
 	}
 	if selectivity > 1 {

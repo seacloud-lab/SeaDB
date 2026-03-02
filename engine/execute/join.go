@@ -25,14 +25,14 @@ type LoopJoinOp struct {
 	kvBase       *bm.Base
 	queryColumns *sqltypes.QueryColumns
 
-	tx              fkv.Txn
-	shouldDiscardTx bool // if the tx is a temp, we should discard the tx after read completely
-	kvTable         *bm.Table
-	kvIndex         *bm.Index
-	isListColumn    bool
-	cal             *formula.Calculator
-	cmp             func(v1, v2 interface{}) int
-	user            *utils.UserInfo
+	tx                fkv.Txn
+	shouldDiscardTx   bool // if the tx is a temp, we should discard the tx after read completely
+	kvTable           *bm.Table
+	kvIndex           *bm.Index
+	isInnerListColumn bool
+	cal               *formula.Calculator
+	cmp               func(v1, v2 interface{}) int
+	user              *utils.UserInfo
 }
 
 func NewLoopJoinOp(plan *plan.LoopJoinOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *LoopJoinOp {
@@ -105,7 +105,7 @@ func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow) error {
 		return nil
 	}
 
-	if op.plan.OpType == plan.JoinOpIn && !op.isListColumn {
+	if op.plan.OpType == plan.JoinOpIn && !op.isInnerListColumn {
 		slice, ok := v1.(*sqltypes.SQLSlice)
 		if !ok || len(slice.Elements) == 0 {
 			return nil
@@ -126,8 +126,8 @@ func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any) error {
 	if op.kvIndex.IsPrimaryKey() {
 		it := op.kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, []any{v}, false, op.tx)
 		for row := range it.Range() {
-			v3 := row.Get(op.plan.InnerColumnKey)
-			if op.cmp(v3, v) != 0 {
+			v1 := row.Get(op.plan.InnerColumnKey)
+			if op.cmp(v1, v) != 0 {
 				break
 			}
 			err := op.writeInnerRow(outerRow, row)
@@ -144,8 +144,8 @@ func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any) error {
 		var pkeys []uint64
 		it := op.kvIndex.Scan([]any{v}, false, op.tx)
 		for item := range it.Range() {
-			v3 := item.Value[op.plan.InnerColumnKey]
-			if op.cmp(v3, v) != 0 {
+			v1 := item.Value[op.plan.InnerColumnKey]
+			if op.cmp(v1, v) != 0 {
 				break
 			}
 			pkeys = append(pkeys, item.Key)
@@ -241,7 +241,7 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow) error {
 	}
 
 	matched := false
-	if op.plan.OpType == plan.JoinOpIn && !op.isListColumn {
+	if op.plan.OpType == plan.JoinOpIn && !op.isInnerListColumn {
 		slice, ok := v1.(*sqltypes.SQLSlice)
 		if ok {
 			for _, v := range slice.Elements {
@@ -285,8 +285,8 @@ func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any)
 	if op.kvIndex.IsPrimaryKey() {
 		it := op.kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, []any{v}, false, op.tx)
 		for row := range it.Range() {
-			v3 := row.Get(op.plan.InnerColumnKey)
-			if op.cmp(v3, v) != 0 {
+			v1 := row.Get(op.plan.InnerColumnKey)
+			if op.cmp(v1, v) != 0 {
 				break
 			}
 			n, err := op.writeLeftJoinInnerRow(outerRow, row)
@@ -304,8 +304,8 @@ func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any)
 		var pkeys []uint64
 		it := op.kvIndex.Scan([]any{v}, false, op.tx)
 		for item := range it.Range() {
-			v3 := item.Value[op.plan.InnerColumnKey]
-			if op.cmp(v3, v) != 0 {
+			v1 := item.Value[op.plan.InnerColumnKey]
+			if op.cmp(v1, v) != 0 {
 				break
 			}
 			pkeys = append(pkeys, item.Key)
@@ -415,7 +415,7 @@ func (op *LoopJoinOp) initIndexIter() error {
 		return fmt.Errorf("no such column %s", op.plan.InnerColumnKey)
 	}
 	if column.Kind == sqltypes.KindSlice {
-		op.isListColumn = true
+		op.isInnerListColumn = true
 	}
 
 	index, ok := kvTable.Indexes[op.plan.IndexID]

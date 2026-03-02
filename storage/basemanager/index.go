@@ -498,7 +498,7 @@ func encodeIndexValues(buf *bytes.Buffer, columns []*sqltypes.Column, values []i
 	return nil
 }
 
-func encodeIndexValueByKind(buf *bytes.Buffer, kind sqltypes.Kind, value any, forSeek, end bool) error {
+func encodeIndexValueByKind(buf *bytes.Buffer, kind sqltypes.Kind, value any, forSeek, lastColumn bool) error {
 	switch kind {
 	case sqltypes.KindFloat64, sqltypes.KindFloat32:
 		// When comparing int64 with float64, the value needs to be converted to the corresponding column type before encoding.
@@ -525,7 +525,7 @@ func encodeIndexValueByKind(buf *bytes.Buffer, kind sqltypes.Kind, value any, fo
 	case sqltypes.KindString:
 		if x, ok := value.(string); ok {
 			buf.WriteByte('\x01')
-			if end {
+			if lastColumn {
 				encodeStringValue(buf, x, forSeek)
 			} else {
 				encodeStringValue(buf, x, false)

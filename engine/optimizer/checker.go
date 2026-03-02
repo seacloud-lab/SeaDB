@@ -83,18 +83,19 @@ type queryContext struct {
 	skipLimit bool
 }
 
-// JoinCondition stores conditions like "table1.column1 = table2.column2"
+// JoinCondition stores conditions like "table1.column1 = table2.column2" or "table1.column1 in table2.list_column"
 type JoinCondition struct {
-	Base1ID       string
-	Table1ID      string
-	Table1Name    string
-	Column1Key    string
-	Column1Name   string
-	Base2ID       string
-	Table2ID      string
-	Table2Name    string
-	Column2Key    string
-	Column2Name   string
+	Base1ID     string
+	Table1ID    string
+	Table1Name  string
+	Column1Key  string
+	Column1Name string
+	Base2ID     string
+	Table2ID    string
+	Table2Name  string
+	Column2Key  string
+	Column2Name string
+	// When the join condition is specified using an IN expression, ListColumnKey represents the column key of the list column.
 	ListColumnKey string
 
 	Expr   ast.ExprNode
