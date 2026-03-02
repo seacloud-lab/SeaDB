@@ -1122,6 +1122,21 @@ BasicExpression:
     {
         $$ = &ast.PatternInExpr{Expr: $1.(ast.ExprNode), Not: !$2.(bool), List: $4.(*ast.ExprList)}
     }
+|   BasicExpression InOrNot Identifier
+    {
+        column := &ast.ColumnNameExpr{Name: $3}
+        $$ = &ast.PatternInExpr{Expr: $1.(ast.ExprNode), Not: !$2.(bool), ListColumn: column}
+    }
+|   BasicExpression InOrNot Identifier '.' Identifier
+    {
+        column := &ast.ColumnNameExpr{Table: $3, Name: $5}
+        $$ = &ast.PatternInExpr{Expr: $1.(ast.ExprNode), Not: !$2.(bool), ListColumn: column}
+    }
+|   BasicExpression InOrNot Identifier '.' Identifier '.' Identifier
+    {
+        column := &ast.ColumnNameExpr{BaseID: $3, Table: $5, Name: $7}
+        $$ = &ast.PatternInExpr{Expr: $1.(ast.ExprNode), Not: !$2.(bool), ListColumn: column}
+    }
 |   BasicExpression "HAS" "ANY" "OF" '(' ExpressionList ')'
     {
         $$ = &ast.ExtendedSliceExpr{Expr: $1.(ast.ExprNode), List: $6.(*ast.ExprList), Condition: "hasAnyOf"}

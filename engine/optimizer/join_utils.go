@@ -318,6 +318,8 @@ func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, indexID string, i
 		innerIndexSizePerItem = tableStats[TableKey(cond.Base2ID, cond.Table2ID)].SizePerItem[indexID]
 	)
 
+	count := getElementsCount(qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
+
 	cardinality1, ok1 := getCardinality(qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
 	cardinality2, ok2 := getCardinality(qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
 
@@ -336,7 +338,7 @@ func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, indexID string, i
 	} else {
 		joinsPerOuterRow = innerTableRowCount / cardinality
 	}
-	totalJoins := outerPlan.Cost.OutputRows * joinsPerOuterRow
+	totalJoins := outerPlan.Cost.OutputRows * count * joinsPerOuterRow
 
 	// There is a special case that the inner table is small enough to fit in
 	// memory, where the max number of KV lookups is limited to

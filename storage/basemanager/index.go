@@ -72,9 +72,6 @@ func (table *Table) CreateIndex(ctx context.Context, unique bool, columnNames []
 		if columns[i], ok = table.ColumnsByName[name]; !ok {
 			return fmt.Errorf("failed to create index: undefined column: %q", name)
 		}
-		if columns[i].Kind == sqltypes.KindSlice && columns[i].ElmtKind != sqltypes.KindString {
-			return fmt.Errorf("only list with string element type support index creation")
-		}
 		if columns[i].Kind == sqltypes.KindSlice && unique {
 			return fmt.Errorf("cannot create unique index for list types")
 		}
@@ -490,51 +487,64 @@ func encodeIndexValues(buf *bytes.Buffer, columns []*sqltypes.Column, values []i
 			buf.WriteByte('\x00')
 			continue
 		}
-		switch col.Kind {
-		case sqltypes.KindFloat64, sqltypes.KindFloat32:
-			// When comparing int64 with float64, the value needs to be converted to the corresponding column type before encoding.
-			if x, ok := sqltypes.ToFloat64(values[i]); ok {
-				buf.WriteByte('\x01')
-				encodeFloatValue(buf, x)
-			} else {
-				buf.WriteByte('\x00')
-			}
-		case sqltypes.KindInt:
-			if x, ok := sqltypes.ToInt64(values[i]); ok {
-				buf.WriteByte('\x01')
-				encodeIntValue(buf, x)
-			} else {
-				buf.WriteByte('\x00')
-			}
-		case sqltypes.KindBool:
-			if x, ok := values[i].(bool); ok {
-				buf.WriteByte('\x01')
-				encodeBoolValue(buf, x)
-			} else {
-				buf.WriteByte('\x00')
-			}
-		case sqltypes.KindString, sqltypes.KindSlice:
-			if x, ok := values[i].(string); ok {
-				buf.WriteByte('\x01')
-				if i == len(columns)-1 {
-					encodeStringValue(buf, x, forSeek)
-				} else {
-					encodeStringValue(buf, x, false)
-				}
-			} else {
-				buf.WriteByte('\x00')
-			}
-		case sqltypes.KindTime:
-			if x, ok := values[i].(time.Time); ok {
-				buf.WriteByte('\x01')
-				encodeTimeValue(buf, x)
-			} else {
-				buf.WriteByte('\x00')
-			}
-		default:
-			return fmt.Errorf("unsupported index column kind: %v", col.Kind)
+		kind := col.Kind
+		if kind == sqltypes.KindSlice {
+			kind = col.ElmtKind
+		}
+		err := encodeIndexValueByKind(buf, kind, values[i], forSeek, i == len(columns)-1)
+		if err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func encodeIndexValueByKind(buf *bytes.Buffer, kind sqltypes.Kind, value any, forSeek, lastColumn bool) error {
+	switch kind {
+	case sqltypes.KindFloat64, sqltypes.KindFloat32:
+		// When comparing int64 with float64, the value needs to be converted to the corresponding column type before encoding.
+		if x, ok := sqltypes.ToFloat64(value); ok {
+			buf.WriteByte('\x01')
+			encodeFloatValue(buf, x)
+		} else {
+			buf.WriteByte('\x00')
+		}
+	case sqltypes.KindInt:
+		if x, ok := sqltypes.ToInt64(value); ok {
+			buf.WriteByte('\x01')
+			encodeIntValue(buf, x)
+		} else {
+			buf.WriteByte('\x00')
+		}
+	case sqltypes.KindBool:
+		if x, ok := value.(bool); ok {
+			buf.WriteByte('\x01')
+			encodeBoolValue(buf, x)
+		} else {
+			buf.WriteByte('\x00')
+		}
+	case sqltypes.KindString:
+		if x, ok := value.(string); ok {
+			buf.WriteByte('\x01')
+			if lastColumn {
+				encodeStringValue(buf, x, forSeek)
+			} else {
+				encodeStringValue(buf, x, false)
+			}
+		} else {
+			buf.WriteByte('\x00')
+		}
+	case sqltypes.KindTime:
+		if x, ok := value.(time.Time); ok {
+			buf.WriteByte('\x01')
+			encodeTimeValue(buf, x)
+		} else {
+			buf.WriteByte('\x00')
+		}
+	default:
+		return fmt.Errorf("unsupported index column kind: %v", kind)
+	}
+
 	return nil
 }
 
@@ -554,28 +564,11 @@ func (index *Index) decodeIndexKey(indexKey *bytes.Reader) (*IndexItem, error) {
 		} else if nullFlag != '\x01' {
 			return nil, fmt.Errorf("null flag index corrupted")
 		}
-		var err error
-		switch col.Kind {
-		case sqltypes.KindFloat64:
-			item.Value[col.Key], err = decodeFloatValue(indexKey)
-		case sqltypes.KindFloat32:
-			n, err := decodeFloatValue(indexKey)
-			if err == nil {
-				item.Value[col.Key] = float32(n)
-			}
-		case sqltypes.KindInt:
-			item.Value[col.Key], err = decodeIntValue(indexKey)
-		case sqltypes.KindBool:
-			item.Value[col.Key], err = decodeBoolValue(indexKey)
-		case sqltypes.KindString, sqltypes.KindSlice:
-			item.Value[col.Key], err = decodeStringValue(indexKey)
-		case sqltypes.KindTime:
-			var t time.Time
-			t, err = decodeTimeValue(indexKey)
-			item.Value[col.Key] = t.Local()
-		default:
-			return nil, fmt.Errorf("unsupported index column kind %v", col.Kind)
+		kind := col.Kind
+		if kind == sqltypes.KindSlice {
+			kind = col.ElmtKind
 		}
+		err := index.decodeIndexKeyByKind(indexKey, kind, col.Key, &item)
 		if err != nil {
 			return nil, fmt.Errorf("failed to decode index value: %w", err)
 		}
@@ -586,6 +579,33 @@ func (index *Index) decodeIndexKey(indexKey *bytes.Reader) (*IndexItem, error) {
 	}
 	item.Key = binary.BigEndian.Uint64(buf)
 	return &item, nil
+}
+
+func (index *Index) decodeIndexKeyByKind(indexKey *bytes.Reader, kind sqltypes.Kind, colKey string, item *IndexItem) error {
+	var err error
+	switch kind {
+	case sqltypes.KindFloat64:
+		item.Value[colKey], err = decodeFloatValue(indexKey)
+	case sqltypes.KindFloat32:
+		var n float64
+		n, err = decodeFloatValue(indexKey)
+		if err == nil {
+			item.Value[colKey] = float32(n)
+		}
+	case sqltypes.KindInt:
+		item.Value[colKey], err = decodeIntValue(indexKey)
+	case sqltypes.KindBool:
+		item.Value[colKey], err = decodeBoolValue(indexKey)
+	case sqltypes.KindString, sqltypes.KindSlice:
+		item.Value[colKey], err = decodeStringValue(indexKey)
+	case sqltypes.KindTime:
+		var t time.Time
+		t, err = decodeTimeValue(indexKey)
+		item.Value[colKey] = t.Local()
+	default:
+		return fmt.Errorf("unsupported index column kind %v", kind)
+	}
+	return err
 }
 
 type IndexItem struct {

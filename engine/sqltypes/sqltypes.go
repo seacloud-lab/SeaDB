@@ -546,10 +546,11 @@ type TableStats struct {
 }
 
 type ColumnStats struct {
-	CreatedAt int64    `json:"created_at"`
-	RowCount  int64    `json:"row_count"`
-	NullFreq  float64  `json:"null_freq"`
-	Buckets   []Bucket `json:"buckets"`
+	CreatedAt     int64    `json:"created_at"`
+	RowCount      int64    `json:"row_count"`
+	NullFreq      float64  `json:"null_freq"`
+	ElementsCount float64  `json:"elements_count"`
+	Buckets       []Bucket `json:"buckets"`
 }
 
 type Bucket struct {

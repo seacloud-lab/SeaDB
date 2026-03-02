@@ -21,6 +21,10 @@ var (
 	HashGroupCost float64
 
 	ErrExecCostExceeded = errors.New("execution cost exceeded")
+
+	// When the table is small, FoundationDB may estimate the table size randomly(tableSize = 0 or tableSize != 0), which can lead to different execution plans being chosen in the ci environment.
+	// Therefore, in the ci environment, EstimateRowSize is set to true so that the row size is estimated only based on columns.
+	EstimateRowSize = false
 )
 
 type SelectPlanner struct {
@@ -444,7 +448,7 @@ func (planner *SelectPlanner) attachStatistics() error {
 					tableStats.SizePerItem[indexID] = float64(indexSize) / float64(stats.RowCount)
 				}
 			}
-			if tableStats.SizePerRow == 0 {
+			if tableStats.SizePerRow == 0 || EstimateRowSize {
 				tableStats.SizePerRow = estimateRowSizeByColumns(table.Columns)
 			}
 			planner.tableStats[TableKey(kvBase.ID, table.Id)] = &tableStats
@@ -988,7 +992,7 @@ func (planner *SelectPlanner) buildJoinNodeLoopJoinPlans(root, outerTable, inner
 		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, isPrimaryKey, cond, planner.tableStats)
 
 		plan := plans.NewLoopJoinPlan(
-			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, nil, mixPredicates(root.predicates), root.joinType, root.onExpr,
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, nil, mixPredicates(root.predicates), root.joinType, root.onExpr, cond.OpType,
 		).AddChild(item.Plan)
 		plan.Cost.StartUpCost = item.Plan.Cost.StartUpCost
 		plan.Cost.OverallCost = overallCost
@@ -1046,6 +1050,11 @@ func (planner *SelectPlanner) buildJoinNodeMergeJoinPlans(root, outerTable, inne
 
 		cheapest PlanGroupItem
 	)
+
+	// List columns cannot be used in merge join with regular columns.
+	if cond.OpType == plans.JoinOpIn {
+		return
+	}
 
 	for i, item := range outerTable.plans.OItems() {
 		if i == 0 || item.Plan.Cost.OverallCost < cheapest.Plan.Cost.OverallCost {
@@ -1206,6 +1215,18 @@ func (planner *SelectPlanner) buildJoinNodeHashJoinPlans(root, outerTable, inner
 		cond.SwapT1T2()
 	}
 
+	// Only tables with regular columns are selected to build hash tables, because for list columns, the number of keys is usually small,
+	// and building hash tables for them is inefficient.
+	if cond.ListColumnKey != "" && cond.ListColumnKey == cond.Column2Key {
+		if root.joinType == ast.InnerJoin {
+			oplan1, oplan2 = oplan2, oplan1
+			splan1, splan2 = splan2, splan1
+			cond.SwapT1T2()
+		} else {
+			return
+		}
+	}
+
 	splan2 = oplan2
 	startupCost := splan1.Plan.Cost.StartUpCost + splan2.Plan.Cost.OverallCost + costHash(splan2.Plan.Cost.OutputRows)
 	overallCost := oplan1.Plan.Cost.OverallCost + oplan2.Plan.Cost.OverallCost + costHash(oplan2.Plan.Cost.OutputRows)
@@ -1224,7 +1245,7 @@ func (planner *SelectPlanner) buildJoinNodeHashJoinPlans(root, outerTable, inner
 	hjMemTracker.Consume(memSize)
 	if p := root.plans.GetSPlan(splan1.Key); p == nil || startupCost < p.Cost.StartUpCost {
 		plan := plans.NewHashJoinPlan(
-			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), root.joinType, onExpr,
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), root.joinType, onExpr, cond.OpType,
 		).AddChild(splan1.Plan, splan2.Plan)
 		plan.Cost.StartUpCost = startupCost
 		plan.Cost.OverallCost = splan1.Plan.Cost.OverallCost + splan2.Plan.Cost.OverallCost + costHash(splan2.Plan.Cost.OutputRows)
@@ -1236,7 +1257,7 @@ func (planner *SelectPlanner) buildJoinNodeHashJoinPlans(root, outerTable, inner
 
 	if p := root.plans.GetOPlan(oplan1.Key); p == nil || overallCost < p.Cost.OverallCost {
 		plan := plans.NewHashJoinPlan(
-			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), root.joinType, onExpr,
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), root.joinType, onExpr, cond.OpType,
 		).AddChild(oplan1.Plan, oplan2.Plan)
 		plan.Cost.StartUpCost = oplan1.Plan.Cost.StartUpCost + oplan2.Plan.Cost.OverallCost + costHash(oplan2.Plan.Cost.OutputRows)
 		plan.Cost.OverallCost = overallCost
@@ -1331,7 +1352,7 @@ func (planner *SelectPlanner) buildLoopJoinPlans(ts, outerTable, innerTable *Tab
 		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, isPrimaryKey, cond, planner.tableStats)
 
 		plan := plans.NewLoopJoinPlan(
-			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, mixPredicates(innerTable.predicates), mixPredicates(ts.predicates), ast.InnerJoin, nil,
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, mixPredicates(innerTable.predicates), mixPredicates(ts.predicates), ast.InnerJoin, nil, cond.OpType,
 		).AddChild(item.Plan)
 		plan.Cost.StartUpCost = item.Plan.Cost.StartUpCost
 		plan.Cost.OverallCost = overallCost
@@ -1412,6 +1433,11 @@ func (planner *SelectPlanner) buildMergeJoinPlans(ts, outerTable, innerTable *Ta
 
 		cheapest PlanGroupItem
 	)
+
+	// List columns cannot be used in merge join with regular columns.
+	if cond.OpType == plans.JoinOpIn {
+		return
+	}
 
 	for i, item := range outerTable.plans.OItems() {
 		if i == 0 || item.Plan.Cost.OverallCost < cheapest.Plan.Cost.OverallCost {
@@ -1552,6 +1578,14 @@ func (planner *SelectPlanner) buildHashJoinPlans(ts, outerTable, innerTable *Tab
 		cond.SwapT1T2()
 	}
 
+	// Only tables with regular columns are selected to build hash tables, because for list columns, the number of keys is usually small,
+	// and building hash tables for them is inefficient.
+	if cond.ListColumnKey != "" && cond.ListColumnKey == cond.Column2Key {
+		oplan1, oplan2 = oplan2, oplan1
+		splan1, splan2 = splan2, splan1
+		cond.SwapT1T2()
+	}
+
 	splan2 = oplan2
 	startupCost := splan1.Plan.Cost.StartUpCost + splan2.Plan.Cost.OverallCost + costHash(splan2.Plan.Cost.OutputRows)
 	overallCost := oplan1.Plan.Cost.OverallCost + oplan2.Plan.Cost.OverallCost + costHash(oplan2.Plan.Cost.OutputRows)
@@ -1567,7 +1601,7 @@ func (planner *SelectPlanner) buildHashJoinPlans(ts, outerTable, innerTable *Tab
 
 	if p := ts.plans.GetSPlan(splan1.Key); p == nil || startupCost < p.Cost.StartUpCost {
 		plan := plans.NewHashJoinPlan(
-			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), ast.InnerJoin, nil,
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), ast.InnerJoin, nil, cond.OpType,
 		).AddChild(splan1.Plan, splan2.Plan)
 		plan.Cost.StartUpCost = startupCost
 		plan.Cost.OverallCost = splan1.Plan.Cost.OverallCost + splan2.Plan.Cost.OverallCost + costHash(splan2.Plan.Cost.OutputRows)
@@ -1579,7 +1613,7 @@ func (planner *SelectPlanner) buildHashJoinPlans(ts, outerTable, innerTable *Tab
 
 	if p := ts.plans.GetOPlan(oplan1.Key); p == nil || overallCost < p.Cost.OverallCost {
 		plan := plans.NewHashJoinPlan(
-			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), ast.InnerJoin, nil,
+			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), ast.InnerJoin, nil, cond.OpType,
 		).AddChild(oplan1.Plan, oplan2.Plan)
 		plan.Cost.StartUpCost = oplan1.Plan.Cost.StartUpCost + oplan2.Plan.Cost.OverallCost + costHash(oplan2.Plan.Cost.OutputRows)
 		plan.Cost.OverallCost = overallCost

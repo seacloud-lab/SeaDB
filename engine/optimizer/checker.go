@@ -83,7 +83,7 @@ type queryContext struct {
 	skipLimit bool
 }
 
-// JoinCondition stores conditions like "table1.column1 = table2.column2"
+// JoinCondition stores conditions like "table1.column1 = table2.column2" or "table1.column1 in table2.list_column"
 type JoinCondition struct {
 	Base1ID     string
 	Table1ID    string
@@ -95,8 +95,11 @@ type JoinCondition struct {
 	Table2Name  string
 	Column2Key  string
 	Column2Name string
+	// When the join condition is specified using an IN expression, ListColumnKey represents the column key of the list column.
+	ListColumnKey string
 
-	Expr ast.ExprNode
+	Expr   ast.ExprNode
+	OpType plan.JoinOpType
 }
 
 func (c *JoinCondition) SwapT1T2() {
@@ -1245,6 +1248,39 @@ func extractJoinConditions(qc *queryContext, node ast.ExprNode) []JoinCondition 
 			Column2Key:  exprR.Key,
 			Column2Name: exprR.Name,
 			Expr:        x,
+			OpType:      plan.JoinOpEqual,
+		}
+
+		conds = append(conds, condition)
+	case *ast.PatternInExpr:
+		if x.Not || x.List != nil {
+			break
+		}
+		exprL, ok := x.Expr.(*ast.ColumnNameExpr)
+		if !ok {
+			break
+		}
+		exprR, ok := x.ListColumn.(*ast.ColumnNameExpr)
+		if !ok {
+			break
+		}
+		if exprL.BaseID == exprR.BaseID && exprL.Table == exprR.Table {
+			break
+		}
+		condition := JoinCondition{
+			Base1ID:       exprL.BaseID,
+			Table1ID:      exprL.TableID,
+			Table1Name:    exprL.Table,
+			Column1Key:    exprL.Key,
+			Column1Name:   exprL.Name,
+			Base2ID:       exprR.BaseID,
+			Table2ID:      exprR.TableID,
+			Table2Name:    exprR.Table,
+			Column2Key:    exprR.Key,
+			Column2Name:   exprR.Name,
+			ListColumnKey: exprR.Key,
+			Expr:          x,
+			OpType:        plan.JoinOpIn,
 		}
 
 		conds = append(conds, condition)

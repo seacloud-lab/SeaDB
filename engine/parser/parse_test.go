@@ -60,6 +60,7 @@ func TestParse(t *testing.T) {
 		{"SELECT ~123", nil},
 		{"SELECT NOT 123", nil},
 		{"SELECT * from tb1 where id in (2, 4)", nil},
+		{"SELECT * from tb1 where id in list", nil},
 		{"SELECT * from tb1 where id = [2.0, 4]", nil},
 		{"SELECT * from tb1 where id = [2, 4.0]", nil},
 		{"SELECT * from tb1 a, tb2 b where a.id <> b.id", nil},
