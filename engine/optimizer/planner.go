@@ -21,6 +21,10 @@ var (
 	HashGroupCost float64
 
 	ErrExecCostExceeded = errors.New("execution cost exceeded")
+
+	// When the table is small, FoundationDB may estimate the table size randomly(tableSize = 0 or tableSize != 0), which can lead to different execution plans being chosen in the ci environment.
+	// Therefore, in the ci environment, EstimateRowSize is set to true so that the row size is estimated only based on columns.
+	EstimateRowSize = false
 )
 
 type SelectPlanner struct {
@@ -444,7 +448,7 @@ func (planner *SelectPlanner) attachStatistics() error {
 					tableStats.SizePerItem[indexID] = float64(indexSize) / float64(stats.RowCount)
 				}
 			}
-			if tableStats.SizePerRow == 0 {
+			if tableStats.SizePerRow == 0 || EstimateRowSize {
 				tableStats.SizePerRow = estimateRowSizeByColumns(table.Columns)
 			}
 			planner.tableStats[TableKey(kvBase.ID, table.Id)] = &tableStats

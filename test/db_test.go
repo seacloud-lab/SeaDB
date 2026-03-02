@@ -54,6 +54,7 @@ func testMain(m *testing.M) int {
 	service.Init()
 	execute.Init(option.Storage.DataDir)
 	optimizer.Init(option.GetDefaultSQLOptions())
+	optimizer.EstimateRowSize = true
 	if err := initBMBase(testdata); err != nil {
 		fmt.Println(err)
 		return 1
