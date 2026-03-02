@@ -36,7 +36,10 @@ type Config struct {
 		TransactionTimeout         int    // unit: second
 		TransactionTimeoutDuration string `envconfig:"SEADB_TRANSACTION_TIMEOUT" default:"300s"`
 		QueryPerMinuteLimit        int64  `envconfig:"SEADB_QUERY_PER_MINUTE_LIMIT" default:"50000"`
-		PrivateKey                 string `envconfig:"JWT_PRIVATE_KEY"`
+		RequestTimeout             int    // unit: second
+		RequestTimeoutDuration     string `envconfig:"SEADB_REQUEST_TIMEOUT" default:"30s"`
+
+		PrivateKey string `envconfig:"JWT_PRIVATE_KEY"`
 	}
 
 	Profile struct {
@@ -166,6 +169,12 @@ func processHumanConfig(conf *Config) {
 		conf.General.TransactionTimeout = val
 	} else {
 		conf.General.TransactionTimeout = 300
+	}
+
+	if val, err := utils.ParseHumanDuration(conf.General.RequestTimeoutDuration, time.Second); err == nil {
+		conf.General.RequestTimeout = val
+	} else {
+		conf.General.RequestTimeout = 30
 	}
 
 	if val, err := utils.ParseHumanDuration(conf.Backup.BackupIntervalDuration, time.Second); err == nil {
