@@ -196,6 +196,12 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: err.Error(),
 				Code:    http.StatusBadRequest,
 			}
+		case errors.Is(err, context.DeadlineExceeded):
+			requestStatus = RequestStatusTimeout
+			return &appError{
+				Message: err.Error(),
+				Code:    http.StatusRequestTimeout,
+			}
 		default:
 			return &appError{
 				Error:   err,
@@ -341,6 +347,12 @@ func queryMultiBasesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			return &appError{
 				Message: err.Error(),
 				Code:    http.StatusBadRequest,
+			}
+		case errors.Is(err, context.DeadlineExceeded):
+			requestStatus = RequestStatusTimeout
+			return &appError{
+				Message: err.Error(),
+				Code:    http.StatusRequestTimeout,
 			}
 		default:
 			return &appError{

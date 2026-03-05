@@ -67,6 +67,7 @@ type RequestStatus string
 const RequestStatusSuccess RequestStatus = "success"
 const RequestStatusCanceled RequestStatus = "canceled"
 const RequestStatusFailed RequestStatus = "failed"
+const RequestStatusTimeout RequestStatus = "timeout"
 
 func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var (
@@ -139,15 +140,28 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		requestTotal.WithLabelValues(fn.name, r.Method).Inc()
 	}()
 
+	// Support setting request timeouts to prevent a single request from consuming excessive resources.
+	if option.General.RequestTimeout > 0 {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(option.General.RequestTimeout)*time.Second)
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
+
 	appErr := fn.fn(w, r)
 	if appErr == nil {
 		requestStatus = RequestStatusSuccess
 		return
 	}
-	if errors.Is(appErr.Error, context.Canceled) {
+	switch {
+	case errors.Is(appErr.Error, context.Canceled):
 		w.WriteHeader(http.StatusBadRequest)
 		w.Write([]byte(`{"error_message":"request canceled"}`))
 		requestStatus = RequestStatusCanceled
+		return
+	case errors.Is(appErr.Error, context.DeadlineExceeded):
+		w.WriteHeader(http.StatusRequestTimeout)
+		w.Write([]byte(`{"error_message":"request timeout"}`))
+		requestStatus = RequestStatusTimeout
 		return
 	}
 
