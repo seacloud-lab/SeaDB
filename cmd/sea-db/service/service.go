@@ -19,20 +19,38 @@ var (
 	AccessLog = log.New()
 	SlowLog   = log.New()
 
+	server          *http.Server
 	reqInfoData     = ReqInfoData{Data: make(map[string]*utils.ReqInfo)}
 	tokenVerifier   *utils.TokenVerifier
 	enableStdLogOut bool
 )
 
-func Init() {
+func Init() error {
 	tokenVerifier = utils.NewTokenVerifier(option.General.PrivateKey)
 
 	AccessLog.SetFormatter(utils.NewLogFormatter("sea-db-access", utils.AccessLog))
 	SlowLog.SetFormatter(utils.NewLogFormatter("sea-db-access", utils.AccessLog))
 	enableStdLogOut = utils.LogToStdout()
+
+	server = newServer()
+	go serve()
+
+	return nil
 }
 
-func NewServer() *http.Server {
+func Shutdown() {
+	stopAllQueryReq()
+	server.Shutdown(context.Background())
+}
+
+func serve() {
+	err := server.ListenAndServe()
+	if err != nil && err != http.ErrServerClosed {
+		log.Error(fmt.Errorf("failed to serve http server: %w", err))
+	}
+}
+
+func newServer() *http.Server {
 	server := new(http.Server)
 	server.Addr = fmt.Sprintf("%s:%d", option.General.Host, option.General.Port)
 	server.Handler = NewHTTPRouter()
@@ -236,7 +254,7 @@ func NewHTTPRouter() *mux.Router {
 	return r
 }
 
-func StopAllQueryReq() {
+func stopAllQueryReq() {
 	reqInfoData.mux.Lock()
 	reqMWCancel()
 	for _, req := range reqInfoData.Data {

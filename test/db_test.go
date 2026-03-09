@@ -44,7 +44,7 @@ func TestMain(m *testing.M) {
 }
 
 func testMain(m *testing.M) int {
-	option.LoadOptions()
+	option.Load()
 	option.Others.Env = "test"
 	option.Storage.DataDir = "testdata/data"
 	option.SQL.DefaultResultRows = 10000
