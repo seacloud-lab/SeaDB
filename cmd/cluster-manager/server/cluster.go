@@ -5,13 +5,15 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
 
 	"github.com/seafileltd/sea-db/cluster/etcd"
 )
 
 type ClusterNode struct {
-	ID  int    `json:"id"`
-	URL string `json:"url"`
+	ID        int    `json:"id"`
+	URL       string `json:"url"`
+	DeletedAt string `json:"deleted_at,omitempty"`
 }
 
 type ListClusterNodesRequest struct {
@@ -29,11 +31,15 @@ func listClusterNodes(ctx *APIContext, req ListClusterNodesRequest) error {
 	}
 
 	var rsp ListClusterNodesResponse
-	for _, node := range cluster.Nodes {
-		rsp.Nodes = append(rsp.Nodes, ClusterNode{
-			ID:  node.ID,
-			URL: node.URL,
-		})
+	for _, item := range cluster.Nodes {
+		node := ClusterNode{
+			ID:  item.ID,
+			URL: item.URL,
+		}
+		if item.DeletedAt != 0 {
+			node.DeletedAt = time.Unix(item.DeletedAt, 0).Format(time.RFC3339)
+		}
+		rsp.Nodes = append(rsp.Nodes, node)
 	}
 
 	ctx.SetResponse(rsp)
@@ -135,10 +141,15 @@ func deleleClusterNodes(ctx *APIContext, req DeleteClusterNodesRequest) error {
 		return err
 	}
 
+	deletedAt := time.Now().Unix()
 	for _, id := range req.NodeIDs {
-		cluster.Nodes = slices.DeleteFunc(cluster.Nodes,
-			func(n etcd.ClusterNode) bool { return n.ID == id },
+		i := slices.IndexFunc(cluster.Nodes,
+			func(node etcd.ClusterNode) bool { return node.ID == id },
 		)
+		if i < 0 {
+			continue
+		}
+		cluster.Nodes[i].DeletedAt = deletedAt
 	}
 
 	err = etcd.SetClusterNode(cluster)

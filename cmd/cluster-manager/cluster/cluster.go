@@ -55,17 +55,27 @@ func watchCluster() {
 // - Computes a fair distribution (either floor or floor+1 per node).
 // - Collects surplus prefixes into a pool and distributes to nodes with deficits.
 func updateAssigns() error {
-	// 1) fetch heartbeats
+	// 1) fetch heartbeats and cluster nodes
 	hbs, err := etcd.ListHeartbeats(closer.Ctx())
 	if err != nil {
 		return fmt.Errorf("failed to list heartbeats: %w", err)
 	}
+	cluster, _, err := etcd.GetClusterNodes(closer.Ctx())
+	if err != nil {
+		return fmt.Errorf("failed to get cluster nodes: %w", err)
+	}
 
-	// 2) filter expired heartbeats (older than 60 seconds)
+	// 2) filter expired heartbeats and deleted nodes
 	cutoff := time.Now().Add(-60 * time.Second)
 	alive := make(map[int]struct{})
 	for _, hb := range hbs {
 		if time.Unix(hb.Last, 0).Before(cutoff) {
+			continue
+		}
+		i := slices.IndexFunc(cluster.Nodes,
+			func(node etcd.ClusterNode) bool { return node.ID == hb.NodeID },
+		)
+		if i >= 0 && cluster.Nodes[i].DeletedAt != 0 {
 			continue
 		}
 		alive[hb.NodeID] = struct{}{}

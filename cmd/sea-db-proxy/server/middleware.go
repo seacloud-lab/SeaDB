@@ -24,8 +24,6 @@ var (
 type APIContext struct {
 	r *http.Request
 
-	user string
-
 	internal struct {
 		w      http.ResponseWriter
 		hijack bool

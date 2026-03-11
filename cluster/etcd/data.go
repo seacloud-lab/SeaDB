@@ -17,8 +17,9 @@ type ClusterNodes struct {
 }
 
 type ClusterNode struct {
-	ID  int    `json:"id"`
-	URL string `json:"url"`
+	ID        int    `json:"id"`
+	URL       string `json:"url"`
+	DeletedAt int64  `json:"deleted_at,string,omitempty"`
 }
 
 func GetClusterNodes(ctx context.Context) (*ClusterNodes, int64, error) {
@@ -64,7 +65,7 @@ func SetClusterNode(nodes *ClusterNodes) error {
 // NodeID is not stored in JSON; it's derived from the key name.
 type Heartbeat struct {
 	NodeID int   `json:"-"`
-	Last   int64 `json:"last"`
+	Last   int64 `json:"last,string"`
 }
 
 // ListHeartbeats fetches heartbeat entries from etcd under the configured prefix.

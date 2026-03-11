@@ -61,7 +61,7 @@ func DrawRouters() {
 	// = API for Cluster Manager
 
 	route("GET /cluster/nodes", managerAPI)
-	route("POST /cluser/nodes", managerAPI)
+	route("POST /cluster/nodes", managerAPI)
 	route("PUT /cluster/nodes", managerAPI)
 	route("DELETE /cluster/nodes", managerAPI)
 
