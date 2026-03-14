@@ -6,81 +6,70 @@ import (
 	"math"
 	"time"
 
+	"github.com/seafileltd/sea-db/utils"
+
 	etcd "go.etcd.io/etcd/client/v3"
+	"go.etcd.io/etcd/client/v3/concurrency"
 )
 
 type WatchEvent struct {
 	Err error
 }
 
-func WatchClusterNodes(ctx context.Context, rev int64) <-chan WatchEvent {
-	ctx, cancel := context.WithCancel(ctx)
-	ctx = etcd.WithRequireLeader(ctx)
-
+func WatchClusterNodes(ctx context.Context, rev int64) *utils.Iter[int64] {
 	key := fmt.Sprintf("%s/cluster/nodes", namespace)
-	watcher := client.Watch(
-		ctx, key,
-		etcd.WithRev(rev+1),
-		etcd.WithProgressNotify(),
-	)
-
-	events := make(chan WatchEvent)
-	go watchUpdates(ctx, cancel, watcher, events)
-
-	return events
+	return watchUpdates(ctx, rev, key, false)
 }
 
-func WatchAssigns(ctx context.Context, rev int64) <-chan WatchEvent {
-	ctx, cancel := context.WithCancel(ctx)
-	ctx = etcd.WithRequireLeader(ctx)
-
-	prefix := fmt.Sprintf("%s/assign/", namespace)
-	watcher := client.Watch(
-		ctx, prefix,
-		etcd.WithPrefix(),
-		etcd.WithRev(rev+1),
-		etcd.WithProgressNotify(),
-	)
-
-	events := make(chan WatchEvent)
-	go watchUpdates(ctx, cancel, watcher, events)
-
-	return events
+func WatchAssigns(ctx context.Context, rev int64) *utils.Iter[int64] {
+	key := fmt.Sprintf("%s/assign/", namespace)
+	return watchUpdates(ctx, rev, key, true)
 }
 
-func watchUpdates(ctx context.Context, cancel context.CancelFunc, watcher etcd.WatchChan, events chan<- WatchEvent) {
-	defer cancel()
-	defer close(events)
+func watchUpdates(ctx context.Context, rev int64, key string, prefix bool) *utils.Iter[int64] {
+	return utils.NewIter(func(yield func(int64) bool) error {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
 
-	timer := time.NewTimer(time.Duration(math.MaxInt64))
-	defer timer.Stop()
+		ctx = etcd.WithRequireLeader(ctx)
+		opts := []etcd.OpOption{etcd.WithRev(rev)}
+		if prefix {
+			opts = append(opts, etcd.WithPrefix())
+		}
 
-	var event WatchEvent
-	for {
-		select {
-		case <-ctx.Done():
-			return
+		timer := time.AfterFunc(timeout, cancel)
+		watch := client.Watch(ctx, key, opts...)
+		session, err := concurrency.NewSession(client,
+			concurrency.WithContext(ctx),
+			concurrency.WithTTL(3),
+		)
+		timer.Stop()
+		if err != nil {
+			return fmt.Errorf("failed to watch etcd: %w", err)
+		}
+		defer session.Close()
 
-		case rsp := <-watcher:
-			err := rsp.Err()
-
-			// progress notifications may have no events
-			if err == nil && len(rsp.Events) == 0 {
-				continue
-			}
-
-			event = WatchEvent{
-				Err: err,
-			}
-
-			timer.Reset(time.Second * 3)
-
-		case <-timer.C:
+		timer = time.NewTimer(time.Duration(math.MaxInt64))
+		defer timer.Stop()
+		for {
 			select {
 			case <-ctx.Done():
-				return
-			case events <- event:
+				return nil
+
+			case <-session.Done():
+				return fmt.Errorf("etcd session closed")
+
+			case item := <-watch:
+				if item.Err() != nil {
+					return fmt.Errorf("failed to watch etcd: %w", err)
+				}
+				if len(item.Events) == 0 {
+					continue
+				}
+				if !yield(item.Header.Revision) {
+					return nil
+				}
 			}
 		}
-	}
+	})
 }

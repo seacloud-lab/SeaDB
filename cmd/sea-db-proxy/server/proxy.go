@@ -8,68 +8,95 @@ import (
 	"github.com/seafileltd/sea-db/cmd/sea-db/service"
 	"github.com/seafileltd/sea-db/engine/parser"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
+	"github.com/seafileltd/sea-db/utils"
+
+	"github.com/gorilla/mux"
 )
 
-func managerAPI(ctx *APIContext, _ SkipParsingRequest) error {
+func managerAPI(w http.ResponseWriter, r *http.Request) *appError {
 	if managerProxy == nil {
-		ctx.SetError(http.StatusServiceUnavailable, "cluster manager is not configured for the proxy")
-		return nil
+		return &appError{
+			Code:    http.StatusServiceUnavailable,
+			Message: "cluster manager is not configured for the proxy",
+		}
 	}
 
-	managerProxy.ServeHTTP(ctx.ResponseWriter(), ctx.r)
+	managerProxy.ServeHTTP(w, r)
 	return nil
 }
 
 type QueryRequest = service.QueryRequest
 
-func queryAPI(ctx *APIContext, req QueryRequest) error {
+func queryAPI(w http.ResponseWriter, r *http.Request) *appError {
+	req, appErr := parseJSON[QueryRequest](r)
+	if appErr != nil {
+		return appErr
+	}
+
 	node, err := parser.Parse(req.Sql)
 	if err != nil {
-		ctx.SetError(http.StatusBadRequest, err.Error())
-		return nil
+		return &utils.AppError{
+			Code:    http.StatusBadRequest,
+			Message: err.Error(),
+		}
 	}
 
 	switch node.(type) {
 	case *ast.SelectStmt, *ast.ExplainStmt:
-		return memberReadAPI(ctx, req)
+		return memberReadAPI(w, r)
 	default:
-		return memberWriteAPI(ctx, req)
+		return memberWriteAPI(w, r)
 	}
 }
 
-func memberReadAPI(ctx *APIContext, _ SkipParsingRequest) error {
+func memberReadAPI(w http.ResponseWriter, r *http.Request) *appError {
 	id, err := cluster.GetRandNodeID()
 	if err != nil {
-		ctx.SetError(http.StatusInternalServerError, "internal server error")
-		return fmt.Errorf("failed to get rand node id: %w", err)
+		return &appError{
+			Code:    http.StatusInternalServerError,
+			Message: "internal server error",
+			Error:   fmt.Errorf("failed to get rand node id: %w", err),
+		}
 	}
 	proxy, err := getMemberProxy(id)
 	if err != nil {
-		ctx.SetError(http.StatusInternalServerError, "internal server error")
-		return fmt.Errorf("failed to get member proxy: %w", err)
+		return &appError{
+			Code:    http.StatusInternalServerError,
+			Message: "internal server error",
+			Error:   fmt.Errorf("failed to get member proxy: %w", err),
+		}
 	}
 
-	proxy.ServeHTTP(ctx.ResponseWriter(), ctx.r)
+	proxy.ServeHTTP(w, r)
 	return nil
 }
 
-func memberWriteAPI(ctx *APIContext, _ SkipParsingRequest) error {
-	baseID := ctx.r.PathValue("base_id")
+func memberWriteAPI(w http.ResponseWriter, r *http.Request) *appError {
+	baseID := mux.Vars(r)["base_id"]
 	if baseID == "" {
-		ctx.SetError(http.StatusInternalServerError, "internal server error")
-		return fmt.Errorf("failed to get base id from url")
+		return &appError{
+			Code:    http.StatusInternalServerError,
+			Message: "internal server error",
+			Error:   fmt.Errorf("failed to get base id from url"),
+		}
 	}
 	id, err := cluster.GetNodeID(baseID)
 	if err != nil {
-		ctx.SetError(http.StatusInternalServerError, "internal server error")
-		return fmt.Errorf("failed to get node id for base %v: %w", baseID, err)
+		return &appError{
+			Code:    http.StatusInternalServerError,
+			Message: "internal server error",
+			Error:   fmt.Errorf("failed to get node id for base %v: %w", baseID, err),
+		}
 	}
 	proxy, err := getMemberProxy(id)
 	if err != nil {
-		ctx.SetError(http.StatusInternalServerError, "internal server error")
-		return fmt.Errorf("failed to get member proxy: %w", err)
+		return &appError{
+			Code:    http.StatusInternalServerError,
+			Message: "internal server error",
+			Error:   fmt.Errorf("failed to get member proxy: %w", err),
+		}
 	}
 
-	proxy.ServeHTTP(ctx.ResponseWriter(), ctx.r)
+	proxy.ServeHTTP(w, r)
 	return nil
 }

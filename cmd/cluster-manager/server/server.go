@@ -5,24 +5,30 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	_ "net/http/pprof"
+	"strings"
 
 	"github.com/seafileltd/sea-db/cmd/cluster-manager/config"
 
+	"github.com/gorilla/mux"
 	log "github.com/sirupsen/logrus"
 )
 
 var (
 	server *http.Server = new(http.Server)
+	router *mux.Router  = mux.NewRouter()
 )
 
 func Start() error {
+	server.Handler = http.HandlerFunc(stripSlash)
+	router.Use(outputLog)
+	router.Use(recoverErr)
+	DrawRouters()
+
 	addr := net.JoinHostPort(config.Env.Host, config.Env.Port)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
-	DrawRouters()
 	go serve(ln)
 
 	return nil
@@ -40,21 +46,26 @@ func serve(ln net.Listener) {
 }
 
 func DrawRouters() {
-	http.HandleFunc("/", defaultAPI)
-	// Profiling handlers are automatically registered at the /debug/pprof endpoint.
-
 	route("GET /cluster/nodes", listClusterNodes)
 	route("POST /cluster/nodes", createClusterNodes)
 	route("PUT /cluster/nodes", updateClusterNodes)
 	route("DELETE /cluster/nodes", deleleClusterNodes)
 }
 
-func defaultAPI(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusNotFound)
+func stripSlash(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" && strings.HasSuffix(r.URL.Path, "/") {
+		req := r.Clone(r.Context())
+		req.URL.Path = strings.TrimRight(r.URL.Path, "/")
+		if req.URL.Path == "" {
+			req.URL.Path = "/"
+		}
+		router.ServeHTTP(w, req)
+	} else {
+		router.ServeHTTP(w, r)
+	}
 }
 
-func route[T any](pattern string, api func(*APIContext, T) error) {
-	http.Handle(pattern, APIHandler[T]{api: api})
+func route(pattern string, handler appHandler) {
+	items := strings.Split(pattern, " ")
+	router.Methods(items[0]).Path(items[1]).Handler(handler)
 }

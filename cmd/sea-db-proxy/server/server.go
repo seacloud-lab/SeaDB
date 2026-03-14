@@ -6,18 +6,19 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
-	_ "net/http/pprof"
 	"strings"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db-proxy/config"
 
 	"github.com/dgraph-io/ristretto/z"
+	"github.com/gorilla/mux"
 	log "github.com/sirupsen/logrus"
 )
 
 var (
 	closer *z.Closer    = z.NewCloser(0)
 	server *http.Server = new(http.Server)
+	router *mux.Router  = mux.NewRouter()
 )
 
 func Start() error {
@@ -28,15 +29,18 @@ func Start() error {
 
 	members.proxies = make(map[int]*httputil.ReverseProxy)
 	closer.AddRunning(1)
-	go watchClusterNodes()
+	go syncClusterNodes()
 
 	server.Handler = http.HandlerFunc(stripSlash)
+	router.Use(outputLog)
+	router.Use(recoverErr)
+	DrawRouters()
+
 	addr := net.JoinHostPort(config.Env.Host, config.Env.Port)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
-	DrawRouters()
 	go serve(ln)
 
 	return nil
@@ -55,9 +59,6 @@ func serve(ln net.Listener) {
 }
 
 func DrawRouters() {
-	http.HandleFunc("/", defaultAPI)
-	// Profiling handlers are automatically registered at the /debug/pprof endpoint.
-
 	// = API for Cluster Manager
 
 	route("GET /cluster/nodes", managerAPI)
@@ -116,18 +117,13 @@ func stripSlash(w http.ResponseWriter, r *http.Request) {
 		if req.URL.Path == "" {
 			req.URL.Path = "/"
 		}
-		http.DefaultServeMux.ServeHTTP(w, req)
+		router.ServeHTTP(w, req)
 	} else {
-		http.DefaultServeMux.ServeHTTP(w, r)
+		router.ServeHTTP(w, r)
 	}
 }
 
-func defaultAPI(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusNotFound)
-}
-
-func route[T any](pattern string, api func(*APIContext, T) error) {
-	http.Handle(pattern, APIHandler[T]{api: api})
+func route(pattern string, handler appHandler) {
+	items := strings.Split(pattern, " ")
+	router.Methods(items[0]).Path(items[1]).Handler(handler)
 }

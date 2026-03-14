@@ -26,7 +26,7 @@ var (
 
 func Start() error {
 	closer.AddRunning(1)
-	go watchAssigns()
+	go syncAssigns()
 	return nil
 }
 
@@ -34,18 +34,18 @@ func Stop() {
 	closer.SignalAndWait()
 }
 
-func watchAssigns() {
+func syncAssigns() {
 	defer func() {
 		if err := recover(); err != nil {
-			log.Errorf("watchAssigns crashed: %v\n%v", err, debug.Stack())
+			log.Errorf("syncAssigns crashed: %v\n%v", err, debug.Stack())
 		}
 		closer.Done()
 	}()
 
 	for {
-		err := updateAssigns()
+		err := watchAssigns()
 		if err != nil {
-			log.Errorf("failed to update assigns: %v", err)
+			log.Errorf("failed to watch assigns: %v", err)
 		}
 
 		select {
@@ -57,33 +57,46 @@ func watchAssigns() {
 	}
 }
 
-func updateAssigns() error {
-	for {
-		assigns, rev, err := etcd.ListAssigns(closer.Ctx())
+func watchAssigns() error {
+	rev, err := updateAssigns()
+	if err != nil {
+		return err
+	}
+	it := etcd.WatchAssigns(closer.Ctx(), rev)
+	for range it.Range() {
+		_, err = updateAssigns()
 		if err != nil {
-			return fmt.Errorf("failed to list assigns: %w", err)
-		}
-
-		cluster.mutex.Lock()
-		cluster.nodes = nil
-		cluster.prefixes = make(map[string]int)
-		for _, assign := range assigns {
-			cluster.nodes = append(cluster.nodes, assign.NodeID)
-			cluster.prefixes[assign.Prefix] = assign.NodeID
-		}
-		slices.Sort(cluster.nodes)
-		cluster.nodes = slices.Compact(cluster.nodes)
-		cluster.mutex.Unlock()
-
-		select {
-		case <-closer.HasBeenClosed():
-			return nil
-		case event := <-etcd.WatchAssigns(closer.Ctx(), rev):
-			if event.Err != nil {
-				return fmt.Errorf("failed to watch assigns: %w", event.Err)
-			}
+			return err
 		}
 	}
+
+	// Reset the cluster information when it goes out of sync.
+	cluster.mutex.Lock()
+	cluster.nodes = nil
+	cluster.prefixes = make(map[string]int)
+	cluster.mutex.Unlock()
+
+	return it.Error()
+}
+
+func updateAssigns() (int64, error) {
+	assigns, rev, err := etcd.ListAssigns(closer.Ctx())
+	if err != nil {
+		return 0, fmt.Errorf("failed to list assigns: %w", err)
+	}
+
+	cluster.mutex.Lock()
+	cluster.nodes = nil
+	cluster.prefixes = make(map[string]int)
+	for _, assign := range assigns {
+		cluster.nodes = append(cluster.nodes, assign.NodeID)
+		cluster.prefixes[assign.Prefix] = assign.NodeID
+	}
+	slices.Sort(cluster.nodes)
+	cluster.nodes = slices.Compact(cluster.nodes)
+	cluster.mutex.Unlock()
+
+	return rev, nil
 }
 
 func GetNodeID(baseID string) (int, error) {

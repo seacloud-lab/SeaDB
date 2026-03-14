@@ -51,11 +51,8 @@ func watchCluster() {
 }
 
 // updateAssigns rebalances the 256 two-hex-digit prefixes across the currently alive nodes.
-// - Filters out expired heartbeats (older than 60s).
-// - Computes a fair distribution (either floor or floor+1 per node).
-// - Collects surplus prefixes into a pool and distributes to nodes with deficits.
 func updateAssigns() error {
-	// 1) fetch heartbeats and cluster nodes
+	// fetch heartbeats and cluster nodes
 	hbs, err := etcd.ListHeartbeats(closer.Ctx())
 	if err != nil {
 		return fmt.Errorf("failed to list heartbeats: %w", err)
@@ -65,9 +62,9 @@ func updateAssigns() error {
 		return fmt.Errorf("failed to get cluster nodes: %w", err)
 	}
 
-	// 2) filter expired heartbeats and deleted nodes
+	// filter expired heartbeats and deleted nodes
 	cutoff := time.Now().Add(-60 * time.Second)
-	alive := make(map[int]struct{})
+	var alive []int
 	for _, hb := range hbs {
 		if time.Unix(hb.Last, 0).Before(cutoff) {
 			continue
@@ -78,124 +75,34 @@ func updateAssigns() error {
 		if i >= 0 && cluster.Nodes[i].DeletedAt != 0 {
 			continue
 		}
-		alive[hb.NodeID] = struct{}{}
+		alive = append(alive, hb.NodeID)
 	}
 	if len(alive) == 0 {
 		// nothing to do when no alive nodes
 		return nil
 	}
 
-	// 3) fetch current assignments
+	// fetch current assignments
 	assigns, _, err := etcd.ListAssigns(closer.Ctx())
 	if err != nil {
 		return fmt.Errorf("failed to list assigns: %w", err)
 	}
 
-	// 4) build convenient maps:
-	// nodes: map[nodeID][]prefix
-	// prefixToNode: map[prefix]nodeID
-	nodes := make(map[int][]string)
-	prefixToNode := make(map[string]int)
-	for _, as := range assigns {
-		nodes[as.NodeID] = append(nodes[as.NodeID], as.Prefix)
-		prefixToNode[as.Prefix] = as.NodeID
+	hash := make(map[string]int)
+	for _, assign := range assigns {
+		hash[assign.Prefix] = assign.NodeID
 	}
+	// Node IDs should be sorted to keep the distribute result steady.
+	slices.Sort(alive)
+	hash = distribute(alive, hash)
 
-	// 5) build initial pool
-	var pool []string
-	for id, pfx := range nodes {
-		if _, alived := alive[id]; !alived {
-			pool = append(pool, pfx...)
-		}
-	}
-	for i := range 256 {
-		pfx := fmt.Sprintf("%02x", i)
-		if _, assigned := prefixToNode[pfx]; !assigned {
-			pool = append(pool, pfx)
-		}
-	}
-
-	// 6) ensure all alive nodes exist in nodes map
-	var nodeIDs []int
-	for id := range alive {
-		if _, ok := nodes[id]; !ok {
-			nodes[id] = nil
-		}
-		nodeIDs = append(nodeIDs, id)
-	}
-	// Sort nodeIDs to make distribution deterministic (map iteration order is random).
-	slices.Sort(nodeIDs)
-
-	// 7) compute desired distribution: base count and remainder
-	total := 256
-	numNodes := len(nodeIDs)
-	base := total / numNodes
-	rem := total % numNodes
-
-	// 8) collect surplus prefixes (move to pool) and record deficits
-	deficits := make(map[int]int, numNodes)
-	for _, id := range nodeIDs {
-		want := base
-		if rem > 0 {
-			want++
-			rem--
-		}
-		current := len(nodes[id])
-		if current > want {
-			// Move surplus prefixes into pool. Keep the first 'want' prefixes for stability.
-			// Taking suffixes as surplus improves stability of retained prefixes.
-			surplus := nodes[id][want:]
-			nodes[id] = nodes[id][:want]
-			pool = append(pool, surplus...)
-		} else if current < want {
-			deficits[id] = want - current
-		}
-	}
-
-	// 9) now pool should contain exactly the total number of prefixes to distribute.
-	if len(pool) == 0 && len(deficits) == 0 {
-		return nil
-	}
-	// Shuffle pool to randomize distribution among nodes with deficits.
-	rand.Shuffle(len(pool), func(i, j int) {
-		pool[i], pool[j] = pool[j], pool[i]
-	})
-
-	// 10) verify we have enough prefixes to satisfy deficits (safety check)
-	totalNeed := 0
-	for _, n := range deficits {
-		totalNeed += n
-	}
-	if totalNeed > len(pool) {
-		return fmt.Errorf("not enough prefixes to satisfy deficits: need=%d pool=%d", totalNeed, len(pool))
-	}
-
-	// 11) assign prefixes from pool to nodes with deficits
-	var (
-		updates []etcd.Assign
-		poolIdx int
-	)
-	for _, id := range nodeIDs {
-		need := deficits[id]
-		if need == 0 {
-			continue
-		}
-		if poolIdx+need > len(pool) {
-			need = len(pool) - poolIdx
-		}
-		chunk := pool[poolIdx : poolIdx+need]
-		poolIdx += need
-
-		nodes[id] = append(nodes[id], chunk...)
-		for _, prefix := range chunk {
+	if len(hash) > 0 {
+		var updates []etcd.Assign
+		for k, v := range hash {
 			updates = append(updates, etcd.Assign{
-				NodeID: id,
-				Prefix: prefix,
+				Prefix: k, NodeID: v,
 			})
 		}
-	}
-
-	if len(updates) > 0 {
 		err := etcd.SetAssigns(updates)
 		if err != nil {
 			return fmt.Errorf("failed to set assigns: %w", err)
@@ -204,4 +111,106 @@ func updateAssigns() error {
 	}
 
 	return nil
+}
+
+func distribute(curNodeIds []int, curAssignMap map[string]int) map[string]int {
+	fullAssigns := make(map[string]struct{})
+	for i := 0; i < 1<<8; i++ {
+		fullAssigns[fmt.Sprintf("%02x", i)] = struct{}{}
+	}
+
+	curNodeMap := make(map[int]struct{})
+	for _, node := range curNodeIds {
+		curNodeMap[node] = struct{}{}
+	}
+
+	// alive nodeId -> assign list
+	curNodeAssignMap := make(map[int][]string)
+	for assign, nodeId := range curAssignMap {
+		if _, ok := curNodeMap[nodeId]; !ok {
+			// not alive
+			continue
+		}
+		if list, ok := curNodeAssignMap[nodeId]; ok {
+			curNodeAssignMap[nodeId] = append(list, assign)
+		} else {
+			list = []string{assign}
+			curNodeAssignMap[nodeId] = list
+		}
+	}
+
+	pool := make([]string, 0)
+	for id := range fullAssigns {
+		// not assign to any node
+		node, ok := curAssignMap[id]
+		if !ok {
+			pool = append(pool, id)
+			continue
+		}
+		// the node is not available
+		if _, ok := curNodeMap[node]; !ok {
+			pool = append(pool, id)
+		}
+	}
+
+	average := len(fullAssigns) / len(curNodeIds)
+	remainder := len(fullAssigns) % len(curNodeIds)
+	i := 0
+	NodeAssignResult := make(map[int][]string)
+
+	// make all nodes not exceed the average
+	for _, nodeId := range curNodeIds {
+		n := average
+		if i < remainder {
+			n++
+		}
+		i++
+		list := curNodeAssignMap[nodeId]
+		if len(list) > n {
+			pool = append(pool, list[n:]...)
+			curNodeAssignMap[nodeId] = list[:n]
+		}
+	}
+
+	// there is no need to distribute
+	if len(pool) == 0 {
+		return nil
+	}
+
+	rand.Shuffle(len(pool), func(i, j int) {
+		pool[i], pool[j] = pool[j], pool[i]
+	})
+
+	i = 0
+	for _, nodeId := range curNodeIds {
+		n := average
+		if i < remainder {
+			n++
+		}
+		i++
+
+		list := curNodeAssignMap[nodeId]
+		if n == len(list) {
+			continue
+		}
+		// n > len (list) has been guaranteed before
+		m := n - len(list)
+		NodeAssignResult[nodeId] = append(list, pool[:m]...)
+		pool = pool[m:]
+	}
+
+	updatedAssigns := make(map[string]int)
+	for node, partitions := range NodeAssignResult {
+		for _, partition := range partitions {
+			if nodeId, ok := curAssignMap[partition]; ok {
+				if nodeId != node {
+					updatedAssigns[partition] = node
+				}
+			} else {
+				updatedAssigns[partition] = node
+			}
+		}
+	}
+
+	return updatedAssigns
 }
