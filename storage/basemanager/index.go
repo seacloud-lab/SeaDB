@@ -22,6 +22,8 @@ const (
 	IndexMatchExact IndexMatchMode = iota
 	IndexMatchPrefix
 	IndexMatchContains
+
+	MaxIndexedBytes = 512
 )
 
 var (
@@ -526,6 +528,9 @@ func encodeIndexValueByKind(buf *bytes.Buffer, kind sqltypes.Kind, value any, fo
 	case sqltypes.KindString:
 		if x, ok := value.(string); ok {
 			buf.WriteByte('\x01')
+			if len(x) > MaxIndexedBytes {
+				x = x[:MaxIndexedBytes]
+			}
 			if lastColumn {
 				encodeStringValue(buf, x, forSeek)
 			} else {
@@ -672,7 +677,7 @@ func (index *Index) ScanPrimaryKey(reusedColumnIndex map[string]int, startValues
 		table := index.table
 		descriptor := table.rowSchema.Messages().ByName("Row")
 		keys := slices.Collect(maps.Keys(table.ColumnsByKey))
-		meta := sqltypes.NewKVRowMeta(descriptor, keys, reusedColumnIndex)
+		meta := sqltypes.NewKVRowMeta(descriptor, keys, reusedColumnIndex, table.FetchChunk)
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
 
 		var start []byte

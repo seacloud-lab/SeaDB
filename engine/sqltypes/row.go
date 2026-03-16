@@ -75,6 +75,7 @@ type KVRowMeta struct {
 	// ReusedColumnIndex records the mapping from repeatedly accessed columns
 	// to their corresponding indices in KVRow.ColumnCache.
 	ReusedColumnIndex map[string]int
+	FetchChunk        FetchChunkCB
 }
 
 func NewKVRow(pkey uint64, raw []byte, meta *KVRowMeta) *KVRow {
@@ -86,9 +87,10 @@ func NewKVRow(pkey uint64, raw []byte, meta *KVRowMeta) *KVRow {
 	}
 }
 
-func NewKVRowMeta(descriptor protoreflect.MessageDescriptor, keys []string, reusedColumnIndex map[string]int) *KVRowMeta {
+func NewKVRowMeta(descriptor protoreflect.MessageDescriptor, keys []string, reusedColumnIndex map[string]int, fetchChunk FetchChunkCB) *KVRowMeta {
 	var meta KVRowMeta
 	meta.Descriptor = descriptor
+	meta.FetchChunk = fetchChunk
 	meta.FieldNames = make(map[string]protoreflect.Name)
 	meta.ReusedColumnIndex = reusedColumnIndex
 
@@ -127,7 +129,7 @@ func (row *KVRow) Get(key string) any {
 	}
 
 	fieldName := row.meta.FieldNames[key]
-	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
+	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName, row.meta.FetchChunk)
 
 	if reused {
 		row.Values[columnIndex] = KVValue{
@@ -166,7 +168,7 @@ func (row *KVRow) GetWithoutCache(key string) any {
 	}
 
 	fieldName := row.meta.FieldNames[key]
-	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
+	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName, row.meta.FetchChunk)
 
 	return v
 }
@@ -209,7 +211,7 @@ func (row *KVRow) Exist(key string) bool {
 	if row.meta.Descriptor.Fields().ByName(fieldName) == nil {
 		return false
 	}
-	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
+	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName, row.meta.FetchChunk)
 
 	if reused {
 		row.Values[columnIndex] = KVValue{

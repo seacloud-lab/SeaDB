@@ -318,56 +318,179 @@ type Sequence struct {
 	key []byte
 
 	curr uint64
+
+	// When atomic is true, the sequential numbers are generated atomically;
+	// otherwise, 100 sequential numbers are generated in advance.
+	atomic bool
+	stop   uint64
 }
 
-func (fkv *FKV) NewSequence(key []byte) (*Sequence, error) {
+func (fkv *FKV) NewSequence(key []byte, atomic bool) (*Sequence, error) {
 	seq := &Sequence{
-		fkv: fkv,
-		key: key,
+		fkv:    fkv,
+		key:    key,
+		atomic: atomic,
 	}
 
-	err := seq.acquire()
-	if err != nil {
-		return nil, err
+	if atomic {
+		_, err := seq.acquire()
+		if err != nil {
+			return nil, err
+		}
+		return seq, nil
+	} else {
+		for range 10 {
+			ok, err := seq.acquire()
+			if err != nil {
+				return nil, err
+			} else if !ok {
+				continue
+			}
+
+			return seq, nil
+		}
+		return nil, fmt.Errorf("reached max attempts to acquire sequence")
 	}
-	return seq, nil
 }
 
-func (seq *Sequence) acquire() error {
+func (seq *Sequence) acquire() (bool, error) {
+	if seq.atomic {
+		return seq.acquireAtomic()
+	} else {
+		return seq.acquireNoAtomic()
+	}
+}
+
+func (seq *Sequence) acquireAtomic() (bool, error) {
 	rtx, err := seq.fkv.NewRTX()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer rtx.Close()
 
 	val, err := rtx.Get(seq.key)
 	if errors.Is(err, ErrKeyNotFound) {
-		return nil
+		return true, nil
 	}
 	if err != nil {
-		return fmt.Errorf("failed to get fdb key %#v: %w", string(seq.key), err)
+		return false, fmt.Errorf("failed to get fdb key %#v: %w", string(seq.key), err)
 	}
 	if val != nil && len(val) != 8 {
 
-		return fmt.Errorf("sequence key %#v has invalid value", string(seq.key))
+		return false, fmt.Errorf("sequence key %#v has invalid value", string(seq.key))
 	}
 
 	if val != nil {
 		seq.curr = binary.LittleEndian.Uint64(val)
 	}
 
-	return nil
+	return true, nil
+}
+
+func (seq *Sequence) acquireNoAtomic() (bool, error) {
+	const bandwidth uint64 = 100
+
+	wtx, err := seq.fkv.NewWTX()
+	if err != nil {
+		return false, err
+	}
+	defer wtx.Close()
+
+	key := seq.fkv.makeDataKey(seq.key)
+	val, err := wtx.get(fdb.Key(key))
+	if err != nil {
+		return false, fmt.Errorf("failed to get fdb key %#v: %w", string(key), err)
+	}
+	if val != nil && len(val) != 8 {
+		return false, fmt.Errorf("sequence key %#v has invalid value", string(key))
+	}
+
+	if val != nil {
+		seq.curr = binary.LittleEndian.Uint64(val)
+	}
+	seq.stop = seq.curr + bandwidth + 1
+
+	val = binary.LittleEndian.AppendUint64(nil, seq.stop-1)
+	wtx.set(fdb.Key(key), val)
+
+	err = wtx.Commit()
+	if IsTxConflict(err) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+
+	return true, nil
 }
 
 func (seq *Sequence) Next() (uint64, error) {
-	value := make([]byte, 8)
-	binary.LittleEndian.PutUint64(value, uint64(1))
+	if seq.atomic {
+		value := make([]byte, 8)
+		binary.LittleEndian.PutUint64(value, uint64(1))
 
-	err := seq.fkv.Add(seq.key, value)
-	if err != nil {
-		return 0, err
+		err := seq.fkv.Add(seq.key, value)
+		if err != nil {
+			return 0, err
+		}
+		seq.curr++
+
+		return seq.curr, nil
+	} else {
+		seq.curr++
+
+		if seq.curr != seq.stop {
+			return seq.curr, nil
+		}
+
+		for range 10 {
+			ok, err := seq.acquireNoAtomic()
+			if err != nil {
+				return 0, err
+			} else if !ok {
+				continue
+			}
+
+			seq.curr++
+
+			return seq.curr, nil
+		}
+
+		return 0, fmt.Errorf("reached max attempts to acquire sequence")
 	}
-	seq.curr++
+}
 
-	return seq.curr, nil
+func (seq *Sequence) Release() {
+	if seq.atomic {
+		return
+	}
+
+	wtx, err := seq.fkv.NewWTX()
+	if err != nil {
+		return
+	}
+	defer wtx.Close()
+
+	key := seq.fkv.makeDataKey(seq.key)
+	val, err := wtx.get(fdb.Key(key))
+	if err != nil {
+		return
+	}
+
+	num := binary.LittleEndian.Uint64(val)
+	if num != seq.stop-1 {
+		return
+	}
+	if num == seq.curr {
+		return
+	}
+
+	val = binary.LittleEndian.AppendUint64(nil, seq.curr)
+	wtx.set(fdb.Key(key), val)
+
+	err = wtx.Commit()
+	if err != nil {
+		return
+	}
+
+	seq.stop = seq.curr + 1
 }

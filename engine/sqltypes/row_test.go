@@ -118,7 +118,7 @@ func createKVRow(forJoin bool) *KVRow {
 		panic(err)
 	}
 
-	meta := NewKVRowMeta(rowDesc, []string{"foo"}, map[string]int{"foo": 0})
+	meta := NewKVRowMeta(rowDesc, []string{"foo"}, map[string]int{"foo": 0}, nil)
 	row := NewKVRow(1, raw, meta)
 	row.Set("bar", "bar")
 	return row

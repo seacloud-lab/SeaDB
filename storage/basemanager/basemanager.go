@@ -38,6 +38,7 @@ const (
 	rowCountKeyFlag  byte = '\x06'
 	tableLockKeyFlag byte = '\x07'
 	statsKeyFlag     byte = '\x08'
+	chunkKeyFlag     byte = '\x09'
 )
 
 var (
@@ -93,6 +94,9 @@ func Shutdown() {
 		for _, pkCache := range meta.pkCacheById {
 			pkCache.pkCloser.SignalAndWait()
 		}
+		for _, pkCache := range meta.chunkPKCacheById {
+			pkCache.pkCloser.SignalAndWait()
+		}
 	}
 	baseMetaMutex.Unlock()
 }
@@ -118,6 +122,10 @@ type BaseMeta struct {
 	// pkCacheByID caches a pkCache in memory by tableId.
 	pkCacheById  map[string]*PKCache
 	pkCacheMutex sync.Mutex
+
+	// chunkPKCacheByID caches a pkCache in memory by tableId.
+	chunkPKCacheById  map[string]*PKCache
+	chunkPKCacheMutex sync.Mutex
 
 	dmlLogByTableId map[string]*DMLLog
 	dmlLogMutex     sync.Mutex
@@ -204,6 +212,7 @@ func getBase(uuid string, create bool) (*Base, error) {
 	if !ok {
 		meta = new(BaseMeta)
 		meta.pkCacheById = make(map[string]*PKCache)
+		meta.chunkPKCacheById = make(map[string]*PKCache)
 		meta.dmlLogByTableId = make(map[string]*DMLLog)
 		baseMetaMgr[uuid] = meta
 	}

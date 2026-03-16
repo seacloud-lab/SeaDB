@@ -112,12 +112,17 @@ func testRowSchema(baseID string) error {
 		return fmt.Errorf("failed to build test row data: %w", err)
 	}
 
-	data, err := table.marshalRow(row)
+	data, group, err := table.marshalRow(row)
 	if err != nil {
 		return fmt.Errorf("failed to marshal row: %w", err)
 	}
 
-	newRow, err := table.unmarshalRow(data)
+	err = writeChunks(table, group)
+	if err != nil {
+		return fmt.Errorf("failed to write chunks: %w", err)
+	}
+
+	newRow, err := table.unmarshalRow(data, &ChunkRefs{})
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %w", err)
 	}
@@ -127,7 +132,7 @@ func testRowSchema(baseID string) error {
 		return fmt.Errorf("failed to compare row: %w", err)
 	}
 
-	newRow, err = unmarshalRow(table.Columns, table.rowSchema.Messages().ByName("Row"), data)
+	newRow, err = unmarshalRow(table.Columns, table.rowSchema.Messages().ByName("Row"), data, table.FetchChunk)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %w", err)
 	}
@@ -155,12 +160,17 @@ func testRowSchema(baseID string) error {
 
 	row = buildTestRowData2(table.ColumnsByName)
 
-	data, err = table.marshalRow(row)
+	data, group, err = table.marshalRow(row)
 	if err != nil {
 		return fmt.Errorf("failed to marshal row: %w", err)
 	}
 
-	newRow, err = table.unmarshalRow(data)
+	err = writeChunks(table, group)
+	if err != nil {
+		return fmt.Errorf("failed to write chunks: %w", err)
+	}
+
+	newRow, err = table.unmarshalRow(data, &ChunkRefs{})
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %w", err)
 	}
@@ -170,7 +180,7 @@ func testRowSchema(baseID string) error {
 		return fmt.Errorf("failed to compare row: %w", err)
 	}
 
-	newRow, err = unmarshalRow(table.Columns, table.rowSchema.Messages().ByName("Row"), data)
+	newRow, err = unmarshalRow(table.Columns, table.rowSchema.Messages().ByName("Row"), data, table.FetchChunk)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %w", err)
 	}
@@ -178,6 +188,23 @@ func testRowSchema(baseID string) error {
 	err = compareRow(table.Columns, row, newRow)
 	if err != nil {
 		return fmt.Errorf("failed to compare row: %w", err)
+	}
+
+	return nil
+}
+
+func writeChunks(table *Table, group *ChunkGroup) error {
+	wtx, err := table.Base.kv.NewWTX()
+	if err != nil {
+		return err
+	}
+	defer wtx.Close()
+
+	table.writeChunks(group, wtx)
+
+	err = wtx.Commit()
+	if err != nil {
+		return err
 	}
 
 	return nil
@@ -193,7 +220,7 @@ func compareRow(columns []*sqltypes.Column, row1, row2 sqltypes.Row) error {
 		}
 
 		switch column.Name {
-		case "text", "float64", "float32", "bool", "single":
+		case "text", "float64", "float32", "bool", "single", "int64":
 			if v1 != v2 {
 				return fmt.Errorf("failed to check column: %v", column.Name)
 			}
@@ -207,9 +234,31 @@ func compareRow(columns []*sqltypes.Column, row1, row2 sqltypes.Row) error {
 			if t1.Local() != t2.Local() {
 				return fmt.Errorf("failed to check column: %v", column.Name)
 			}
-		case "multiple":
+		case "list_time":
 			s1, _ := v1.(*sqltypes.SQLSlice)
 			s2, _ := v2.(*sqltypes.SQLSlice)
+			if s1.ElmtKind != s2.ElmtKind {
+				return fmt.Errorf("failed to check column: %v", column.Name)
+			}
+			for i := range s1.Elements {
+				t1, ok := s1.Elements[i].(time.Time)
+				if !ok {
+					return fmt.Errorf("failed to check column: %v", column.Name)
+				}
+				t2, ok := s2.Elements[i].(time.Time)
+				if !ok {
+					return fmt.Errorf("failed to check column: %v", column.Name)
+				}
+				if t1.Unix() != t2.Unix() {
+					return fmt.Errorf("failed to check column: %v", column.Name)
+				}
+			}
+		default:
+			s1, _ := v1.(*sqltypes.SQLSlice)
+			s2, _ := v2.(*sqltypes.SQLSlice)
+			if s1.ElmtKind != s2.ElmtKind {
+				return fmt.Errorf("failed to check column: %v", column.Name)
+			}
 			for i := range s1.Elements {
 				if s1.Elements[i] != s2.Elements[i] {
 					return fmt.Errorf("failed to check column: %v", column.Name)
@@ -337,9 +386,14 @@ func testUpdateColumn(baseID string) error {
 		return fmt.Errorf("failed to build test row data: %w", err)
 	}
 
-	data, err := table.marshalRow(row)
+	data, group, err := table.marshalRow(row)
 	if err != nil {
 		return fmt.Errorf("failed to marshal row: %w", err)
+	}
+
+	err = writeChunks(table, group)
+	if err != nil {
+		return fmt.Errorf("failed to write chunks: %w", err)
 	}
 
 	// add datetime, single, multiple column.
@@ -398,7 +452,7 @@ func testUpdateColumn(baseID string) error {
 	}
 
 	// unmarshal old data with new columns.
-	newRow, err := table.unmarshalRow(data)
+	newRow, err := table.unmarshalRow(data, &ChunkRefs{})
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %v", err)
 	}
@@ -409,7 +463,7 @@ func testUpdateColumn(baseID string) error {
 		return fmt.Errorf("failed to compare row: %v", err)
 	}
 
-	newRow, err = unmarshalRow(table.Columns, table.rowSchema.Messages().ByName("Row"), data)
+	newRow, err = unmarshalRow(table.Columns, table.rowSchema.Messages().ByName("Row"), data, table.FetchChunk)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %w", err)
 	}
@@ -425,9 +479,14 @@ func testUpdateColumn(baseID string) error {
 		return fmt.Errorf("failed to build test row data: %v", err)
 	}
 
-	data, err = table.marshalRow(row)
+	data, group, err = table.marshalRow(row)
 	if err != nil {
 		return fmt.Errorf("failed to marshal row: %v", err)
+	}
+
+	err = writeChunks(table, group)
+	if err != nil {
+		return fmt.Errorf("failed to write chunks: %w", err)
 	}
 
 	// delete float64 and datetime column.
@@ -448,7 +507,7 @@ func testUpdateColumn(baseID string) error {
 	}
 
 	// unmarshal old data with new columns.
-	newRow, err = table.unmarshalRow(data)
+	newRow, err = table.unmarshalRow(data, &ChunkRefs{})
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %v", err)
 	}
@@ -459,7 +518,7 @@ func testUpdateColumn(baseID string) error {
 		return fmt.Errorf("failed to compare row: %v", err)
 	}
 
-	newRow, err = unmarshalRow(table.Columns, table.rowSchema.Messages().ByName("Row"), data)
+	newRow, err = unmarshalRow(table.Columns, table.rowSchema.Messages().ByName("Row"), data, table.FetchChunk)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %w", err)
 	}
@@ -542,11 +601,11 @@ func buildTestRowData4(columnsByName map[string]*sqltypes.Column) (sqltypes.Row,
 	return row, nil
 }
 
-func unmarshalRow(cols []*sqltypes.Column, desc protoreflect.MessageDescriptor, data []byte) (sqltypes.Row, error) {
+func unmarshalRow(cols []*sqltypes.Column, desc protoreflect.MessageDescriptor, data []byte, fetchChunk sqltypes.FetchChunkCB) (sqltypes.Row, error) {
 	row := make(sqltypes.Row)
 	for _, col := range cols {
 		name := protoreflect.Name("_" + col.Key)
-		val := sqltypes.UnmarshalValue(data, desc, name)
+		val := sqltypes.UnmarshalValue(data, desc, name, fetchChunk)
 		if val != nil {
 			row[col.Key] = val
 		}
