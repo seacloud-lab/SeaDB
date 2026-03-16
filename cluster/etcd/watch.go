@@ -51,6 +51,7 @@ func watchUpdates(ctx context.Context, rev int64, key string, prefix bool) *util
 
 		timer = time.NewTimer(time.Duration(math.MaxInt64))
 		defer timer.Stop()
+		var rev int64
 		for {
 			select {
 			case <-ctx.Done():
@@ -66,7 +67,15 @@ func watchUpdates(ctx context.Context, rev int64, key string, prefix bool) *util
 				if len(item.Events) == 0 {
 					continue
 				}
-				if !yield(item.Header.Revision) {
+				rev = item.Header.Revision
+
+				// Since etcd limit the number of operations in a single
+				// transaction, we may receive multiple events for a single
+				// update. We use a timer to batch them together.
+				timer.Reset(time.Second)
+
+			case <-timer.C:
+				if !yield(rev) {
 					return nil
 				}
 			}

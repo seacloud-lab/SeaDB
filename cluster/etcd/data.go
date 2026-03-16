@@ -180,6 +180,8 @@ func SetAssigns(assigns []Assign) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
+	// Etcd transaction has a limit on the number of operations, which is 128
+	// by default.
 	for chunk := range slices.Chunk(ops, 128) {
 		_, err := client.Txn(ctx).Then(chunk...).Commit()
 		if err != nil {

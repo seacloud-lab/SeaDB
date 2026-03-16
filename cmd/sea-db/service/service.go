@@ -247,7 +247,7 @@ func NewHTTPRouter() *mux.Router {
 		r.Use(qpmLimitMiddleware)
 	}
 
-	r.Use(setHeaderMiddleware, reqIDMiddleware)
+	r.Use(setHeaderMiddleware, reqIDMiddleware, checkClusterMiddleware)
 
 	utils.RegisterProf(option.Profile.EnableProfiling, option.Profile.ProfPassword, r)
 

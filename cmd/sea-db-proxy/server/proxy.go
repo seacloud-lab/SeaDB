@@ -67,7 +67,12 @@ func memberReadAPI(w http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	proxy.ServeHTTP(w, r)
+	// When the request contains the header "X-Cluster-API: read-only", SeaDB
+	// nodes will skip checking the assignment.
+	req := r.Clone(r.Context())
+	req.Header.Set("X-Cluster-API", "read-only")
+
+	proxy.ServeHTTP(w, req)
 	return nil
 }
 
