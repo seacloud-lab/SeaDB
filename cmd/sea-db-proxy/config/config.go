@@ -36,14 +36,15 @@ func Load() error {
 	if Env.LogDir == "" {
 		return fmt.Errorf("SEADB_PROXY_LOG_DIR must be specified")
 	}
-
-	if Env.ClusterManagerUrl != "" {
-		uri, err := url.Parse(Env.ClusterManagerUrl)
-		if err != nil {
-			return fmt.Errorf("failed to parse SEADB_CLUSTER_MANAGER_URL: %w", err)
-		}
-		Var.ClusterManagerUrl = uri
+	if Env.ClusterManagerUrl == "" {
+		return fmt.Errorf("SEADB_CLUSTER_MANAGER_URL must be specified")
 	}
+
+	uri, err := url.Parse(Env.ClusterManagerUrl)
+	if err != nil {
+		return fmt.Errorf("failed to parse SEADB_CLUSTER_MANAGER_URL: %w", err)
+	}
+	Var.ClusterManagerUrl = uri
 
 	return nil
 }

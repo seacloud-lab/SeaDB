@@ -10,7 +10,6 @@ import (
 	"github.com/seafileltd/sea-db/cmd/sea-db-proxy/logger"
 	"github.com/seafileltd/sea-db/utils"
 
-	"github.com/gorilla/mux"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -42,14 +41,14 @@ func outputLog(next http.Handler) http.Handler {
 
 		next.ServeHTTP(rsp, r)
 
-		baseID := mux.Vars(r)["base_id"]
+		nodeID := rsp.Header().Get("X-Cluster-Node-ID")
 		during := float64(time.Since(start).Milliseconds()) / 1000
 
 		logger.AccessLog.Printf(
 			"%q %q %q %d %.3f",
+			nodeID,
 			r.Method,
 			r.URL.RequestURI(),
-			baseID,
 			rsp.StatusCode(),
 			during,
 		)

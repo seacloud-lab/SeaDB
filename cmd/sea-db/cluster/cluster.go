@@ -41,9 +41,9 @@ func keepHeartbeat() {
 	}()
 
 	for {
-		err := updateHeartbeat()
+		err := etcd.KeepHeartbeat(closer.Ctx(), option.Cluster.NodeID)
 		if err != nil {
-			log.Errorf("failed to update heartbeat: %v", err)
+			log.Errorf("failed keep heartbeat: %v", err)
 		}
 
 		select {
@@ -53,14 +53,6 @@ func keepHeartbeat() {
 			continue
 		}
 	}
-}
-
-func updateHeartbeat() error {
-	err := etcd.SetHeartbeat(closer.Ctx(), option.Cluster.NodeID)
-	if err != nil {
-		return fmt.Errorf("failed to set heartbeat: %w", err)
-	}
-	return nil
 }
 
 func syncAssigns() {

@@ -62,17 +62,13 @@ func updateAssigns() error {
 		return fmt.Errorf("failed to get cluster nodes: %w", err)
 	}
 
-	// filter expired heartbeats and deleted nodes
-	cutoff := time.Now().Add(-60 * time.Second)
+	// filter deleted nodes
 	var alive []int
 	for _, hb := range hbs {
-		if time.Unix(hb.Last, 0).Before(cutoff) {
-			continue
-		}
-		i := slices.IndexFunc(cluster.Nodes,
+		exist := slices.ContainsFunc(cluster.Nodes,
 			func(node etcd.ClusterNode) bool { return node.ID == hb.NodeID },
 		)
-		if i >= 0 && cluster.Nodes[i].DeletedAt != 0 {
+		if !exist {
 			continue
 		}
 		alive = append(alive, hb.NodeID)

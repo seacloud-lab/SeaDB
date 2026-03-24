@@ -17,9 +17,8 @@ type ClusterNodes struct {
 }
 
 type ClusterNode struct {
-	ID        int    `json:"id"`
-	URL       string `json:"url"`
-	DeletedAt int64  `json:"deleted_at,string,omitempty"`
+	ID  int    `json:"id"`
+	URL string `json:"url"`
 }
 
 func GetClusterNodes(ctx context.Context) (*ClusterNodes, int64, error) {
@@ -62,10 +61,8 @@ func SetClusterNode(nodes *ClusterNodes) error {
 }
 
 // Heartbeat represents a node heartbeat stored in etcd.
-// NodeID is not stored in JSON; it's derived from the key name.
 type Heartbeat struct {
-	NodeID int   `json:"-"`
-	Last   int64 `json:"last,string"`
+	NodeID int
 }
 
 // ListHeartbeats fetches heartbeat entries from etcd under the configured prefix.
@@ -98,10 +95,6 @@ func ListHeartbeats(ctx context.Context) ([]Heartbeat, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse etcd key %q: %w", key, err)
 		}
-		err = json.Unmarshal(kv.Value, &hb)
-		if err != nil {
-			return nil, fmt.Errorf("failed to unmarshal etcd key %q: %w", key, err)
-		}
 
 		hbs = append(hbs, hb)
 	}
@@ -109,22 +102,40 @@ func ListHeartbeats(ctx context.Context) ([]Heartbeat, error) {
 	return hbs, nil
 }
 
-func SetHeartbeat(ctx context.Context, nodeID int) error {
-	data, err := json.Marshal(Heartbeat{Last: time.Now().Unix()})
-	if err != nil {
-		return fmt.Errorf("failed to marshal heartbeat: %w", err)
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+func KeepHeartbeat(ctx context.Context, nodeID int) error {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	timer := time.AfterFunc(timeout, cancel)
+	defer timer.Stop()
+
+	lease, err := client.Grant(ctx, 180)
+	if err != nil {
+		return fmt.Errorf("failed to grant etcd lease: %w", err)
+	}
+
 	key := fmt.Sprintf("%s/cluster/hb/%d", namespace, nodeID)
-	_, err = client.Put(ctx, key, string(data))
+	_, err = client.Put(ctx, key, "true", etcd.WithLease(lease.ID))
 	if err != nil {
 		return fmt.Errorf("failed to put etcd key %q: %w", key, err)
 	}
 
-	return nil
+	alive, err := client.KeepAlive(ctx, lease.ID)
+	if err != nil {
+		return fmt.Errorf("failed to put etcd key %q: %w", key, err)
+	}
+	timer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case _, ok := <-alive:
+			if !ok {
+				return fmt.Errorf("failed to keep lease")
+			}
+		}
+	}
 }
 
 // Assign represents a mapping from a prefix (two-hex-digit string) to a node.

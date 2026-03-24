@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db-proxy/cluster"
 	"github.com/seafileltd/sea-db/cmd/sea-db/service"
@@ -14,13 +15,6 @@ import (
 )
 
 func managerAPI(w http.ResponseWriter, r *http.Request) *appError {
-	if managerProxy == nil {
-		return &appError{
-			Code:    http.StatusServiceUnavailable,
-			Message: "cluster manager is not configured for the proxy",
-		}
-	}
-
 	managerProxy.ServeHTTP(w, r)
 	return nil
 }
@@ -67,10 +61,11 @@ func memberReadAPI(w http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
+	req := r.Clone(r.Context())
 	// When the request contains the header "X-Cluster-API: read-only", SeaDB
 	// nodes will skip checking the assignment.
-	req := r.Clone(r.Context())
 	req.Header.Set("X-Cluster-API", "read-only")
+	w.Header().Set("X-Cluster-Node-ID", strconv.Itoa(id))
 
 	proxy.ServeHTTP(w, req)
 	return nil
@@ -101,6 +96,8 @@ func memberWriteAPI(w http.ResponseWriter, r *http.Request) *appError {
 			Error:   fmt.Errorf("failed to get member proxy: %w", err),
 		}
 	}
+
+	w.Header().Set("X-Cluster-Node-ID", strconv.Itoa(id))
 
 	proxy.ServeHTTP(w, r)
 	return nil

@@ -2,10 +2,11 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	stdlog "log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -25,8 +26,6 @@ var (
 		mutex   sync.Mutex
 		proxies map[int]*httputil.ReverseProxy
 	}
-
-	proxyLogger = stdlog.New(new(LoggerAdapter), "", 0)
 )
 
 func getMemberProxy(id int) (*httputil.ReverseProxy, error) {
@@ -93,7 +92,7 @@ func updateMembers() (int64, error) {
 			return 0, fmt.Errorf("failed to parse node url %v: %w", node.URL, err)
 		}
 		proxy := httputil.NewSingleHostReverseProxy(uri)
-		proxy.ErrorLog = proxyLogger
+		proxy.ErrorHandler = proxyErrorHandler
 		members.proxies[node.ID] = proxy
 	}
 	members.mutex.Unlock()
@@ -101,17 +100,13 @@ func updateMembers() (int64, error) {
 	return rev, nil
 }
 
-// LoggerAdapter is an adapter that connects the stdlib logger to the logrus
-// logger.
-type LoggerAdapter struct{}
-
-func (*LoggerAdapter) Write(data []byte) (int, error) {
-	if len(data) > 0 && data[len(data)-1] == '\n' {
-		log.Error(string(data[:len(data)-1]))
-	} else {
-		log.Error(string(data))
+func proxyErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
 	}
-	return len(data), nil
+
+	log.Errorf("http proxy error: %v", err)
+	w.WriteHeader(http.StatusBadGateway)
 }
 
 type ResponseWriter struct {

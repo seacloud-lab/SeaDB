@@ -22,10 +22,8 @@ var (
 )
 
 func Start() error {
-	if config.Var.ClusterManagerUrl != nil {
-		managerProxy = httputil.NewSingleHostReverseProxy(config.Var.ClusterManagerUrl)
-		managerProxy.ErrorLog = proxyLogger
-	}
+	managerProxy = httputil.NewSingleHostReverseProxy(config.Var.ClusterManagerUrl)
+	managerProxy.ErrorHandler = proxyErrorHandler
 
 	members.proxies = make(map[int]*httputil.ReverseProxy)
 	closer.AddRunning(1)
