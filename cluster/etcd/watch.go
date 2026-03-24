@@ -69,9 +69,10 @@ func watchUpdates(ctx context.Context, rev int64, key string, prefix bool) *util
 				}
 				rev = item.Header.Revision
 
-				// Since etcd limit the number of operations in a single
-				// transaction, we may receive multiple events for a single
-				// update. We use a timer to batch them together.
+				// Because etcd imposes a limit on the number of operations per
+				// transaction, a single update may be divided across multiple
+				// transactions. A timer is used to batch these transactions
+				// together.
 				timer.Reset(time.Second)
 
 			case <-timer.C:
