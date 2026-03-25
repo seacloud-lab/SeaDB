@@ -194,6 +194,14 @@ func (col *Column) NeedCompress() bool {
 	return compress
 }
 
+func (col *Column) NeedChunk() bool {
+	if col.Kind == KindString || col.Kind == KindSlice {
+		return true
+	}
+
+	return false
+}
+
 func (col *Column) ListType() Kind {
 	if col.Type != "list" {
 		return col.Kind

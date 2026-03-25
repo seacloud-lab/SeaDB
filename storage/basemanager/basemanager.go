@@ -94,9 +94,6 @@ func Shutdown() {
 		for _, pkCache := range meta.pkCacheById {
 			pkCache.pkCloser.SignalAndWait()
 		}
-		for _, pkCache := range meta.chunkPKCacheById {
-			pkCache.pkCloser.SignalAndWait()
-		}
 	}
 	baseMetaMutex.Unlock()
 }
@@ -122,10 +119,6 @@ type BaseMeta struct {
 	// pkCacheByID caches a pkCache in memory by tableId.
 	pkCacheById  map[string]*PKCache
 	pkCacheMutex sync.Mutex
-
-	// chunkPKCacheByID caches a pkCache in memory by tableId.
-	chunkPKCacheById  map[string]*PKCache
-	chunkPKCacheMutex sync.Mutex
 
 	dmlLogByTableId map[string]*DMLLog
 	dmlLogMutex     sync.Mutex
@@ -212,7 +205,6 @@ func getBase(uuid string, create bool) (*Base, error) {
 	if !ok {
 		meta = new(BaseMeta)
 		meta.pkCacheById = make(map[string]*PKCache)
-		meta.chunkPKCacheById = make(map[string]*PKCache)
 		meta.dmlLogByTableId = make(map[string]*DMLLog)
 		baseMetaMgr[uuid] = meta
 	}
@@ -702,6 +694,11 @@ func SetBase(uuid string, jsonData []byte) error {
 		table, err := base.GetTableByID(tableId, false, nil)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", tableId, err)
+		}
+		for _, col := range dt.Columns {
+			if len(col.Key) != 4 {
+				col.Key = utils.Generator4LengthId(nil)
+			}
 		}
 		err = table.AddColumns(dt.Columns)
 		if err != nil {

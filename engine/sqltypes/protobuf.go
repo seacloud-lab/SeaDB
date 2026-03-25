@@ -6,17 +6,13 @@ import (
 
 	"github.com/DataDog/zstd"
 	"google.golang.org/protobuf/encoding/protowire"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/dynamicpb"
 )
-
-type FetchChunkCB func(int64, any) ([]byte, protoreflect.MessageDescriptor, error)
 
 // UnmarshalValue unmarshals the value of a column from the given protobuf data.
 // It returns nil if the field is not found or if there is an error during
 // unmarshaling.
-func UnmarshalValue(data []byte, desc protoreflect.MessageDescriptor, name protoreflect.Name, fetchChunk FetchChunkCB) any {
+func UnmarshalValue(data []byte, desc protoreflect.MessageDescriptor, name protoreflect.Name) any {
 	if len(data) == 0 {
 		return nil
 	}
@@ -34,9 +30,9 @@ func UnmarshalValue(data []byte, desc protoreflect.MessageDescriptor, name proto
 		// The map type is not in use.
 		return nil
 	case fd.IsList():
-		v, n = unmarshalList(data[n:], fd, fetchChunk)
+		v, n = unmarshalList(data[n:], fd)
 	default:
-		v, n = unmarshalScalar(data[n:], fd, fetchChunk)
+		v, n = unmarshalScalar(data[n:], fd)
 	}
 	if n < 0 {
 		return nil
@@ -70,7 +66,7 @@ func skipFields(data []byte, num protowire.Number) int {
 	return offset
 }
 
-func unmarshalList(data []byte, fd protoreflect.FieldDescriptor, fetchChunk FetchChunkCB) (any, int) {
+func unmarshalList(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 	if len(data) == 0 {
 		return nil, 0
 	}
@@ -89,7 +85,7 @@ func unmarshalList(data []byte, fd protoreflect.FieldDescriptor, fetchChunk Fetc
 		} else if fd.Kind() == protoreflect.FloatKind {
 			slice = NewSQLSlice(KindFloat32)
 		}
-		v, n := unmarshalPackedScalar(data, fd, fetchChunk)
+		v, n := unmarshalPackedScalar(data, fd)
 		if n < 0 {
 			return nil, -1
 		}
@@ -105,7 +101,7 @@ func unmarshalList(data []byte, fd protoreflect.FieldDescriptor, fetchChunk Fetc
 	}
 
 	for len(data) > 0 {
-		v, n := unmarshalScalar(data, fd, fetchChunk)
+		v, n := unmarshalScalar(data, fd)
 		if n < 0 {
 			return nil, -1
 		} else if n == 0 {
@@ -120,7 +116,7 @@ func unmarshalList(data []byte, fd protoreflect.FieldDescriptor, fetchChunk Fetc
 
 // Since repeated fields of a primitive type (any scalar type that is not string or bytes) are packed by default,
 // when unmarshal list elements, the packed data requires additional decoding.
-func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor, fetchChunk FetchChunkCB) (any, int) {
+func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 	if len(data) == 0 {
 		return nil, 0
 	}
@@ -264,7 +260,7 @@ func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor, fetchCh
 			return nil, -1
 		}
 
-		v := unmarshalMessage(chunk, msg, fetchChunk)
+		v := unmarshalMessage(chunk, msg)
 		if v == nil {
 			return nil, -1
 		}
@@ -274,7 +270,7 @@ func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor, fetchCh
 	}
 }
 
-func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor, fetchChunk FetchChunkCB) (any, int) {
+func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 	if len(data) == 0 {
 		return nil, 0
 	}
@@ -392,7 +388,7 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor, fetchChunk Fe
 			return nil, -1
 		}
 
-		v := unmarshalMessage(chunk, msg, fetchChunk)
+		v := unmarshalMessage(chunk, msg)
 		if v == nil {
 			return nil, -1
 		}
@@ -402,18 +398,10 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor, fetchChunk Fe
 	}
 }
 
-func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor, fetchChunk FetchChunkCB) any {
+func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor) any {
 	switch msg.FullName() {
 	case "schema.Compressed":
-		v := UnmarshalValue(chunk, msg, "text", fetchChunk)
-		b, _ := v.([]byte)
-
-		out, err := zstd.Decompress(nil, b)
-		if err != nil {
-			return nil
-		}
-
-		return string(out)
+		return decodeCompressed(chunk)
 	case "google.protobuf.Timestamp":
 		return decodeTimestamp(chunk)
 	case "schema.Value":
@@ -422,7 +410,7 @@ func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor, fetchChu
 	case "schema.ListValue":
 		return decodeListValue(chunk)
 	case "schema.ChunkOrValue":
-		return decodeChunkOrValue(chunk, fetchChunk)
+		return decodeChunkOrValue(chunk)
 	}
 
 	return nil
@@ -501,12 +489,7 @@ func decodeValue(chunk []byte) (Kind, any) {
 		}
 		v, _ := protowire.ConsumeBytes(data)
 
-		out, err := zstd.Decompress(nil, v)
-		if err != nil {
-			return kind, nil
-		}
-
-		return kind, string(out)
+		return kind, decodeCompressed(v)
 	}
 
 	return kind, nil
@@ -588,7 +571,31 @@ func decodeTimestamp(chunk []byte) any {
 	return time.Unix(sec, int64(nsec)).Local()
 }
 
-func decodeChunkOrValue(chunk []byte, fetchChunk FetchChunkCB) any {
+func decodeCompressed(chunk []byte) any {
+	if len(chunk) == 0 {
+		return nil
+	}
+
+	tag, _, n := protowire.ConsumeTag(chunk)
+	if n < 0 {
+		return nil
+	} else if tag > protowire.MaxValidNumber {
+		return nil
+	}
+
+	data := chunk[n:]
+
+	v, _ := protowire.ConsumeBytes(data)
+
+	out, err := zstd.Decompress(nil, v)
+	if err != nil {
+		return nil
+	}
+
+	return string(out)
+}
+
+func decodeChunkOrValue(chunk []byte) any {
 	if len(chunk) == 0 {
 		return nil
 	}
@@ -603,20 +610,8 @@ func decodeChunkOrValue(chunk []byte, fetchChunk FetchChunkCB) any {
 	data := chunk[n:]
 
 	switch tag {
-	case 1: // chunk_id
-		v, _ := protowire.ConsumeVarint(data)
-		chunkId := int64(v)
-		if chunkId <= 0 {
-			return nil
-		}
-		if fetchChunk == nil {
-			return nil
-		}
-		data, desc, err := fetchChunk(chunkId, nil)
-		if err != nil {
-			return nil
-		}
-		return unmarshalMessage(data, desc, fetchChunk)
+	case 1: // inline_chunk
+		return nil
 	case 2: // inline_value
 		v, _ := protowire.ConsumeBytes(data)
 		_, decoded := decodeValue(v)
@@ -626,7 +621,13 @@ func decodeChunkOrValue(chunk []byte, fetchChunk FetchChunkCB) any {
 	return nil
 }
 
-func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflect.Value, fetchChunk FetchChunkCB, fetchChunkArg any) (Kind, any) {
+type ChunkRefs struct {
+	NeedChunkID bool
+	IDs         []int64
+	ColumnKeys  []string
+}
+
+func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflect.Value, refs *ChunkRefs) (Kind, any) {
 	switch fieldDesc.Kind() {
 	case protoreflect.StringKind:
 		if fieldDesc.IsList() {
@@ -684,7 +685,7 @@ func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflec
 			var elements []any
 			list := value.List()
 			for i := 0; i < list.Len(); i++ {
-				k, element := pbMessageToRowValue(list.Get(i).Message(), fetchChunk, fetchChunkArg)
+				k, element := PbMessageToRowValue(list.Get(i).Message(), refs)
 				kind = k
 				elements = append(elements, element)
 			}
@@ -693,13 +694,13 @@ func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflec
 			return KindSlice, slice
 		}
 		message := value.Message()
-		return pbMessageToRowValue(message, fetchChunk, fetchChunkArg)
+		return PbMessageToRowValue(message, refs)
 	}
 
 	return KindDefault, nil
 }
 
-func pbMessageToRowValue(message protoreflect.Message, fetchChunk FetchChunkCB, fetchChunkArg any) (Kind, any) {
+func PbMessageToRowValue(message protoreflect.Message, refs *ChunkRefs) (Kind, any) {
 	descriptor := message.Descriptor()
 	switch descriptor.FullName() {
 	case "schema.Compressed":
@@ -719,21 +720,23 @@ func pbMessageToRowValue(message protoreflect.Message, fetchChunk FetchChunkCB, 
 		if field == nil {
 			return KindDefault, nil
 		}
-		if field.Name() == "compressed" {
-			v := message.Get(field).Bytes()
-			out, err := zstd.Decompress(nil, v)
-			if err != nil {
-				return KindString, nil
-			}
-			return KindString, string(out)
-		} else {
-			v := message.Get(field)
-			return PbValueToRowValue(field, v, fetchChunk, fetchChunkArg)
+		v := message.Get(field)
+		return PbValueToRowValue(field, v, refs)
+	case "schema.Chunk":
+		chunkId := message.Get(descriptor.Fields().ByName("chunk_id")).Int()
+		columnKey := message.Get(descriptor.Fields().ByName("column_key")).String()
+		if chunkId <= 0 || columnKey == "" {
+			return KindDefault, nil
 		}
+		if refs != nil && refs.NeedChunkID {
+			refs.IDs = append(refs.IDs, chunkId)
+			refs.ColumnKeys = append(refs.ColumnKeys, columnKey)
+		}
+		return KindDefault, nil
 	case "schema.ListValue":
 		field := descriptor.Fields().ByName("values")
 		v := message.Get(field)
-		return PbValueToRowValue(field, v, fetchChunk, fetchChunkArg)
+		return PbValueToRowValue(field, v, refs)
 	case "schema.ChunkOrValue":
 		oneof := descriptor.Oneofs().ByName("data")
 		field := message.WhichOneof(oneof)
@@ -741,27 +744,12 @@ func pbMessageToRowValue(message protoreflect.Message, fetchChunk FetchChunkCB, 
 			return KindDefault, nil
 		}
 		switch field.Name() {
-		case "chunk_id":
-			v := message.Get(field).Int()
-			if v <= 0 {
-				return KindDefault, nil
-			}
-			if fetchChunk == nil {
-				return KindDefault, nil
-			}
-			data, desc, err := fetchChunk(v, fetchChunkArg)
-			if err != nil {
-				return KindDefault, nil
-			}
-			chunkMsg := dynamicpb.NewMessage(desc)
-			err = proto.Unmarshal(data, chunkMsg)
-			if err != nil {
-				return KindDefault, nil
-			}
-			return pbMessageToRowValue(chunkMsg, fetchChunk, fetchChunkArg)
+		case "inline_chunk":
+			v := message.Get(field)
+			return PbValueToRowValue(field, v, refs)
 		case "inline_value":
 			v := message.Get(field)
-			return PbValueToRowValue(field, v, fetchChunk, fetchChunkArg)
+			return PbValueToRowValue(field, v, refs)
 		}
 	}
 

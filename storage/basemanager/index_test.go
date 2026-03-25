@@ -444,7 +444,7 @@ func prepareTable(base *Base, tableName string) (string, error) {
 
 	table, err := base.GetTableByID(tableId, false, nil)
 	if err != nil {
-		return "", fmt.Errorf("111failed to get table: %w", err)
+		return "", fmt.Errorf("failed to get table: %w", err)
 	}
 
 	for _, column := range columns {
@@ -465,7 +465,7 @@ func prepareTable(base *Base, tableName string) (string, error) {
 		}
 		_, err := table.CreateColumn(column.Name, column.Type, columnData)
 		if err != nil {
-			return "", fmt.Errorf("failed to create column: %w", err)
+			return "", fmt.Errorf("failed to create column %s: %w", column.Name, err)
 		}
 	}
 

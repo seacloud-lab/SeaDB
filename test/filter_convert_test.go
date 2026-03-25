@@ -927,7 +927,7 @@ func checkWithFormula(base *bm.Base, tableId string, want []string, filter strin
 
 	var result = make([]string, 0)
 
-	it := table.ScanKVRows(nil, rtx)
+	it := table.ScanKVRows(nil, table.BuildChunkedColumnIndex(), rtx)
 	for kvRow := range it.Range() {
 		row := sqltypes.SQLRow(kvRow)
 

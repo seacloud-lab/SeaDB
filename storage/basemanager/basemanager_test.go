@@ -71,7 +71,7 @@ func checkData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to get table: %v", err)
 	}
-	row, err := table.ReadRow(1, nil, nil)
+	row, err := table.ReadRow(1, nil, table.BuildChunkedColumnIndex(), nil)
 	if err != nil {
 		t.Fatalf("failed to read row: %v", err)
 	}

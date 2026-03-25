@@ -191,7 +191,7 @@ func (table *Table) prepareBuildIndex(dmlLog *DMLLog, unique bool, columns ...*s
 func (table *Table) buildIndex(ctx context.Context, index *Index, rtx fkv.Txn) error {
 	bw := table.NewBatchWriterWithUniqueIndex(nil)
 
-	it := table.scanRowItems(rtx)
+	it := table.scanRowItems(table.BuildChunkedColumnIndex(), rtx)
 	for item := range it.Range() {
 		bw.insertIndex(index, item)
 
@@ -425,10 +425,10 @@ func (index *Index) updateExpanded(item *Item, values []interface{}, wtx *fkv.WT
 		if col.Key == "_pk" {
 			return index.updateExpanded(item, append(values, float64(item.key)), wtx, im)
 		}
-		if col.Kind != sqltypes.KindSlice || item.row[col.Key] == nil {
-			return index.updateExpanded(item, append(values, item.row[col.Key]), wtx, im)
+		if col.Kind != sqltypes.KindSlice || item.row.Get(col.Key) == nil {
+			return index.updateExpanded(item, append(values, item.row.Get(col.Key)), wtx, im)
 		}
-		list, _ := item.row[col.Key].(*sqltypes.SQLSlice)
+		list, _ := item.row.Get(col.Key).(*sqltypes.SQLSlice)
 		if list == nil || len(list.Elements) == 0 {
 			return index.updateExpanded(item, append(values, nil), wtx, im)
 		}
@@ -669,33 +669,68 @@ func (index *Index) Scan(startValues []any, reverse bool, tx fkv.Txn) *utils.Ite
 
 // ScanPrimaryKey returns an iterator that scans the rows incrementally.
 // Since the primary key itself is ordered, the row can be retrieved directly based on the primary key during scanning.
-func (index *Index) ScanPrimaryKey(reusedColumnIndex map[string]int, startValues []any, reverse bool, tx fkv.Txn) *utils.Iter[*sqltypes.KVRow] {
+func (index *Index) ScanPrimaryKey(reusedColumnIndex, chunkedColumnIndex map[string]int, startValues []any, reverse bool, tx fkv.Txn) *utils.Iter[*sqltypes.KVRow] {
 	return utils.NewIter(func(yield func(*sqltypes.KVRow) bool) error {
 		if !index.IsPrimaryKey() {
 			return fmt.Errorf("index is not primary key index")
 		}
 		table := index.table
 		descriptor := table.rowSchema.Messages().ByName("Row")
+		valueDesc := table.rowSchema.Messages().ByName("Value")
 		keys := slices.Collect(maps.Keys(table.ColumnsByKey))
-		meta := sqltypes.NewKVRowMeta(descriptor, keys, reusedColumnIndex, table.FetchChunk)
+		meta := sqltypes.NewKVRowMeta(descriptor, keys, reusedColumnIndex, chunkedColumnIndex)
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
 
+		var startPK uint64
 		var start []byte
 		if len(startValues) == 1 {
 			buf := make([]byte, 8)
 			pk, ok := sqltypes.ToInt64(startValues[0])
 			if ok {
-				binary.BigEndian.PutUint64(buf, uint64(pk))
+				startPK = uint64(pk)
+				binary.BigEndian.PutUint64(buf, startPK)
 				start = append(prefix, buf...)
 			}
 		}
 
+		chunkItersByKey, err := table.ScanColumnChunks(chunkedColumnIndex, startPK, reverse)
+		if err != nil {
+			return fmt.Errorf("failed to scan column chunks: %w", err)
+		}
+		defer func() {
+			for _, chunkIter := range chunkItersByKey {
+				chunkIter.Close()
+			}
+		}()
+
+		rows := make([]*sqltypes.KVRow, 0, vectorizedFetchRows)
 		it := tx.Scan(prefix, start, reverse)
 		for key, val := range it.Range() {
 			pkey := binary.BigEndian.Uint64(key[5:])
 			kvRow := sqltypes.NewKVRow(pkey, val, meta)
-			if !yield(kvRow) {
-				return nil
+			rows = append(rows, kvRow)
+			if len(rows) >= vectorizedFetchRows {
+				err := table.LoadRowsColumnChunks(valueDesc, rows, chunkItersByKey)
+				if err != nil {
+					return fmt.Errorf("failed to load chunks: %w", err)
+				}
+				for _, row := range rows {
+					if !yield(row) {
+						return nil
+					}
+				}
+				rows = rows[:0]
+			}
+		}
+		if len(rows) > 0 {
+			err := table.LoadRowsColumnChunks(valueDesc, rows, chunkItersByKey)
+			if err != nil {
+				return fmt.Errorf("failed to load chunks: %w", err)
+			}
+			for _, row := range rows {
+				if !yield(row) {
+					return nil
+				}
 			}
 		}
 		if it.Error() != nil {
