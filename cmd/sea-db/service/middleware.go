@@ -7,10 +7,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/cluster"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/mux"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -88,5 +90,30 @@ func qpmLimitMiddleware(next http.Handler) http.Handler {
 		}
 		atomic.AddInt64(&accessCount, 1)
 		next.ServeHTTP(w, r)
+	})
+}
+
+func checkClusterMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !option.Cluster.Enable {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Header.Get("X-Cluster-API") == "read-only" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		baseID := mux.Vars(r)["dtable-uuid"]
+		if baseID == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if cluster.BaseAssigned(baseID) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		log.Errorf("base not assigned: %v", baseID)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`{"error_message":"base not assigned"}`))
 	})
 }

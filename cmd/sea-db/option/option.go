@@ -3,11 +3,13 @@ package option
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/kelseyhightower/envconfig"
 	"github.com/seafileltd/sea-db/utils"
+
+	"github.com/kelseyhightower/envconfig"
 )
 
 var (
@@ -19,6 +21,7 @@ var (
 	SQL     = &config.SQL
 	Backup  = &config.Backup
 	Metrics = &config.Metrics
+	Cluster = &config.Cluster
 
 	Others OtherConfig
 )
@@ -76,6 +79,13 @@ type Config struct {
 		MetricsInterval         int
 		MetricsIntervalDuration string `envconfig:"SEADB_METRICS_INTERVAL" default:"5s"`
 	}
+
+	Cluster struct {
+		Enable    bool     `envconfig:"SEADB_CLUSTER_ENABLE"`
+		NodeID    int      `envconfig:"SEADB_CLUSTER_NODE_ID"`
+		Endpoints []string `envconfig:"SEADB_CLUSTER_ETCD_ENDPOINTS"`
+		Prefix    string   `envconfig:"SEADB_CLUSTER_ETCD_PREFIX" default:"/seadb"`
+	}
 }
 
 type OtherConfig struct {
@@ -98,7 +108,7 @@ func GetDefaultSQLOptions() SQLConfig {
 	return sql
 }
 
-func LoadOptions() error {
+func Load() error {
 	Others.Env = "production"
 
 	err := envconfig.Process("", &config)
@@ -108,7 +118,23 @@ func LoadOptions() error {
 
 	processHumanConfig(&config)
 
+	// validate general section
+	if General.LogDir == "" {
+		return fmt.Errorf("invalid configuration: SEADB_LOG_DIR must be specified")
+	}
+	if General.PrivateKey == "" {
+		return fmt.Errorf("invalid configuration: JWT_PRIVATE_KEY must be sepcified")
+	}
+
 	// validate storage section
+	if Storage.DataDir == "" {
+		return fmt.Errorf("invalid configuration: SEADB_DATA_DIR must be specified")
+	}
+	dataDir, err := filepath.Abs(Storage.DataDir)
+	if err != nil {
+		return fmt.Errorf("failed to get absolute path of data_dir: %w", err)
+	}
+	Storage.DataDir = dataDir
 	_, err = time.Parse("15:04", config.Storage.StorageCleanupTime)
 	if err != nil {
 		config.Storage.StorageCleanupTime = "00:00"
@@ -152,6 +178,16 @@ func LoadOptions() error {
 	if config.Profile.EnableProfiling {
 		if config.Profile.ProfPassword == "" {
 			return fmt.Errorf("enable profiling but not provided password")
+		}
+	}
+
+	// valudate cluster section
+	if config.Cluster.Enable {
+		if config.Cluster.NodeID == 0 {
+			return fmt.Errorf("invalid configuration: SEADB_CLUSTER_NODE_ID must be specified")
+		}
+		if len(config.Cluster.Endpoints) == 0 {
+			return fmt.Errorf("invalid configuration: SEADB_CLUSTER_ETCD_ENDPOINTS must be specified")
 		}
 	}
 
