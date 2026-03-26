@@ -46,10 +46,10 @@ func serve(ln net.Listener) {
 }
 
 func DrawRouters() {
-	route("GET /cluster/nodes", listClusterNodes)
-	route("POST /cluster/nodes", createClusterNodes)
-	route("PUT /cluster/nodes", updateClusterNodes)
-	route("DELETE /cluster/nodes", deleleClusterNodes)
+	route("GET /api/cluster/nodes", listClusterNodes)
+	route("POST /api/cluster/nodes", createClusterNodes)
+	route("PUT /api/cluster/nodes", updateClusterNodes)
+	route("DELETE /api/cluster/nodes", deleleClusterNodes)
 }
 
 func stripSlash(w http.ResponseWriter, r *http.Request) {

@@ -59,10 +59,10 @@ func serve(ln net.Listener) {
 func DrawRouters() {
 	// = API for Cluster Manager
 
-	route("GET /cluster/nodes", managerAPI)
-	route("POST /cluster/nodes", managerAPI)
-	route("PUT /cluster/nodes", managerAPI)
-	route("DELETE /cluster/nodes", managerAPI)
+	route("GET /api/cluster/nodes", managerAPI)
+	route("POST /api/cluster/nodes", managerAPI)
+	route("PUT /api/cluster/nodes", managerAPI)
+	route("DELETE /api/cluster/nodes", managerAPI)
 
 	// = API for SeaDB
 
