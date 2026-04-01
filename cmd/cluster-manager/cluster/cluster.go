@@ -7,9 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/seafileltd/sea-db/cluster/etcd"
-
 	"github.com/dgraph-io/ristretto/z"
+	"github.com/haiwen/goutils/clusterkit"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -53,11 +52,11 @@ func watchCluster() {
 // updateAssigns rebalances the 256 two-hex-digit prefixes across the currently alive nodes.
 func updateAssigns() error {
 	// fetch heartbeats and cluster nodes
-	hbs, err := etcd.ListHeartbeats(closer.Ctx())
+	hbs, err := clusterkit.ListHeartbeats(closer.Ctx())
 	if err != nil {
 		return fmt.Errorf("failed to list heartbeats: %w", err)
 	}
-	cluster, _, err := etcd.GetClusterNodes(closer.Ctx())
+	cluster, _, err := clusterkit.GetClusterNodes(closer.Ctx())
 	if err != nil {
 		return fmt.Errorf("failed to get cluster nodes: %w", err)
 	}
@@ -66,7 +65,7 @@ func updateAssigns() error {
 	var alive []int
 	for _, hb := range hbs {
 		exist := slices.ContainsFunc(cluster.Nodes,
-			func(node etcd.ClusterNode) bool { return node.ID == hb.NodeID },
+			func(node clusterkit.ClusterNode) bool { return node.ID == hb.NodeID },
 		)
 		if !exist {
 			continue
@@ -79,7 +78,7 @@ func updateAssigns() error {
 	}
 
 	// fetch current assignments
-	assigns, _, err := etcd.ListAssigns(closer.Ctx())
+	assigns, _, err := clusterkit.ListAssigns(closer.Ctx())
 	if err != nil {
 		return fmt.Errorf("failed to list assigns: %w", err)
 	}
@@ -93,13 +92,13 @@ func updateAssigns() error {
 	hash = distribute(alive, hash)
 
 	if len(hash) > 0 {
-		var updates []etcd.Assign
+		var updates []clusterkit.Assign
 		for k, v := range hash {
-			updates = append(updates, etcd.Assign{
+			updates = append(updates, clusterkit.Assign{
 				Prefix: k, NodeID: v,
 			})
 		}
-		err := etcd.SetAssigns(updates)
+		err := clusterkit.SetAssigns(updates)
 		if err != nil {
 			return fmt.Errorf("failed to set assigns: %w", err)
 		}
