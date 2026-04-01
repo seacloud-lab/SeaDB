@@ -212,7 +212,7 @@ func writeChunks(table *Table, group *ChunkGroup) error {
 	}
 	defer wtx.Close()
 
-	table.writeChunks(group, wtx)
+	table.writeChunks(group, nil, wtx)
 
 	err = wtx.Commit()
 	if err != nil {
@@ -657,7 +657,11 @@ func unmarshalRow(table *Table, data []byte, pk uint64) (sqltypes.Row, error) {
 		}
 		if col.NeedChunk() && val == nil {
 			prefix := makeChunkPrefixKey(tableId, col.Key, pk)
-			val, err := loadChunks(valueDesc, prefix, tx)
+			valsList, err := tx.GetRangeValues([][]byte{prefix})
+			if err != nil {
+				return nil, err
+			}
+			val, err := readChunks(valueDesc, valsList[0])
 			if err != nil {
 				return nil, err
 			}

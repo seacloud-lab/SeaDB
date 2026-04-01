@@ -58,7 +58,8 @@ func (table *Table) getSampleRows(tx fkv.Txn, size int) (int64, []*sqltypes.KVRo
 		rows  []*sqltypes.KVRow
 	)
 
-	it := table.ScanKVRows(nil, table.BuildChunkedColumnIndex(), tx)
+	rowMeta := table.NewKVRowMeta(nil, BuildChunkedColumnIndex(table.Columns))
+	it := table.ScanKVRows(rowMeta, tx)
 	for row := range it.Range() {
 		count++
 

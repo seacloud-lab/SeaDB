@@ -312,9 +312,12 @@ func (table *Table) unmarshalRow(data []byte, pkey uint64, tx fkv.Txn, refs *sql
 		row[column.Key] = value
 		if column.NeedChunk() && value == nil {
 			prefix := makeChunkPrefixKey(table.Id, column.Key, pkey)
-			value, err := loadChunks(valueDesc, prefix, tx)
+			valsList, err := tx.GetRangeValues([][]byte{prefix})
 			if err != nil {
-				fmt.Println(table.Id, column.Name, column.Key, pkey, err, prefix, string(prefix))
+				return nil, err
+			}
+			value, err := readChunks(valueDesc, valsList[0])
+			if err != nil {
 				return nil, err
 			}
 			row[column.Key] = value

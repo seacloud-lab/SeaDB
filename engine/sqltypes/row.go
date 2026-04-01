@@ -122,10 +122,8 @@ func (row *KVRow) Get(key string) any {
 	}
 
 	columnIndex, reused := row.meta.ReusedColumnIndex[key]
-	if reused {
-		if row.Values[columnIndex].Valid {
-			return row.Values[columnIndex].Value
-		}
+	if reused && row.Values[columnIndex].Valid {
+		return row.Values[columnIndex].Value
 	}
 
 	if row.meta.Descriptor == nil {
@@ -133,17 +131,15 @@ func (row *KVRow) Get(key string) any {
 	}
 
 	chunkedColumnIndex, ok := row.meta.ChunkedColumnIndex[key]
-	if ok {
-		if row.ChunkValues[chunkedColumnIndex].Valid {
-			v := row.ChunkValues[chunkedColumnIndex].Value
-			if reused {
-				row.Values[columnIndex] = KVValue{
-					Valid: true,
-					Value: v,
-				}
+	if ok && row.ChunkValues[chunkedColumnIndex].Valid {
+		v := row.ChunkValues[chunkedColumnIndex].Value
+		if reused {
+			row.Values[columnIndex] = KVValue{
+				Valid: true,
+				Value: v,
 			}
-			return v
 		}
+		return v
 	}
 
 	fieldName := row.meta.FieldNames[key]
@@ -186,11 +182,9 @@ func (row *KVRow) GetWithoutCache(key string) any {
 	}
 
 	chunkedColumnIndex, ok := row.meta.ChunkedColumnIndex[key]
-	if ok {
-		if row.ChunkValues[chunkedColumnIndex].Valid {
-			v := row.ChunkValues[chunkedColumnIndex].Value
-			return v
-		}
+	if ok && row.ChunkValues[chunkedColumnIndex].Valid {
+		v := row.ChunkValues[chunkedColumnIndex].Value
+		return v
 	}
 
 	fieldName := row.meta.FieldNames[key]

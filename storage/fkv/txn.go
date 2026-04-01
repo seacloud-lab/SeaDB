@@ -39,6 +39,8 @@ type Txn interface {
 	// In practice, keys should be less than 100, as transaction may time out.
 	// Also, an error for single key will cause the whole operation to fail.
 	GetValues(keys [][]byte) ([][]byte, error)
+	// GetRangeValues retrieves multiple range values for the given prefix keys.
+	GetRangeValues(keys [][]byte) ([][][]byte, error)
 	// Please refer to the fkv.Scan method for details.
 	Scan(prefix []byte, begin []byte, reverse bool) *utils.Iter2[[]byte, []byte]
 	EstimateSize(prefix []byte) (int64, error)
@@ -154,6 +156,58 @@ retry:
 			return nil, fmt.Errorf("failed to get fdb key %v: %w", keys[i].FDBKey().String(), err)
 		}
 		values = append(values, val)
+	}
+
+	return values, nil
+}
+
+func (rtx *RTX) GetRangeValues(keys [][]byte) ([][][]byte, error) {
+	var rawKeys []fdb.KeyRange
+	for _, key := range keys {
+		r, err := fdb.PrefixRange(rtx.fkv.makeDataKey(key))
+		if err != nil {
+			return nil, fmt.Errorf("failed to create prefix range: %w", err)
+		}
+		rawKeys = append(rawKeys, fdb.KeyRange{Begin: r.Begin, End: r.End})
+	}
+
+	values, err := rtx.getRangeValues(rawKeys)
+	if err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
+func (rtx *RTX) getRangeValues(keys []fdb.KeyRange) ([][][]byte, error) {
+	rtx.renew(false)
+	var retries int
+
+retry:
+	var results []fdb.RangeResult
+	for _, key := range keys {
+		result := rtx.rawSs.GetRange(key, fdb.RangeOptions{})
+		results = append(results, result)
+	}
+
+	values := make([][][]byte, len(keys))
+	for i, result := range results {
+		items, err := result.GetSliceWithError()
+		if IsTxTooOld(err) && retries < txMaxRetries {
+			rtx.renew(true)
+			retries++
+			goto retry
+		} else if err != nil {
+			return nil, fmt.Errorf("failed to get fdb key %v: %w", keys[i].Begin.FDBKey().String(), err)
+		}
+		if len(items) > 0 {
+			value := make([][]byte, len(items))
+			for j, item := range items {
+				value[j] = item.Value
+			}
+			values[i] = value
+		} else {
+			values[i] = nil
+		}
 	}
 
 	return values, nil
@@ -331,6 +385,51 @@ func (wtx *WTX) getValues(keys []fdb.KeyConvertible) ([][]byte, error) {
 		}
 		values = append(values, val)
 	}
+	return values, nil
+}
+
+func (wtx *WTX) GetRangeValues(keys [][]byte) ([][][]byte, error) {
+	var rawKeys []fdb.KeyRange
+	for _, key := range keys {
+		wtx.txnSize += len(key)
+		r, err := fdb.PrefixRange(wtx.fkv.makeDataKey(key))
+		if err != nil {
+			return nil, fmt.Errorf("failed to create prefix range: %w", err)
+		}
+		rawKeys = append(rawKeys, fdb.KeyRange{Begin: r.Begin, End: r.End})
+	}
+
+	values, err := wtx.getRangeValues(rawKeys)
+	if err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
+func (wtx *WTX) getRangeValues(keys []fdb.KeyRange) ([][][]byte, error) {
+	var results []fdb.RangeResult
+	for _, key := range keys {
+		result := wtx.rawTx.GetRange(key, fdb.RangeOptions{})
+		results = append(results, result)
+	}
+
+	values := make([][][]byte, len(keys))
+	for i, result := range results {
+		items, err := result.GetSliceWithError()
+		if err != nil {
+			return nil, fmt.Errorf("failed to get fdb key %v: %w", keys[i].Begin.FDBKey().String(), err)
+		}
+		if len(items) > 0 {
+			value := make([][]byte, len(items))
+			for j, item := range items {
+				value[j] = item.Value
+			}
+			values[i] = value
+		} else {
+			values[i] = nil
+		}
+	}
+
 	return values, nil
 }
 

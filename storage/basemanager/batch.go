@@ -51,12 +51,12 @@ type ReplaceRowOp struct {
 
 type InsertIndexOp struct {
 	index *Index
-	item  *Item
+	item  sqltypes.SQLRow
 }
 
 type DeleteIndexOp struct {
 	index *Index
-	item  *Item
+	item  sqltypes.SQLRow
 }
 
 func (table *Table) NewBatchWriterWithUniqueIndex(dmlLog *DMLLog) *BatchWriterWithUniqueIndex {
@@ -91,13 +91,13 @@ func (bw *BatchWriterWithUniqueIndex) replaceRow(pk uint64, row sqltypes.Row) {
 	bw.flush(false)
 }
 
-func (bw *BatchWriterWithUniqueIndex) insertIndex(index *Index, item *Item) {
+func (bw *BatchWriterWithUniqueIndex) insertIndex(index *Index, item sqltypes.SQLRow) {
 	bw.insertIndexOps = append(bw.insertIndexOps, &InsertIndexOp{index: index, item: item})
 	bw.opCount++
 	bw.flush(false)
 }
 
-func (bw *BatchWriterWithUniqueIndex) deleteIndex(index *Index, item *Item) {
+func (bw *BatchWriterWithUniqueIndex) deleteIndex(index *Index, item sqltypes.SQLRow) {
 	bw.deleteIndexOps = append(bw.deleteIndexOps, &DeleteIndexOp{index: index, item: item})
 	bw.opCount++
 	bw.flush(false)
@@ -186,7 +186,7 @@ func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx *fkv.WTX) error {
 		return nil
 	}
 
-	items := make([]*Item, 0, len(bw.insertRowOps))
+	items := make([]sqltypes.SQLRow, 0, len(bw.insertRowOps))
 	for _, op := range bw.insertRowOps {
 		item, err := bw.table.insertRow(op.pk, op.row, wtx)
 		if err != nil {
@@ -210,7 +210,7 @@ func (bw *BatchWriterWithUniqueIndex) handleDeleteRow(wtx *fkv.WTX) error {
 		return nil
 	}
 
-	items := make([]*Item, 0, len(bw.deleteRowOps))
+	items := make([]sqltypes.SQLRow, 0, len(bw.deleteRowOps))
 	for _, op := range bw.deleteRowOps {
 		item, err := bw.table.deleteRow(op.pk, wtx)
 		if err != nil {
@@ -236,8 +236,8 @@ func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx *fkv.WTX) error {
 		return nil
 	}
 
-	oldItems := make([]*Item, 0, len(bw.updateRowOps))
-	newItems := make([]*Item, 0, len(bw.updateRowOps))
+	oldItems := make([]sqltypes.SQLRow, 0, len(bw.updateRowOps))
+	newItems := make([]sqltypes.SQLRow, 0, len(bw.updateRowOps))
 	for _, op := range bw.updateRowOps {
 		oldItem, newItem, err := bw.table.updateRow(op.pk, op.pk, op.newRow, wtx)
 		if err != nil {
@@ -263,8 +263,8 @@ func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx *fkv.WTX) error {
 		return nil
 	}
 
-	oldItems := make([]*Item, 0, len(bw.replaceRowOps))
-	newItems := make([]*Item, 0, len(bw.replaceRowOps))
+	oldItems := make([]sqltypes.SQLRow, 0, len(bw.replaceRowOps))
+	newItems := make([]sqltypes.SQLRow, 0, len(bw.replaceRowOps))
 	for _, op := range bw.replaceRowOps {
 		oldItem, newItem, err := bw.table.replaceRow(op.newPK, op.newRow, wtx)
 		if err != nil {

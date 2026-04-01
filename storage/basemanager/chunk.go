@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"iter"
 	"sync"
 	"time"
 
@@ -60,50 +61,6 @@ func chunkValueIfNeeded(schema *RowSchema, pk uint64, columnKey string, needComp
 		return chunkListIfNeeded(schema, pk, columnKey, x, group)
 	default:
 		return protoreflect.Value{}, fmt.Errorf("unsupported value type")
-	}
-}
-
-func pbValueByKind(kind sqltypes.Kind, desc protoreflect.MessageDescriptor, value any) protoreflect.Value {
-	switch kind {
-	case sqltypes.KindString:
-		v, _ := value.(string)
-		field := desc.Fields().ByName("string_value")
-		msg := dynamicpb.NewMessage(desc)
-		msg.Set(field, protoreflect.ValueOfString(v))
-		return protoreflect.ValueOfMessage(msg)
-	case sqltypes.KindFloat64:
-		v, _ := value.(float64)
-		field := desc.Fields().ByName("double_value")
-		msg := dynamicpb.NewMessage(desc)
-		msg.Set(field, protoreflect.ValueOfFloat64(v))
-		return protoreflect.ValueOfMessage(msg)
-	case sqltypes.KindFloat32:
-		v, _ := value.(float32)
-		field := desc.Fields().ByName("float_value")
-		msg := dynamicpb.NewMessage(desc)
-		msg.Set(field, protoreflect.ValueOfFloat32(v))
-		return protoreflect.ValueOfMessage(msg)
-	case sqltypes.KindInt:
-		v, _ := value.(int64)
-		field := desc.Fields().ByName("int_value")
-		msg := dynamicpb.NewMessage(desc)
-		msg.Set(field, protoreflect.ValueOfInt64(v))
-		return protoreflect.ValueOfMessage(msg)
-	case sqltypes.KindBool:
-		v, _ := value.(bool)
-		field := desc.Fields().ByName("bool_value")
-		msg := dynamicpb.NewMessage(desc)
-		msg.Set(field, protoreflect.ValueOfBool(v))
-		return protoreflect.ValueOfMessage(msg)
-	case sqltypes.KindTime:
-		v, _ := value.(time.Time)
-		t := timestamppb.New(v)
-		field := desc.Fields().ByName("time_value")
-		msg := dynamicpb.NewMessage(desc)
-		msg.Set(field, protoreflect.ValueOfMessage(t.ProtoReflect()))
-		return protoreflect.ValueOfMessage(msg)
-	default:
-		return protoreflect.Value{}
 	}
 }
 
@@ -193,7 +150,7 @@ func chunkListIfNeeded(schema *RowSchema, pk uint64, columnKey string, slice *sq
 
 	listMessage := encodeListMessage(schema.Messages(), slice)
 
-	if sizeOfSlice(slice) > ChunkThreshold {
+	if sqltypes.SizeOf(slice) > ChunkThreshold {
 		chunkId := int64(pk)
 
 		v, err := proto.Marshal(listMessage)
@@ -247,13 +204,67 @@ func encodeListMessage(messages protoreflect.MessageDescriptors, slice *sqltypes
 	return valueMessage
 }
 
-func (table *Table) writeChunks(group *ChunkGroup, wtx *fkv.WTX) {
+func pbValueByKind(kind sqltypes.Kind, desc protoreflect.MessageDescriptor, value any) protoreflect.Value {
+	switch kind {
+	case sqltypes.KindString:
+		v, _ := value.(string)
+		field := desc.Fields().ByName("string_value")
+		msg := dynamicpb.NewMessage(desc)
+		msg.Set(field, protoreflect.ValueOfString(v))
+		return protoreflect.ValueOfMessage(msg)
+	case sqltypes.KindFloat64:
+		v, _ := value.(float64)
+		field := desc.Fields().ByName("double_value")
+		msg := dynamicpb.NewMessage(desc)
+		msg.Set(field, protoreflect.ValueOfFloat64(v))
+		return protoreflect.ValueOfMessage(msg)
+	case sqltypes.KindFloat32:
+		v, _ := value.(float32)
+		field := desc.Fields().ByName("float_value")
+		msg := dynamicpb.NewMessage(desc)
+		msg.Set(field, protoreflect.ValueOfFloat32(v))
+		return protoreflect.ValueOfMessage(msg)
+	case sqltypes.KindInt:
+		v, _ := value.(int64)
+		field := desc.Fields().ByName("int_value")
+		msg := dynamicpb.NewMessage(desc)
+		msg.Set(field, protoreflect.ValueOfInt64(v))
+		return protoreflect.ValueOfMessage(msg)
+	case sqltypes.KindBool:
+		v, _ := value.(bool)
+		field := desc.Fields().ByName("bool_value")
+		msg := dynamicpb.NewMessage(desc)
+		msg.Set(field, protoreflect.ValueOfBool(v))
+		return protoreflect.ValueOfMessage(msg)
+	case sqltypes.KindTime:
+		v, _ := value.(time.Time)
+		t := timestamppb.New(v)
+		field := desc.Fields().ByName("time_value")
+		msg := dynamicpb.NewMessage(desc)
+		msg.Set(field, protoreflect.ValueOfMessage(t.ProtoReflect()))
+		return protoreflect.ValueOfMessage(msg)
+	default:
+		return protoreflect.Value{}
+	}
+}
+
+func (table *Table) writeChunks(group *ChunkGroup, chunkedColumns map[string]struct{}, wtx *fkv.WTX) {
 	if group == nil || len(group.Chunks) == 0 {
 		return
 	}
-	for _, chunk := range group.Chunks {
-		key := makeChunkKey(table.Id, chunk)
-		wtx.Set(key, chunk.Data)
+	if len(chunkedColumns) > 0 {
+		for _, chunk := range group.Chunks {
+			if _, ok := chunkedColumns[chunk.ColumnKey]; !ok {
+				continue
+			}
+			key := makeChunkKey(table.Id, chunk)
+			wtx.Set(key, chunk.Data)
+		}
+	} else {
+		for _, chunk := range group.Chunks {
+			key := makeChunkKey(table.Id, chunk)
+			wtx.Set(key, chunk.Data)
+		}
 	}
 }
 
@@ -273,46 +284,16 @@ func makeChunkKey(tableID string, chunk *Chunk) []byte {
 	return key.Bytes()
 }
 
-func sizeOfSlice(slice *sqltypes.SQLSlice) int {
-	if slice == nil {
-		return 0
-	}
-	if len(slice.Elements) == 0 {
-		return 0
-	}
-	switch slice.ElmtKind {
-	case sqltypes.KindString:
-		size := 0
-		for _, e := range slice.Elements {
-			v, _ := e.(string)
-			size += len(v)
-		}
-		return size
-	case sqltypes.KindFloat64:
-		return len(slice.Elements) * 8
-	case sqltypes.KindFloat32:
-		return len(slice.Elements) * 4
-	case sqltypes.KindInt:
-		return len(slice.Elements) * 8
-	case sqltypes.KindBool:
-		return len(slice.Elements) * 1
-	case sqltypes.KindTime:
-		return len(slice.Elements) * 12
-	default:
-		return 0
-	}
-}
-
 type ChunkIter struct {
-	tx      fkv.Txn
-	iter    *utils.Iter2[[]byte, []byte]
+	tx   fkv.Txn
+	next func() ([]byte, []byte, bool)
+	stop func()
+
 	reverse bool
 
-	items chan *ChunkItem
-	item  *ChunkItem
-	done  chan struct{}
-
-	err error
+	item        *ChunkItem
+	pendingItem *ChunkItem
+	err         error
 }
 
 type ChunkItem struct {
@@ -327,72 +308,32 @@ func (table *Table) newChunkIter(columnKey string, startPK uint64, reverse bool)
 	if err != nil {
 		return nil, err
 	}
-	it := new(ChunkIter)
-	it.tx = tx
-	it.reverse = reverse
-	it.items = make(chan *ChunkItem, 100)
-	it.done = make(chan struct{})
 
 	key := new(bytes.Buffer)
 	key.WriteByte(chunkKeyFlag)
 	key.WriteString(table.Id)
 	key.WriteString(columnKey)
 	prefix := key.Bytes()
+
+	var scan *utils.Iter2[[]byte, []byte]
+
 	if startPK > 0 {
 		buf := make([]byte, 8)
 		binary.BigEndian.PutUint64(buf, startPK)
 		start := append(prefix, buf...)
-		it.iter = tx.Scan(prefix, start, reverse)
+		scan = tx.Scan(prefix, start, reverse)
 	} else {
-		it.iter = tx.Scan(prefix, nil, reverse)
+		scan = tx.Scan(prefix, nil, reverse)
 	}
 
-	return it, nil
-}
+	next, stop := iter.Pull2(scan.Range())
 
-func (it ChunkIter) Start() {
-	defer close(it.items)
-
-	var lastChunkId uint64
-	var item *ChunkItem
-	for key, val := range it.iter.Range() {
-		if len(key) != chunkKeyLen {
-			continue
-		}
-
-		chunkId := binary.BigEndian.Uint64(key[chunkKeyPrefixLen-8 : chunkKeyPrefixLen])
-		if item == nil {
-			lastChunkId = chunkId
-			item = new(ChunkItem)
-			item.Id = chunkId
-		}
-
-		if chunkId != lastChunkId {
-			select {
-			case it.items <- item:
-			case <-it.done:
-				return
-			}
-			lastChunkId = chunkId
-			item = new(ChunkItem)
-			item.Id = chunkId
-		}
-
-		item.Size += len(val)
-		item.Chunks = append(item.Chunks, val)
-	}
-
-	if item != nil {
-		select {
-		case it.items <- item:
-		case <-it.done:
-			return
-		}
-	}
-
-	if it.iter.Error() != nil {
-		it.err = it.iter.Error()
-	}
+	return &ChunkIter{
+		tx:      tx,
+		next:    next,
+		stop:    stop,
+		reverse: reverse,
+	}, nil
 }
 
 func (it *ChunkIter) Next() {
@@ -400,14 +341,52 @@ func (it *ChunkIter) Next() {
 		return
 	}
 
-	item, ok := <-it.items
-	if !ok {
-		it.item = nil
-		return
+	var item *ChunkItem
+	if it.pendingItem != nil {
+		item = it.pendingItem
+		it.pendingItem = nil
 	}
-	item.Value = mergeChunks(item.Chunks, item.Size)
-	item.Chunks = nil
-	it.item = item
+
+	for {
+		key, val, ok := it.next()
+		if !ok {
+			if item != nil {
+				item.Value = mergeChunks(item.Chunks, item.Size)
+				item.Chunks = nil
+			}
+			it.item = item
+			return
+		}
+
+		if len(key) != chunkKeyLen {
+			continue
+		}
+
+		chunkId := binary.BigEndian.Uint64(
+			key[chunkKeyPrefixLen-8 : chunkKeyPrefixLen],
+		)
+
+		if item == nil {
+			item = &ChunkItem{Id: chunkId}
+		}
+
+		if chunkId != item.Id {
+			pendingItem := &ChunkItem{
+				Id:     chunkId,
+				Size:   len(val),
+				Chunks: [][]byte{val},
+			}
+			it.pendingItem = pendingItem
+
+			item.Value = mergeChunks(item.Chunks, item.Size)
+			item.Chunks = nil
+			it.item = item
+			return
+		}
+
+		item.Size += len(val)
+		item.Chunks = append(item.Chunks, val)
+	}
 }
 
 func (it *ChunkIter) Item() *ChunkItem {
@@ -419,11 +398,15 @@ func (it *ChunkIter) Error() error {
 }
 
 func (it *ChunkIter) Close() {
-	close(it.done)
-	it.tx.Close()
+	if it.stop != nil {
+		it.stop()
+	}
+	if it.tx != nil {
+		it.tx.Close()
+	}
 }
 
-func (table *Table) ScanColumnChunks(chunkedColumnIndex map[string]int, startPK uint64, reverse bool) (map[string]*ChunkIter, error) {
+func (table *Table) CreateChunkIters(chunkedColumnIndex map[string]int, startPK uint64, reverse bool) (map[string]*ChunkIter, error) {
 	if len(chunkedColumnIndex) == 0 {
 		return nil, nil
 	}
@@ -440,14 +423,13 @@ func (table *Table) ScanColumnChunks(chunkedColumnIndex map[string]int, startPK 
 	}
 
 	for _, chunkIter := range chunkItersByKey {
-		go chunkIter.Start()
 		chunkIter.Next()
 	}
 
 	return chunkItersByKey, nil
 }
 
-func (table *Table) LoadRowsColumnChunks(desc protoreflect.MessageDescriptor, rows []*sqltypes.KVRow, chunkItersByKey map[string]*ChunkIter) error {
+func (table *Table) ScanRowsColumnChunks(desc protoreflect.MessageDescriptor, rows []*sqltypes.KVRow, chunkItersByKey map[string]*ChunkIter) error {
 	if chunkItersByKey == nil {
 		return nil
 	}
@@ -535,6 +517,18 @@ func (table *Table) ReadRowsChunks(rows []*sqltypes.KVRow, chunkedColumnIndex ma
 func (table *Table) ReadRowsColumnChunks(wg *sync.WaitGroup, desc protoreflect.MessageDescriptor, columnKey string, rows []*sqltypes.KVRow, errCh chan error) {
 	defer wg.Done()
 
+	prefixKeys := make([][]byte, 0, len(rows))
+	rowIndexes := make([]int, 0, len(rows))
+
+	for i, row := range rows {
+		if row == nil {
+			continue
+		}
+		prefix := makeChunkPrefixKey(table.Id, columnKey, uint64(row.PrimaryKey()))
+		prefixKeys = append(prefixKeys, prefix)
+		rowIndexes = append(rowIndexes, i)
+	}
+
 	tx, err := table.Base.NewReadTx()
 	if err != nil {
 		errCh <- err
@@ -542,41 +536,38 @@ func (table *Table) ReadRowsColumnChunks(wg *sync.WaitGroup, desc protoreflect.M
 	}
 	defer tx.Close()
 
-	for _, row := range rows {
-		prefix := makeChunkPrefixKey(table.Id, columnKey, uint64(row.PrimaryKey()))
-		value, err := loadChunks(desc, prefix, tx)
+	valsList, err := tx.GetRangeValues(prefixKeys)
+	if err != nil {
+		errCh <- err
+		return
+	}
+
+	for i, vals := range valsList {
+		value, err := readChunks(desc, vals)
 		if err != nil {
 			errCh <- err
 			return
 		}
 		if value != nil {
-			row.SetChunkValue(columnKey, value)
+			rows[rowIndexes[i]].SetChunkValue(columnKey, value)
 		}
 	}
 }
 
-func loadChunks(desc protoreflect.MessageDescriptor, prefix []byte, tx fkv.Txn) (any, error) {
-	it := tx.Scan(prefix, nil, false)
-
-	var chunks [][]byte
+func readChunks(desc protoreflect.MessageDescriptor, vals [][]byte) (any, error) {
 	size := 0
 
-	for _, val := range it.Range() {
-		chunks = append(chunks, val)
+	for _, val := range vals {
 		size += len(val)
-	}
-	if it.Error() != nil {
-		return nil, it.Error()
 	}
 
 	if size == 0 {
 		return nil, nil
 	}
 
-	data := mergeChunks(chunks, size)
+	data := mergeChunks(vals, size)
 	value, err := decodeChunks(desc, data)
 	if err != nil {
-		fmt.Println(string(prefix), data, size)
 		return nil, err
 	}
 	return value, nil

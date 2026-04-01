@@ -77,7 +77,8 @@ func (op *TableScanOp) start() {
 	}
 
 	chunkedColumnIndex := buildChunkedColumnIndex(kvTable, op.queryColumns.RefColumns)
-	it := kvTable.ScanKVRows(op.queryColumns.ReusedColumnIndex, chunkedColumnIndex, op.tx)
+	rowMeta := kvTable.NewKVRowMeta(op.queryColumns.ReusedColumnIndex, chunkedColumnIndex)
+	it := kvTable.ScanKVRows(rowMeta, op.tx)
 	for kvRow := range it.Range() {
 		if skippedCount < op.plan.Offset {
 			skippedCount++
@@ -132,9 +133,9 @@ type IndexScanOp struct {
 	basicOperator
 	plan *plan.IndexScanOp
 
-	kvBase             *bm.Base
-	queryColumns       *sqltypes.QueryColumns
-	chunkedColumnIndex map[string]int
+	kvBase       *bm.Base
+	queryColumns *sqltypes.QueryColumns
+	rowMeta      *sqltypes.KVRowMeta
 
 	tx      fkv.Txn
 	kvTable *bm.Table
@@ -192,7 +193,8 @@ func (op *IndexScanOp) start() {
 		return
 	}
 
-	op.chunkedColumnIndex = buildChunkedColumnIndex(kvTable, op.queryColumns.RefColumns)
+	chunkedColumnIndex := buildChunkedColumnIndex(kvTable, op.queryColumns.RefColumns)
+	op.rowMeta = kvTable.NewKVRowMeta(op.queryColumns.ReusedColumnIndex, chunkedColumnIndex)
 
 	if op.plan.Descending {
 		op.cmp = sqltypes.CompareDescNL
@@ -234,7 +236,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 		for _, value := range x.Values {
 			startValues := append(prefixValues, value)
 			if kvIndex.IsPrimaryKey() {
-				it := kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, op.chunkedColumnIndex, startValues, false, op.tx)
+				it := kvIndex.ScanPrimaryKey(op.rowMeta, startValues, false, op.tx)
 				for row := range it.Range() {
 					if op.cmp(value, row.PrimaryKey()) != 0 {
 						break
@@ -291,7 +293,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 		}
 
 		if kvIndex.IsPrimaryKey() {
-			it := kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, op.chunkedColumnIndex, startValues, op.plan.Descending, op.tx)
+			it := kvIndex.ScanPrimaryKey(op.rowMeta, startValues, op.plan.Descending, op.tx)
 			for row := range it.Range() {
 				if end != nil && op.cmp(row.PrimaryKey(), end) > 0 {
 					break
@@ -425,7 +427,7 @@ func (op *IndexScanOp) compareValues(item *bm.IndexItem, values []any) int {
 }
 
 func (op *IndexScanOp) fetchRows(pkeys []uint64) error {
-	kvRows, err := op.kvTable.ReadRows(pkeys, op.queryColumns.ReusedColumnIndex, op.chunkedColumnIndex, op.tx)
+	kvRows, err := op.kvTable.ReadRows(pkeys, op.rowMeta, op.tx)
 	if err != nil {
 		return fmt.Errorf("failed to read row: %w", err)
 	}
