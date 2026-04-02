@@ -56,7 +56,7 @@ func listBackedUpBasesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 func listBaseBackupsCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
-	if !(user.IsDBAdmin || user.DtableUUID == uuid) {
+	if !(user.IsDBAdmin || user.BaseID == uuid) {
 		return &appError{
 			Message: "invalid token",
 			Code:    http.StatusForbidden,
@@ -92,7 +92,7 @@ type QueryRestoreTaskResponse struct {
 func queryRestoreTaskCB(w http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
-	if !(user.IsDBAdmin || user.DtableUUID == uuid) {
+	if !(user.IsDBAdmin || user.BaseID == uuid) {
 		return &appError{
 			Message: "invalid token",
 			Code:    http.StatusForbidden,
@@ -122,7 +122,7 @@ type RestoreBackupResponse struct {
 func restoreBackupCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
-	if !(user.IsDBAdmin || user.DtableUUID == uuid) {
+	if !(user.IsDBAdmin || user.BaseID == uuid) {
 		return &appError{
 			Message: "invalid token",
 			Code:    http.StatusForbidden,
@@ -196,7 +196,7 @@ func restoreBackup(dtableID string, restoreLatest bool, version uint64, newDtabl
 func deleteBackupsCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
-	if !(user.IsDBAdmin || user.DtableUUID == uuid) {
+	if !(user.IsDBAdmin || user.BaseID == uuid) {
 		return &appError{
 			Message: "invalid token",
 			Code:    http.StatusForbidden,
@@ -269,7 +269,7 @@ type backupBaseResp struct {
 func backupBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
-	if !(user.IsDBAdmin || user.DtableUUID == uuid) {
+	if !(user.IsDBAdmin || user.BaseID == uuid) {
 		return &appError{
 			Message: "invalid token",
 			Code:    http.StatusForbidden,
@@ -319,7 +319,7 @@ type backupBaseTaskRsp struct {
 func queryBackupTaskCB(w http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
-	if !(user.IsDBAdmin || user.DtableUUID == uuid) {
+	if !(user.IsDBAdmin || user.BaseID == uuid) {
 		return &appError{
 			Message: "invalid token",
 			Code:    http.StatusForbidden,

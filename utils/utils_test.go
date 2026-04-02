@@ -2,11 +2,6 @@ package utils
 
 import (
 	"testing"
-	"time"
-
-	"github.com/golang-jwt/jwt/v5"
-	uuid2 "github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
 )
 
 func TestParseTime(tt *testing.T) {
@@ -56,25 +51,4 @@ func checkError(tt *testing.T, str string) {
 	if err == nil {
 		tt.Fatalf("expected to return an error %q", str)
 	}
-}
-
-func TestCreateToken(t *testing.T) {
-	now := time.Now()
-	uuid, _ := uuid2.NewUUID()
-	t.Logf("id: %s", uuid.String())
-	exp := now.Add(time.Hour * 24 * 10)
-	jwtToken := jwt.NewWithClaims(jwt.GetSigningMethod("HS256"), &Claims{
-		Exp:        exp.Unix(),
-		UserName:   "admin@seafile.com",
-		DtableUUID: uuid.String(),
-	})
-
-	token, _ := jwtToken.SignedString([]byte("M@O8VWUb81YvmtWLHGB2I_V7di5-@0p(MF*GrE!sIws23F"))
-
-	t.Logf("Token %s", token)
-}
-
-func TestParseUserId(t *testing.T) {
-	userId := GetUserIdFromJwt("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6ImFhYSIsInN1YiI6ImRlbW8iLCJpYXQiOjE3MzQ2ODg1NjMsIm5iZiI6MTczNDY4ODU2MywiZXhwIjoxNzM0Nzc0OTYzfQ.EoafQ9H41pR2xD-efKENyB4R-wdeZyDkdojbFukHpBM", "bbb")
-	assert.Equal(t, "aaa", userId)
 }

@@ -22,6 +22,7 @@ var (
 	Backup  = &config.Backup
 	Metrics = &config.Metrics
 	Cluster = &config.Cluster
+	Testing = &config.Testing
 
 	Others OtherConfig
 )
@@ -42,8 +43,6 @@ type Config struct {
 		QueryPerMinuteLimit        int64  `envconfig:"SEADB_QUERY_PER_MINUTE_LIMIT" default:"50000"`
 		RequestTimeout             int    // unit: second
 		RequestTimeoutDuration     string `envconfig:"SEADB_REQUEST_TIMEOUT" default:"30s"`
-
-		PrivateKey string `envconfig:"JWT_PRIVATE_KEY"`
 	}
 
 	Profile struct {
@@ -87,6 +86,10 @@ type Config struct {
 		Endpoints []string `envconfig:"SEADB_CLUSTER_ETCD_ENDPOINTS"`
 		Prefix    string   `envconfig:"SEADB_CLUSTER_ETCD_PREFIX" default:"/seadb"`
 	}
+
+	Testing struct {
+		DisableAuthorization bool
+	}
 }
 
 type OtherConfig struct {
@@ -122,9 +125,6 @@ func Load() error {
 	// validate general section
 	if General.LogDir == "" {
 		return fmt.Errorf("invalid configuration: SEADB_LOG_DIR must be specified")
-	}
-	if General.PrivateKey == "" {
-		return fmt.Errorf("invalid configuration: JWT_PRIVATE_KEY must be sepcified")
 	}
 
 	// validate storage section

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/utils"
 
@@ -21,13 +22,10 @@ var (
 
 	server          *http.Server
 	reqInfoData     = ReqInfoData{Data: make(map[string]*utils.ReqInfo)}
-	tokenVerifier   *utils.TokenVerifier
 	enableStdLogOut bool
 )
 
 func Init() error {
-	tokenVerifier = utils.NewTokenVerifier(option.General.PrivateKey)
-
 	AccessLog.SetFormatter(utils.NewLogFormatterWithStdout("sea-db-access", utils.AccessLog, option.General.LogToStdout))
 	SlowLog.SetFormatter(utils.NewLogFormatterWithStdout("sea-db-access", utils.AccessLog, option.General.LogToStdout))
 	enableStdLogOut = option.General.LogToStdout
@@ -96,47 +94,26 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err  error
 	)
 
-	// exec SQL API needs to contain more execution information, so special handling
-	if fn.name != "EXEC SQL" && fn.name != "QUERY MULTI BASE" && fn.name != "PING" {
+	if fn.name != "PING" {
 		inFlightRequestNum.WithLabelValues(fn.name, r.Method).Inc()
 		defer inFlightRequestNum.WithLabelValues(fn.name, r.Method).Dec()
 
 		uuid := mux.Vars(r)["dtable-uuid"]
-		jwtToken := utils.GetAuthorizationToken(r.Header)
-		if jwtToken == "" {
-			jwtToken = utils.GetAuthorizationTokenFromQuery(r.URL.Query())
-		}
+		token := r.Header.Get("Authorization")
 
-		switch fn.name {
-		case "REQUEST INFO",
-			"STOP REQUESTS",
-			"METRICS",
-			"GET TOTAL STATS",
-			"LIST BASE STATS",
-			"LIST BACKED UP BASES",
-			"LIST BASE BACKUPS",
-			"RESTORE BACKUP",
-			"QUERY RESTORE BASE TASK",
-			"DELETE BACKUPS",
-			"BACKUP ALL",
-			"RESTORE ALL",
-			"UPDATE ROW COUNT",
-			"BACKUP BASE",
-			"QUERY BACKUP BASE TASK",
-			"FIX TABLE INDEX",
-			"QUERY FIX TABLE INDEX":
-			// These APIs won't verify dtable-uuid with JWT token, but do
-			// authorisation by themselves.
-			user, err = tokenVerifier.Verify(jwtToken, "")
-		default:
-			user, err = tokenVerifier.Verify(jwtToken, uuid)
+		// No need to check the base owner before creating a new base,
+		// since all users are allowed to create bases.
+		if fn.name == "CREATE BASE" {
+			user, err = auth.Verify(r.Context(), token, "")
+		} else {
+			user, err = auth.Verify(r.Context(), token, uuid)
 		}
 		defer func() {
 			logAccessInfo(start, r, user, uuid, fn.name, requestStatus)
 		}()
 		if err != nil {
 			w.WriteHeader(http.StatusForbidden)
-			w.Write([]byte(`{"error_message":"invalid token"}`))
+			w.Write([]byte("{\"error_message\":\"permission denied\"}"))
 			return
 		}
 
@@ -240,6 +217,18 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/index{stash:\/?}`).Handler(newAppHandler("DELETE INDEX", deleteIndexCB))
 
 	r.Methods("Get").Path(`/api/v1/metrics{stash:\/?}`).Handler(newReadOnlyAppHandler("METRICS", metricsCB))
+
+	// user management
+	r.Methods("POST").Path(`/api/v1/users{stash:\/?}`).Handler(newAppHandler("ADD USER", addUserCB))
+	r.Methods("PUT").Path(`/api/v1/users{stash:\/?}`).Handler(newAppHandler("UPDATE USER", updateUserCB))
+	r.Methods("DELETE").Path(`/api/v1/users{stash:\/?}`).Handler(newAppHandler("DELETE USER", deleteUserCB))
+	r.Methods("GET").Path(`/api/v1/users{stash:\/?}`).Handler(newAppHandler("LIST USERS", listUsersCB))
+	r.Methods("GET").Path(`/api/v1/users/bases{stash:\/?}`).Handler(newAppHandler("GET BASE LIST", getBaseListCB))
+
+	// api key management
+	r.Methods("POST").Path(`/api/v1/users/api_keys{stash:\/?}`).Handler(newAppHandler("ADD API KEY", addAPIKeyCB))
+	r.Methods("DELETE").Path(`/api/v1/users/api_keys{stash:\/?}`).Handler(newAppHandler("DELETE API KEY", deleteAPIKeyCB))
+	r.Methods("GET").Path(`/api/v1/users/api_keys{stash:\/?}`).Handler(newAppHandler("GET API KEYS", getAPIKeysCB))
 
 	r.Path(`/ping{stash:\/?}`).Handler(newAppHandler("PING", pingCB))
 

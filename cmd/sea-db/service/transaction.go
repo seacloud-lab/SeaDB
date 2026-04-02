@@ -28,15 +28,8 @@ func beginTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	info, start, requestStatus := "SQL:", time.Now(), RequestStatusFailed
 
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	user, err := tokenVerifier.Verify(jwtToken, uuid)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	defer func() { logAccessInfo(start, r, user, uuid, info, requestStatus) }()
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
 
 	// we don't close kvBase until the transaction discard.
 	kvBase, err := basemanager.GetBase(uuid, false)
@@ -62,8 +55,9 @@ func beginTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+
 	start, requestStatus := time.Now(), RequestStatusFailed
-	jwtToken := utils.GetAuthorizationToken(r.Header)
 	txnId := mux.Vars(r)["txn-id"]
 	if txnId == "" {
 		return &appError{
@@ -77,13 +71,6 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	kvBase := wrpTx.GetBase()
 	uuid := kvBase.ID
-	user, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
 	info := "SQL:"
 	defer func() { logAccessInfo(start, r, user, uuid, info, requestStatus) }()
 
@@ -128,7 +115,7 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	tx := wrpTx.GetTxn()
 	bases := optimizer.NewBases()
 	bases.KV[uuid] = kvBase
-	meta, data, err := RunQuery(r.Context(), bases, jwtToken, user.UserName, &req, false, tx)
+	meta, data, err := RunQuery(r.Context(), bases, "", user.UserName, &req, false, tx)
 	if err != nil {
 		switch {
 		case
