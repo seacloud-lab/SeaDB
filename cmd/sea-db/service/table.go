@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
@@ -23,14 +22,6 @@ type CreateTableResponse struct {
 
 func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
 
 	req := CreateTableRequest{}
 	res := CreateTableResponse{}
@@ -78,14 +69,6 @@ type DelTableResponse struct {
 
 func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
 
 	req := DelTableRequest{}
 	res := DelTableResponse{}
@@ -127,14 +110,6 @@ type UpdateTableResponse struct {
 
 func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
 
 	req := UpdateTableRequest{}
 	res := UpdateTableResponse{}
@@ -182,14 +157,6 @@ type UpdateRowCountResponse struct {
 
 func updateRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
 
 	req := UpdateRowCountRequest{}
 	res := UpdateRowCountResponse{}

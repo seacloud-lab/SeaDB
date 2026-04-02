@@ -214,14 +214,14 @@ func initStats(kvMetaBase, base *bm.Base) error {
 			return err
 		}
 		sql := fmt.Sprintf("insert into tables_stats (uuid, table_id, table_name, rows) values (\"%s\", \"%s\", \"%s\", %d)", base.ID, table.Id, table.Name, rowCount)
-		err = executeInsert(kvMetaBase, sql)
+		err = Insert(context.Background(), sql)
 		if err != nil {
 			return err
 		}
 	}
 
 	sql := fmt.Sprintf("insert into bases_stats (uuid, storage) values (\"%s\", %d)", base.ID, storage)
-	err = executeInsert(kvMetaBase, sql)
+	err = Insert(context.Background(), sql)
 	if err != nil {
 		return err
 	}
@@ -312,7 +312,7 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 	}
 
 	sql := fmt.Sprintf("select * from bases_stats where uuid=\"%s\"", uuid)
-	rows, err := executeQuery(kvMetaBase, sql)
+	rows, err := Query(context.Background(), sql)
 	if err != nil {
 		return err
 	}
@@ -324,7 +324,7 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 			return err
 		}
 		sql = fmt.Sprintf("insert into bases_stats (uuid, storage) values (\"%s\", %d)", uuid, storage)
-		err = executeInsert(kvMetaBase, sql)
+		err = Insert(context.Background(), sql)
 		if err != nil {
 			return err
 		}
@@ -337,7 +337,7 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 		return err
 	}
 	sql = fmt.Sprintf("update bases_stats set storage=%d where uuid=\"%s\"", int(storage), uuid)
-	err = executeUpdate(kvMetaBase, sql)
+	err = Update(context.Background(), sql)
 	if err != nil {
 		err := fmt.Errorf("updateStats: failed to update storage of bases_stats: %v", err)
 		return err
@@ -348,7 +348,7 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 
 func updateTableStats(kvMetaBase *bm.Base, uuid string, table *bm.Table) (*TableStat, error) {
 	sql := fmt.Sprintf("select rows from tables_stats where uuid=\"%s\" and table_id=\"%s\"", uuid, table.Id)
-	rows, err := executeQuery(kvMetaBase, sql)
+	rows, err := Query(context.Background(), sql)
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +359,7 @@ func updateTableStats(kvMetaBase *bm.Base, uuid string, table *bm.Table) (*Table
 	}
 	if len(rows) > 0 {
 		sql := fmt.Sprintf("update tables_stats set rows=%d, table_name=\"%s\" where uuid=\"%s\" and table_id=\"%s\"", rowCount, table.Name, uuid, table.Id)
-		err := executeUpdate(kvMetaBase, sql)
+		err := Update(context.Background(), sql)
 		if err != nil {
 			return nil, err
 		}
@@ -368,7 +368,7 @@ func updateTableStats(kvMetaBase *bm.Base, uuid string, table *bm.Table) (*Table
 	}
 
 	sql = fmt.Sprintf("insert into tables_stats (uuid, table_id, table_name, rows) values (\"%s\", \"%s\", \"%s\", %d)", uuid, table.Id, table.Name, rowCount)
-	err = executeInsert(kvMetaBase, sql)
+	err = Insert(context.Background(), sql)
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +396,7 @@ func StatsOneBase(id string) (*BaseStat, error) {
 	stat := &BaseStat{ID: id}
 
 	sql := fmt.Sprintf("select storage from bases_stats where uuid=\"%s\"", id)
-	rows, err := executeQuery(kvMetaBase, sql)
+	rows, err := Query(context.Background(), sql)
 	if err != nil {
 		return nil, err
 	}
@@ -407,7 +407,7 @@ func StatsOneBase(id string) (*BaseStat, error) {
 	}
 
 	sql = fmt.Sprintf("select table_id, table_name, rows from tables_stats where uuid=\"%s\"", id)
-	rows, err = executeQuery(kvMetaBase, sql)
+	rows, err = Query(context.Background(), sql)
 	if err != nil {
 		return nil, err
 	}
@@ -440,7 +440,7 @@ func StatsAllBases() (*BasesStat, error) {
 
 	var storageSize float64
 	sql := "select storage from bases_stats"
-	rows, err := executeQuery(kvMetaBase, sql)
+	rows, err := Query(context.Background(), sql)
 	if err != nil {
 		return nil, err
 	}
@@ -454,7 +454,7 @@ func StatsAllBases() (*BasesStat, error) {
 	stats.NumOfBases = numOfBases
 
 	sql = "select sum(rows) from tables_stats"
-	rows, err = executeQuery(kvMetaBase, sql)
+	rows, err = Query(context.Background(), sql)
 	if err != nil {
 		return nil, err
 	}
@@ -491,7 +491,7 @@ func ListBases(orderBy string, asc, offset, limit int) (*BaseList, error) {
 
 	if orderBy == "rows" {
 		sql := fmt.Sprintf("select uuid, sum(rows) from tables_stats group by uuid order by sum(rows) %s %s", descStr, limitStr)
-		rows, err := executeQuery(kvMetaBase, sql)
+		rows, err := Query(context.Background(), sql)
 		if err != nil {
 			return nil, err
 		}
@@ -510,7 +510,7 @@ func ListBases(orderBy string, asc, offset, limit int) (*BaseList, error) {
 
 		idList := buildIDList(rowMap)
 		sql = fmt.Sprintf("select uuid, storage from bases_stats where uuid in (%s)", idList)
-		rows, err = executeQuery(kvMetaBase, sql)
+		rows, err = Query(context.Background(), sql)
 		if err != nil {
 			return nil, err
 		}
@@ -528,7 +528,7 @@ func ListBases(orderBy string, asc, offset, limit int) (*BaseList, error) {
 			sql = fmt.Sprintf("select uuid, storage from bases_stats %s", limitStr)
 		}
 
-		rows, err := executeQuery(kvMetaBase, sql)
+		rows, err := Query(context.Background(), sql)
 		if err != nil {
 			return nil, err
 		}
@@ -548,7 +548,7 @@ func ListBases(orderBy string, asc, offset, limit int) (*BaseList, error) {
 
 		idList := buildIDList(rowMap)
 		sql = fmt.Sprintf("select uuid, sum(rows) from tables_stats where uuid in (%s) group by uuid", idList)
-		rows, err = executeQuery(kvMetaBase, sql)
+		rows, err = Query(context.Background(), sql)
 		if err != nil {
 			return nil, err
 		}
@@ -589,13 +589,13 @@ func buildIDList(rowMap map[string]*BaseStat) string {
 
 func RemoveBase(uuid string) error {
 	query := fmt.Sprintf("DELETE FROM bases_stats WHERE uuid = %q;", uuid)
-	err := executeDelete(kvMetaBase, query)
+	err := Delete(context.Background(), query)
 	if err != nil {
 		return fmt.Errorf("failed to delete: %w", err)
 	}
 
 	query = fmt.Sprintf("DELETE FROM tables_stats WHERE uuid = %q;", uuid)
-	err = executeDelete(kvMetaBase, query)
+	err = Delete(context.Background(), query)
 	if err != nil {
 		return fmt.Errorf("failed to delete: %w", err)
 	}

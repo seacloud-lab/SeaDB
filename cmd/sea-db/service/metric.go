@@ -52,11 +52,10 @@ func (h promHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		jwtToken := utils.GetAuthorizationToken(r.Header)
-		user, err := tokenVerifier.Verify(jwtToken, "")
-		if err != nil || !user.IsDBAdmin {
+		user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+		if !user.IsDBAdmin {
 			w.WriteHeader(http.StatusForbidden)
-			w.Write([]byte("{\"error_message\": \"Invalid jwt token.\"}"))
+			w.Write([]byte("{\"error_message\": \"permission denied.\"}"))
 			return
 		}
 	}

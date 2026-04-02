@@ -55,6 +55,10 @@ func Init() error {
 		if err != nil {
 			return fmt.Errorf("failed to init stats: %w", err)
 		}
+		err = UserInit()
+		if err != nil {
+			return fmt.Errorf("failed to init user metabase tables: %w", err)
+		}
 
 		updateStatsCloser.AddRunning(1)
 		go updateStatsWorker()
@@ -73,6 +77,10 @@ func SetupMetabase() error {
 	err = StatsInit()
 	if err != nil {
 		return fmt.Errorf("failed to init stats: %w", err)
+	}
+	err = UserInit()
+	if err != nil {
+		return fmt.Errorf("failed to init user metabase tables: %w", err)
 	}
 
 	return nil
@@ -107,18 +115,17 @@ func updateColumns(table *bm.Table, columns []*sqltypes.Column) error {
 	return nil
 }
 
-func executeQuery(kvBase *bm.Base, sql string) ([]sqltypes.Row, error) {
+func Query(ctx context.Context, sql string, params ...any) ([]sqltypes.Row, error) {
 	node, err := parser.Parse(sql)
 	if err != nil {
 		return nil, err
 	}
 	selectStmt, _ := node.(*ast.SelectStmt)
 
-	ctx := context.Background()
 	flags := optimizer.Flags{ConvertKeys: true}
 	bases := optimizer.NewBases()
-	bases.KV[kvBase.ID] = kvBase
-	_, plan, err := optimizer.OptimizeSelectStmt(ctx, selectStmt, nil, bases, flags, nil)
+	bases.KV[kvMetaBase.ID] = kvMetaBase
+	_, plan, err := optimizer.OptimizeSelectStmt(ctx, selectStmt, params, bases, flags, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -136,14 +143,14 @@ func executeQuery(kvBase *bm.Base, sql string) ([]sqltypes.Row, error) {
 	return rows, nil
 }
 
-func executeInsert(kvMetaBase *bm.Base, sql string, params ...any) error {
+func Insert(ctx context.Context, sql string, params ...any) error {
 	node, err := parser.Parse(sql)
 	if err != nil {
 		return err
 	}
 	insertStmt, _ := node.(*ast.InsertStmt)
 
-	plan, err := optimizer.OptimizeInsertStmt(context.Background(), insertStmt, params, kvMetaBase, true, "", "", nil)
+	plan, err := optimizer.OptimizeInsertStmt(ctx, insertStmt, params, kvMetaBase, true, "", "", nil)
 	if err != nil {
 		return err
 	}
@@ -156,15 +163,14 @@ func executeInsert(kvMetaBase *bm.Base, sql string, params ...any) error {
 	return nil
 }
 
-func executeUpdate(kvBase *bm.Base, sql string) error {
+func Update(ctx context.Context, sql string, params ...any) error {
 	node, err := parser.Parse(sql)
 	if err != nil {
 		return err
 	}
 	updateStmt, _ := node.(*ast.UpdateStmt)
 
-	ctx := context.Background()
-	plan, err := optimizer.OptimizeUpdateStmt(ctx, updateStmt, nil, kvBase, "", "", nil)
+	plan, err := optimizer.OptimizeUpdateStmt(ctx, updateStmt, params, kvMetaBase, "", "", nil)
 	if err != nil {
 		return err
 	}
@@ -177,7 +183,7 @@ func executeUpdate(kvBase *bm.Base, sql string) error {
 	return nil
 }
 
-func executeDelete(kvBase *bm.Base, sql string) error {
+func Delete(ctx context.Context, sql string, params ...any) error {
 	stmt, err := parser.Parse(sql)
 	if err != nil {
 		return fmt.Errorf("failed to parse sql: %w", err)
@@ -187,8 +193,7 @@ func executeDelete(kvBase *bm.Base, sql string) error {
 		return fmt.Errorf("not a delete statement")
 	}
 
-	ctx := context.Background()
-	plan, err := optimizer.OptimizeDeleteStmt(ctx, deleteStmt, nil, kvBase, "", nil)
+	plan, err := optimizer.OptimizeDeleteStmt(ctx, deleteStmt, params, kvMetaBase, "", nil)
 	if err != nil {
 		return fmt.Errorf("failed to optimize delete stmt: %w", err)
 	}
