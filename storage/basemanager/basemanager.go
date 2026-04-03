@@ -38,6 +38,7 @@ const (
 	rowCountKeyFlag  byte = '\x06'
 	tableLockKeyFlag byte = '\x07'
 	statsKeyFlag     byte = '\x08'
+	chunkKeyFlag     byte = '\x09'
 )
 
 var (
@@ -693,6 +694,11 @@ func SetBase(uuid string, jsonData []byte) error {
 		table, err := base.GetTableByID(tableId, false, nil)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", tableId, err)
+		}
+		for _, col := range dt.Columns {
+			if len(col.Key) != 4 {
+				col.Key = utils.Generator4LengthId(nil)
+			}
 		}
 		err = table.AddColumns(dt.Columns)
 		if err != nil {

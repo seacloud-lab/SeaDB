@@ -137,7 +137,8 @@ func calAndCompareRows(formula parser.ExprNode, base *bm.Base, table *bm.Table, 
 	}
 	defer rtx.Close()
 
-	it := table.ScanKVRows(nil, rtx)
+	rowMeta := table.NewKVRowMeta(nil, bm.BuildChunkedColumnIndex(table.Columns))
+	it := table.ScanKVRows(rowMeta, rtx)
 	for kvRow := range it.Range() {
 		row := sqltypes.SQLRow(kvRow)
 		kind, value, err := formula.Eval(row, nil)

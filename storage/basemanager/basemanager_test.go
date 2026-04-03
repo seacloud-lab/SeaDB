@@ -67,11 +67,11 @@ func checkMetadata(t *testing.T) {
 func checkData(t *testing.T) {
 	rtx, _ := base.NewReadTx()
 	defer rtx.Close()
-	table, err := base.GetTableByName("Table1", false, rtx)
+	table, err := base.GetTableByName("Table1", true, rtx)
 	if err != nil {
 		t.Fatalf("failed to get table: %v", err)
 	}
-	row, err := table.ReadRow(1, nil, nil)
+	row, err := table.ReadRow(1, table.rowMeta, nil)
 	if err != nil {
 		t.Fatalf("failed to read row: %v", err)
 	}

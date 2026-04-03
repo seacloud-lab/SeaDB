@@ -2,6 +2,8 @@ package basemanager
 
 import (
 	"sync"
+
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
 const (
@@ -53,11 +55,11 @@ func newIndexTask(index *Index) *IndexTask {
 // DMLOperation records information about the rows involved in INSERT, UPDATE, and DELETE operations.
 type DMLOperation struct {
 	OpType   string
-	Items    []*Item
-	NewItems []*Item
+	Items    []sqltypes.SQLRow
+	NewItems []sqltypes.SQLRow
 }
 
-func newDMLOperation(opType string, items []*Item, newItems []*Item) *DMLOperation {
+func newDMLOperation(opType string, items, newItems []sqltypes.SQLRow) *DMLOperation {
 	return &DMLOperation{
 		OpType:   opType,
 		Items:    items,

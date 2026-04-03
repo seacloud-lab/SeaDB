@@ -59,8 +59,9 @@ type KVRow struct {
 	PKey       uint64   `bson:"pkey"`
 	ExprValues document `bson:"cache"`
 
-	Values []KVValue  `bson:"-"`
-	meta   *KVRowMeta `bson:"-"`
+	Values      []KVValue  `bson:"-"`
+	ChunkValues []KVValue  `bson:"-"`
+	meta        *KVRowMeta `bson:"-"`
 }
 
 type KVValue struct {
@@ -75,22 +76,27 @@ type KVRowMeta struct {
 	// ReusedColumnIndex records the mapping from repeatedly accessed columns
 	// to their corresponding indices in KVRow.ColumnCache.
 	ReusedColumnIndex map[string]int
+	// ChunkedColumnIndex  records the mapping from chunked columns to their
+	// corresponding indices in KVRow.ChunkValues
+	ChunkedColumnIndex map[string]int
 }
 
 func NewKVRow(pkey uint64, raw []byte, meta *KVRowMeta) *KVRow {
 	return &KVRow{
-		Raw:    raw,
-		PKey:   pkey,
-		Values: make([]KVValue, len(meta.ReusedColumnIndex)),
-		meta:   meta,
+		Raw:         raw,
+		PKey:        pkey,
+		Values:      make([]KVValue, len(meta.ReusedColumnIndex)),
+		ChunkValues: make([]KVValue, len(meta.ChunkedColumnIndex)),
+		meta:        meta,
 	}
 }
 
-func NewKVRowMeta(descriptor protoreflect.MessageDescriptor, keys []string, reusedColumnIndex map[string]int) *KVRowMeta {
+func NewKVRowMeta(descriptor protoreflect.MessageDescriptor, keys []string, reusedColumnIndex, chunkedColumnIndex map[string]int) *KVRowMeta {
 	var meta KVRowMeta
 	meta.Descriptor = descriptor
 	meta.FieldNames = make(map[string]protoreflect.Name)
 	meta.ReusedColumnIndex = reusedColumnIndex
+	meta.ChunkedColumnIndex = chunkedColumnIndex
 
 	for _, key := range keys {
 		meta.FieldNames[key] = protoreflect.Name("_" + key)
@@ -116,14 +122,24 @@ func (row *KVRow) Get(key string) any {
 	}
 
 	columnIndex, reused := row.meta.ReusedColumnIndex[key]
-	if reused {
-		if row.Values[columnIndex].Valid {
-			return row.Values[columnIndex].Value
-		}
+	if reused && row.Values[columnIndex].Valid {
+		return row.Values[columnIndex].Value
 	}
 
 	if row.meta.Descriptor == nil {
 		return nil
+	}
+
+	chunkedColumnIndex, ok := row.meta.ChunkedColumnIndex[key]
+	if ok && row.ChunkValues[chunkedColumnIndex].Valid {
+		v := row.ChunkValues[chunkedColumnIndex].Value
+		if reused {
+			row.Values[columnIndex] = KVValue{
+				Valid: true,
+				Value: v,
+			}
+		}
+		return v
 	}
 
 	fieldName := row.meta.FieldNames[key]
@@ -165,6 +181,12 @@ func (row *KVRow) GetWithoutCache(key string) any {
 		return nil
 	}
 
+	chunkedColumnIndex, ok := row.meta.ChunkedColumnIndex[key]
+	if ok && row.ChunkValues[chunkedColumnIndex].Valid {
+		v := row.ChunkValues[chunkedColumnIndex].Value
+		return v
+	}
+
 	fieldName := row.meta.FieldNames[key]
 	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
 
@@ -180,6 +202,22 @@ func (row *KVRow) Set(key string, val any) {
 		row.ExprValues = make(document)
 	}
 	row.ExprValues[key] = val
+}
+
+func (row *KVRow) SetChunkValue(key string, value any) {
+	if row.meta.ChunkedColumnIndex == nil {
+		return
+	}
+
+	columnIndex, ok := row.meta.ChunkedColumnIndex[key]
+	if !ok {
+		return
+	}
+
+	row.ChunkValues[columnIndex] = KVValue{
+		Valid: true,
+		Value: value,
+	}
 }
 
 func (row *KVRow) Exist(key string) bool {

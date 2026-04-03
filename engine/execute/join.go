@@ -24,6 +24,7 @@ type LoopJoinOp struct {
 	}
 	kvBase       *bm.Base
 	queryColumns *sqltypes.QueryColumns
+	rowMeta      *sqltypes.KVRowMeta
 
 	tx                fkv.Txn
 	shouldDiscardTx   bool // if the tx is a temp, we should discard the tx after read completely
@@ -73,6 +74,9 @@ func (op *LoopJoinOp) start() {
 			op.tx.Close()
 		}
 	}()
+
+	chunkedColumnIndex := buildChunkedColumnIndex(op.kvTable, op.queryColumns.RefColumns)
+	op.rowMeta = op.kvTable.NewKVRowMeta(op.queryColumns.ReusedColumnIndex, chunkedColumnIndex)
 
 	op.cmp = sqltypes.CompareAscNF
 	op.cal, _ = formula.NewCalculator(op.kvBase, op.kvTable.Name, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
@@ -124,7 +128,7 @@ func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow) error {
 
 func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any) error {
 	if op.kvIndex.IsPrimaryKey() {
-		it := op.kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, []any{v}, false, op.tx)
+		it := op.kvIndex.ScanPrimaryKey(op.rowMeta, []any{v}, false, op.tx)
 		for row := range it.Range() {
 			v1 := row.Get(op.plan.InnerColumnKey)
 			if op.cmp(v1, v) != 0 {
@@ -174,7 +178,7 @@ func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any) error {
 }
 
 func (op *LoopJoinOp) fetchRows(outerRow sqltypes.SQLRow, pkeys []uint64) error {
-	innerRows, err := op.kvTable.ReadRows(pkeys, op.queryColumns.ReusedColumnIndex, op.tx)
+	innerRows, err := op.kvTable.ReadRows(pkeys, op.rowMeta, op.tx)
 	if err != nil {
 		return fmt.Errorf("failed to read rows: %w", err)
 	}
@@ -283,7 +287,7 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow) error {
 func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any) (bool, error) {
 	matched := false
 	if op.kvIndex.IsPrimaryKey() {
-		it := op.kvIndex.ScanPrimaryKey(op.queryColumns.ReusedColumnIndex, []any{v}, false, op.tx)
+		it := op.kvIndex.ScanPrimaryKey(op.rowMeta, []any{v}, false, op.tx)
 		for row := range it.Range() {
 			v1 := row.Get(op.plan.InnerColumnKey)
 			if op.cmp(v1, v) != 0 {
@@ -340,7 +344,7 @@ func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any)
 }
 
 func (op *LoopJoinOp) fetchLeftJoinRows(outerRow sqltypes.SQLRow, pkeys []uint64) (int, error) {
-	innerRows, err := op.kvTable.ReadRows(pkeys, op.queryColumns.ReusedColumnIndex, op.tx)
+	innerRows, err := op.kvTable.ReadRows(pkeys, op.rowMeta, op.tx)
 	if err != nil {
 		return 0, fmt.Errorf("failed to read rows: %w", err)
 	}
