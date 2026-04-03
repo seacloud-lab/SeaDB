@@ -325,6 +325,9 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 		bw.Set(key.Bytes(), buf)
 
 		fileDescProto := protodesc.ToFileDescriptorProto(table.rowSchema)
+		// The first MessageType stores the metadata of the row schema.
+		// The following fields are custom shared message types, which will be populated when the row schema is loaded.
+		// Therefore, only the first MessageType needs to be saved.
 		fileDescProto.MessageType = fileDescProto.MessageType[:1]
 		data, err := proto.Marshal(fileDescProto)
 		if err != nil {
@@ -1209,7 +1212,8 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 		}
 	}
 
-	// replace Row
+	// When replacing row, the updated row should contain all chunked columns,
+	// so the subsequent code will automatically update all chunked columns.
 	if oldPK != newPK {
 		rowKey := makeRowKey(table.Id, oldPK)
 		wtx.Delete(rowKey)
