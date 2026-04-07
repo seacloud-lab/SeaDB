@@ -8,9 +8,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v3
-      - uses: actions/setup-go@v3
+      - uses: actions/setup-go@v6
         with:
-          go-version: "1.24"
+          go-version: "1.25"
           check-latest: true
 
       - name: cache foundationdb
@@ -44,10 +44,7 @@ jobs:
           sudo dpkg -i ./foundationdb-server_7.3.63-1_amd64.deb
           go mod tidy
 
-      - uses: golangci/golangci-lint-action@v6
-        with:
-          version: v1.64.2
-          args: --timeout=5m
+      - uses: golangci/golangci-lint-action@v9
 
       - name: run gofmt
         run: |
