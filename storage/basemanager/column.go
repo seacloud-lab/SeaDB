@@ -1,6 +1,7 @@
 package basemanager
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -377,6 +378,112 @@ func (table *Table) UpdateColumnOption(columnKey, columnName, optionId, optionNa
 	}
 
 	return nil
+}
+
+func (table *Table) CopyColumn(srcColumnName, dstColumnName string) (string, error) {
+	srcColumnKey, dstColumnKey, err := table.copyColumn(srcColumnName, dstColumnName)
+	if err != nil {
+		return "", err
+	}
+
+	t, err := table.Base.getTableByID(table.Id, true, nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to get table %s: %w", table.Id, err)
+	}
+
+	rtx, err := t.Base.NewReadTx()
+	if err != nil {
+		return "", fmt.Errorf("failed to start read tx: %w", err)
+	}
+	defer rtx.Close()
+
+	rowMeta := t.NewKVRowMeta(nil, BuildChunkedColumnIndex(t.Columns))
+	it := table.ScanKVRows(rowMeta, rtx)
+
+	updatedRows := make([]UpdatedRow, 0, vectorizedFetchRows)
+	for row := range it.Range() {
+		data := make(sqltypes.Row)
+		data[dstColumnKey] = row.Get(srcColumnKey)
+		updatedRow := UpdatedRow{
+			PKey: uint64(row.PrimaryKey()),
+			Data: data,
+		}
+		updatedRows = append(updatedRows, updatedRow)
+		if len(updatedRows) >= vectorizedFetchRows {
+			err := t.Update(context.Background(), updatedRows, nil)
+			if err != nil {
+				return "", err
+			}
+			updatedRows = updatedRows[:0]
+		}
+	}
+	if len(updatedRows) > 0 {
+		err := t.Update(context.Background(), updatedRows, nil)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	return dstColumnKey, nil
+}
+
+func (table *Table) copyColumn(srcColumnName, dstColumnName string) (string, string, error) {
+	meta := table.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
+	t, err := table.Base.getTableByID(table.Id, true, nil)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to get table %s: %w", table.Id, err)
+	}
+
+	srcColumn, ok := t.ColumnsByName[srcColumnName]
+	if !ok {
+		return "", "", ErrColumnNotExist
+	}
+
+	if _, ok := t.ColumnsByName[dstColumnName]; ok {
+		return "", "", ErrColumnExist
+	}
+
+	columnIds := map[string]struct{}{}
+	for _, col := range t.Columns {
+		columnIds[col.Key] = struct{}{}
+	}
+
+	columnKey := utils.Generator4LengthIdWithMap(columnIds)
+
+	column := new(sqltypes.Column)
+	column.Key = columnKey
+	column.Name = dstColumnName
+	column.Type = srcColumn.Type
+	column.Data = srcColumn.Data
+
+	column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
+	column.FillColumnKind()
+	t.Columns = append(t.Columns, column)
+
+	if _, ok := t.ColumnsByKey[column.Key]; ok {
+		return "", "", fmt.Errorf("columns %s already exist in table %s", column.Name, t.Name)
+	}
+	t.ColumnsByKey = sliceToMap(t.Columns,
+		func(col *sqltypes.Column) string { return col.Key },
+	)
+	t.ColumnsByName = sliceToMap(t.Columns,
+		func(col *sqltypes.Column) string { return col.Name },
+	)
+
+	err = t.rowSchema.addColumn(column)
+	if err != nil {
+		return "", "", err
+	}
+
+	err = t.SaveMetadata(true)
+	if err != nil {
+		return "", "", err
+	}
+
+	return srcColumn.Key, columnKey, nil
 }
 
 // toColumnKeys converts list from Columns to column keys

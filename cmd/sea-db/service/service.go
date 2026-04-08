@@ -224,6 +224,7 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/columns{stash:\/?}`).Handler(newAppHandler("CREATE COLUMN", createColumnCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/columns{stash:\/?}`).Handler(newAppHandler("DELETE COLUMN", deleteColumnCB))
 	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/columns{stash:\/?}`).Handler(newAppHandler("UPDATE COLUMN", updateColumnCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/columns/copy{stash:\/?}`).Handler(newAppHandler("COPY COLUMN", copyColumnCB))
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/column-options{stash:\/?}`).Handler(newAppHandler("CREATE COLUMN OPTION", createColumnOptionCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/column-options{stash:\/?}`).Handler(newAppHandler("DELETE COLUMN OPTION", deleteColumnOptionCB))
 	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/column-options{stash:\/?}`).Handler(newAppHandler("UPDATE COLUMN OPTION", updateColumnOptionCB))

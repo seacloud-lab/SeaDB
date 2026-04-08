@@ -536,3 +536,94 @@ func updateColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	return nil
 }
+
+type CopyColumnRequest struct {
+	TableId       string `json:"table_id"`
+	TableName     string `json:"table_name"`
+	SrcColumnName string `json:"src_column_name"`
+	DstColumnName string `json:"dst_column_name"`
+}
+
+type CopyColumnResponse struct {
+	ColumnKey string `json:"column_key"`
+}
+
+func copyColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	uuid := mux.Vars(r)["dtable-uuid"]
+	jwtToken := utils.GetAuthorizationToken(r.Header)
+	_, err := tokenVerifier.Verify(jwtToken, uuid)
+	if err != nil {
+		return &appError{
+			Message: "invalid token",
+			Code:    http.StatusForbidden,
+		}
+	}
+
+	req := CopyColumnRequest{}
+	res := CopyColumnResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	err = json.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	base, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
+	if appErr != nil {
+		return appErr
+	}
+
+	columnKey, err := table.CopyColumn(req.SrcColumnName, req.DstColumnName)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrColumnTypeNotSupported) {
+			return &appError{
+				Error:   err,
+				Message: "column type not supported",
+				Code:    http.StatusBadRequest,
+			}
+		} else if errors.Is(err, basemanager.ErrColumnExist) {
+			return &appError{
+				Error:   err,
+				Message: "destination column already exists",
+				Code:    http.StatusBadRequest,
+			}
+		} else if errors.Is(err, basemanager.ErrColumnNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "no such source column",
+				Code:    http.StatusBadRequest,
+			}
+		}
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	res.ColumnKey = columnKey
+	rsp.Write(encodeJSON(res))
+
+	return nil
+}

@@ -81,6 +81,10 @@ func checkData(t *testing.T) {
 			if _, ok := row.Get(column.Key).(string); !ok {
 				t.Errorf("expected string but got %T", row.Get(column.Key))
 			}
+		case "NewName":
+			if _, ok := row.Get(column.Key).(string); !ok {
+				t.Errorf("expected string but got %T", row.Get(column.Key))
+			}
 		case "float64":
 			if _, ok := row.Get(column.Key).(float64); !ok {
 				t.Errorf("expected float64 but got %T", row.Get(column.Key))
@@ -98,6 +102,10 @@ func checkData(t *testing.T) {
 				t.Errorf("expected string but got %T", row.Get(column.Key))
 			}
 		case "multi select":
+			if _, ok := row.Get(column.Key).(*sqltypes.SQLSlice); !ok {
+				t.Errorf("expected []interface{} but got %T", row.Get(column.Key))
+			}
+		case "new multi select":
 			if _, ok := row.Get(column.Key).(*sqltypes.SQLSlice); !ok {
 				t.Errorf("expected []interface{} but got %T", row.Get(column.Key))
 			}
@@ -157,6 +165,19 @@ func prepareDatabase(t *testing.T, filename, baseID string) {
 		if err != nil {
 			t.Fatalf("failed to insert rows: %v", err)
 		}
+	}
+
+	table, err := base.GetTableByName("Table1", true, nil)
+	if err != nil {
+		t.Fatalf("failed to get table: %v", err)
+	}
+	_, err = table.CopyColumn("Name", "NewName")
+	if err != nil {
+		t.Fatalf("failed to copy column: %v", err)
+	}
+	_, err = table.CopyColumn("multi select", "new multi select")
+	if err != nil {
+		t.Fatalf("failed to copy column: %v", err)
 	}
 }
 
