@@ -6,9 +6,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dgraph-io/ristretto/z"
-	"github.com/seafileltd/sea-db/cluster/etcd"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+
+	"github.com/dgraph-io/ristretto/z"
+	"github.com/haiwen/goutils/clusterkit"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -41,7 +42,7 @@ func keepHeartbeat() {
 	}()
 
 	for {
-		err := etcd.KeepHeartbeat(closer.Ctx(), option.Cluster.NodeID)
+		err := clusterkit.KeepHeartbeat(closer.Ctx(), option.Cluster.NodeID)
 		if err != nil {
 			log.Errorf("failed keep heartbeat: %v", err)
 		}
@@ -69,6 +70,11 @@ func syncAssigns() {
 			log.Errorf("failed to watch assigns: %v", err)
 		}
 
+		// Reset the cluster information when it goes out of sync.
+		cluster.mutex.Lock()
+		cluster.prefixes = make(map[string]int)
+		cluster.mutex.Unlock()
+
 		select {
 		case <-closer.HasBeenClosed():
 			return
@@ -83,24 +89,18 @@ func watchAssigns() error {
 	if err != nil {
 		return err
 	}
-	it := etcd.WatchAssigns(closer.Ctx(), rev)
+	it := clusterkit.WatchAssigns(closer.Ctx(), rev)
 	for range it.Range() {
 		_, err = updateAssigns()
 		if err != nil {
 			return err
 		}
 	}
-
-	// Reset the cluster information when it goes out of sync.
-	cluster.mutex.Lock()
-	cluster.prefixes = make(map[string]int)
-	cluster.mutex.Unlock()
-
 	return it.Error()
 }
 
 func updateAssigns() (int64, error) {
-	assigns, rev, err := etcd.ListAssigns(closer.Ctx())
+	assigns, rev, err := clusterkit.ListAssigns(closer.Ctx())
 	if err != nil {
 		return 0, fmt.Errorf("failed to list assigns: %w", err)
 	}

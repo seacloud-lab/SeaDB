@@ -6,7 +6,6 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/seafileltd/sea-db/cluster/etcd"
 	"github.com/seafileltd/sea-db/cmd/sea-db/cluster"
 	"github.com/seafileltd/sea-db/cmd/sea-db/logger"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
@@ -20,6 +19,7 @@ import (
 	"github.com/seafileltd/sea-db/utils"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/haiwen/goutils/clusterkit"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -57,6 +57,16 @@ func start() error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize logger: %v", err)
 	}
+	if option.Cluster.Enable {
+		err = clusterkit.Open(option.Cluster.Endpoints, option.Cluster.Prefix)
+		if err != nil {
+			return fmt.Errorf("failed to initialize etcd: %w", err)
+		}
+		err = cluster.Start()
+		if err != nil {
+			return fmt.Errorf("failed to initialize cluster: %w", err)
+		}
+	}
 	optimizer.Init(*option.SQL)
 	err = execute.Init(option.Storage.DataDir)
 	if err != nil {
@@ -76,17 +86,6 @@ func start() error {
 	err = metabase.Init()
 	if err != nil {
 		return fmt.Errorf("failed to initialize metabase: %v", err)
-	}
-
-	if option.Cluster.Enable {
-		err = etcd.Start(option.Cluster.Endpoints, option.Cluster.Prefix)
-		if err != nil {
-			return fmt.Errorf("failed to initialize etcd: %w", err)
-		}
-		err = cluster.Start()
-		if err != nil {
-			return fmt.Errorf("failed to initialize cluster: %w", err)
-		}
 	}
 
 	StartCleanupData()
@@ -112,11 +111,6 @@ func stop() {
 	service.Shutdown()
 	ShutDownCleanupData()
 
-	if option.Cluster.Enable {
-		cluster.Stop()
-		etcd.Stop()
-	}
-
 	worker.Shutdown()
 	execute.Shutdown()
 
@@ -124,4 +118,9 @@ func stop() {
 	// basemanager.Shutdown and fkv.Shutdown must be the last to be called.
 	basemanager.Shutdown()
 	fkv.Shutdown()
+
+	if option.Cluster.Enable {
+		cluster.Stop()
+		clusterkit.Close()
+	}
 }

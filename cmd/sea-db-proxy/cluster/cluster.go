@@ -8,9 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/seafileltd/sea-db/cluster/etcd"
-
 	"github.com/dgraph-io/ristretto/z"
+	"github.com/haiwen/goutils/clusterkit"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -48,6 +47,12 @@ func syncAssigns() {
 			log.Errorf("failed to watch assigns: %v", err)
 		}
 
+		// Reset the cluster information when it goes out of sync.
+		cluster.mutex.Lock()
+		cluster.nodes = nil
+		cluster.prefixes = make(map[string]int)
+		cluster.mutex.Unlock()
+
 		select {
 		case <-closer.HasBeenClosed():
 			return
@@ -62,25 +67,18 @@ func watchAssigns() error {
 	if err != nil {
 		return err
 	}
-	it := etcd.WatchAssigns(closer.Ctx(), rev)
+	it := clusterkit.WatchAssigns(closer.Ctx(), rev)
 	for range it.Range() {
 		_, err = updateAssigns()
 		if err != nil {
 			return err
 		}
 	}
-
-	// Reset the cluster information when it goes out of sync.
-	cluster.mutex.Lock()
-	cluster.nodes = nil
-	cluster.prefixes = make(map[string]int)
-	cluster.mutex.Unlock()
-
 	return it.Error()
 }
 
 func updateAssigns() (int64, error) {
-	assigns, rev, err := etcd.ListAssigns(closer.Ctx())
+	assigns, rev, err := clusterkit.ListAssigns(closer.Ctx())
 	if err != nil {
 		return 0, fmt.Errorf("failed to list assigns: %w", err)
 	}

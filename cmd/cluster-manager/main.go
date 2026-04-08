@@ -5,12 +5,12 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/seafileltd/sea-db/cluster/etcd"
 	"github.com/seafileltd/sea-db/cmd/cluster-manager/cluster"
 	"github.com/seafileltd/sea-db/cmd/cluster-manager/config"
 	"github.com/seafileltd/sea-db/cmd/cluster-manager/logger"
 	"github.com/seafileltd/sea-db/cmd/cluster-manager/server"
 
+	"github.com/haiwen/goutils/clusterkit"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -48,7 +48,7 @@ func start() error {
 	if err != nil {
 		return err
 	}
-	err = etcd.Start(config.Env.EtcdEndpoints, config.Env.EtcdPrefix)
+	err = clusterkit.Open(config.Env.EtcdEndpoints, config.Env.EtcdPrefix)
 	if err != nil {
 		return err
 	}
@@ -67,5 +67,5 @@ func start() error {
 func stop() {
 	server.Stop()
 	cluster.Stop()
-	etcd.Stop()
+	clusterkit.Close()
 }

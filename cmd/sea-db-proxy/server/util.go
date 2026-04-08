@@ -14,8 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/seafileltd/sea-db/cluster/etcd"
-
+	"github.com/haiwen/goutils/clusterkit"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -68,7 +67,7 @@ func watchClusterNodes() error {
 	if err != nil {
 		return err
 	}
-	it := etcd.WatchClusterNodes(closer.Ctx(), rev)
+	it := clusterkit.WatchClusterNodes(closer.Ctx(), rev)
 	for range it.Range() {
 		_, err = updateMembers()
 		if err != nil {
@@ -79,7 +78,7 @@ func watchClusterNodes() error {
 }
 
 func updateMembers() (int64, error) {
-	nodes, rev, err := etcd.GetClusterNodes(closer.Ctx())
+	nodes, rev, err := clusterkit.GetClusterNodes(closer.Ctx())
 	if err != nil {
 		return 0, fmt.Errorf("failed to get cluster nodes: %w", err)
 	}

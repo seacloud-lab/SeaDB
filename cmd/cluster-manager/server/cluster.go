@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"slices"
 
-	"github.com/seafileltd/sea-db/cluster/etcd"
+	"github.com/haiwen/goutils/clusterkit"
 )
 
 type ClusterNode struct {
@@ -22,7 +22,7 @@ type ListClusterNodesResponse struct {
 }
 
 func listClusterNodes(w http.ResponseWriter, r *http.Request) *appError {
-	cluster, _, err := etcd.GetClusterNodes(r.Context())
+	cluster, _, err := clusterkit.GetClusterNodes(r.Context())
 	if err != nil {
 		return &appError{
 			Code:    http.StatusInternalServerError,
@@ -53,7 +53,7 @@ func createClusterNodes(w http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	cluster, _, err := etcd.GetClusterNodes(r.Context())
+	cluster, _, err := clusterkit.GetClusterNodes(r.Context())
 	if err != nil {
 		return &appError{
 			Code:    http.StatusInternalServerError,
@@ -92,13 +92,13 @@ func createClusterNodes(w http.ResponseWriter, r *http.Request) *appError {
 			}
 		}
 
-		cluster.Nodes = append(cluster.Nodes, etcd.ClusterNode{
+		cluster.Nodes = append(cluster.Nodes, clusterkit.ClusterNode{
 			ID:  node.ID,
 			URL: node.URL,
 		})
 	}
 
-	err = etcd.SetClusterNode(cluster)
+	err = clusterkit.SetClusterNode(cluster)
 	if err != nil {
 		return &appError{
 			Code:    http.StatusInternalServerError,
@@ -120,7 +120,7 @@ func updateClusterNodes(w http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	cluster, _, err := etcd.GetClusterNodes(r.Context())
+	cluster, _, err := clusterkit.GetClusterNodes(r.Context())
 	if err != nil {
 		return &appError{
 			Code:    http.StatusInternalServerError,
@@ -137,7 +137,7 @@ func updateClusterNodes(w http.ResponseWriter, r *http.Request) *appError {
 			}
 		}
 		i := slices.IndexFunc(cluster.Nodes,
-			func(n etcd.ClusterNode) bool { return n.ID == node.ID },
+			func(n clusterkit.ClusterNode) bool { return n.ID == node.ID },
 		)
 		if i < 0 {
 			return &appError{
@@ -161,7 +161,7 @@ func updateClusterNodes(w http.ResponseWriter, r *http.Request) *appError {
 		cluster.Nodes[i].URL = node.URL
 	}
 
-	err = etcd.SetClusterNode(cluster)
+	err = clusterkit.SetClusterNode(cluster)
 	if err != nil {
 		return &appError{
 			Code:    http.StatusInternalServerError,
@@ -183,7 +183,7 @@ func deleleClusterNodes(w http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	cluster, _, err := etcd.GetClusterNodes(r.Context())
+	cluster, _, err := clusterkit.GetClusterNodes(r.Context())
 	if err != nil {
 		return &appError{
 			Code:    http.StatusInternalServerError,
@@ -194,11 +194,11 @@ func deleleClusterNodes(w http.ResponseWriter, r *http.Request) *appError {
 
 	for _, id := range req.NodeIDs {
 		cluster.Nodes = slices.DeleteFunc(cluster.Nodes,
-			func(node etcd.ClusterNode) bool { return node.ID == id },
+			func(node clusterkit.ClusterNode) bool { return node.ID == id },
 		)
 	}
 
-	err = etcd.SetClusterNode(cluster)
+	err = clusterkit.SetClusterNode(cluster)
 	if err != nil {
 		return &appError{
 			Code:    http.StatusInternalServerError,
