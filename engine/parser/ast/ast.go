@@ -1591,16 +1591,7 @@ func (expr *PatternLikeExpr) strMatch(value interface{}) bool {
 		return matched
 	}
 
-	var compareValue string
-	if v, ok := value.(*sqltypes.SQLSlice); ok {
-		_, display := v.DisplayValue()
-		if display == nil {
-			return false
-		}
-		compareValue, _ = display.(string)
-	} else {
-		compareValue, _ = value.(string)
-	}
+	compareValue, _ := value.(string)
 
 	if !expr.MatchCase {
 		compareValue = strings.ToLower(compareValue)
@@ -2273,9 +2264,6 @@ func (expr *IsTruthExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}, 
 	switch v1 := v.(type) {
 	case bool:
 		value = v1
-	case *sqltypes.SQLSlice:
-		_, displayValue := v1.DisplayValue()
-		value, _ = displayValue.(bool)
 	case nil:
 		if expr.Not {
 			return sqltypes.KindBool, true, nil
@@ -2443,9 +2431,6 @@ func (expr *AggMaxFuncExpr) Translate(info *parser.TranslationInfo, buf *bytes.B
 
 func (expr *AggMaxFuncExpr) Update(row sqltypes.SQLRow) error {
 	_, v, _ := expr.Expr.Eval(row)
-	if x, ok := v.(*sqltypes.SQLSlice); ok {
-		_, v = x.DisplayValue()
-	}
 	if v == nil {
 		return nil
 	}
@@ -2540,9 +2525,6 @@ func (expr *AggMinFuncExpr) Translate(info *parser.TranslationInfo, buf *bytes.B
 
 func (expr *AggMinFuncExpr) Update(row sqltypes.SQLRow) error {
 	_, v, _ := expr.Expr.Eval(row)
-	if x, ok := v.(*sqltypes.SQLSlice); ok {
-		_, v = x.DisplayValue()
-	}
 	if v == nil {
 		return nil
 	}
@@ -2845,9 +2827,6 @@ func (expr *AggSumFuncExpr) Update(row sqltypes.SQLRow) error {
 		return nil
 	}
 
-	if x, ok := v.(*sqltypes.SQLSlice); ok {
-		_, v = x.DisplayValue()
-	}
 	f, _ := sqltypes.ToFloat64(v)
 
 	if !expr.Distinct {
@@ -2876,7 +2855,7 @@ func (expr *AggSumFuncExpr) Check(refs map[string]*TableNameRef, tableCols map[s
 	if err != nil {
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
-	if elmKind != sqltypes.KindFloat64 && elmKind != sqltypes.KindFloat32 && elmKind != sqltypes.KindInt {
+	if kind != sqltypes.KindFloat64 && kind != sqltypes.KindFloat32 && kind != sqltypes.KindInt {
 		err := fmt.Errorf("type mismatch: %v", expr.Text())
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
@@ -2955,9 +2934,6 @@ func (expr *AggAvgFuncExpr) Update(row sqltypes.SQLRow) error {
 	}
 	_, v, _ := expr.Expr.Eval(row)
 
-	if x, ok := v.(*sqltypes.SQLSlice); ok {
-		_, v = x.DisplayValue()
-	}
 	f, ok := sqltypes.ToFloat64(v)
 	if !ok {
 		return nil
@@ -2992,7 +2968,7 @@ func (expr *AggAvgFuncExpr) Check(refs map[string]*TableNameRef, tableCols map[s
 	if err != nil {
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
-	if elmKind != sqltypes.KindFloat64 && elmKind != sqltypes.KindFloat32 && elmKind != sqltypes.KindInt {
+	if kind != sqltypes.KindFloat64 && kind != sqltypes.KindFloat32 && kind != sqltypes.KindInt {
 		err := fmt.Errorf("type mismatch: %v", expr.Text())
 		return sqltypes.KindError, sqltypes.KindError, err
 	}

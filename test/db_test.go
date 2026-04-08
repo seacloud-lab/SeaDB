@@ -3413,13 +3413,13 @@ func Example_group_by_m_select_count() {
 func Example_group_by_m_select_max() {
 	runLarge("SELECT Max(`multi`) FROM explain_table_1 ;")
 	// Output:
-	// "10403"
+	// ["10403"]
 }
 
 func Example_group_by_m_select_min() {
 	runLarge("SELECT Min(`multi`) FROM explain_table_1 ;")
 	// Output:
-	// "10401"
+	// ["10401"]
 }
 
 func Example_group_by_m_select_join() {
