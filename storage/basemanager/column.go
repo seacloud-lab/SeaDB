@@ -397,7 +397,8 @@ func (table *Table) CopyColumn(srcColumnName, dstColumnName string) (string, err
 	}
 	defer rtx.Close()
 
-	rowMeta := t.NewKVRowMeta(nil, BuildChunkedColumnIndex(t.Columns))
+	srcColumn := t.ColumnsByKey[srcColumnKey]
+	rowMeta := t.NewKVRowMeta(nil, BuildChunkedColumnIndex([]*sqltypes.Column{srcColumn}))
 	it := table.ScanKVRows(rowMeta, rtx)
 
 	updatedRows := make([]UpdatedRow, 0, vectorizedFetchRows)
