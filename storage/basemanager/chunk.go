@@ -574,6 +574,9 @@ func readChunks(desc protoreflect.MessageDescriptor, vals [][]byte) (any, error)
 }
 
 func mergeChunks(chunks [][]byte, size int) []byte {
+	if len(chunks) == 1 {
+		return chunks[0]
+	}
 	data := make([]byte, size)
 	offset := 0
 	for _, chunk := range chunks {

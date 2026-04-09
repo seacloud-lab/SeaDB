@@ -438,56 +438,80 @@ func decodeValue(chunk []byte) (Kind, any) {
 		if tp != protowire.BytesType {
 			return kind, nil
 		}
-		v, _ := protowire.ConsumeBytes(data)
+		v, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return kind, nil
+		}
 		return kind, string(v)
 	case 2: // int_value
 		kind = KindInt
 		if tp != protowire.VarintType {
 			return kind, nil
 		}
-		v, _ := protowire.ConsumeVarint(data)
+		v, n := protowire.ConsumeVarint(data)
+		if n < 0 {
+			return kind, nil
+		}
 		return kind, int64(v)
 	case 3: // float_value
 		kind = KindFloat32
 		if tp != protowire.Fixed32Type {
 			return kind, nil
 		}
-		v, _ := protowire.ConsumeFixed32(data)
+		v, n := protowire.ConsumeFixed32(data)
+		if n < 0 {
+			return kind, nil
+		}
 		return kind, math.Float32frombits(v)
 	case 4: // double_value
 		kind = KindFloat64
 		if tp != protowire.Fixed64Type {
 			return kind, nil
 		}
-		v, _ := protowire.ConsumeFixed64(data)
+		v, n := protowire.ConsumeFixed64(data)
+		if n < 0 {
+			return kind, nil
+		}
 		return kind, math.Float64frombits(v)
 	case 5: // bool_value
 		kind = KindBool
 		if tp != protowire.VarintType {
 			return kind, nil
 		}
-		v, _ := protowire.ConsumeVarint(data)
+		v, n := protowire.ConsumeVarint(data)
+		if n < 0 {
+			return kind, nil
+		}
 		return kind, protowire.DecodeBool(v)
 	case 6: // time_value
 		kind = KindTime
 		if tp != protowire.BytesType {
 			return kind, nil
 		}
-		v, _ := protowire.ConsumeBytes(data)
+		v, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return kind, nil
+		}
 		return kind, decodeTimestamp(v)
 	case 7: // list_value
 		kind = KindSlice
 		if tp != protowire.BytesType {
 			return kind, nil
 		}
-		v, _ := protowire.ConsumeBytes(data)
+		v, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return kind, nil
+		}
 		return kind, decodeListValue(v)
 	case 8: // compressed
 		kind = KindString
 		if tp != protowire.BytesType {
 			return kind, nil
 		}
-		v, _ := protowire.ConsumeBytes(data)
+		v, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return kind, nil
+		}
 
 		return kind, decodeCompressed(v)
 	}
@@ -498,6 +522,10 @@ func decodeValue(chunk []byte) (Kind, any) {
 func decodeListValue(chunk []byte) any {
 	var elements []any
 	kind := KindDefault
+
+	if len(chunk) == 0 {
+		return nil
+	}
 
 	for len(chunk) > 0 {
 		tag, tp, n := protowire.ConsumeTag(chunk)
@@ -585,7 +613,10 @@ func decodeCompressed(chunk []byte) any {
 
 	data := chunk[n:]
 
-	v, _ := protowire.ConsumeBytes(data)
+	v, n := protowire.ConsumeBytes(data)
+	if n < 0 {
+		return nil
+	}
 
 	out, err := zstd.Decompress(nil, v)
 	if err != nil {
@@ -613,7 +644,10 @@ func decodeChunkOrValue(chunk []byte) any {
 	case 1: // inline_chunk
 		return nil
 	case 2: // inline_value
-		v, _ := protowire.ConsumeBytes(data)
+		v, n := protowire.ConsumeBytes(data)
+		if n < 0 {
+			return nil
+		}
 		_, decoded := decodeValue(v)
 		return decoded
 	}
