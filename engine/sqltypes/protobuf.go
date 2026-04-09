@@ -499,6 +499,10 @@ func decodeListValue(chunk []byte) any {
 	var elements []any
 	kind := KindDefault
 
+	if len(chunk) == 0 {
+		return nil
+	}
+
 	for len(chunk) > 0 {
 		tag, tp, n := protowire.ConsumeTag(chunk)
 		if n < 0 {
