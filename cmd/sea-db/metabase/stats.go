@@ -7,18 +7,28 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/cluster"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/dgraph-io/ristretto/z"
+	"github.com/haiwen/goutils/clusterkit"
 	log "github.com/sirupsen/logrus"
 )
 
 var updateStatsCloser *z.Closer
 
 func StatsInit() error {
+	if option.Cluster.Enable {
+		mutex, err := clusterkit.Lock(context.Background(), "metabase")
+		if err != nil {
+			return fmt.Errorf("failed to lock metabase: %w", err)
+		}
+		defer mutex.Unlock()
+	}
+
 	needInitStats := false
 	basesStatsTable, err := kvMetaBase.GetTableByName("bases_stats", false, nil)
 	if err != nil {
@@ -273,6 +283,9 @@ func updateStatsBatch() {
 	}
 
 	for _, id := range ids {
+		if !cluster.BaseAssigned(id) {
+			continue
+		}
 		err := updateStats(kvMetaBase, id, "")
 		if err != nil {
 			log.Errorf("failed to update stats in base %s: %v", id, err)

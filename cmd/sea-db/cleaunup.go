@@ -5,10 +5,12 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/dgraph-io/ristretto/z"
+	"github.com/seafileltd/sea-db/cmd/sea-db/cluster"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
+
+	"github.com/dgraph-io/ristretto/z"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -60,6 +62,9 @@ func execCleanupData() {
 	}
 
 	for _, id := range baseIds {
+		if !cluster.BaseAssigned(id) {
+			continue
+		}
 		err = cleanupBase(id)
 		if err != nil {
 			log.Errorf("failed to cleanup base: %s, %s", id, err)
