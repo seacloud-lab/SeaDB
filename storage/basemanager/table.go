@@ -884,12 +884,12 @@ func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx fkv.Txn) *utils.Iter
 		valueDesc := table.rowSchema.Messages().ByName("Value")
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
 
-		chunkItersByKey, err := table.CreateChunkIters(meta.ChunkedColumnIndex, 0, false)
+		chunkIters, err := table.CreateChunkIters(meta.ChunkedColumnIndex, 0, false)
 		if err != nil {
 			return fmt.Errorf("failed to scan column chunks: %w", err)
 		}
 		defer func() {
-			for _, chunkIter := range chunkItersByKey {
+			for _, chunkIter := range chunkIters {
 				chunkIter.Close()
 			}
 		}()
@@ -901,7 +901,7 @@ func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx fkv.Txn) *utils.Iter
 			kvRow := sqltypes.NewKVRow(pkey, val, meta)
 			rows = append(rows, kvRow)
 			if len(rows) >= vectorizedFetchRows {
-				err := table.ScanRowsColumnChunks(valueDesc, rows, chunkItersByKey)
+				err := table.ScanRowsColumnChunks(valueDesc, rows, chunkIters)
 				if err != nil {
 					return fmt.Errorf("failed to load chunks: %w", err)
 				}
@@ -914,7 +914,7 @@ func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx fkv.Txn) *utils.Iter
 			}
 		}
 		if len(rows) > 0 {
-			err := table.ScanRowsColumnChunks(valueDesc, rows, chunkItersByKey)
+			err := table.ScanRowsColumnChunks(valueDesc, rows, chunkIters)
 			if err != nil {
 				return fmt.Errorf("failed to load chunks: %w", err)
 			}
