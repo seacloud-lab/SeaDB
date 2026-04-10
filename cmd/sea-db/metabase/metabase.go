@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/execute"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
@@ -13,6 +14,9 @@ import (
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
+
+	"github.com/dgraph-io/ristretto/z"
+	log "github.com/sirupsen/logrus"
 )
 
 var (
@@ -20,16 +24,52 @@ var (
 
 	// Metabase is opened during initialization and remains opened.
 	kvMetaBase *bm.Base
+
+	updateStatsCloser *z.Closer = z.NewCloser(0)
 )
 
 func Init() error {
 	metabaseUUID = utils.MetabaseUUID
 
-	var err error
-	kvMetaBase, err = bm.GetBase(metabaseUUID, true)
+	if option.Cluster.Enable {
+		// In cluster mode, the metabase requires manual initialization, and it
+		// may not be available when the server starts. So we just try to get
+		// the metabase, if it fails, we print a warning and continue.
+		base, err := bm.GetBase(metabaseUUID, false)
+		if err != nil {
+			log.Warnf("failed to get metabase: %v", err)
+			return nil
+		}
+		kvMetaBase = base
+
+		updateStatsCloser.AddRunning(1)
+		go updateStatsWorker()
+
+	} else {
+		base, err := bm.GetBase(metabaseUUID, true)
+		if err != nil {
+			return err
+		}
+		kvMetaBase = base
+
+		err = StatsInit()
+		if err != nil {
+			return fmt.Errorf("failed to init stats: %w", err)
+		}
+
+		updateStatsCloser.AddRunning(1)
+		go updateStatsWorker()
+	}
+
+	return nil
+}
+
+func SetupMetabase() error {
+	base, err := bm.GetBase(metabaseUUID, true)
 	if err != nil {
 		return err
 	}
+	kvMetaBase = base
 
 	err = StatsInit()
 	if err != nil {

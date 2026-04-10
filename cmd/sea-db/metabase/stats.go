@@ -13,22 +13,10 @@ import (
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
 
-	"github.com/dgraph-io/ristretto/z"
-	"github.com/haiwen/goutils/clusterkit"
 	log "github.com/sirupsen/logrus"
 )
 
-var updateStatsCloser *z.Closer
-
 func StatsInit() error {
-	if option.Cluster.Enable {
-		mutex, err := clusterkit.Lock(context.Background(), "metabase")
-		if err != nil {
-			return fmt.Errorf("failed to lock metabase: %w", err)
-		}
-		defer mutex.Unlock()
-	}
-
 	needInitStats := false
 	basesStatsTable, err := kvMetaBase.GetTableByName("bases_stats", false, nil)
 	if err != nil {
@@ -92,9 +80,6 @@ func StatsInit() error {
 			return err
 		}
 	}
-
-	updateStatsCloser = z.NewCloser(1)
-	go updateStatsWorker()
 
 	return nil
 }
