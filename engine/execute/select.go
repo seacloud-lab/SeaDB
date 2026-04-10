@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	jsoniter "github.com/json-iterator/go"
+	"github.com/bytedance/sonic"
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
@@ -188,7 +188,7 @@ func (op *SelectOp) cast(row sqltypes.SQLRow, p *plan.Projection) []byte {
 		}
 	}
 
-	data, err := jsoniter.Marshal(value)
+	data, err := sonic.Marshal(value)
 	if err != nil {
 		data = []byte("null")
 	}
