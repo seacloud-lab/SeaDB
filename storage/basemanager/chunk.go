@@ -284,6 +284,7 @@ func makeChunkKey(tableID string, chunk *Chunk) []byte {
 	return key.Bytes()
 }
 
+// ChunkIter is a pull-style iterator used to scan chunked values from FoundationDB.
 type ChunkIter struct {
 	tx   fkv.Txn
 	next func() ([]byte, []byte, bool)
@@ -327,6 +328,7 @@ func (table *Table) newChunkIter(columnKey string, startPK uint64, reverse bool)
 		scan = tx.Scan(prefix, nil, reverse)
 	}
 
+	// Convert push-style iterator into pull-style using iter.Pull2
 	next, stop := iter.Pull2(scan.Range())
 
 	return &ChunkIter{
@@ -338,12 +340,16 @@ func (table *Table) newChunkIter(columnKey string, startPK uint64, reverse bool)
 	}, nil
 }
 
+// Next advances the iterator and prepares the next ChunkItem.
+// Each ChunkItem represents a group of chunks with the same chunkId.
 func (it *ChunkIter) Next() {
 	if it.err != nil {
 		return
 	}
 
 	var item *ChunkItem
+	// If a pendingItem exists, it means the previous iteration
+	// encountered a chunk boundary and already started the next item.
 	if it.pendingItem != nil {
 		item = it.pendingItem
 		it.pendingItem = nil
@@ -352,6 +358,7 @@ func (it *ChunkIter) Next() {
 	for {
 		key, val, ok := it.next()
 		if !ok {
+			// No more data from the iterator, handle last item and return.
 			if item != nil {
 				item.Value = mergeChunks(item.Chunks, item.Size)
 				item.Chunks = nil
@@ -372,6 +379,7 @@ func (it *ChunkIter) Next() {
 			item = &ChunkItem{Id: chunkId}
 		}
 
+		// If chunkId changes, we reached a chunk boundary
 		if chunkId != item.Id {
 			pendingItem := &ChunkItem{
 				Id:     chunkId,

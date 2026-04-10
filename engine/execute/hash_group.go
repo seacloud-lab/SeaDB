@@ -3,8 +3,11 @@ package execute
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
+	"math"
 	"sync"
+	"time"
 
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
@@ -215,24 +218,50 @@ func outputAggNode(fn ast.AggFuncNode) interface{} {
 	return nil
 }
 
-func encodeHashKey(buf *bytes.Buffer, keys []plan.SortKey, row sqltypes.SQLRow) string {
-	buf.Reset()
+func encodeHashKey(b *bytes.Buffer, keys []plan.SortKey, row sqltypes.SQLRow) string {
+	b.Reset()
 
+	var buf [8]byte
 	for _, key := range keys {
-		var value interface{}
+		var v any
 		if jointRow, ok := row.(*sqltypes.JointRow); ok && key.TableID != "" {
-			value = jointRow.Gets(key.JoinIndex, key.ColumnKey)
+			v = jointRow.Gets(key.JoinIndex, key.ColumnKey)
 		} else {
-			value = row.Get(key.ColumnKey)
+			v = row.Get(key.ColumnKey)
 		}
-		if c, ok := value.(sqltypes.StringConverter); ok {
-			fmt.Fprint(buf, key.TableID, key.ColumnKey, c.ConvertToString())
-		} else {
-			fmt.Fprint(buf, key.TableID, key.ColumnKey, value)
+
+		b.WriteString(key.TableID)
+		b.WriteString(key.ColumnKey)
+
+		switch x := v.(type) {
+		case sqltypes.StringConverter:
+			b.WriteString(x.ConvertToString())
+		case string:
+			b.WriteString(x)
+		case float64:
+			binary.LittleEndian.PutUint64(buf[:], math.Float64bits(x))
+			b.Write(buf[:])
+		case float32:
+			binary.LittleEndian.PutUint32(buf[:4], math.Float32bits(x))
+			b.Write(buf[:4])
+		case int64:
+			binary.LittleEndian.PutUint64(buf[:], uint64(x))
+			b.Write(buf[:])
+		case bool:
+			if x {
+				b.WriteByte(1)
+			} else {
+				b.WriteByte(0)
+			}
+		case sqltypes.Time, time.Time:
+			t, _ := sqltypes.GetRealTime(x)
+			b.WriteString(t.String())
+		default:
+			b.WriteString(fmt.Sprint(x))
 		}
 	}
 
-	return buf.String()
+	return b.String()
 }
 
 func (op *HashGroupOp) cloneAggNodes() []ast.AggFuncNode {
