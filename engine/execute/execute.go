@@ -18,6 +18,8 @@ const (
 	chanBufSize = 10
 
 	vectorizedFetchRows int = 50
+
+	outputBufSize = 8 << 10
 )
 
 var backgroundSortBufferDirGCCloser *z.Closer
@@ -69,6 +71,9 @@ func Execute(plan *ExecPlanNode) (Operator, error) {
 // Output gets all output rows in JSON format.
 func Output(op Operator) ([]byte, error) {
 	var buf bytes.Buffer
+
+	// Preallocate 8KB to avoid repeated allocations during Write.
+	buf.Grow(outputBufSize)
 
 	switch x := op.(type) {
 	case *SelectOp:

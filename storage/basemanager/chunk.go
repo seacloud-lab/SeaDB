@@ -289,7 +289,8 @@ type ChunkIter struct {
 	next func() ([]byte, []byte, bool)
 	stop func()
 
-	reverse bool
+	columnKey string
+	reverse   bool
 
 	item        *ChunkItem
 	pendingItem *ChunkItem
@@ -329,10 +330,11 @@ func (table *Table) newChunkIter(columnKey string, startPK uint64, reverse bool)
 	next, stop := iter.Pull2(scan.Range())
 
 	return &ChunkIter{
-		tx:      tx,
-		next:    next,
-		stop:    stop,
-		reverse: reverse,
+		tx:        tx,
+		next:      next,
+		stop:      stop,
+		columnKey: columnKey,
+		reverse:   reverse,
 	}, nil
 }
 
@@ -406,35 +408,35 @@ func (it *ChunkIter) Close() {
 	}
 }
 
-func (table *Table) CreateChunkIters(chunkedColumnIndex map[string]int, startPK uint64, reverse bool) (map[string]*ChunkIter, error) {
+func (table *Table) CreateChunkIters(chunkedColumnIndex map[string]int, startPK uint64, reverse bool) ([]*ChunkIter, error) {
 	if len(chunkedColumnIndex) == 0 {
 		return nil, nil
 	}
-	chunkItersByKey := make(map[string]*ChunkIter)
+	var chunkIters []*ChunkIter
 	for key := range chunkedColumnIndex {
 		iter, err := table.newChunkIter(key, startPK, reverse)
 		if err != nil {
-			for _, chunkIter := range chunkItersByKey {
+			for _, chunkIter := range chunkIters {
 				chunkIter.Close()
 			}
 			return nil, err
 		}
-		chunkItersByKey[key] = iter
+		chunkIters = append(chunkIters, iter)
 	}
 
-	for _, chunkIter := range chunkItersByKey {
+	for _, chunkIter := range chunkIters {
 		chunkIter.Next()
 	}
 
-	return chunkItersByKey, nil
+	return chunkIters, nil
 }
 
-func (table *Table) ScanRowsColumnChunks(desc protoreflect.MessageDescriptor, rows []*sqltypes.KVRow, chunkItersByKey map[string]*ChunkIter) error {
-	if chunkItersByKey == nil {
+func (table *Table) ScanRowsColumnChunks(desc protoreflect.MessageDescriptor, rows []*sqltypes.KVRow, chunkIters []*ChunkIter) error {
+	if len(chunkIters) == 0 {
 		return nil
 	}
 	for _, row := range rows {
-		err := table.LoadRowColumnChunks(desc, row, chunkItersByKey)
+		err := table.LoadRowColumnChunks(desc, row, chunkIters)
 		if err != nil {
 			return err
 		}
@@ -443,8 +445,8 @@ func (table *Table) ScanRowsColumnChunks(desc protoreflect.MessageDescriptor, ro
 	return nil
 }
 
-func (table *Table) LoadRowColumnChunks(desc protoreflect.MessageDescriptor, row *sqltypes.KVRow, chunkItersByKey map[string]*ChunkIter) error {
-	for columnKey, iter := range chunkItersByKey {
+func (table *Table) LoadRowColumnChunks(desc protoreflect.MessageDescriptor, row *sqltypes.KVRow, chunkIters []*ChunkIter) error {
+	for _, iter := range chunkIters {
 		item := iter.Item()
 		if item == nil {
 			continue
@@ -469,7 +471,7 @@ func (table *Table) LoadRowColumnChunks(desc protoreflect.MessageDescriptor, row
 				return err
 			}
 			if value != nil {
-				row.SetChunkValue(columnKey, value)
+				row.SetChunkValue(iter.columnKey, value)
 			}
 
 			iter.Next()
