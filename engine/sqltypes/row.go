@@ -39,7 +39,7 @@ func (doc *document) UnmarshalBSON(data []byte) error {
 		return fmt.Errorf("failed to unmarshal document: %w", err)
 	}
 	for key, val := range item {
-		item[key] = fixUnmarshalledValue(key, val)
+		item[key] = fixUnmarshalledValue(val)
 	}
 	*doc = item
 	return nil
@@ -60,13 +60,28 @@ type KVRow struct {
 	ExprValues document `bson:"cache"`
 
 	Values      []KVValue  `bson:"-"`
-	ChunkValues []KVValue  `bson:"-"`
+	ChunkValues []KVValue  `bson:"chunk"`
 	meta        *KVRowMeta `bson:"-"`
 }
 
 type KVValue struct {
-	Valid bool
-	Value any
+	Valid bool `bson:"valid"`
+	Value any  `bson:"value"`
+}
+
+func (v *KVValue) UnmarshalBSON(data []byte) error {
+	if data == nil {
+		return nil
+	}
+	type alias KVValue
+	var item alias
+	err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, data, &item)
+	if err != nil {
+		return fmt.Errorf("failed to unmarshal KVValue: %w", err)
+	}
+	v.Valid = item.Valid
+	v.Value = fixUnmarshalledValue(item.Value)
+	return nil
 }
 
 type KVRowMeta struct {
@@ -589,7 +604,7 @@ func UnmarshalSQLRow(metas map[int]*KVRowMeta, data []byte) (SQLRow, error) {
 	return row, nil
 }
 
-func fixUnmarshalledValue(key string, val any) any {
+func fixUnmarshalledValue(val any) any {
 	switch x := val.(type) {
 	case time.Time:
 		return x.Local()
