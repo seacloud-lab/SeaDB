@@ -216,6 +216,7 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base-info{stash:\/?}`).Handler(newReadOnlyAppHandler("GET BASE INFO", statsOneBaseCB))
 	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/metadata{stash:\/?}`).Handler(newReadOnlyAppHandler("GET BASE METADATA", getMetadataCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base{stash:\/?}`).Handler(newAppHandler("DELETE BASE", deleteBaseCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base/update-row-count{stash:\/?}`).Handler(newAppHandler("UPDATE BASE ROW COUNT", updateBaseRowCountCB))
 
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/tables{stash:\/?}`).Handler(newAppHandler("CREATE TABLE", createTableCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/tables{stash:\/?}`).Handler(newAppHandler("DELETE TABLE", deleteTableCB))

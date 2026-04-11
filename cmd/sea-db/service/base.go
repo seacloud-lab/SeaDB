@@ -243,3 +243,56 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 
 	return nil
 }
+
+type UpdateBaseRowCountResponse struct {
+	Success bool `json:"success"`
+}
+
+func updateBaseRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	uuid := mux.Vars(r)["dtable-uuid"]
+	jwtToken := utils.GetAuthorizationToken(r.Header)
+	_, err := tokenVerifier.Verify(jwtToken, uuid)
+	if err != nil {
+		return &appError{
+			Message: "invalid token",
+			Code:    http.StatusForbidden,
+		}
+	}
+
+	res := UpdateBaseRowCountResponse{}
+
+	base, err := bm.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, bm.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	tables, err := base.GetTables(nil)
+	if err != nil {
+		return &appError{
+			Error:   fmt.Errorf("failed to get tables: %w", err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	for _, table := range tables {
+		bm.RecalculateRowCountChannel <- &bm.UpdateRowCountTask{BaseId: uuid, TableId: table.Id}
+	}
+
+	res.Success = true
+	rsp.Write(encodeJSON(res))
+
+	return nil
+}
