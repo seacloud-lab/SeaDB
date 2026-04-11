@@ -255,7 +255,8 @@ func encodeHashKey(b *bytes.Buffer, keys []plan.SortKey, row sqltypes.SQLRow) st
 			}
 		case sqltypes.Time, time.Time:
 			t, _ := sqltypes.GetRealTime(x)
-			b.WriteString(t.String())
+			binary.LittleEndian.PutUint64(buf[:], uint64(t.Unix()))
+			b.Write(buf[:])
 		default:
 			b.WriteString(fmt.Sprint(x))
 		}
