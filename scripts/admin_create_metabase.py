@@ -5,7 +5,7 @@ import requests
 # usage:
 # checkout and modify URL and SECRET
 URL = "http://127.0.0.1:8888/api/v1/metabase"
-SECRET = "M@O8VWUb81YvmtWLHGB2I_V7di5-@0p(MF*GrE!sIws23F"
+SECRET = ""
 
 def gen_token(key:str, dtable_uuid:str, is_admin = False)-> str:
     msg = {
