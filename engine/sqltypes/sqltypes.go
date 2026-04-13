@@ -153,11 +153,31 @@ func (s *SQLSlice) EncodeHashKey() []byte {
 	return buf.Bytes()
 }
 
+// EncodeValue encodes a value into a binary format so that it can be
+// concatenated with other encoded values, for example as part of a hash key.
 func EncodeValue(v any) []byte {
 	var buf [8]byte
+
 	switch x := v.(type) {
+	case HashKeyConverter:
+		hashKey := x.EncodeHashKey()
+		return hashKey
 	case string:
-		return []byte(x)
+		nBlock := (len(x) + 7) / 8
+		if nBlock == 0 {
+			nBlock = 1
+		}
+		strBuf := make([]byte, nBlock*9)
+		for i, j := 0, 0; i < len(x); i, j = i+1, j+1 {
+			strBuf[j] = x[i]
+			if (i+1)%8 == 0 {
+				j++
+				strBuf[j] = '\x09'
+			}
+		}
+		n := len(x) - (nBlock-1)*8
+		strBuf[len(strBuf)-1] = byte('\x00' + n)
+		return strBuf
 	case float64:
 		binary.LittleEndian.PutUint64(buf[:], math.Float64bits(x))
 		return buf[:]

@@ -3,16 +3,12 @@ package execute
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"fmt"
-	"math"
 	"sync"
-	"time"
 
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // HashGroupOp implements group by operation
@@ -222,7 +218,6 @@ func outputAggNode(fn ast.AggFuncNode) interface{} {
 func encodeHashKey(b *bytes.Buffer, keys []plan.SortKey, row sqltypes.SQLRow) string {
 	b.Reset()
 
-	var buf [8]byte
 	for _, key := range keys {
 		var v any
 		if jointRow, ok := row.(*sqltypes.JointRow); ok && key.TableID != "" {
@@ -237,64 +232,11 @@ func encodeHashKey(b *bytes.Buffer, keys []plan.SortKey, row sqltypes.SQLRow) st
 			b.WriteByte('\x01')
 		}
 
-		switch x := v.(type) {
-		case sqltypes.HashKeyConverter:
-			hashKey := x.EncodeHashKey()
-			b.Write(hashKey)
-		case string:
-			encodeString(b, x)
-		case float64:
-			binary.LittleEndian.PutUint64(buf[:], math.Float64bits(x))
-			b.Write(buf[:])
-		case float32:
-			binary.LittleEndian.PutUint32(buf[:4], math.Float32bits(x))
-			b.Write(buf[:4])
-		case int64:
-			binary.LittleEndian.PutUint64(buf[:], uint64(x))
-			b.Write(buf[:])
-		case bool:
-			if x {
-				b.WriteByte(1)
-			} else {
-				b.WriteByte(0)
-			}
-		case sqltypes.Time, time.Time:
-			t, _ := sqltypes.GetRealTime(x)
-			encodeTime(b, t)
-		default:
-			b.WriteString(fmt.Sprint(x))
-		}
+		hashBytes := sqltypes.EncodeValue(v)
+		b.Write(hashBytes)
 	}
 
 	return b.String()
-}
-
-func encodeString(w *bytes.Buffer, s string) {
-	nBlock := (len(s) + 7) / 8
-	if nBlock == 0 {
-		nBlock = 1
-	}
-	buf := make([]byte, nBlock*9)
-	for i, j := 0, 0; i < len(s); i, j = i+1, j+1 {
-		buf[j] = s[i]
-		if (i+1)%8 == 0 {
-			j++
-			buf[j] = '\x09'
-		}
-	}
-
-	n := len(s) - (nBlock-1)*8
-	buf[len(buf)-1] = byte('\x00' + n)
-
-	w.Write(buf)
-}
-
-func encodeTime(w *bytes.Buffer, t time.Time) {
-	buf := make([]byte, 8)
-	dt := primitive.NewDateTimeFromTime(t)
-	binary.BigEndian.PutUint64(buf, uint64(dt))
-	buf[0] ^= 128
-	w.Write(buf)
 }
 
 func (op *HashGroupOp) cloneAggNodes() []ast.AggFuncNode {
