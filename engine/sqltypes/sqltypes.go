@@ -2,8 +2,10 @@ package sqltypes
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"strings"
@@ -13,12 +15,13 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/bsoncodec"
 	"go.mongodb.org/mongo-driver/bson/bsontype"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // Used for convert objects to string
 // For example, computing hash codes in a hash group.
-type StringConverter interface {
-	ConvertToString() string
+type HashKeyConverter interface {
+	EncodeHashKey() []byte
 }
 
 // LinkedRow is a linked row in a link. ctime is used for sorting the rows.
@@ -30,8 +33,8 @@ type LinkedRow struct {
 
 // String
 // used to calculate the hash code when hashing groups
-func (l *LinkedRow) ConvertToString() string {
-	return fmt.Sprint(l.DisplayValue)
+func (l *LinkedRow) EncodeHashKey() []byte {
+	return EncodeValue(l.DisplayValue)
 }
 
 // SQLSlice is a slice containing the type information for its elements
@@ -127,12 +130,12 @@ func (s *SQLSlice) Like(pattern *regexp.Regexp, matchCase bool) bool {
 // String
 // We implement this func String() to calculate the hash code for SQLSlice.
 // It will be will be called automatically when computing the hashCode.
-func (s *SQLSlice) ConvertToString() string {
+func (s *SQLSlice) EncodeHashKey() []byte {
 	if s == nil {
-		return "<nil>"
+		return nil
 	}
 	if len(s.Elements) == 0 {
-		return "[]"
+		return nil
 	}
 	buf := new(bytes.Buffer)
 	buf.WriteString("[")
@@ -140,14 +143,66 @@ func (s *SQLSlice) ConvertToString() string {
 		if i != 0 {
 			buf.WriteRune(',')
 		}
-		if c, ok := elem.(StringConverter); ok {
-			buf.WriteString(fmt.Sprintf("%T: %v", elem, c.ConvertToString()))
+		if c, ok := elem.(HashKeyConverter); ok {
+			buf.Write(c.EncodeHashKey())
 		} else {
-			buf.WriteString(fmt.Sprintf("%T: %v", elem, elem))
+			buf.Write(EncodeValue(elem))
 		}
 	}
 	buf.WriteString("]")
-	return buf.String()
+	return buf.Bytes()
+}
+
+// EncodeValue encodes a value into a binary format so that it can be
+// concatenated with other encoded values, for example as part of a hash key.
+func EncodeValue(v any) []byte {
+	var buf [8]byte
+
+	switch x := v.(type) {
+	case HashKeyConverter:
+		hashKey := x.EncodeHashKey()
+		return hashKey
+	case string:
+		nBlock := (len(x) + 7) / 8
+		if nBlock == 0 {
+			nBlock = 1
+		}
+		strBuf := make([]byte, nBlock*9)
+		for i, j := 0, 0; i < len(x); i, j = i+1, j+1 {
+			strBuf[j] = x[i]
+			if (i+1)%8 == 0 {
+				j++
+				strBuf[j] = '\x09'
+			}
+		}
+		n := len(x) - (nBlock-1)*8
+		strBuf[len(strBuf)-1] = byte('\x00' + n)
+		return strBuf
+	case float64:
+		binary.LittleEndian.PutUint64(buf[:], math.Float64bits(x))
+		return buf[:]
+	case float32:
+		binary.LittleEndian.PutUint32(buf[:4], math.Float32bits(x))
+		return buf[:4]
+	case int64:
+		binary.LittleEndian.PutUint64(buf[:], uint64(x))
+		return buf[:]
+	case bool:
+		if x {
+			return []byte{1}
+		} else {
+			return []byte{0}
+		}
+	case Time, time.Time:
+		t, _ := GetRealTime(x)
+		dt := primitive.NewDateTimeFromTime(t)
+		binary.BigEndian.PutUint64(buf[:], uint64(dt))
+		buf[0] ^= 128
+		return buf[:]
+	default:
+		v := fmt.Sprint(x)
+		return []byte(v)
+	}
 }
 
 type CompiledPattern struct {

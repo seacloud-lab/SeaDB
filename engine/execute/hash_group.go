@@ -215,24 +215,28 @@ func outputAggNode(fn ast.AggFuncNode) interface{} {
 	return nil
 }
 
-func encodeHashKey(buf *bytes.Buffer, keys []plan.SortKey, row sqltypes.SQLRow) string {
-	buf.Reset()
+func encodeHashKey(b *bytes.Buffer, keys []plan.SortKey, row sqltypes.SQLRow) string {
+	b.Reset()
 
 	for _, key := range keys {
-		var value interface{}
+		var v any
 		if jointRow, ok := row.(*sqltypes.JointRow); ok && key.TableID != "" {
-			value = jointRow.Gets(key.JoinIndex, key.ColumnKey)
+			v = jointRow.Gets(key.JoinIndex, key.ColumnKey)
 		} else {
-			value = row.Get(key.ColumnKey)
+			v = row.Get(key.ColumnKey)
 		}
-		if c, ok := value.(sqltypes.StringConverter); ok {
-			fmt.Fprint(buf, key.TableID, key.ColumnKey, c.ConvertToString())
+
+		if v == nil {
+			b.WriteByte('\x00')
 		} else {
-			fmt.Fprint(buf, key.TableID, key.ColumnKey, value)
+			b.WriteByte('\x01')
 		}
+
+		hashBytes := sqltypes.EncodeValue(v)
+		b.Write(hashBytes)
 	}
 
-	return buf.String()
+	return b.String()
 }
 
 func (op *HashGroupOp) cloneAggNodes() []ast.AggFuncNode {
