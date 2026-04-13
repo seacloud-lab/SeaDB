@@ -16,6 +16,23 @@ import (
 	"github.com/gorilla/mux"
 )
 
+func createMetabaseCB(w http.ResponseWriter, r *http.Request) *appError {
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+	if !user.IsDBAdmin {
+		return &appError{
+			Message: "invalid token",
+			Code:    http.StatusForbidden,
+		}
+	}
+
+	err := metabase.SetupMetabase()
+	if err != nil {
+		return &appError{Error: err, Code: http.StatusInternalServerError}
+	}
+
+	return nil
+}
+
 func statsCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.IsDBAdmin {

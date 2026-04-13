@@ -78,6 +78,7 @@ func DrawRouters() {
 	// route("POST /api/v1/{txn_id}/txn/commit")
 	// route("POST /api/v1/{txn_id}/txn/rollback")
 
+	// route("POST /api/v1/metabase")
 	route("GET /api/v1/stats", memberReadAPI)
 	route("GET /api/v1/bases", memberReadAPI)
 	route("POST /api/v1/{base_id}/base", memberWriteAPI)

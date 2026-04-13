@@ -210,6 +210,7 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/commit{stash:\/?}`).Handler(newAppHandler("COMMIT TXN", commitTxnCB))
 	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/rollback{stash:\/?}`).Handler(newAppHandler("ROLLBACK TXN", rollBackTxnCB))
 
+	r.Methods("POST").Path(`/api/v1/metabase{stash:\/?}`).Handler(newAppHandler("CREATE METABASE", createMetabaseCB))
 	r.Methods("GET").Path(`/api/v1/stats{stash:\/?}`).Handler(newReadOnlyAppHandler("GET TOTAL STATS", statsCB))
 	r.Methods("GET").Path(`/api/v1/bases{stash:\/?}`).Handler(newReadOnlyAppHandler("LIST BASE STATS", statsBaseCB))
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base{stash:\/?}`).Handler(newAppHandler("CREATE BASE", createBaseCB))
