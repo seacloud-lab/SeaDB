@@ -15,6 +15,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/bsoncodec"
 	"go.mongodb.org/mongo-driver/bson/bsontype"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // Used for convert objects to string
@@ -33,33 +34,7 @@ type LinkedRow struct {
 // String
 // used to calculate the hash code when hashing groups
 func (l *LinkedRow) EncodeHashKey() []byte {
-	var buf [8]byte
-	switch x := l.DisplayValue.(type) {
-	case string:
-		return []byte(x)
-	case float64:
-		binary.LittleEndian.PutUint64(buf[:], math.Float64bits(x))
-		return buf[:]
-	case float32:
-		binary.LittleEndian.PutUint32(buf[:4], math.Float32bits(x))
-		return buf[:4]
-	case int64:
-		binary.LittleEndian.PutUint64(buf[:], uint64(x))
-		return buf[:]
-	case bool:
-		if x {
-			return []byte{1}
-		} else {
-			return []byte{0}
-		}
-	case Time, time.Time:
-		t, _ := GetRealTime(x)
-		binary.LittleEndian.PutUint64(buf[:], uint64(t.Unix()))
-		return buf[:]
-	default:
-		v := fmt.Sprint(x)
-		return []byte(v)
-	}
+	return EncodeValue(l.DisplayValue)
 }
 
 // SQLSlice is a slice containing the type information for its elements
@@ -169,13 +144,45 @@ func (s *SQLSlice) EncodeHashKey() []byte {
 			buf.WriteRune(',')
 		}
 		if c, ok := elem.(HashKeyConverter); ok {
-			buf.WriteString(fmt.Sprintf("%T: %v", elem, c.EncodeHashKey()))
+			buf.Write(c.EncodeHashKey())
 		} else {
-			buf.WriteString(fmt.Sprintf("%T: %v", elem, elem))
+			buf.Write(EncodeValue(elem))
 		}
 	}
 	buf.WriteString("]")
 	return buf.Bytes()
+}
+
+func EncodeValue(v any) []byte {
+	var buf [8]byte
+	switch x := v.(type) {
+	case string:
+		return []byte(x)
+	case float64:
+		binary.LittleEndian.PutUint64(buf[:], math.Float64bits(x))
+		return buf[:]
+	case float32:
+		binary.LittleEndian.PutUint32(buf[:4], math.Float32bits(x))
+		return buf[:4]
+	case int64:
+		binary.LittleEndian.PutUint64(buf[:], uint64(x))
+		return buf[:]
+	case bool:
+		if x {
+			return []byte{1}
+		} else {
+			return []byte{0}
+		}
+	case Time, time.Time:
+		t, _ := GetRealTime(x)
+		dt := primitive.NewDateTimeFromTime(t)
+		binary.BigEndian.PutUint64(buf[:], uint64(dt))
+		buf[0] ^= 128
+		return buf[:]
+	default:
+		v := fmt.Sprint(x)
+		return []byte(v)
+	}
 }
 
 type CompiledPattern struct {

@@ -12,6 +12,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // HashGroupOp implements group by operation
@@ -259,8 +260,7 @@ func encodeHashKey(b *bytes.Buffer, keys []plan.SortKey, row sqltypes.SQLRow) st
 			}
 		case sqltypes.Time, time.Time:
 			t, _ := sqltypes.GetRealTime(x)
-			binary.LittleEndian.PutUint64(buf[:], uint64(t.Unix()))
-			b.Write(buf[:])
+			encodeTime(b, t)
 		default:
 			b.WriteString(fmt.Sprint(x))
 		}
@@ -286,6 +286,14 @@ func encodeString(w *bytes.Buffer, s string) {
 	n := len(s) - (nBlock-1)*8
 	buf[len(buf)-1] = byte('\x00' + n)
 
+	w.Write(buf)
+}
+
+func encodeTime(w *bytes.Buffer, t time.Time) {
+	buf := make([]byte, 8)
+	dt := primitive.NewDateTimeFromTime(t)
+	binary.BigEndian.PutUint64(buf, uint64(dt))
+	buf[0] ^= 128
 	w.Write(buf)
 }
 
