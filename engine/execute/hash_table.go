@@ -92,8 +92,8 @@ func NewHashTable(kind sqltypes.Kind) HashTableIface {
 		ht := new(HashTable[string])
 		ht.buf = &bytes.Buffer{}
 		ht.encode = func(value any) string {
-			if c, ok := value.(sqltypes.StringConverter); ok {
-				return c.ConvertToString()
+			if c, ok := value.(sqltypes.HashKeyConverter); ok {
+				return string(c.EncodeHashKey())
 			} else {
 				ht.buf.Reset()
 				fmt.Fprint(ht.buf, value)

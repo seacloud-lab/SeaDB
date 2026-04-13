@@ -230,14 +230,18 @@ func encodeHashKey(b *bytes.Buffer, keys []plan.SortKey, row sqltypes.SQLRow) st
 			v = row.Get(key.ColumnKey)
 		}
 
-		b.WriteString(key.TableID)
-		b.WriteString(key.ColumnKey)
+		if v == nil {
+			b.WriteByte('\x00')
+		} else {
+			b.WriteByte('\x01')
+		}
 
 		switch x := v.(type) {
-		case sqltypes.StringConverter:
-			b.WriteString(x.ConvertToString())
+		case sqltypes.HashKeyConverter:
+			hashKey := x.EncodeHashKey()
+			b.Write(hashKey)
 		case string:
-			b.WriteString(x)
+			encodeString(b, x)
 		case float64:
 			binary.LittleEndian.PutUint64(buf[:], math.Float64bits(x))
 			b.Write(buf[:])
@@ -263,6 +267,26 @@ func encodeHashKey(b *bytes.Buffer, keys []plan.SortKey, row sqltypes.SQLRow) st
 	}
 
 	return b.String()
+}
+
+func encodeString(w *bytes.Buffer, s string) {
+	nBlock := (len(s) + 7) / 8
+	if nBlock == 0 {
+		nBlock = 1
+	}
+	buf := make([]byte, nBlock*9)
+	for i, j := 0, 0; i < len(s); i, j = i+1, j+1 {
+		buf[j] = s[i]
+		if (i+1)%8 == 0 {
+			j++
+			buf[j] = '\x09'
+		}
+	}
+
+	n := len(s) - (nBlock-1)*8
+	buf[len(buf)-1] = byte('\x00' + n)
+
+	w.Write(buf)
 }
 
 func (op *HashGroupOp) cloneAggNodes() []ast.AggFuncNode {

@@ -2,8 +2,10 @@ package sqltypes
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"strings"
@@ -17,8 +19,8 @@ import (
 
 // Used for convert objects to string
 // For example, computing hash codes in a hash group.
-type StringConverter interface {
-	ConvertToString() string
+type HashKeyConverter interface {
+	EncodeHashKey() []byte
 }
 
 // LinkedRow is a linked row in a link. ctime is used for sorting the rows.
@@ -30,8 +32,34 @@ type LinkedRow struct {
 
 // String
 // used to calculate the hash code when hashing groups
-func (l *LinkedRow) ConvertToString() string {
-	return fmt.Sprint(l.DisplayValue)
+func (l *LinkedRow) EncodeHashKey() []byte {
+	var buf [8]byte
+	switch x := l.DisplayValue.(type) {
+	case string:
+		return []byte(x)
+	case float64:
+		binary.LittleEndian.PutUint64(buf[:], math.Float64bits(x))
+		return buf[:]
+	case float32:
+		binary.LittleEndian.PutUint32(buf[:4], math.Float32bits(x))
+		return buf[:4]
+	case int64:
+		binary.LittleEndian.PutUint64(buf[:], uint64(x))
+		return buf[:]
+	case bool:
+		if x {
+			return []byte{1}
+		} else {
+			return []byte{0}
+		}
+	case Time, time.Time:
+		t, _ := GetRealTime(x)
+		binary.LittleEndian.PutUint64(buf[:], uint64(t.Unix()))
+		return buf[:]
+	default:
+		v := fmt.Sprint(x)
+		return []byte(v)
+	}
 }
 
 // SQLSlice is a slice containing the type information for its elements
@@ -127,12 +155,12 @@ func (s *SQLSlice) Like(pattern *regexp.Regexp, matchCase bool) bool {
 // String
 // We implement this func String() to calculate the hash code for SQLSlice.
 // It will be will be called automatically when computing the hashCode.
-func (s *SQLSlice) ConvertToString() string {
+func (s *SQLSlice) EncodeHashKey() []byte {
 	if s == nil {
-		return "<nil>"
+		return nil
 	}
 	if len(s.Elements) == 0 {
-		return "[]"
+		return nil
 	}
 	buf := new(bytes.Buffer)
 	buf.WriteString("[")
@@ -140,14 +168,14 @@ func (s *SQLSlice) ConvertToString() string {
 		if i != 0 {
 			buf.WriteRune(',')
 		}
-		if c, ok := elem.(StringConverter); ok {
-			buf.WriteString(fmt.Sprintf("%T: %v", elem, c.ConvertToString()))
+		if c, ok := elem.(HashKeyConverter); ok {
+			buf.WriteString(fmt.Sprintf("%T: %v", elem, c.EncodeHashKey()))
 		} else {
 			buf.WriteString(fmt.Sprintf("%T: %v", elem, elem))
 		}
 	}
 	buf.WriteString("]")
-	return buf.String()
+	return buf.Bytes()
 }
 
 type CompiledPattern struct {
