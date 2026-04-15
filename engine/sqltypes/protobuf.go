@@ -13,12 +13,6 @@ import (
 	schemapb "github.com/seafileltd/sea-db/engine/sqltypes/schema"
 )
 
-type ChunkRefs struct {
-	NeedChunkID bool
-	IDs         []int64
-	ColumnKeys  []string
-}
-
 // UnmarshalPbField unmarshals the value of a column from the given protobuf data.
 // It returns nil if the field is not found or if there is an error during
 // unmarshaling.

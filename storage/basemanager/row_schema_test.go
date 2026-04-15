@@ -130,7 +130,7 @@ func testRowSchema(baseID string) error {
 		return fmt.Errorf("failed to write chunks: %w", err)
 	}
 
-	newRow, err := table.unmarshalRow(data, pk, nil, nil)
+	newRow, err := table.unmarshalRow(data, pk, nil)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %w", err)
 	}
@@ -182,7 +182,7 @@ func testRowSchema(baseID string) error {
 		return fmt.Errorf("failed to write chunks: %w", err)
 	}
 
-	newRow, err = table.unmarshalRow(data, pk, nil, nil)
+	newRow, err = table.unmarshalRow(data, pk, nil)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %w", err)
 	}
@@ -483,7 +483,7 @@ func testUpdateColumn(baseID string) error {
 	}
 
 	// unmarshal old data with new columns.
-	newRow, err := table.unmarshalRow(data, pk, nil, nil)
+	newRow, err := table.unmarshalRow(data, pk, nil)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %v", err)
 	}
@@ -542,7 +542,7 @@ func testUpdateColumn(baseID string) error {
 	}
 
 	// unmarshal old data with new columns.
-	newRow, err = table.unmarshalRow(data, pk, nil, nil)
+	newRow, err = table.unmarshalRow(data, pk, nil)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal row: %v", err)
 	}

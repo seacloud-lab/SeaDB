@@ -283,7 +283,7 @@ func (table *Table) marshalRow(row sqltypes.SQLRow, pk uint64) ([]byte, *ChunkGr
 	return data, &group, nil
 }
 
-func (table *Table) unmarshalRow(data []byte, pkey uint64, tx fkv.Txn, refs *sqltypes.ChunkRefs) (sqltypes.Row, error) {
+func (table *Table) unmarshalRow(data []byte, pkey uint64, tx fkv.Txn) (sqltypes.Row, error) {
 	schema := table.rowSchema
 	columns := table.Columns
 	rowDesc := schema.Messages().ByName("Row")
