@@ -9,14 +9,13 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/engine/sqltypes/chunkpb"
+	schemapb "github.com/seafileltd/sea-db/engine/sqltypes/schema"
 	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/DataDog/zstd"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/dynamicpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -48,10 +47,10 @@ type Chunk struct {
 // If the value exceeds ChunkThreshold, it will be stored externally as chunks
 // and the returned value will contain a ChunkOrValue message referencing
 // the chunk group.
-func chunkValueIfNeeded(schema *RowSchema, pk uint64, columnKey string, needCompress bool, value any, group *ChunkGroup) (protoreflect.Value, error) {
+func chunkValueIfNeeded(pk uint64, columnKey string, needCompress bool, value any, group *ChunkGroup) (protoreflect.Value, error) {
 	switch x := value.(type) {
 	case string:
-		return chunkStringIfNeeded(schema, pk, columnKey, needCompress, x, group)
+		return chunkStringIfNeeded(pk, columnKey, needCompress, x, group)
 	case *sqltypes.SQLSlice:
 		if x.ElmtKind != sqltypes.KindString && x.ElmtKind != sqltypes.KindFloat64 &&
 			x.ElmtKind != sqltypes.KindInt && x.ElmtKind != sqltypes.KindTime &&
@@ -59,20 +58,17 @@ func chunkValueIfNeeded(schema *RowSchema, pk uint64, columnKey string, needComp
 			return protoreflect.Value{}, fmt.Errorf("unsupported elment kind %v", x.ElmtKind)
 		}
 
-		return chunkListIfNeeded(schema, pk, columnKey, x, group)
+		return chunkListIfNeeded(pk, columnKey, x, group)
 	default:
 		return protoreflect.Value{}, fmt.Errorf("unsupported value type")
 	}
 }
 
-func chunkStringIfNeeded(schema *RowSchema, pk uint64, columnKey string, needCompress bool, value string, group *ChunkGroup) (protoreflect.Value, error) {
-	chunkOrValueDesc := schema.Messages().ByName("ChunkOrValue")
-	chunkOrValueMessage := dynamicpb.NewMessage(chunkOrValueDesc)
-
+func chunkStringIfNeeded(pk uint64, columnKey string, needCompress bool, value string, group *ChunkGroup) (protoreflect.Value, error) {
 	if len(value) > ChunkThreshold {
 		chunkId := int64(pk)
 
-		valueMessage, err := encodeStringMessage(schema.Messages(), needCompress, value)
+		valueMessage, err := encodeStringMessage(needCompress, value)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
@@ -100,56 +96,61 @@ func chunkStringIfNeeded(schema *RowSchema, pk uint64, columnKey string, needCom
 		}
 		group.Chunks = append(group.Chunks, chunks...)
 		group.Size += len(v)
-		chunkMessage := encodeChunkMessage(schema.Messages(), chunkId, columnKey)
-		chunkOrValueMessage.Set(chunkOrValueDesc.Fields().ByName("inline_chunk"), protoreflect.ValueOfMessage(chunkMessage))
-		return protoreflect.ValueOfMessage(chunkOrValueMessage), nil
+		chunkMessage := encodeChunkMessage(chunkId, columnKey)
+		chunkOrValue := &schemapb.ChunkOrValue{
+			Data: &schemapb.ChunkOrValue_InlineChunk{
+				InlineChunk: chunkMessage,
+			},
+		}
+		return protoreflect.ValueOfMessage(chunkOrValue.ProtoReflect()), nil
 	} else {
-		valueMessage, err := encodeStringMessage(schema.Messages(), needCompress, value)
+		valueMessage, err := encodeStringMessage(needCompress, value)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
 
-		chunkOrValueMessage.Set(chunkOrValueDesc.Fields().ByName("inline_value"), protoreflect.ValueOfMessage(valueMessage))
-		return protoreflect.ValueOfMessage(chunkOrValueMessage), nil
+		chunkOrValue := &schemapb.ChunkOrValue{
+			Data: &schemapb.ChunkOrValue_InlineValue{
+				InlineValue: valueMessage,
+			},
+		}
+		return protoreflect.ValueOfMessage(chunkOrValue.ProtoReflect()), nil
 	}
 }
 
-func encodeChunkMessage(messages protoreflect.MessageDescriptors, chunkId int64, columnKey string) *dynamicpb.Message {
-	chunkDesc := messages.ByName("Chunk")
-	chunkMessage := dynamicpb.NewMessage(chunkDesc)
-
-	chunkMessage.Set(chunkDesc.Fields().ByName("chunk_id"), protoreflect.ValueOfInt64(chunkId))
-	chunkMessage.Set(chunkDesc.Fields().ByName("column_key"), protoreflect.ValueOfString(columnKey))
-
-	return chunkMessage
+func encodeChunkMessage(chunkId int64, columnKey string) *schemapb.Chunk {
+	return &schemapb.Chunk{
+		ChunkId:   chunkId,
+		ColumnKey: columnKey,
+	}
 }
 
 // encodeString serializes a string into a Value protobuf message.
-func encodeStringMessage(messages protoreflect.MessageDescriptors, needCompress bool, value string) (*dynamicpb.Message, error) {
-	valueDesc := messages.ByName("Value")
-	valueMessage := dynamicpb.NewMessage(valueDesc)
-
+func encodeStringMessage(needCompress bool, value string) (*schemapb.Value, error) {
 	if needCompress {
 		compressed, err := zstd.CompressLevel(nil, []byte(value), 3)
 		if err != nil {
 			return nil, err
 		}
-		compressedDesc := messages.ByName("Compressed")
-		compressedMessage := dynamicpb.NewMessage(compressedDesc)
-		compressedMessage.Set(compressedDesc.Fields().ByName("text"), protoreflect.ValueOfBytes(compressed))
-		valueMessage.Set(valueDesc.Fields().ByName("compressed"), protoreflect.ValueOfMessage(compressedMessage))
-	} else {
-		valueMessage.Set(valueDesc.Fields().ByName("string_value"), protoreflect.ValueOfString(value))
+
+		return &schemapb.Value{
+			Kind: &schemapb.Value_Compressed{
+				Compressed: &schemapb.Compressed{
+					Text: compressed,
+				},
+			},
+		}, nil
 	}
 
-	return valueMessage, nil
+	return &schemapb.Value{
+		Kind: &schemapb.Value_StringValue{
+			StringValue: value,
+		},
+	}, nil
 }
 
-func chunkListIfNeeded(schema *RowSchema, pk uint64, columnKey string, slice *sqltypes.SQLSlice, group *ChunkGroup) (protoreflect.Value, error) {
-	chunkOrValueDesc := schema.Messages().ByName("ChunkOrValue")
-	chunkOrValueMessage := dynamicpb.NewMessage(chunkOrValueDesc)
-
-	listMessage := encodeListMessage(schema.Messages(), slice)
+func chunkListIfNeeded(pk uint64, columnKey string, slice *sqltypes.SQLSlice, group *ChunkGroup) (protoreflect.Value, error) {
+	listMessage := encodeListMessage(slice)
 
 	if sqltypes.SizeOf(slice) > ChunkThreshold {
 		chunkId := int64(pk)
@@ -177,76 +178,86 @@ func chunkListIfNeeded(schema *RowSchema, pk uint64, columnKey string, slice *sq
 		}
 		group.Chunks = append(group.Chunks, chunks...)
 		group.Size += len(v)
-		chunkMessage := encodeChunkMessage(schema.Messages(), chunkId, columnKey)
-		chunkOrValueMessage.Set(chunkOrValueDesc.Fields().ByName("inline_chunk"), protoreflect.ValueOfMessage(chunkMessage))
-		return protoreflect.ValueOfMessage(chunkOrValueMessage), nil
+		chunkMessage := encodeChunkMessage(chunkId, columnKey)
+		chunkOrValue := &schemapb.ChunkOrValue{
+			Data: &schemapb.ChunkOrValue_InlineChunk{
+				InlineChunk: chunkMessage,
+			},
+		}
+		return protoreflect.ValueOfMessage(chunkOrValue.ProtoReflect()), nil
 	} else {
-		chunkOrValueMessage.Set(chunkOrValueDesc.Fields().ByName("inline_value"), protoreflect.ValueOfMessage(listMessage))
-		return protoreflect.ValueOfMessage(chunkOrValueMessage), nil
+		chunkOrValue := &schemapb.ChunkOrValue{
+			Data: &schemapb.ChunkOrValue_InlineValue{
+				InlineValue: listMessage,
+			},
+		}
+		return protoreflect.ValueOfMessage(chunkOrValue.ProtoReflect()), nil
 	}
 }
 
-func encodeListMessage(messages protoreflect.MessageDescriptors, slice *sqltypes.SQLSlice) *dynamicpb.Message {
-	valueDesc := messages.ByName("Value")
-	valueMessage := dynamicpb.NewMessage(valueDesc)
+func encodeListMessage(slice *sqltypes.SQLSlice) *schemapb.Value {
+	values := make([]*schemapb.Value, len(slice.Elements))
 
-	listValueDesc := messages.ByName("ListValue")
-	listValueMsg := dynamicpb.NewMessage(listValueDesc)
-	field := listValueDesc.Fields().ByName("values")
-	list := listValueMsg.Mutable(field).List()
-
-	for _, e := range slice.Elements {
-		pbe := pbValueByKind(slice.ElmtKind, valueDesc, e)
-		list.Append(pbe)
+	for i, e := range slice.Elements {
+		values[i] = pbValueByKind(slice.ElmtKind, e)
 	}
 
-	valueMessage.Set(valueDesc.Fields().ByName("list_value"), protoreflect.ValueOfMessage(listValueMsg))
-
-	return valueMessage
+	return &schemapb.Value{
+		Kind: &schemapb.Value_ListValue{
+			ListValue: &schemapb.ListValue{
+				Values: values,
+			},
+		},
+	}
 }
 
-func pbValueByKind(kind sqltypes.Kind, desc protoreflect.MessageDescriptor, value any) protoreflect.Value {
+func pbValueByKind(kind sqltypes.Kind, value any) *schemapb.Value {
 	switch kind {
 	case sqltypes.KindString:
 		v, _ := value.(string)
-		field := desc.Fields().ByName("string_value")
-		msg := dynamicpb.NewMessage(desc)
-		msg.Set(field, protoreflect.ValueOfString(v))
-		return protoreflect.ValueOfMessage(msg)
+		return &schemapb.Value{
+			Kind: &schemapb.Value_StringValue{
+				StringValue: v,
+			},
+		}
 	case sqltypes.KindFloat64:
 		v, _ := value.(float64)
-		field := desc.Fields().ByName("double_value")
-		msg := dynamicpb.NewMessage(desc)
-		msg.Set(field, protoreflect.ValueOfFloat64(v))
-		return protoreflect.ValueOfMessage(msg)
+		return &schemapb.Value{
+			Kind: &schemapb.Value_DoubleValue{
+				DoubleValue: v,
+			},
+		}
 	case sqltypes.KindFloat32:
 		v, _ := value.(float32)
-		field := desc.Fields().ByName("float_value")
-		msg := dynamicpb.NewMessage(desc)
-		msg.Set(field, protoreflect.ValueOfFloat32(v))
-		return protoreflect.ValueOfMessage(msg)
+		return &schemapb.Value{
+			Kind: &schemapb.Value_FloatValue{
+				FloatValue: v,
+			},
+		}
 	case sqltypes.KindInt:
 		v, _ := value.(int64)
-		field := desc.Fields().ByName("int_value")
-		msg := dynamicpb.NewMessage(desc)
-		msg.Set(field, protoreflect.ValueOfInt64(v))
-		return protoreflect.ValueOfMessage(msg)
+		return &schemapb.Value{
+			Kind: &schemapb.Value_IntValue{
+				IntValue: v,
+			},
+		}
 	case sqltypes.KindBool:
 		v, _ := value.(bool)
-		field := desc.Fields().ByName("bool_value")
-		msg := dynamicpb.NewMessage(desc)
-		msg.Set(field, protoreflect.ValueOfBool(v))
-		return protoreflect.ValueOfMessage(msg)
+		return &schemapb.Value{
+			Kind: &schemapb.Value_BoolValue{
+				BoolValue: v,
+			},
+		}
 	case sqltypes.KindTime:
 		v, _ := value.(time.Time)
-		t := timestamppb.New(v)
-		field := desc.Fields().ByName("time_value")
-		msg := dynamicpb.NewMessage(desc)
-		msg.Set(field, protoreflect.ValueOfMessage(t.ProtoReflect()))
-		return protoreflect.ValueOfMessage(msg)
-	default:
-		return protoreflect.Value{}
+		return &schemapb.Value{
+			Kind: &schemapb.Value_TimeValue{
+				TimeValue: timestamppb.New(v),
+			},
+		}
 	}
+
+	return nil
 }
 
 func (table *Table) writeChunks(group *ChunkGroup, chunkedColumns map[string]struct{}, wtx *fkv.WTX) {
@@ -491,7 +502,7 @@ func (table *Table) LoadRowColumnChunks(desc protoreflect.MessageDescriptor, row
 }
 
 func decodeChunks(desc protoreflect.MessageDescriptor, data []byte) (any, error) {
-	value := &chunkpb.Value{}
+	value := &schemapb.Value{}
 	err := proto.Unmarshal(data, value)
 	if err != nil {
 		return nil, err

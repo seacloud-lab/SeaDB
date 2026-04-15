@@ -2,9 +2,9 @@
 // versions:
 // 	protoc-gen-go v1.36.11
 // 	protoc        v6.31.1
-// source: chunkpb.proto
+// source: schema.proto
 
-package chunkpb
+package schema
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -31,7 +31,7 @@ type Compressed struct {
 
 func (x *Compressed) Reset() {
 	*x = Compressed{}
-	mi := &file_chunkpb_proto_msgTypes[0]
+	mi := &file_schema_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -43,7 +43,7 @@ func (x *Compressed) String() string {
 func (*Compressed) ProtoMessage() {}
 
 func (x *Compressed) ProtoReflect() protoreflect.Message {
-	mi := &file_chunkpb_proto_msgTypes[0]
+	mi := &file_schema_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -56,7 +56,7 @@ func (x *Compressed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Compressed.ProtoReflect.Descriptor instead.
 func (*Compressed) Descriptor() ([]byte, []int) {
-	return file_chunkpb_proto_rawDescGZIP(), []int{0}
+	return file_schema_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Compressed) GetText() []byte {
@@ -85,7 +85,7 @@ type Value struct {
 
 func (x *Value) Reset() {
 	*x = Value{}
-	mi := &file_chunkpb_proto_msgTypes[1]
+	mi := &file_schema_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -97,7 +97,7 @@ func (x *Value) String() string {
 func (*Value) ProtoMessage() {}
 
 func (x *Value) ProtoReflect() protoreflect.Message {
-	mi := &file_chunkpb_proto_msgTypes[1]
+	mi := &file_schema_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -110,7 +110,7 @@ func (x *Value) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Value.ProtoReflect.Descriptor instead.
 func (*Value) Descriptor() ([]byte, []int) {
-	return file_chunkpb_proto_rawDescGZIP(), []int{1}
+	return file_schema_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Value) GetKind() isValue_Kind {
@@ -253,7 +253,7 @@ type ListValue struct {
 
 func (x *ListValue) Reset() {
 	*x = ListValue{}
-	mi := &file_chunkpb_proto_msgTypes[2]
+	mi := &file_schema_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -265,7 +265,7 @@ func (x *ListValue) String() string {
 func (*ListValue) ProtoMessage() {}
 
 func (x *ListValue) ProtoReflect() protoreflect.Message {
-	mi := &file_chunkpb_proto_msgTypes[2]
+	mi := &file_schema_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -278,7 +278,7 @@ func (x *ListValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListValue.ProtoReflect.Descriptor instead.
 func (*ListValue) Descriptor() ([]byte, []int) {
-	return file_chunkpb_proto_rawDescGZIP(), []int{2}
+	return file_schema_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ListValue) GetValues() []*Value {
@@ -298,7 +298,7 @@ type Chunk struct {
 
 func (x *Chunk) Reset() {
 	*x = Chunk{}
-	mi := &file_chunkpb_proto_msgTypes[3]
+	mi := &file_schema_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -310,7 +310,7 @@ func (x *Chunk) String() string {
 func (*Chunk) ProtoMessage() {}
 
 func (x *Chunk) ProtoReflect() protoreflect.Message {
-	mi := &file_chunkpb_proto_msgTypes[3]
+	mi := &file_schema_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -323,7 +323,7 @@ func (x *Chunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Chunk.ProtoReflect.Descriptor instead.
 func (*Chunk) Descriptor() ([]byte, []int) {
-	return file_chunkpb_proto_rawDescGZIP(), []int{3}
+	return file_schema_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Chunk) GetChunkId() int64 {
@@ -353,7 +353,7 @@ type ChunkOrValue struct {
 
 func (x *ChunkOrValue) Reset() {
 	*x = ChunkOrValue{}
-	mi := &file_chunkpb_proto_msgTypes[4]
+	mi := &file_schema_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -365,7 +365,7 @@ func (x *ChunkOrValue) String() string {
 func (*ChunkOrValue) ProtoMessage() {}
 
 func (x *ChunkOrValue) ProtoReflect() protoreflect.Message {
-	mi := &file_chunkpb_proto_msgTypes[4]
+	mi := &file_schema_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -378,7 +378,7 @@ func (x *ChunkOrValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChunkOrValue.ProtoReflect.Descriptor instead.
 func (*ChunkOrValue) Descriptor() ([]byte, []int) {
-	return file_chunkpb_proto_rawDescGZIP(), []int{4}
+	return file_schema_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ChunkOrValue) GetData() isChunkOrValue_Data {
@@ -422,14 +422,14 @@ func (*ChunkOrValue_InlineChunk) isChunkOrValue_Data() {}
 
 func (*ChunkOrValue_InlineValue) isChunkOrValue_Data() {}
 
-var File_chunkpb_proto protoreflect.FileDescriptor
+var File_schema_proto protoreflect.FileDescriptor
 
-const file_chunkpb_proto_rawDesc = "" +
+const file_schema_proto_rawDesc = "" +
 	"\n" +
-	"\rchunkpb.proto\x12\achunkpb\x1a\x1fgoogle/protobuf/timestamp.proto\" \n" +
+	"\fschema.proto\x12\x06schema\x1a\x1fgoogle/protobuf/timestamp.proto\" \n" +
 	"\n" +
 	"Compressed\x12\x12\n" +
-	"\x04text\x18\x01 \x01(\fR\x04text\"\xe5\x02\n" +
+	"\x04text\x18\x01 \x01(\fR\x04text\"\xe3\x02\n" +
 	"\x05Value\x12#\n" +
 	"\fstring_value\x18\x01 \x01(\tH\x00R\vstringValue\x12\x1d\n" +
 	"\tint_value\x18\x02 \x01(\x03H\x00R\bintValue\x12!\n" +
@@ -439,52 +439,52 @@ const file_chunkpb_proto_rawDesc = "" +
 	"\n" +
 	"bool_value\x18\x05 \x01(\bH\x00R\tboolValue\x12;\n" +
 	"\n" +
-	"time_value\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampH\x00R\ttimeValue\x123\n" +
+	"time_value\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampH\x00R\ttimeValue\x122\n" +
 	"\n" +
-	"list_value\x18\a \x01(\v2\x12.chunkpb.ListValueH\x00R\tlistValue\x125\n" +
+	"list_value\x18\a \x01(\v2\x11.schema.ListValueH\x00R\tlistValue\x124\n" +
 	"\n" +
-	"compressed\x18\b \x01(\v2\x13.chunkpb.CompressedH\x00R\n" +
+	"compressed\x18\b \x01(\v2\x12.schema.CompressedH\x00R\n" +
 	"compressedB\x06\n" +
-	"\x04kind\"3\n" +
-	"\tListValue\x12&\n" +
-	"\x06values\x18\x01 \x03(\v2\x0e.chunkpb.ValueR\x06values\"A\n" +
+	"\x04kind\"2\n" +
+	"\tListValue\x12%\n" +
+	"\x06values\x18\x01 \x03(\v2\r.schema.ValueR\x06values\"A\n" +
 	"\x05Chunk\x12\x19\n" +
 	"\bchunk_id\x18\x01 \x01(\x03R\achunkId\x12\x1d\n" +
 	"\n" +
-	"column_key\x18\x02 \x01(\tR\tcolumnKey\"\x80\x01\n" +
-	"\fChunkOrValue\x123\n" +
-	"\finline_chunk\x18\x01 \x01(\v2\x0e.chunkpb.ChunkH\x00R\vinlineChunk\x123\n" +
-	"\finline_value\x18\x02 \x01(\v2\x0e.chunkpb.ValueH\x00R\vinlineValueB\x06\n" +
-	"\x04dataB6Z4github.com/seafileltd/sea-db/engine/sqltypes/chunkpbb\x06proto3"
+	"column_key\x18\x02 \x01(\tR\tcolumnKey\"~\n" +
+	"\fChunkOrValue\x122\n" +
+	"\finline_chunk\x18\x01 \x01(\v2\r.schema.ChunkH\x00R\vinlineChunk\x122\n" +
+	"\finline_value\x18\x02 \x01(\v2\r.schema.ValueH\x00R\vinlineValueB\x06\n" +
+	"\x04dataB5Z3github.com/seafileltd/sea-db/engine/sqltypes/schemab\x06proto3"
 
 var (
-	file_chunkpb_proto_rawDescOnce sync.Once
-	file_chunkpb_proto_rawDescData []byte
+	file_schema_proto_rawDescOnce sync.Once
+	file_schema_proto_rawDescData []byte
 )
 
-func file_chunkpb_proto_rawDescGZIP() []byte {
-	file_chunkpb_proto_rawDescOnce.Do(func() {
-		file_chunkpb_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_chunkpb_proto_rawDesc), len(file_chunkpb_proto_rawDesc)))
+func file_schema_proto_rawDescGZIP() []byte {
+	file_schema_proto_rawDescOnce.Do(func() {
+		file_schema_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_schema_proto_rawDesc), len(file_schema_proto_rawDesc)))
 	})
-	return file_chunkpb_proto_rawDescData
+	return file_schema_proto_rawDescData
 }
 
-var file_chunkpb_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
-var file_chunkpb_proto_goTypes = []any{
-	(*Compressed)(nil),            // 0: chunkpb.Compressed
-	(*Value)(nil),                 // 1: chunkpb.Value
-	(*ListValue)(nil),             // 2: chunkpb.ListValue
-	(*Chunk)(nil),                 // 3: chunkpb.Chunk
-	(*ChunkOrValue)(nil),          // 4: chunkpb.ChunkOrValue
+var file_schema_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_schema_proto_goTypes = []any{
+	(*Compressed)(nil),            // 0: schema.Compressed
+	(*Value)(nil),                 // 1: schema.Value
+	(*ListValue)(nil),             // 2: schema.ListValue
+	(*Chunk)(nil),                 // 3: schema.Chunk
+	(*ChunkOrValue)(nil),          // 4: schema.ChunkOrValue
 	(*timestamppb.Timestamp)(nil), // 5: google.protobuf.Timestamp
 }
-var file_chunkpb_proto_depIdxs = []int32{
-	5, // 0: chunkpb.Value.time_value:type_name -> google.protobuf.Timestamp
-	2, // 1: chunkpb.Value.list_value:type_name -> chunkpb.ListValue
-	0, // 2: chunkpb.Value.compressed:type_name -> chunkpb.Compressed
-	1, // 3: chunkpb.ListValue.values:type_name -> chunkpb.Value
-	3, // 4: chunkpb.ChunkOrValue.inline_chunk:type_name -> chunkpb.Chunk
-	1, // 5: chunkpb.ChunkOrValue.inline_value:type_name -> chunkpb.Value
+var file_schema_proto_depIdxs = []int32{
+	5, // 0: schema.Value.time_value:type_name -> google.protobuf.Timestamp
+	2, // 1: schema.Value.list_value:type_name -> schema.ListValue
+	0, // 2: schema.Value.compressed:type_name -> schema.Compressed
+	1, // 3: schema.ListValue.values:type_name -> schema.Value
+	3, // 4: schema.ChunkOrValue.inline_chunk:type_name -> schema.Chunk
+	1, // 5: schema.ChunkOrValue.inline_value:type_name -> schema.Value
 	6, // [6:6] is the sub-list for method output_type
 	6, // [6:6] is the sub-list for method input_type
 	6, // [6:6] is the sub-list for extension type_name
@@ -492,12 +492,12 @@ var file_chunkpb_proto_depIdxs = []int32{
 	0, // [0:6] is the sub-list for field type_name
 }
 
-func init() { file_chunkpb_proto_init() }
-func file_chunkpb_proto_init() {
-	if File_chunkpb_proto != nil {
+func init() { file_schema_proto_init() }
+func file_schema_proto_init() {
+	if File_schema_proto != nil {
 		return
 	}
-	file_chunkpb_proto_msgTypes[1].OneofWrappers = []any{
+	file_schema_proto_msgTypes[1].OneofWrappers = []any{
 		(*Value_StringValue)(nil),
 		(*Value_IntValue)(nil),
 		(*Value_FloatValue)(nil),
@@ -507,7 +507,7 @@ func file_chunkpb_proto_init() {
 		(*Value_ListValue)(nil),
 		(*Value_Compressed)(nil),
 	}
-	file_chunkpb_proto_msgTypes[4].OneofWrappers = []any{
+	file_schema_proto_msgTypes[4].OneofWrappers = []any{
 		(*ChunkOrValue_InlineChunk)(nil),
 		(*ChunkOrValue_InlineValue)(nil),
 	}
@@ -515,17 +515,17 @@ func file_chunkpb_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_chunkpb_proto_rawDesc), len(file_chunkpb_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_schema_proto_rawDesc), len(file_schema_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_chunkpb_proto_goTypes,
-		DependencyIndexes: file_chunkpb_proto_depIdxs,
-		MessageInfos:      file_chunkpb_proto_msgTypes,
+		GoTypes:           file_schema_proto_goTypes,
+		DependencyIndexes: file_schema_proto_depIdxs,
+		MessageInfos:      file_schema_proto_msgTypes,
 	}.Build()
-	File_chunkpb_proto = out.File
-	file_chunkpb_proto_goTypes = nil
-	file_chunkpb_proto_depIdxs = nil
+	File_schema_proto = out.File
+	file_schema_proto_goTypes = nil
+	file_schema_proto_depIdxs = nil
 }

@@ -245,6 +245,7 @@ func (table *Table) marshalRow(row sqltypes.SQLRow, pk uint64) ([]byte, *ChunkGr
 	schema := table.rowSchema
 	columns := table.Columns
 	rowDesc := schema.Messages().ByName("Row")
+	compressedDesc := schema.Messages().ByName("Compressed")
 	rowMessage := dynamicpb.NewMessage(rowDesc)
 
 	var group ChunkGroup
@@ -259,11 +260,19 @@ func (table *Table) marshalRow(row sqltypes.SQLRow, pk uint64) ([]byte, *ChunkGr
 			continue
 		}
 
-		pbValue, err := rowValueToPbValue(schema, rowMessage, pk, column.Key, column.NeedCompress(), field, value, &group)
-		if err != nil {
-			return nil, nil, err
+		if field.Message() != nil && field.Message().FullName() == "schema.ChunkOrValue" {
+			pbValue, err := chunkValueIfNeeded(pk, column.Key, column.NeedCompress(), value, &group)
+			if err != nil {
+				return nil, nil, err
+			}
+			rowMessage.Set(field, pbValue)
+		} else {
+			pbValue, err := rowValueToPbValue(rowMessage, compressedDesc, field, value)
+			if err != nil {
+				return nil, nil, err
+			}
+			rowMessage.Set(field, pbValue)
 		}
-		rowMessage.Set(field, pbValue)
 	}
 
 	data, err := proto.Marshal(rowMessage)
@@ -311,7 +320,7 @@ func (table *Table) unmarshalRow(data []byte, pkey uint64, tx fkv.Txn, refs *sql
 	return row, nil
 }
 
-func rowValueToPbValue(schema *RowSchema, rowMessage *dynamicpb.Message, pk uint64, columnKey string, needCompress bool, field protoreflect.FieldDescriptor, value any, group *ChunkGroup) (protoreflect.Value, error) {
+func rowValueToPbValue(rowMessage *dynamicpb.Message, compressedDesc protoreflect.MessageDescriptor, field protoreflect.FieldDescriptor, value any) (protoreflect.Value, error) {
 	var pbValue protoreflect.Value
 
 	if field.IsList() {
@@ -327,7 +336,7 @@ func rowValueToPbValue(schema *RowSchema, rowMessage *dynamicpb.Message, pk uint
 		}
 
 		for _, e := range slice.Elements {
-			pbe, err := toPbValue(schema, pk, columnKey, needCompress, field.Kind(), field.Message(), e, group)
+			pbe, err := toPbValue(compressedDesc, field.Kind(), field.Message(), e)
 			if err != nil {
 				return pbValue, err
 			}
@@ -336,11 +345,11 @@ func rowValueToPbValue(schema *RowSchema, rowMessage *dynamicpb.Message, pk uint
 
 		return protoreflect.ValueOfList(list), nil
 	} else {
-		return toPbValue(schema, pk, columnKey, needCompress, field.Kind(), field.Message(), value, group)
+		return toPbValue(compressedDesc, field.Kind(), field.Message(), value)
 	}
 }
 
-func toPbValue(schema *RowSchema, pk uint64, columnKey string, needCompress bool, kind protoreflect.Kind, msg protoreflect.MessageDescriptor, value any, group *ChunkGroup) (protoreflect.Value, error) {
+func toPbValue(compressedDesc protoreflect.MessageDescriptor, kind protoreflect.Kind, msg protoreflect.MessageDescriptor, value any) (protoreflect.Value, error) {
 	switch kind {
 	case protoreflect.StringKind:
 		v, _ := value.(string)
@@ -358,17 +367,16 @@ func toPbValue(schema *RowSchema, pk uint64, columnKey string, needCompress bool
 		v, _ := value.(bool)
 		return protoreflect.ValueOfBool(v), nil
 	case protoreflect.MessageKind:
-		return toMessageValue(schema, pk, columnKey, msg, needCompress, value, group)
+		return toMessageValue(compressedDesc, msg, value)
 	}
 
 	return protoreflect.Value{}, fmt.Errorf("unsupproted field kind: %v", kind)
 }
 
-func toMessageValue(schema *RowSchema, pk uint64, columnKey string, msg protoreflect.MessageDescriptor, needCompress bool, value any, group *ChunkGroup) (protoreflect.Value, error) {
+func toMessageValue(compressedDesc, msg protoreflect.MessageDescriptor, value any) (protoreflect.Value, error) {
 	switch msg.FullName() {
 	case "schema.Compressed":
 		v, _ := value.(string)
-		compressedDesc := schema.Messages().ByName("Compressed")
 		compressedMessage := dynamicpb.NewMessage(compressedDesc)
 		compressed, err := zstd.CompressLevel(nil, []byte(v), 3)
 		if err != nil {
@@ -380,8 +388,6 @@ func toMessageValue(schema *RowSchema, pk uint64, columnKey string, msg protoref
 		v, _ := value.(time.Time)
 		t := timestamppb.New(v)
 		return protoreflect.ValueOfMessage(t.ProtoReflect()), nil
-	case "schema.ChunkOrValue":
-		return chunkValueIfNeeded(schema, pk, columnKey, needCompress, value, group)
 	}
 
 	return protoreflect.Value{}, fmt.Errorf("unsupproted message: %v", msg.FullName())

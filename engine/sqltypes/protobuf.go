@@ -10,7 +10,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/seafileltd/sea-db/engine/sqltypes/chunkpb"
+	schemapb "github.com/seafileltd/sea-db/engine/sqltypes/schema"
 )
 
 type ChunkRefs struct {
@@ -415,7 +415,7 @@ func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor) any {
 
 	switch msg.FullName() {
 	case "schema.Compressed":
-		value := &chunkpb.Compressed{}
+		value := &schemapb.Compressed{}
 		err := proto.Unmarshal(chunk, value)
 		if err != nil {
 			return nil
@@ -434,7 +434,7 @@ func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor) any {
 
 		return value.AsTime().Local()
 	case "schema.Value":
-		value := &chunkpb.Value{}
+		value := &schemapb.Value{}
 		err := proto.Unmarshal(chunk, value)
 		if err != nil {
 			return nil
@@ -445,7 +445,7 @@ func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor) any {
 		}
 		return v
 	case "schema.ListValue":
-		value := &chunkpb.ListValue{}
+		value := &schemapb.ListValue{}
 		err := proto.Unmarshal(chunk, value)
 		if err != nil {
 			return nil
@@ -456,7 +456,7 @@ func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor) any {
 		}
 		return v
 	case "schema.ChunkOrValue":
-		value := &chunkpb.ChunkOrValue{}
+		value := &schemapb.ChunkOrValue{}
 		err := proto.Unmarshal(chunk, value)
 		if err != nil {
 			return nil
@@ -467,7 +467,7 @@ func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor) any {
 	return nil
 }
 
-func decodeCompressed(value *chunkpb.Compressed) (Kind, any, error) {
+func decodeCompressed(value *schemapb.Compressed) (Kind, any, error) {
 	if value == nil {
 		return KindError, nil, fmt.Errorf("invalud compressed value")
 	}
@@ -479,7 +479,7 @@ func decodeCompressed(value *chunkpb.Compressed) (Kind, any, error) {
 	return KindString, string(data), nil
 }
 
-func decodeListValue(value *chunkpb.ListValue) (Kind, any, error) {
+func decodeListValue(value *schemapb.ListValue) (Kind, any, error) {
 	if value == nil {
 		return KindSlice, nil, nil
 	}
@@ -501,15 +501,15 @@ func decodeListValue(value *chunkpb.ListValue) (Kind, any, error) {
 	return KindSlice, slice, nil
 }
 
-func decodeChunkOrValue(value *chunkpb.ChunkOrValue) any {
+func decodeChunkOrValue(value *schemapb.ChunkOrValue) any {
 	if value == nil {
 		return nil
 	}
 
 	switch x := value.Data.(type) {
-	case *chunkpb.ChunkOrValue_InlineChunk:
+	case *schemapb.ChunkOrValue_InlineChunk:
 		return nil
-	case *chunkpb.ChunkOrValue_InlineValue:
+	case *schemapb.ChunkOrValue_InlineValue:
 		_, v, err := DecodePbValue(x.InlineValue)
 		if err != nil {
 			return nil
@@ -521,7 +521,7 @@ func decodeChunkOrValue(value *chunkpb.ChunkOrValue) any {
 }
 
 func decodeValue(chunk []byte) (Kind, any) {
-	value := &chunkpb.Value{}
+	value := &schemapb.Value{}
 	err := proto.Unmarshal(chunk, value)
 	if err != nil {
 		return KindError, nil
@@ -535,30 +535,30 @@ func decodeValue(chunk []byte) (Kind, any) {
 	return k, v
 }
 
-func DecodePbValue(v *chunkpb.Value) (Kind, any, error) {
+func DecodePbValue(v *schemapb.Value) (Kind, any, error) {
 	if v == nil {
 		return KindError, nil, fmt.Errorf("invalid value")
 	}
 
 	switch x := v.Kind.(type) {
-	case *chunkpb.Value_StringValue:
+	case *schemapb.Value_StringValue:
 		return KindString, x.StringValue, nil
-	case *chunkpb.Value_IntValue:
+	case *schemapb.Value_IntValue:
 		return KindInt, x.IntValue, nil
-	case *chunkpb.Value_FloatValue:
+	case *schemapb.Value_FloatValue:
 		return KindFloat32, x.FloatValue, nil
-	case *chunkpb.Value_DoubleValue:
+	case *schemapb.Value_DoubleValue:
 		return KindFloat64, x.DoubleValue, nil
-	case *chunkpb.Value_BoolValue:
+	case *schemapb.Value_BoolValue:
 		return KindBool, x.BoolValue, nil
-	case *chunkpb.Value_TimeValue:
+	case *schemapb.Value_TimeValue:
 		if x.TimeValue == nil {
 			return KindError, nil, fmt.Errorf("invalid time value")
 		}
 		return KindTime, x.TimeValue.AsTime().Local(), nil
-	case *chunkpb.Value_Compressed:
+	case *schemapb.Value_Compressed:
 		return decodeCompressed(x.Compressed)
-	case *chunkpb.Value_ListValue:
+	case *schemapb.Value_ListValue:
 		return decodeListValue(x.ListValue)
 	}
 

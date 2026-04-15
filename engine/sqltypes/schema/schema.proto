@@ -1,10 +1,10 @@
 syntax = "proto3";
 
-package chunkpb;
+package schema;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/seafileltd/sea-db/engine/sqltypes/chunkpb";
+option go_package = "github.com/seafileltd/sea-db/engine/sqltypes/schema";
 
 message Compressed {
   bytes text = 1;
