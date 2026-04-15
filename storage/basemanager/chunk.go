@@ -317,7 +317,7 @@ func (table *Table) newChunkIter(columnKey string, startPK uint64, reverse bool)
 	key.WriteString(columnKey)
 	prefix := key.Bytes()
 
-	var scan *utils.Iter2[[]byte, []byte]
+	var scan utils.Iter2[[]byte, []byte]
 
 	if startPK > 0 {
 		buf := make([]byte, 8)
