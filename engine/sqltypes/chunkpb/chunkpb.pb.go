@@ -455,7 +455,7 @@ const file_chunkpb_proto_rawDesc = "" +
 	"\fChunkOrValue\x123\n" +
 	"\finline_chunk\x18\x01 \x01(\v2\x0e.chunkpb.ChunkH\x00R\vinlineChunk\x123\n" +
 	"\finline_value\x18\x02 \x01(\v2\x0e.chunkpb.ValueH\x00R\vinlineValueB\x06\n" +
-	"\x04dataB:Z8github.com/seafileltd/sea-db/storage/basemanager/chunkpbb\x06proto3"
+	"\x04dataB6Z4github.com/seafileltd/sea-db/engine/sqltypes/chunkpbb\x06proto3"
 
 var (
 	file_chunkpb_proto_rawDescOnce sync.Once

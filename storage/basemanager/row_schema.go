@@ -279,7 +279,6 @@ func (table *Table) unmarshalRow(data []byte, pkey uint64, tx fkv.Txn, refs *sql
 	columns := table.Columns
 	rowDesc := schema.Messages().ByName("Row")
 	valueDesc := schema.Messages().ByName("Value")
-	rowMessage := dynamicpb.NewMessage(rowDesc)
 
 	if tx == nil {
 		var err error
@@ -290,25 +289,10 @@ func (table *Table) unmarshalRow(data []byte, pkey uint64, tx fkv.Txn, refs *sql
 		defer tx.Close()
 	}
 
-	err := proto.Unmarshal(data, rowMessage)
-	if err != nil {
-		return nil, err
-	}
-
 	row := make(sqltypes.Row)
 	for _, column := range columns {
 		fieldName := protoreflect.Name("_" + column.Key)
-		fieldDesc := rowDesc.Fields().ByName(fieldName)
-		if fieldDesc == nil {
-			row[column.Key] = nil
-			continue
-		}
-		if !rowMessage.Has(fieldDesc) {
-			row[column.Key] = nil
-			continue
-		}
-		reflectValue := rowMessage.Get(fieldDesc)
-		_, value := sqltypes.PbValueToRowValue(fieldDesc, reflectValue, refs)
+		value := sqltypes.UnmarshalPbField(data, rowDesc, fieldName)
 		row[column.Key] = value
 		if column.NeedChunk() && value == nil {
 			prefix := makeChunkPrefixKey(table.Id, column.Key, pkey)

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/basemanager/chunkpb"
+	"github.com/seafileltd/sea-db/engine/sqltypes/chunkpb"
 	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
@@ -497,59 +497,11 @@ func decodeChunks(desc protoreflect.MessageDescriptor, data []byte) (any, error)
 		return nil, err
 	}
 
-	_, v, err := decodePBValue(value)
+	_, v, err := sqltypes.DecodePbValue(value)
 	if err != nil {
 		return nil, err
 	}
 	return v, nil
-}
-
-func decodePBValue(v *chunkpb.Value) (sqltypes.Kind, any, error) {
-	switch x := v.Kind.(type) {
-	case *chunkpb.Value_StringValue:
-		return sqltypes.KindString, x.StringValue, nil
-	case *chunkpb.Value_IntValue:
-		return sqltypes.KindInt, x.IntValue, nil
-	case *chunkpb.Value_FloatValue:
-		return sqltypes.KindFloat32, x.FloatValue, nil
-	case *chunkpb.Value_DoubleValue:
-		return sqltypes.KindFloat64, x.DoubleValue, nil
-	case *chunkpb.Value_BoolValue:
-		return sqltypes.KindBool, x.BoolValue, nil
-	case *chunkpb.Value_TimeValue:
-		if x.TimeValue == nil {
-			return sqltypes.KindError, nil, fmt.Errorf("invalid time value")
-		}
-		return sqltypes.KindTime, x.TimeValue.AsTime(), nil
-	case *chunkpb.Value_Compressed:
-		data, err := zstd.Decompress(nil, x.Compressed.Text)
-		if err != nil {
-			return sqltypes.KindError, nil, err
-		}
-		return sqltypes.KindString, string(data), nil
-	case *chunkpb.Value_ListValue:
-		if x.ListValue == nil {
-			return sqltypes.KindSlice, nil, nil
-		}
-
-		kind := sqltypes.KindDefault
-		elements := make([]any, len(x.ListValue.Values))
-		for i, e := range x.ListValue.Values {
-			k, v, err := decodePBValue(e)
-			if err != nil {
-				return sqltypes.KindError, nil, err
-			}
-			if i == 0 {
-				kind = k
-			}
-			elements[i] = v
-		}
-		slice := sqltypes.NewSQLSlice(kind)
-		slice.Elements = elements
-		return sqltypes.KindSlice, slice, nil
-	}
-
-	return sqltypes.KindError, nil, fmt.Errorf("unknown value kind %v", v.Kind)
 }
 
 func (table *Table) ReadRowsChunks(rows []*sqltypes.KVRow, chunkedColumnIndex map[string]int) error {

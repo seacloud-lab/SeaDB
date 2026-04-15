@@ -651,7 +651,7 @@ func unmarshalRow(table *Table, data []byte, pk uint64) (sqltypes.Row, error) {
 	row := make(sqltypes.Row)
 	for _, col := range cols {
 		name := protoreflect.Name("_" + col.Key)
-		val := sqltypes.UnmarshalValue(data, rowDesc, name)
+		val := sqltypes.UnmarshalPbField(data, rowDesc, name)
 		if val != nil {
 			row[col.Key] = val
 		}
