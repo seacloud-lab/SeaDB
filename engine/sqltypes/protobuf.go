@@ -514,21 +514,6 @@ func decodeChunkOrValue(value *schemapb.ChunkOrValue) any {
 	return nil
 }
 
-func decodeValue(chunk []byte) (Kind, any) {
-	value := &schemapb.Value{}
-	err := proto.Unmarshal(chunk, value)
-	if err != nil {
-		return KindError, nil
-	}
-
-	k, v, err := DecodePbValue(value)
-	if err != nil {
-		return KindError, nil
-	}
-
-	return k, v
-}
-
 func DecodePbValue(v *schemapb.Value) (Kind, any, error) {
 	if v == nil {
 		return KindError, nil, fmt.Errorf("invalid value")
