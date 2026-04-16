@@ -1,18 +1,22 @@
 package sqltypes
 
 import (
+	"fmt"
 	"math"
-	"time"
 
 	"github.com/DataDog/zstd"
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	schemapb "github.com/seafileltd/sea-db/engine/sqltypes/schema"
 )
 
-// UnmarshalValue unmarshals the value of a column from the given protobuf data.
+// UnmarshalPbField unmarshals the value of a column from the given protobuf data.
 // It returns nil if the field is not found or if there is an error during
 // unmarshaling.
-func UnmarshalValue(data []byte, desc protoreflect.MessageDescriptor, name protoreflect.Name) any {
+func UnmarshalPbField(data []byte, desc protoreflect.MessageDescriptor, name protoreflect.Name) any {
 	if len(data) == 0 {
 		return nil
 	}
@@ -399,393 +403,143 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 }
 
 func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor) any {
+	if len(chunk) == 0 {
+		return nil
+	}
+
 	switch msg.FullName() {
 	case "schema.Compressed":
-		return decodeCompressed(chunk)
+		value := &schemapb.Compressed{}
+		err := proto.Unmarshal(chunk, value)
+		if err != nil {
+			return nil
+		}
+		_, v, err := decodeCompressed(value)
+		if err != nil {
+			return nil
+		}
+		return v
 	case "google.protobuf.Timestamp":
-		return decodeTimestamp(chunk)
+		value := &timestamppb.Timestamp{}
+		err := proto.Unmarshal(chunk, value)
+		if err != nil {
+			return nil
+		}
+
+		return value.AsTime().Local()
 	case "schema.Value":
-		_, v := decodeValue(chunk)
+		value := &schemapb.Value{}
+		err := proto.Unmarshal(chunk, value)
+		if err != nil {
+			return nil
+		}
+		_, v, err := DecodePbValue(value)
+		if err != nil {
+			return nil
+		}
 		return v
 	case "schema.ListValue":
-		return decodeListValue(chunk)
+		value := &schemapb.ListValue{}
+		err := proto.Unmarshal(chunk, value)
+		if err != nil {
+			return nil
+		}
+		_, v, err := decodeListValue(value)
+		if err != nil {
+			return nil
+		}
+		return v
 	case "schema.ChunkOrValue":
-		return decodeChunkOrValue(chunk)
+		value := &schemapb.ChunkOrValue{}
+		err := proto.Unmarshal(chunk, value)
+		if err != nil {
+			return nil
+		}
+		return decodeChunkOrValue(value)
 	}
 
 	return nil
 }
 
-func decodeValue(chunk []byte) (Kind, any) {
-	kind := KindDefault
-	if len(chunk) == 0 {
-		return kind, nil
+func decodeCompressed(value *schemapb.Compressed) (Kind, any, error) {
+	if value == nil {
+		return KindError, nil, fmt.Errorf("invalud compressed value")
 	}
 
-	// Value is a oneof, so only one field exists.
-	tag, tp, n := protowire.ConsumeTag(chunk)
-	if n < 0 {
-		return kind, nil
-	} else if tag > protowire.MaxValidNumber {
-		return kind, nil
+	data, err := zstd.Decompress(nil, value.Text)
+	if err != nil {
+		return KindError, nil, err
 	}
-
-	data := chunk[n:]
-
-	switch tag {
-	case 1: // string_value
-		kind = KindString
-		if tp != protowire.BytesType {
-			return kind, nil
-		}
-		v, n := protowire.ConsumeBytes(data)
-		if n < 0 {
-			return kind, nil
-		}
-		return kind, string(v)
-	case 2: // int_value
-		kind = KindInt
-		if tp != protowire.VarintType {
-			return kind, nil
-		}
-		v, n := protowire.ConsumeVarint(data)
-		if n < 0 {
-			return kind, nil
-		}
-		return kind, int64(v)
-	case 3: // float_value
-		kind = KindFloat32
-		if tp != protowire.Fixed32Type {
-			return kind, nil
-		}
-		v, n := protowire.ConsumeFixed32(data)
-		if n < 0 {
-			return kind, nil
-		}
-		return kind, math.Float32frombits(v)
-	case 4: // double_value
-		kind = KindFloat64
-		if tp != protowire.Fixed64Type {
-			return kind, nil
-		}
-		v, n := protowire.ConsumeFixed64(data)
-		if n < 0 {
-			return kind, nil
-		}
-		return kind, math.Float64frombits(v)
-	case 5: // bool_value
-		kind = KindBool
-		if tp != protowire.VarintType {
-			return kind, nil
-		}
-		v, n := protowire.ConsumeVarint(data)
-		if n < 0 {
-			return kind, nil
-		}
-		return kind, protowire.DecodeBool(v)
-	case 6: // time_value
-		kind = KindTime
-		if tp != protowire.BytesType {
-			return kind, nil
-		}
-		v, n := protowire.ConsumeBytes(data)
-		if n < 0 {
-			return kind, nil
-		}
-		return kind, decodeTimestamp(v)
-	case 7: // list_value
-		kind = KindSlice
-		if tp != protowire.BytesType {
-			return kind, nil
-		}
-		v, n := protowire.ConsumeBytes(data)
-		if n < 0 {
-			return kind, nil
-		}
-		return kind, decodeListValue(v)
-	case 8: // compressed
-		kind = KindString
-		if tp != protowire.BytesType {
-			return kind, nil
-		}
-		v, n := protowire.ConsumeBytes(data)
-		if n < 0 {
-			return kind, nil
-		}
-
-		return kind, decodeCompressed(v)
-	}
-
-	return kind, nil
+	return KindString, string(data), nil
 }
 
-func decodeListValue(chunk []byte) any {
-	var elements []any
+func decodeListValue(value *schemapb.ListValue) (Kind, any, error) {
+	if value == nil {
+		return KindSlice, nil, nil
+	}
+
 	kind := KindDefault
-
-	if len(chunk) == 0 {
-		return nil
+	elements := make([]any, len(value.Values))
+	for i, e := range value.Values {
+		k, v, err := DecodePbValue(e)
+		if err != nil {
+			return KindError, nil, err
+		}
+		if i == 0 {
+			kind = k
+		}
+		elements[i] = v
 	}
-
-	for len(chunk) > 0 {
-		tag, tp, n := protowire.ConsumeTag(chunk)
-		if n < 0 {
-			return nil
-		} else if tag > protowire.MaxValidNumber {
-			return nil
-		}
-
-		chunk = chunk[n:]
-
-		if tag != 1 || tp != protowire.BytesType {
-			return nil
-		}
-
-		v, n := protowire.ConsumeBytes(chunk)
-		if n < 0 {
-			return nil
-		}
-
-		chunk = chunk[n:]
-
-		k, element := decodeValue(v)
-		if element == nil {
-			return nil
-		}
-
-		kind = k
-		elements = append(elements, element)
-	}
-
 	slice := NewSQLSlice(kind)
 	slice.Elements = elements
-	return slice
+	return KindSlice, slice, nil
 }
 
-func decodeTimestamp(chunk []byte) any {
-	var sec int64
-	var nsec int32
-
-	for len(chunk) > 0 {
-		tag, _, n := protowire.ConsumeTag(chunk)
-		if n < 0 {
-			return nil
-		} else if tag > protowire.MaxValidNumber {
-			return nil
-		}
-
-		chunk = chunk[n:]
-
-		switch tag {
-		case 1: // seconds
-			v, n := protowire.ConsumeVarint(chunk)
-			if n < 0 {
-				return nil
-			}
-
-			chunk = chunk[n:]
-			sec = int64(v)
-		case 2: // nanos
-			v, n := protowire.ConsumeVarint(chunk)
-			if n < 0 {
-				return nil
-			}
-
-			chunk = chunk[n:]
-			nsec = int32(v)
-		}
-	}
-
-	return time.Unix(sec, int64(nsec)).Local()
-}
-
-func decodeCompressed(chunk []byte) any {
-	if len(chunk) == 0 {
+func decodeChunkOrValue(value *schemapb.ChunkOrValue) any {
+	if value == nil {
 		return nil
 	}
 
-	tag, _, n := protowire.ConsumeTag(chunk)
-	if n < 0 {
+	switch x := value.Data.(type) {
+	case *schemapb.ChunkOrValue_InlineChunk:
 		return nil
-	} else if tag > protowire.MaxValidNumber {
-		return nil
-	}
-
-	data := chunk[n:]
-
-	v, n := protowire.ConsumeBytes(data)
-	if n < 0 {
-		return nil
-	}
-
-	out, err := zstd.Decompress(nil, v)
-	if err != nil {
-		return nil
-	}
-
-	return string(out)
-}
-
-func decodeChunkOrValue(chunk []byte) any {
-	if len(chunk) == 0 {
-		return nil
-	}
-
-	tag, _, n := protowire.ConsumeTag(chunk)
-	if n < 0 {
-		return nil
-	} else if tag > protowire.MaxValidNumber {
-		return nil
-	}
-
-	data := chunk[n:]
-
-	switch tag {
-	case 1: // inline_chunk
-		return nil
-	case 2: // inline_value
-		v, n := protowire.ConsumeBytes(data)
-		if n < 0 {
+	case *schemapb.ChunkOrValue_InlineValue:
+		_, v, err := DecodePbValue(x.InlineValue)
+		if err != nil {
 			return nil
 		}
-		_, decoded := decodeValue(v)
-		return decoded
+		return v
 	}
 
 	return nil
 }
 
-type ChunkRefs struct {
-	NeedChunkID bool
-	IDs         []int64
-	ColumnKeys  []string
-}
-
-func PbValueToRowValue(fieldDesc protoreflect.FieldDescriptor, value protoreflect.Value, refs *ChunkRefs) (Kind, any) {
-	switch fieldDesc.Kind() {
-	case protoreflect.StringKind:
-		if fieldDesc.IsList() {
-			slice := NewSQLSlice(KindString)
-			list := value.List()
-			for i := 0; i < list.Len(); i++ {
-				slice.Elements = append(slice.Elements, list.Get(i).String())
-			}
-			return KindSlice, slice
-		}
-		return KindString, value.String()
-	case protoreflect.DoubleKind:
-		if fieldDesc.IsList() {
-			slice := NewSQLSlice(KindFloat64)
-			list := value.List()
-			for i := 0; i < list.Len(); i++ {
-				slice.Elements = append(slice.Elements, list.Get(i).Float())
-			}
-			return KindSlice, slice
-		}
-		return KindFloat64, value.Float()
-	case protoreflect.FloatKind:
-		if fieldDesc.IsList() {
-			slice := NewSQLSlice(KindFloat32)
-			list := value.List()
-			for i := 0; i < list.Len(); i++ {
-				slice.Elements = append(slice.Elements, float32(list.Get(i).Float()))
-			}
-			return KindSlice, slice
-		}
-		return KindFloat32, float32(value.Float())
-	case protoreflect.Int64Kind:
-		if fieldDesc.IsList() {
-			slice := NewSQLSlice(KindInt)
-			list := value.List()
-			for i := 0; i < list.Len(); i++ {
-				slice.Elements = append(slice.Elements, list.Get(i).Int())
-			}
-			return KindSlice, slice
-		}
-		return KindInt, value.Int()
-	case protoreflect.BoolKind:
-		if fieldDesc.IsList() {
-			slice := NewSQLSlice(KindBool)
-			list := value.List()
-			for i := 0; i < list.Len(); i++ {
-				slice.Elements = append(slice.Elements, list.Get(i).Bool())
-			}
-			return KindSlice, slice
-		}
-		return KindBool, value.Bool()
-	case protoreflect.MessageKind:
-		if fieldDesc.IsList() {
-			kind := KindDefault
-			var elements []any
-			list := value.List()
-			for i := 0; i < list.Len(); i++ {
-				k, element := PbMessageToRowValue(list.Get(i).Message(), refs)
-				kind = k
-				elements = append(elements, element)
-			}
-			slice := NewSQLSlice(kind)
-			slice.Elements = elements
-			return KindSlice, slice
-		}
-		message := value.Message()
-		return PbMessageToRowValue(message, refs)
+func DecodePbValue(v *schemapb.Value) (Kind, any, error) {
+	if v == nil {
+		return KindError, nil, fmt.Errorf("invalid value")
 	}
 
-	return KindDefault, nil
-}
-
-func PbMessageToRowValue(message protoreflect.Message, refs *ChunkRefs) (Kind, any) {
-	descriptor := message.Descriptor()
-	switch descriptor.FullName() {
-	case "schema.Compressed":
-		v := message.Get(descriptor.Fields().ByName("text")).Bytes()
-		out, err := zstd.Decompress(nil, v)
-		if err != nil {
-			return KindString, nil
+	switch x := v.Kind.(type) {
+	case *schemapb.Value_StringValue:
+		return KindString, x.StringValue, nil
+	case *schemapb.Value_IntValue:
+		return KindInt, x.IntValue, nil
+	case *schemapb.Value_FloatValue:
+		return KindFloat32, x.FloatValue, nil
+	case *schemapb.Value_DoubleValue:
+		return KindFloat64, x.DoubleValue, nil
+	case *schemapb.Value_BoolValue:
+		return KindBool, x.BoolValue, nil
+	case *schemapb.Value_TimeValue:
+		if x.TimeValue == nil {
+			return KindError, nil, fmt.Errorf("invalid time value")
 		}
-		return KindString, string(out)
-	case "google.protobuf.Timestamp":
-		seconds := message.Get(descriptor.Fields().ByName("seconds")).Int()
-		nanos := message.Get(descriptor.Fields().ByName("nanos")).Int()
-		return KindTime, time.Unix(seconds, nanos).Local()
-	case "schema.Value":
-		oneof := descriptor.Oneofs().ByName("kind")
-		field := message.WhichOneof(oneof)
-		if field == nil {
-			return KindDefault, nil
-		}
-		v := message.Get(field)
-		return PbValueToRowValue(field, v, refs)
-	case "schema.Chunk":
-		chunkId := message.Get(descriptor.Fields().ByName("chunk_id")).Int()
-		columnKey := message.Get(descriptor.Fields().ByName("column_key")).String()
-		if chunkId <= 0 || columnKey == "" {
-			return KindDefault, nil
-		}
-		if refs != nil && refs.NeedChunkID {
-			refs.IDs = append(refs.IDs, chunkId)
-			refs.ColumnKeys = append(refs.ColumnKeys, columnKey)
-		}
-		return KindDefault, nil
-	case "schema.ListValue":
-		field := descriptor.Fields().ByName("values")
-		v := message.Get(field)
-		return PbValueToRowValue(field, v, refs)
-	case "schema.ChunkOrValue":
-		oneof := descriptor.Oneofs().ByName("data")
-		field := message.WhichOneof(oneof)
-		if field == nil {
-			return KindDefault, nil
-		}
-		switch field.Name() {
-		case "inline_chunk":
-			v := message.Get(field)
-			return PbValueToRowValue(field, v, refs)
-		case "inline_value":
-			v := message.Get(field)
-			return PbValueToRowValue(field, v, refs)
-		}
+		return KindTime, x.TimeValue.AsTime().Local(), nil
+	case *schemapb.Value_Compressed:
+		return decodeCompressed(x.Compressed)
+	case *schemapb.Value_ListValue:
+		return decodeListValue(x.ListValue)
 	}
 
-	return KindDefault, nil
+	return KindError, nil, fmt.Errorf("unknown value kind %v", v.Kind)
 }

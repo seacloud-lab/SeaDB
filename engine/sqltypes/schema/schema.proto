@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package schema;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/seafileltd/sea-db/engine/sqltypes/schema";
+
+message Compressed {
+  bytes text = 1;
+}
+
+message Value {
+  oneof kind {
+    string string_value = 1;
+    int64 int_value = 2;
+    float float_value = 3;
+    double double_value = 4;
+    bool bool_value = 5;
+    google.protobuf.Timestamp time_value = 6;
+    ListValue list_value = 7;
+    Compressed compressed = 8;
+  }
+}
+
+message ListValue {
+  repeated Value values = 1;
+}
+
+message Chunk {
+  int64 chunk_id = 1;
+  string column_key = 2;
+}
+
+message ChunkOrValue {
+  oneof data {
+    Chunk inline_chunk = 1;
+    Value inline_value = 2;
+  }
+}

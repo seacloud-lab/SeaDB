@@ -158,7 +158,7 @@ func (row *KVRow) Get(key string) any {
 	}
 
 	fieldName := row.meta.FieldNames[key]
-	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
+	v := UnmarshalPbField(row.Raw, row.meta.Descriptor, fieldName)
 
 	if reused {
 		row.Values[columnIndex] = KVValue{
@@ -203,7 +203,7 @@ func (row *KVRow) GetWithoutCache(key string) any {
 	}
 
 	fieldName := row.meta.FieldNames[key]
-	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
+	v := UnmarshalPbField(row.Raw, row.meta.Descriptor, fieldName)
 
 	return v
 }
@@ -262,7 +262,7 @@ func (row *KVRow) Exist(key string) bool {
 	if row.meta.Descriptor.Fields().ByName(fieldName) == nil {
 		return false
 	}
-	v := UnmarshalValue(row.Raw, row.meta.Descriptor, fieldName)
+	v := UnmarshalPbField(row.Raw, row.meta.Descriptor, fieldName)
 
 	if reused {
 		row.Values[columnIndex] = KVValue{
