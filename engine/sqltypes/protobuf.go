@@ -502,7 +502,8 @@ func decodeChunkOrValue(value *schemapb.ChunkOrValue) any {
 
 	switch x := value.Data.(type) {
 	case *schemapb.ChunkOrValue_InlineChunk:
-		return nil
+		// Return false when a chunk exists, which is used to optimize the ast.IsNullExpr.
+		return true
 	case *schemapb.ChunkOrValue_InlineValue:
 		_, v, err := DecodePbValue(x.InlineValue)
 		if err != nil {

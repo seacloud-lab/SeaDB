@@ -1153,6 +1153,10 @@ func extractRefColumnsFromExpr(qc *queryContext, tcs map[TableColumn]int, node a
 				tcs[tc] = 1
 			}
 			expr.JoinIndex = qc.tableJoinIndex[MakeTableKey(expr.BaseID, expr.TableID)]
+		case *ast.IsNullExpr:
+			if _, ok := expr.Expr.(*ast.ColumnNameExpr); ok {
+				return false
+			}
 		}
 		return true
 	})
