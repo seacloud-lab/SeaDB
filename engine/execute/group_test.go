@@ -6,12 +6,10 @@ import (
 	"math/rand"
 	"reflect"
 	"sort"
-	"sync"
 	"testing"
 
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
-	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
 func TestFullSortedGroup(tt *testing.T) {
@@ -26,11 +24,7 @@ func TestFullSortedGroup(tt *testing.T) {
 		AggFunctions: []ast.AggFuncNode{&ast.AggCountFuncExpr{WildCard: true}},
 	}
 
-	var wg sync.WaitGroup
-	op := NewSortGroupOp(plan, context.Background(), &wg)
-	ch := make(chan sqltypes.SQLRow)
-	op.SetInput(0, ch)
-	op.Start()
+	op := NewSortGroupOp(plan, context.Background())
 
 	var inputValues []int
 	for i := 0; i < RowCount; i++ {
@@ -38,17 +32,17 @@ func TestFullSortedGroup(tt *testing.T) {
 		inputValues = append(inputValues, n1)
 	}
 	sort.Ints(inputValues)
-	go sendValues(inputValues, ch)
+	op.SetInput(0, sendValues(inputValues))
 
 	var outputValues []int
-	for row := range op.Output() {
+	it := op.Output()
+	for row := range it.Range() {
 		n1 := int(row.Get("n1").(float64))
 		ct := int(row.Get("COUNT(*)").(float64))
 		outputValues = append(outputValues, n1<<16|ct)
 	}
-	wg.Wait()
-	if err := op.Error(); err != nil {
-		tt.Fatal(err)
+	if it.Error() != nil {
+		tt.Fatal(it.Error())
 	}
 
 	sort.Ints(outputValues)
@@ -73,11 +67,7 @@ func TestPartialSortedGroup(tt *testing.T) {
 		AggFunctions: []ast.AggFuncNode{&ast.AggCountFuncExpr{WildCard: true}},
 	}
 
-	var wg sync.WaitGroup
-	op := NewSortGroupOp(plan, context.Background(), &wg)
-	ch := make(chan sqltypes.SQLRow)
-	op.SetInput(0, ch)
-	op.Start()
+	op := NewSortGroupOp(plan, context.Background())
 
 	var inputValues []int
 	for i := 0; i < RowCount; i++ {
@@ -90,18 +80,18 @@ func TestPartialSortedGroup(tt *testing.T) {
 		n2 := rand.Intn(math.MaxUint8 + 1)
 		inputValues[i] = n1<<8 | n2
 	}
-	go sendMultiValues(inputValues, ch)
+	op.SetInput(0, sendMultiValues(inputValues))
 
 	var outputValues []int
-	for row := range op.Output() {
+	it := op.Output()
+	for row := range it.Range() {
 		n1 := int(row.Get("n1").(float64))
 		n2 := int(row.Get("n2").(float64))
 		ct := int(row.Get("COUNT(*)").(float64))
 		outputValues = append(outputValues, n1<<24|n2<<16|ct)
 	}
-	wg.Wait()
-	if err := op.Error(); err != nil {
-		tt.Fatal(err)
+	if it.Error() != nil {
+		tt.Fatal(it.Error())
 	}
 
 	sort.Ints(outputValues)
@@ -130,28 +120,24 @@ func runUnsortedGroup(tt *testing.T) {
 		AggFunctions: []ast.AggFuncNode{&ast.AggCountFuncExpr{WildCard: true}},
 	}
 
-	var wg sync.WaitGroup
-	op := NewSortGroupOp(plan, context.Background(), &wg)
-	ch := make(chan sqltypes.SQLRow)
-	op.SetInput(0, ch)
-	op.Start()
+	op := NewSortGroupOp(plan, context.Background())
 
 	var inputValues []int
 	for i := 0; i < RowCount; i++ {
 		n1 := rand.Intn(math.MaxUint8 + 1)
 		inputValues = append(inputValues, n1)
 	}
-	go sendValues(inputValues, ch)
+	op.SetInput(0, sendValues(inputValues))
 
 	var outputValues []int
-	for row := range op.Output() {
+	it := op.Output()
+	for row := range it.Range() {
 		n1 := int(row.Get("n1").(float64))
 		ct := int(row.Get("COUNT(*)").(float64))
 		outputValues = append(outputValues, n1<<16|ct)
 	}
-	wg.Wait()
-	if err := op.Error(); err != nil {
-		tt.Fatal(err)
+	if it.Error() != nil {
+		tt.Fatal(it.Error())
 	}
 
 	sort.Ints(outputValues)
@@ -184,28 +170,24 @@ func TestHashGroup(tt *testing.T) {
 		AggFunctions: []ast.AggFuncNode{&ast.AggCountFuncExpr{WildCard: true}},
 	}
 
-	var wg sync.WaitGroup
-	op := NewHashGroupOp(plan, context.Background(), &wg)
-	ch := make(chan sqltypes.SQLRow)
-	op.SetInput(0, ch)
-	op.Start()
+	op := NewHashGroupOp(plan, context.Background())
 
 	var inputValues []int
 	for i := 0; i < RowCount; i++ {
 		n1 := rand.Intn(math.MaxUint8 + 1)
 		inputValues = append(inputValues, n1)
 	}
-	go sendValues(inputValues, ch)
+	op.SetInput(0, sendValues(inputValues))
 
 	var outputValues []int
-	for row := range op.Output() {
+	it := op.Output()
+	for row := range it.Range() {
 		n1 := int(row.Get("n1").(float64))
 		ct := int(row.Get("COUNT(*)").(float64))
 		outputValues = append(outputValues, n1<<16|ct)
 	}
-	wg.Wait()
-	if err := op.Error(); err != nil {
-		tt.Fatal(err)
+	if it.Error() != nil {
+		tt.Fatal(it.Error())
 	}
 
 	sort.Ints(outputValues)

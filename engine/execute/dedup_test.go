@@ -6,11 +6,9 @@ import (
 	"math/rand"
 	"reflect"
 	"sort"
-	"sync"
 	"testing"
 
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
-	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
 func TestFullSortedDedup(tt *testing.T) {
@@ -19,11 +17,7 @@ func TestFullSortedDedup(tt *testing.T) {
 		SortPrefix: 1,
 	}
 
-	var wg sync.WaitGroup
-	op := NewDedupOp(plan, context.Background(), &wg)
-	ch := make(chan sqltypes.SQLRow, chanBufSize)
-	op.SetInput(0, ch)
-	op.Start()
+	op := NewDedupOp(plan, context.Background())
 
 	var inputValues []int
 	for i := 0; i < RowCount; i++ {
@@ -31,16 +25,16 @@ func TestFullSortedDedup(tt *testing.T) {
 		inputValues = append(inputValues, n1)
 	}
 	sort.Ints(inputValues)
-	go sendValues(inputValues, ch)
+	op.SetInput(0, sendValues(inputValues))
 
 	var outputValues []int
-	for row := range op.Output() {
+	it := op.Output()
+	for row := range it.Range() {
 		n1 := int(row.Get("n1").(float64))
 		outputValues = append(outputValues, n1)
 	}
-	wg.Wait()
-	if err := op.Error(); err != nil {
-		tt.Fatal(err)
+	if it.Error() != nil {
+		tt.Fatal(it.Error())
 	}
 
 	sort.Ints(outputValues)
@@ -58,11 +52,7 @@ func TestPartialSortedDedup(tt *testing.T) {
 		SortPrefix: 1,
 	}
 
-	var wg sync.WaitGroup
-	op := NewDedupOp(plan, context.Background(), &wg)
-	ch := make(chan sqltypes.SQLRow, chanBufSize)
-	op.SetInput(0, ch)
-	op.Start()
+	op := NewDedupOp(plan, context.Background())
 
 	var inputValues []int
 	for i := 0; i < RowCount; i++ {
@@ -75,17 +65,17 @@ func TestPartialSortedDedup(tt *testing.T) {
 		n2 := rand.Intn(math.MaxUint8 + 1)
 		inputValues[i] = n1<<8 | n2
 	}
-	go sendMultiValues(inputValues, ch)
+	op.SetInput(0, sendMultiValues(inputValues))
 
 	var outputValues []int
-	for row := range op.Output() {
+	it := op.Output()
+	for row := range it.Range() {
 		n1 := int(row.Get("n1").(float64))
 		n2 := int(row.Get("n2").(float64))
 		outputValues = append(outputValues, n1<<8|n2)
 	}
-	wg.Wait()
-	if err := op.Error(); err != nil {
-		tt.Fatal(err)
+	if it.Error() != nil {
+		tt.Fatal(it.Error())
 	}
 
 	sort.Ints(outputValues)
@@ -108,27 +98,23 @@ func runUnsortedDedup(tt *testing.T) {
 		SortPrefix: 0,
 	}
 
-	var wg sync.WaitGroup
-	op := NewDedupOp(plan, context.Background(), &wg)
-	ch := make(chan sqltypes.SQLRow)
-	op.SetInput(0, ch)
-	op.Start()
+	op := NewDedupOp(plan, context.Background())
 
 	var inputValues []int
 	for i := 0; i < RowCount; i++ {
 		n1 := rand.Intn(math.MaxUint8 + 1)
 		inputValues = append(inputValues, n1)
 	}
-	go sendValues(inputValues, ch)
+	op.SetInput(0, sendValues(inputValues))
 
 	var outputValues []int
-	for row := range op.Output() {
+	it := op.Output()
+	for row := range it.Range() {
 		n1 := int(row.Get("n1").(float64))
 		outputValues = append(outputValues, n1)
 	}
-	wg.Wait()
-	if err := op.Error(); err != nil {
-		tt.Fatal(err)
+	if it.Error() != nil {
+		tt.Fatal(it.Error())
 	}
 
 	sort.Ints(outputValues)

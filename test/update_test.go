@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/seafileltd/sea-db/engine/execute"
@@ -45,7 +44,6 @@ func insertStmt(kvBase *bm.Base, t *testing.T) {
 	}
 
 	for i, c := range testCases {
-		var wg sync.WaitGroup
 		ctx := context.Background()
 		values := make([]string, 0)
 		rowsCount := len(c.values)
@@ -55,17 +53,16 @@ func insertStmt(kvBase *bm.Base, t *testing.T) {
 		}
 		valuesStr := strings.Join(values, ",")
 		sql := fmt.Sprintf("insert into %s (%s, %s, _id) values %s", insertTableName, nameCol, c.columnName, valuesStr)
-		plan, err := optimizeUpdateDB(ctx, &wg, kvBase, sql)
+		plan, err := optimizeUpdateDB(ctx, kvBase, sql)
 		if err != nil {
 			t.Error(err)
 			continue
 		}
-		plan.Op.Start()
-
-		wg.Wait()
-		err = execute.Error(ctx, plan)
-		if err != nil {
-			t.Error(err)
+		it := plan.Op.Output()
+		for range it.Range() {
+		}
+		if it.Error() != nil {
+			t.Error(it.Error())
 		}
 
 		sql = fmt.Sprintf("select %s,%s from %s where %s = '%s'", nameCol, c.columnName, insertTableName, nameCol, c.columnName)
@@ -208,7 +205,7 @@ func deleteAllStmt(kvBase *bm.Base, tableName string, t *testing.T) {
 	}
 }
 
-func optimizeUpdateDB(ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, sql string) (*execute.ExecPlanNode, error) {
+func optimizeUpdateDB(ctx context.Context, kvBase *bm.Base, sql string) (*execute.ExecPlanNode, error) {
 	node, err := parser.Parse(sql)
 	if err != nil {
 		return nil, err
@@ -218,19 +215,19 @@ func optimizeUpdateDB(ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, 
 	deleteStmt, _ := node.(*ast.DeleteStmt)
 
 	if insertStmt != nil {
-		plan, err := optimizer.OptimizeInsertStmt(ctx, wg, insertStmt, nil, kvBase, true, "", "", nil)
+		plan, err := optimizer.OptimizeInsertStmt(ctx, insertStmt, nil, kvBase, true, "", "", nil)
 		if err != nil {
 			return nil, err
 		}
 		return plan, nil
 	} else if updateStmt != nil {
-		plan, err := optimizer.OptimizeUpdateStmt(ctx, wg, updateStmt, nil, kvBase, "", "", nil)
+		plan, err := optimizer.OptimizeUpdateStmt(ctx, updateStmt, nil, kvBase, "", "", nil)
 		if err != nil {
 			return nil, err
 		}
 		return plan, nil
 	} else if deleteStmt != nil {
-		plan, err := optimizer.OptimizeDeleteStmt(ctx, wg, deleteStmt, nil, kvBase, "", nil)
+		plan, err := optimizer.OptimizeDeleteStmt(ctx, deleteStmt, nil, kvBase, "", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -241,21 +238,14 @@ func optimizeUpdateDB(ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, 
 }
 
 func updateRow(kvBase *bm.Base, sql string) error {
-	var wg sync.WaitGroup
 	ctx := context.Background()
 
-	plan, err := optimizeUpdateDB(ctx, &wg, kvBase, sql)
+	plan, err := optimizeUpdateDB(ctx, kvBase, sql)
 	if err != nil {
 		return err
 	}
 
 	_, err = execute.Execute(plan)
-	if err != nil {
-		return err
-	}
-
-	wg.Wait()
-	err = execute.Error(ctx, plan)
 	if err != nil {
 		return err
 	}
@@ -264,21 +254,14 @@ func updateRow(kvBase *bm.Base, sql string) error {
 }
 
 func deleteRows(kvBase *bm.Base, sql string) error {
-	var wg sync.WaitGroup
 	ctx := context.Background()
 
-	plan, err := optimizeUpdateDB(ctx, &wg, kvBase, sql)
+	plan, err := optimizeUpdateDB(ctx, kvBase, sql)
 	if err != nil {
 		return err
 	}
 
 	_, err = execute.Execute(plan)
-	if err != nil {
-		return err
-	}
-
-	wg.Wait()
-	err = execute.Error(ctx, plan)
 	if err != nil {
 		return err
 	}

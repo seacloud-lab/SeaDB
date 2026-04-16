@@ -3,12 +3,13 @@ package execute
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 // HashGroupOp implements group by operation
@@ -18,48 +19,40 @@ type HashGroupOp struct {
 	buf  *bytes.Buffer
 }
 
-func NewHashGroupOp(plan *plan.HashGroupOp, ctx context.Context, wg *sync.WaitGroup) *HashGroupOp {
+func NewHashGroupOp(plan *plan.HashGroupOp, ctx context.Context) *HashGroupOp {
 	op := new(HashGroupOp)
-	op.initBasicOperator(ctx, wg)
+	op.initBasicOperator(ctx)
 	op.plan = plan
 	op.buf = &bytes.Buffer{}
 	return op
 }
 
-// Start implements the operator interface
-func (op *HashGroupOp) Start() {
-	op.wg.Add(1)
-	go op.start()
-}
-
-func (op *HashGroupOp) start() {
-	defer op.close()
-
-	if op.plan.GroupClause == nil {
-		op.fullTableGroup()
-		return
-	}
-
-	op.group()
-}
-
-func (op *HashGroupOp) close() {
-	op.basicOperator.close("hash group operator")
+func (op *HashGroupOp) Output() utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		if op.plan.GroupClause == nil {
+			return op.fullTableGroup(yield)
+		}
+		return op.group(yield)
+	})
 }
 
 // fullTableGroup performs group operation on the entire table,
 // thus the buffering/sorting can be skipped.
-func (op *HashGroupOp) fullTableGroup() {
+func (op *HashGroupOp) fullTableGroup(yield func(sqltypes.SQLRow) bool) error {
 	var count int
 	aggs := op.cloneAggNodes()
-	for row := range op.input {
+
+	it := op.input
+	for row := range it.Range() {
 		for _, fn := range aggs {
 			if err := fn.Update(row); err != nil {
-				op.err = fmt.Errorf("hash group operator: %w", err)
-				return
+				return fmt.Errorf("hash group operator: %w", err)
 			}
 		}
 		count++
+	}
+	if it.Error() != nil {
+		return it.Error()
 	}
 
 	row := make(sqltypes.Row)
@@ -76,48 +69,48 @@ func (op *HashGroupOp) fullTableGroup() {
 	if op.plan.HavingClause != nil {
 		kind, val, err := op.plan.HavingClause.Expr.Eval(row)
 		if err != nil {
-			op.err = fmt.Errorf("hash group operator: failed to evaluate having clause: %w", err)
-			return
+			return fmt.Errorf("hash group operator: failed to evaluate having clause: %w", err)
 		}
 
 		switch kind {
 		case sqltypes.KindBool:
 			if v, _ := val.(bool); !v {
-				return
+				return nil
 			}
 		case sqltypes.KindFloat64:
 			if v, _ := val.(float64); v == 0 {
-				return
+				return nil
 			}
 		case sqltypes.KindFloat32:
 			if v, _ := val.(float32); v == 0 {
-				return
+				return nil
 			}
 		case sqltypes.KindInt:
 			if v, _ := val.(int64); v == 0 {
-				return
+				return nil
 			}
 		default:
-			op.err = fmt.Errorf("hash group operator: having clause must return a boolean expression")
-			return
+			return fmt.Errorf("hash group operator: having clause must return a boolean expression")
 		}
 	}
 
-	if err := writeRow(op.ctx, op.output, row); err != nil {
-		op.err = fmt.Errorf("hash group operator: %w", err)
-		return
+	if !yield(row) {
+		return nil
 	}
+
+	return nil
 }
 
-func (op *HashGroupOp) group() {
+func (op *HashGroupOp) group(yield func(sqltypes.SQLRow) bool) error {
 	hashMap := make(map[string]groupItem)
-	for row := range op.input {
+
+	it := op.input
+	for row := range it.Range() {
 		hashCode := encodeHashKey(op.buf, op.plan.SortKeys, row)
 		if item, ok := hashMap[hashCode]; ok {
 			for _, fn := range item.aggs {
 				if err := fn.Update(row); err != nil {
-					op.err = fmt.Errorf("hash group operator: %w", err)
-					return
+					return fmt.Errorf("hash group operator: %w", err)
 				}
 			}
 		} else {
@@ -125,8 +118,7 @@ func (op *HashGroupOp) group() {
 
 			for _, fn := range aggs {
 				if err := fn.Update(row); err != nil {
-					op.err = fmt.Errorf("hash group operator: %w", err)
-					return
+					return fmt.Errorf("hash group operator: %w", err)
 				}
 			}
 			hashMap[hashCode] = groupItem{
@@ -135,17 +127,23 @@ func (op *HashGroupOp) group() {
 			}
 		}
 	}
+	if it.Error() != nil {
+		return it.Error()
+	}
 
 	for _, item := range hashMap {
 		for _, fn := range item.aggs {
 			item.row.Set(fn.Text(), outputAggNode(fn))
 		}
-		err := op.sendAggregatedRow(item.row)
-		if err != nil {
-			op.err = fmt.Errorf("hash group operator: %w", err)
-			return
+		err := op.sendAggregatedRow(item.row, yield)
+		if errors.Is(err, context.Canceled) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("hash group operator: %w", err)
 		}
 	}
+
+	return nil
 }
 
 func (op *HashGroupOp) makeOutRow(row sqltypes.SQLRow) sqltypes.Row {
@@ -160,7 +158,7 @@ func (op *HashGroupOp) makeOutRow(row sqltypes.SQLRow) sqltypes.Row {
 	return out
 }
 
-func (op *HashGroupOp) sendAggregatedRow(out sqltypes.SQLRow) error {
+func (op *HashGroupOp) sendAggregatedRow(out sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) error {
 	if op.plan.HavingClause != nil {
 		kind, val, err := op.plan.HavingClause.Expr.Eval(out)
 		if err != nil {
@@ -188,7 +186,10 @@ func (op *HashGroupOp) sendAggregatedRow(out sqltypes.SQLRow) error {
 		}
 	}
 
-	return writeRow(op.ctx, op.output, out)
+	if !yield(out) {
+		return context.Canceled
+	}
+	return nil
 }
 
 type groupItem struct {

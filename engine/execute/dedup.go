@@ -2,11 +2,13 @@ package execute
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"sync"
+	"iter"
 
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 // DedupOp implements distinct operation
@@ -17,156 +19,156 @@ type DedupOp struct {
 	bc *bufferController
 }
 
-func NewDedupOp(plan *plan.DedupOp, ctx context.Context, wg *sync.WaitGroup) *DedupOp {
+func NewDedupOp(plan *plan.DedupOp, ctx context.Context) *DedupOp {
 	op := new(DedupOp)
-	op.initBasicOperator(ctx, wg)
+	op.initBasicOperator(ctx)
 	op.plan = plan
-	op.bc = newBufferController(op)
 	return op
 }
 
-// Start implements the operator interface
-func (op *DedupOp) Start() {
-	op.wg.Add(1)
-	go op.start()
-}
+func (op *DedupOp) Output() utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		op.bc = newBufferController(op)
+		defer op.bc.Close()
 
-func (op *DedupOp) start() {
-	defer op.close()
+		if op.plan.SortPrefix == len(op.plan.SortKeys) {
+			return op.fullSortedDedup(yield)
+		}
 
-	if op.plan.SortPrefix == len(op.plan.SortKeys) {
-		op.fullSortedDedup()
-		return
-	}
+		if op.plan.SortPrefix > 0 {
+			return op.partialSortedDedup(yield)
+		}
 
-	if op.plan.SortPrefix > 0 {
-		op.partialSortedDedup()
-		return
-	}
-
-	op.unsortedDedup()
-}
-
-func (op *DedupOp) close() {
-	op.basicOperator.close("dedup operator")
-	op.bc.Close()
+		return op.unsortedDedup(yield)
+	})
 }
 
 // fullSortedDedup performs deduplication on full sorted rows,
 // thus no buffering/sorting is needed.
-func (op *DedupOp) fullSortedDedup() {
+func (op *DedupOp) fullSortedDedup(yield func(sqltypes.SQLRow) bool) error {
 	var prev sqltypes.SQLRow
-	for curr := range op.input {
+
+	it := op.input
+	for curr := range it.Range() {
 		if prev == nil || op.less(prev, curr) {
-			if err := writeRow(op.ctx, op.output, curr); err != nil {
-				op.err = fmt.Errorf("dedup operator: %w", err)
-				return
+			if !yield(curr) {
+				return nil
 			}
 		}
 		prev = curr
 	}
+	return it.Error()
 }
 
 // partialSortedDedup performs deduplication on partial sorted rows,
 // thus the buffering/sorting can be limited to each slice.
-func (op *DedupOp) partialSortedDedup() {
-	external := false
-	curr := <-op.input
-	next := <-op.input
+func (op *DedupOp) partialSortedDedup(yield func(sqltypes.SQLRow) bool) error {
+	next, stop := iter.Pull(op.input.Range())
+	defer stop()
 
-	for curr != nil {
-		op.bc.AppendBuffer(curr)
+	external := false
+	currValue, _ := next()
+	nextValue, _ := next()
+
+	for currValue != nil {
+		op.bc.AppendBuffer(currValue)
 
 		if !op.plan.ForceInMem && op.bc.bufSize >= SortBufferThreshold {
 			external = true
 			if err := op.bc.SortBuffer(op.ctx); err != nil {
-				op.err = fmt.Errorf("dedup operator: %w", err)
-				return
+				return fmt.Errorf("dedup operator: %w", err)
 			}
 			if err := op.bc.SwapOut(); err != nil {
-				op.err = fmt.Errorf("dedup operator: %w", err)
-				return
+				return fmt.Errorf("dedup operator: %w", err)
 			}
 		}
 
-		if next == nil || op.lessByPartialKeys(curr, next) {
+		if nextValue == nil || op.lessByPartialKeys(currValue, nextValue) {
 			if external {
 				if err := op.bc.SortBuffer(op.ctx); err != nil {
-					op.err = fmt.Errorf("dedup operator: %w", err)
-					return
+					return fmt.Errorf("dedup operator: %w", err)
 				}
 				if err := op.bc.SwapOut(); err != nil {
-					op.err = fmt.Errorf("dedup operator: %w", err)
-					return
+					return fmt.Errorf("dedup operator: %w", err)
 				}
 				if err := op.bc.InitHeap(); err != nil {
-					op.err = fmt.Errorf("dedup operator: %w", err)
-					return
+					return fmt.Errorf("dedup operator: %w", err)
 				}
-				if err := op.dedupExternalRows(); err != nil {
-					op.err = fmt.Errorf("dedup operator: %w", err)
-					return
+				err := op.dedupExternalRows(yield)
+				if errors.Is(err, context.Canceled) {
+					return nil
+				} else if err != nil {
+					return fmt.Errorf("dedup operator: %w", err)
 				}
 			} else {
-				if err := op.dedupBufferedRows(); err != nil {
-					op.err = fmt.Errorf("dedup operator: %w", err)
-					return
+				err := op.dedupBufferedRows(yield)
+				if errors.Is(err, context.Canceled) {
+					return nil
+				} else if err != nil {
+					return fmt.Errorf("dedup operator: %w", err)
 				}
 			}
 			op.bc.buf = op.bc.buf[:0]
 			external = false
 		}
 
-		curr = next
-		next = <-op.input
+		currValue = nextValue
+		nextValue, _ = next()
 	}
+
+	return op.input.Error()
 }
 
-func (op *DedupOp) unsortedDedup() {
+func (op *DedupOp) unsortedDedup(yield func(sqltypes.SQLRow) bool) error {
 	external := false
 
-	for row := range op.input {
+	it := op.input
+	for row := range it.Range() {
 		op.bc.AppendBuffer(row)
 
 		if !op.plan.ForceInMem && op.bc.bufSize >= SortBufferThreshold {
 			external = true
 			if err := op.bc.SortBuffer(op.ctx); err != nil {
-				op.err = fmt.Errorf("dedup operator: %w", err)
-				return
+				return fmt.Errorf("dedup operator: %w", err)
 			}
 			if err := op.bc.SwapOut(); err != nil {
-				op.err = fmt.Errorf("dedup operator: %w", err)
-				return
+				return fmt.Errorf("dedup operator: %w", err)
 			}
 		}
+	}
+	if it.Error() != nil {
+		return it.Error()
 	}
 
 	if external {
 		if err := op.bc.SortBuffer(op.ctx); err != nil {
-			op.err = fmt.Errorf("dedup operator: %w", err)
-			return
+			return fmt.Errorf("dedup operator: %w", err)
 		}
 		if err := op.bc.SwapOut(); err != nil {
-			op.err = fmt.Errorf("dedup operator: %w", err)
-			return
+			return fmt.Errorf("dedup operator: %w", err)
 		}
 		if err := op.bc.InitHeap(); err != nil {
-			op.err = fmt.Errorf("dedup operator: %w", err)
-			return
+			return fmt.Errorf("dedup operator: %w", err)
 		}
-		if err := op.dedupExternalRows(); err != nil {
-			op.err = fmt.Errorf("dedup operator: %w", err)
-			return
+		err := op.dedupExternalRows(yield)
+		if errors.Is(err, context.Canceled) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("dedup operator: %w", err)
 		}
 	} else {
-		if err := op.dedupBufferedRows(); err != nil {
-			op.err = fmt.Errorf("dedup operator: %w", err)
-			return
+		err := op.dedupBufferedRows(yield)
+		if errors.Is(err, context.Canceled) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("dedup operator: %w", err)
 		}
 	}
+
+	return nil
 }
 
-func (op *DedupOp) dedupExternalRows() error {
+func (op *DedupOp) dedupExternalRows(yield func(sqltypes.SQLRow) bool) error {
 	var err error
 	var prev, curr sqltypes.SQLRow
 	for ; ; prev = curr {
@@ -184,22 +186,22 @@ func (op *DedupOp) dedupExternalRows() error {
 			continue
 		}
 
-		if err := writeRow(op.ctx, op.output, prev); err != nil {
-			return err
+		if !yield(prev) {
+			return context.Canceled
 		}
 	}
 	return nil
 }
 
-func (op *DedupOp) dedupBufferedRows() error {
+func (op *DedupOp) dedupBufferedRows(yield func(sqltypes.SQLRow) bool) error {
 	if err := op.bc.SortBuffer(op.ctx); err != nil {
 		return err
 	}
 
 	for i, row := range op.bc.buf {
 		if i+1 == len(op.bc.buf) || op.less(row, op.bc.buf[i+1]) {
-			if err := writeRow(op.ctx, op.output, row); err != nil {
-				return err
+			if !yield(row) {
+				return context.Canceled
 			}
 		}
 	}

@@ -510,16 +510,15 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 	}
 
 	var (
-		wg      sync.WaitGroup
 		plan    *execute.ExecPlanNode
 		flags   = optimizer.Flags{ConvertKeys: req.ConvertKeys, ConvertLink: req.convertLink, ConvertDate: req.convertDateColumn}
 		sqlType = "sql select"
 	)
 	switch x := node.(type) {
 	case *ast.SelectStmt:
-		meta, plan, err = optimizer.OptimizeSelectStmt(ctx, &wg, x, req.Params, bases, flags, tx)
+		meta, plan, err = optimizer.OptimizeSelectStmt(ctx, x, req.Params, bases, flags, tx)
 	case *ast.ExplainStmt:
-		meta, plan, err = optimizer.OptimizeExplainStmt(ctx, &wg, x, req.Params, bases, flags)
+		meta, plan, err = optimizer.OptimizeExplainStmt(ctx, x, req.Params, bases, flags)
 	default:
 		err = fmt.Errorf("unsupported statement %T", node)
 	}
@@ -529,17 +528,8 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 	defer optimizer.ReleaseHashJoinMemory(plan.MemSize)
 
 	execPlan := func() ([]byte, error) {
-		op, err := execute.Execute(plan)
+		data, err := execute.Execute(plan)
 		if err != nil {
-			return nil, err
-		}
-		data, err := execute.Output(op)
-		if err != nil {
-			return nil, err
-		}
-
-		wg.Wait()
-		if err := execute.Error(ctx, plan); err != nil {
 			return nil, err
 		}
 		return data, nil
@@ -578,25 +568,23 @@ func hasJoinOp(plan *execute.ExecPlanNode) bool {
 }
 
 func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertStmt, params []interface{}, token, uid string, tx fkv.Txn) error {
-	var queryWg sync.WaitGroup
-	plan, err := optimizer.OptimizeInsertStmt(ctx, &queryWg, stmt, params, kvBase, true, uid, token, tx)
+	plan, err := optimizer.OptimizeInsertStmt(ctx, stmt, params, kvBase, true, uid, token, tx)
 	if err != nil {
 		return err
 	}
 
-	plan.Op.Start()
-
-	queryWg.Wait()
-	if err := plan.Op.Error(); err != nil {
-		return err
+	it := plan.Op.Output()
+	for range it.Range() {
+	}
+	if it.Error() != nil {
+		return it.Error()
 	}
 
 	return nil
 }
 
 func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateStmt, params []interface{}, token, uid string, tx fkv.Txn) error {
-	var queryWg sync.WaitGroup
-	plan, err := optimizer.OptimizeUpdateStmt(ctx, &queryWg, stmt, params, kvBase, uid, token, tx)
+	plan, err := optimizer.OptimizeUpdateStmt(ctx, stmt, params, kvBase, uid, token, tx)
 	if err != nil {
 		return err
 	}
@@ -604,11 +592,6 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 
 	_, err = execute.Execute(plan)
 	if err != nil {
-		return err
-	}
-
-	queryWg.Wait()
-	if err := execute.Error(ctx, plan); err != nil {
 		return err
 	}
 
@@ -616,8 +599,7 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 }
 
 func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteStmt, params []interface{}, token string, tx fkv.Txn) error {
-	var queryWg sync.WaitGroup
-	plan, err := optimizer.OptimizeDeleteStmt(ctx, &queryWg, stmt, params, kvBase, token, tx)
+	plan, err := optimizer.OptimizeDeleteStmt(ctx, stmt, params, kvBase, token, tx)
 	if err != nil {
 		return err
 	}
@@ -625,11 +607,6 @@ func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteSt
 
 	_, err = execute.Execute(plan)
 	if err != nil {
-		return err
-	}
-
-	queryWg.Wait()
-	if err := execute.Error(ctx, plan); err != nil {
 		return err
 	}
 

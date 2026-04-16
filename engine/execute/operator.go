@@ -10,13 +10,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"sort"
-	"sync"
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/google/uuid"
 	log "github.com/sirupsen/logrus"
@@ -28,77 +27,23 @@ var (
 
 // Operator is the interface that wraps operator methods
 type Operator interface {
-	// Output returns the output channel of the operator. This is used to chain operators' input and output together.
-	Output() chan sqltypes.SQLRow
-	// SetInput sets the channel for the ith input
-	SetInput(i int, c <-chan sqltypes.SQLRow)
-	// Start make the operator start processing data
-	Start()
-	// Error returns execution error of the operator. If no error happened, it returns nil.
-	// This is used to check whether execution succeeded after the overall execution plan is finished.
-	Error() error
-}
-
-func writeRow(ctx context.Context, output chan<- sqltypes.SQLRow, row sqltypes.SQLRow) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case output <- row:
-		return nil
-	}
+	SetInput(int, utils.Iter[sqltypes.SQLRow])
+	Output() utils.Iter[sqltypes.SQLRow]
 }
 
 type basicOperator struct {
 	ctx context.Context
-	wg  *sync.WaitGroup
 	err error
 
-	input  <-chan sqltypes.SQLRow
-	output chan sqltypes.SQLRow
+	input utils.Iter[sqltypes.SQLRow]
 }
 
-func (op *basicOperator) initBasicOperator(ctx context.Context, wg *sync.WaitGroup) {
+func (op *basicOperator) initBasicOperator(ctx context.Context) {
 	op.ctx = ctx
-	op.wg = wg
-	op.output = make(chan sqltypes.SQLRow, chanBufSize)
 }
 
-func (op *basicOperator) SetInput(i int, c <-chan sqltypes.SQLRow) {
-	op.input = c
-}
-
-func (op *basicOperator) Output() chan sqltypes.SQLRow {
-	return op.output
-}
-
-func (op *basicOperator) Error() error {
-	return op.err
-}
-
-func (op *basicOperator) close(name string) {
-	if err := recover(); err != nil {
-		op.err = fmt.Errorf("%s crashed: %v\n%s", name, err, debug.Stack())
-	}
-	close(op.output)
-	op.wg.Done()
-}
-
-func (op *basicOperator) readRow(input <-chan sqltypes.SQLRow) (sqltypes.SQLRow, error) {
-	select {
-	case <-op.ctx.Done():
-		return nil, op.ctx.Err()
-	case row := <-input:
-		return row, nil
-	}
-}
-
-func (op *basicOperator) writeRow(row sqltypes.SQLRow) error {
-	select {
-	case <-op.ctx.Done():
-		return op.ctx.Err()
-	case op.output <- row:
-		return nil
-	}
+func (op *basicOperator) SetInput(_ int, it utils.Iter[sqltypes.SQLRow]) {
+	op.input = it
 }
 
 func (op *basicOperator) satisfy(condition ast.ExprNode, row sqltypes.SQLRow) bool {
@@ -130,37 +75,6 @@ func (op *basicOperator) satisfy(condition ast.ExprNode, row sqltypes.SQLRow) bo
 		return false
 	}
 	return true
-}
-
-type inputIterator struct {
-	ctx   context.Context
-	input <-chan sqltypes.SQLRow
-	item  sqltypes.SQLRow
-	err   error
-}
-
-func newInputIterator(ctx context.Context, input <-chan sqltypes.SQLRow) *inputIterator {
-	return &inputIterator{ctx: ctx, input: input}
-}
-
-func (it *inputIterator) Next() {
-	if it.err != nil {
-		return
-	}
-	select {
-	case <-it.ctx.Done():
-		it.item = nil
-		it.err = it.ctx.Err()
-	case it.item = <-it.input:
-	}
-}
-
-func (it *inputIterator) Item() sqltypes.SQLRow {
-	return it.item
-}
-
-func (it *inputIterator) Error() error {
-	return it.err
 }
 
 // fifoBuffer is a buffer that stores rows in a first-in-first-out manner.

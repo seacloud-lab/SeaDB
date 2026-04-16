@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
@@ -140,7 +139,6 @@ func execOnBase(name, sql string, params []interface{}, flags optimizer.Flags) (
 
 	var (
 		ctx  = context.Background()
-		wg   sync.WaitGroup
 		meta *sqltypes.OutputMetadata
 		exec *execute.ExecPlanNode
 	)
@@ -148,15 +146,15 @@ func execOnBase(name, sql string, params []interface{}, flags optimizer.Flags) (
 	bases.KV[kvBase.ID] = kvBase
 	switch x := node.(type) {
 	case *ast.SelectStmt:
-		meta, exec, err = optimizer.OptimizeSelectStmt(ctx, &wg, x, params, bases, flags, nil)
+		meta, exec, err = optimizer.OptimizeSelectStmt(ctx, x, params, bases, flags, nil)
 	case *ast.ExplainStmt:
-		meta, exec, err = optimizer.OptimizeExplainStmt(ctx, &wg, x, params, bases, flags)
+		meta, exec, err = optimizer.OptimizeExplainStmt(ctx, x, params, bases, flags)
 	case *ast.InsertStmt:
-		exec, err = optimizer.OptimizeInsertStmt(ctx, &wg, x, params, kvBase, true, "", "", nil)
+		exec, err = optimizer.OptimizeInsertStmt(ctx, x, params, kvBase, true, "", "", nil)
 	case *ast.UpdateStmt:
-		exec, err = optimizer.OptimizeUpdateStmt(ctx, &wg, x, params, kvBase, "", "", nil)
+		exec, err = optimizer.OptimizeUpdateStmt(ctx, x, params, kvBase, "", "", nil)
 	case *ast.DeleteStmt:
-		exec, err = optimizer.OptimizeDeleteStmt(ctx, &wg, x, params, kvBase, "", nil)
+		exec, err = optimizer.OptimizeDeleteStmt(ctx, x, params, kvBase, "", nil)
 	default:
 		err = fmt.Errorf("unsupported statement: %T", node)
 	}
@@ -166,7 +164,7 @@ func execOnBase(name, sql string, params []interface{}, flags optimizer.Flags) (
 	}
 	defer optimizer.ReleaseHashJoinMemory(exec.MemSize)
 
-	op, err := execute.Execute(exec)
+	data, err := execute.Execute(exec)
 	if err != nil {
 		err := fmt.Errorf("failed to execute plan: %s: %v", sql, err)
 		return nil, nil, err
@@ -175,18 +173,9 @@ func execOnBase(name, sql string, params []interface{}, flags optimizer.Flags) (
 	switch node.(type) {
 	// Only SELECT and EXPLAIN statements return rows.
 	case *ast.SelectStmt, *ast.ExplainStmt:
-		data, err := execute.Output(op)
-		if err != nil {
-			return nil, nil, err
-		}
 		if err := json.Unmarshal(data, &rows); err != nil {
 			return nil, nil, err
 		}
-	}
-
-	wg.Wait()
-	if err := execute.Error(ctx, exec); err != nil {
-		return nil, nil, err
 	}
 
 	return rows, meta, nil

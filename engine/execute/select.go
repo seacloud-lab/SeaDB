@@ -3,71 +3,44 @@ package execute
 import (
 	"bytes"
 	"context"
-	"fmt"
-	"runtime/debug"
-	"sync"
 	"time"
 
 	"github.com/bytedance/sonic"
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 // SelectOp is the root operator of a SELECT query plan. It projects rows to
 // JSON objects (the SELECT List) mannually for performance reason..
 type SelectOp struct {
-	Plan   *plan.SelectOp
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     *sync.WaitGroup
+	Plan *plan.SelectOp
+	ctx  context.Context
 
-	input <-chan sqltypes.SQLRow
-	err   error
+	input utils.Iter[sqltypes.SQLRow]
 }
 
-func NewSelectOp(plan *plan.SelectOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup) *SelectOp {
+func NewSelectOp(plan *plan.SelectOp, ctx context.Context) *SelectOp {
 	op := new(SelectOp)
 	op.Plan = plan
 	op.ctx = ctx
-	op.cancel = cancel
-	op.wg = wg
 	return op
 }
 
-func (op *SelectOp) SetInput(i int, ch <-chan sqltypes.SQLRow) {
-	op.input = ch
+func (op *SelectOp) SetInput(i int, it utils.Iter[sqltypes.SQLRow]) {
+	op.input = it
 }
 
-func (op *SelectOp) Output() chan sqltypes.SQLRow {
+func (op *SelectOp) Output() utils.Iter[sqltypes.SQLRow] {
 	return nil
 }
 
-func (op *SelectOp) Start() {
-	op.wg.Add(1)
-}
-
-func (op *SelectOp) Error() error {
-	return op.err
-}
-
-func (op *SelectOp) close() {
-	if err := recover(); err != nil {
-		op.err = fmt.Errorf("select operator crashed: %v\n%s", err, debug.Stack())
-	}
-	op.cancel()
-	op.wg.Done()
-}
-
-func (op *SelectOp) WriteJSON(buf *bytes.Buffer) {
-	defer op.close()
-
+func (op *SelectOp) WriteJSON(buf *bytes.Buffer) error {
 	buf.WriteString("[")
-	for i := 0; ; i++ {
-		row, ok := <-op.input
-		if !ok {
-			break
-		}
+	var i int
 
+	it := op.input
+	for row := range it.Range() {
 		if i > 0 {
 			buf.WriteString(",{")
 		} else {
@@ -85,8 +58,15 @@ func (op *SelectOp) WriteJSON(buf *bytes.Buffer) {
 		}
 
 		buf.WriteString("}")
+		i++
 	}
+	if it.Error() != nil {
+		return it.Error()
+	}
+
 	buf.WriteString("]")
+
+	return nil
 }
 
 func (op *SelectOp) cast(row sqltypes.SQLRow, p *plan.Projection) []byte {

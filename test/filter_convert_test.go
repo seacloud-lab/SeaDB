@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"sync"
 	"testing"
 	"time"
 
@@ -840,19 +839,17 @@ func checkWithDbSql(base *bm.Base, tableId string, want []string, filter string)
 		return err
 	}
 
-	wg := sync.WaitGroup{}
-
 	bases := optimizer.NewBases()
 	bases.KV[base.ID] = base
 	s, ok := node.(*ast.SelectStmt)
 	if !ok {
 		return fmt.Errorf("invalid sql: %s", sql)
 	}
-	_, exec, err := optimizer.OptimizeSelectStmt(context.Background(), &wg, s, nil, bases, optimizer.Flags{}, nil)
+	_, exec, err := optimizer.OptimizeSelectStmt(context.Background(), s, nil, bases, optimizer.Flags{}, nil)
 	if err != nil {
 		return err
 	}
-	op, err := execute.Execute(exec)
+	data, err := execute.Execute(exec)
 	if err != nil {
 		err := fmt.Errorf("failed to execute plan: %s: %v", sql, err)
 		return err
@@ -861,19 +858,11 @@ func checkWithDbSql(base *bm.Base, tableId string, want []string, filter string)
 	switch node.(type) {
 	// Only SELECT and EXPLAIN statements return rows.
 	case *ast.SelectStmt:
-		data, err := execute.Output(op)
-		if err != nil {
-			return err
-		}
 		if err := json.Unmarshal(data, &rows); err != nil {
 			return err
 		}
 	default:
 		return fmt.Errorf("invalid sql: %s", sql)
-	}
-	wg.Wait()
-	if err := execute.Error(context.Background(), exec); err != nil {
-		return err
 	}
 	var result = make([]string, 0)
 	for _, row := range rows {

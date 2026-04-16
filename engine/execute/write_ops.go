@@ -3,243 +3,222 @@ package execute
 import (
 	"context"
 	"fmt"
-	"sync"
 
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 // InsertOp inserts a row into key value.
 type InsertOp struct {
 	basicOperator
 	plan   *plan.InsertOp
-	cancel context.CancelFunc
 	kvBase *bm.Base
 	tx     fkv.Txn
 }
 
-func NewInsertOp(plan *plan.InsertOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx fkv.Txn) Operator {
+func NewInsertOp(plan *plan.InsertOp, ctx context.Context, kvBase *bm.Base, tx fkv.Txn) Operator {
 	op := new(InsertOp)
-	op.initBasicOperator(ctx, wg)
+	op.initBasicOperator(ctx)
 	op.plan = plan
-	op.cancel = cancel
 	op.kvBase = kvBase
 	op.tx = tx
 	return op
 }
 
 // Start implements operator interface.
-func (op *InsertOp) Start() {
-	op.wg.Add(1)
-	defer op.close()
-
-	// When op.tx is nil, a write transaction (WTX) is opened automatically.
-	// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
-	// will fail, causing transaction errors. To handle high-volume row
-	// processing, use the API instead.
-	var wtx *fkv.WTX
-	var ok bool
-	if op.tx != nil {
-		wtx, ok = op.tx.(*fkv.WTX)
-		if !ok {
-			op.err = fmt.Errorf("invalid txn type %T for kv write", op.tx)
-			return
+func (op *InsertOp) Output() utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		// When op.tx is nil, a write transaction (WTX) is opened automatically.
+		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
+		// will fail, causing transaction errors. To handle high-volume row
+		// processing, use the API instead.
+		var wtx *fkv.WTX
+		var ok bool
+		if op.tx != nil {
+			wtx, ok = op.tx.(*fkv.WTX)
+			if !ok {
+				return fmt.Errorf("invalid txn type %T for kv write", op.tx)
+			}
 		}
-	}
 
-	dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
-	dmlLog.RLock()
-	defer dmlLog.RUnlock()
+		dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
+		dmlLog.RLock()
+		defer dmlLog.RUnlock()
 
-	table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
-	if err != nil {
-		op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
-		return
-	}
-
-	if op.plan.Replace {
-		_, err = table.Replace(op.ctx, op.plan.Rows, wtx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
 		if err != nil {
-			op.err = err
-			return
+			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		}
-	} else {
-		_, err = table.Insert(op.ctx, op.plan.Rows, wtx)
-		if err != nil {
-			op.err = err
-			return
-		}
-	}
-}
 
-func (op *InsertOp) close() {
-	op.basicOperator.close("insert operator")
-	op.cancel()
+		if op.plan.Replace {
+			_, err = table.Replace(op.ctx, op.plan.Rows, wtx)
+			if err != nil {
+				return err
+			}
+		} else {
+			_, err = table.Insert(op.ctx, op.plan.Rows, wtx)
+			if err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
 }
 
 // UpdateOp updates a row in key value.
 type UpdateOp struct {
 	basicOperator
 	plan   *plan.UpdateOp
-	cancel context.CancelFunc
 	kvBase *bm.Base
 	tx     fkv.Txn
 }
 
-func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx fkv.Txn) *UpdateOp {
+func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, kvBase *bm.Base, tx fkv.Txn) *UpdateOp {
 	op := new(UpdateOp)
-	op.initBasicOperator(ctx, wg)
+	op.initBasicOperator(ctx)
 	op.plan = plan
-	op.cancel = cancel
 	op.kvBase = kvBase
 	op.tx = tx
 	return op
 }
 
 // Start implements operator interface.
-func (op *UpdateOp) Start() {
-	op.wg.Add(1)
-	defer op.close()
+func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		var bmRows []bm.UpdatedRow
 
-	var bmRows []bm.UpdatedRow
-	for row := range op.input {
-		jointRow, ok := row.(*sqltypes.JointRow)
-		if ok {
-			row = jointRow.GetChild(0)
+		it := op.input
+		for row := range it.Range() {
+			jointRow, ok := row.(*sqltypes.JointRow)
+			if ok {
+				row = jointRow.GetChild(0)
+			}
+
+			switch row.(type) {
+			case *sqltypes.KVRow:
+				bmRows = append(bmRows, bm.UpdatedRow{
+					PKey: uint64(row.PrimaryKey()), Data: op.plan.Row,
+				})
+			}
+		}
+		if it.Error() != nil {
+			return it.Error()
 		}
 
-		switch row.(type) {
-		case *sqltypes.KVRow:
-			bmRows = append(bmRows, bm.UpdatedRow{
-				PKey: uint64(row.PrimaryKey()), Data: op.plan.Row,
-			})
+		select {
+		case <-op.ctx.Done():
+			return op.ctx.Err()
+		default:
 		}
-	}
 
-	select {
-	case <-op.ctx.Done():
-		op.err = op.ctx.Err()
-		return
-	default:
-	}
+		dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
+		dmlLog.RLock()
+		defer dmlLog.RUnlock()
 
-	dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
-	dmlLog.RLock()
-	defer dmlLog.RUnlock()
+		if len(bmRows) > 0 {
+			// When op.tx is nil, a write transaction (WTX) is opened automatically.
+			// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
+			// will fail, causing transaction errors. To handle high-volume row
+			// processing, use the API instead.
+			var wtx *fkv.WTX
+			var ok bool
+			if op.tx != nil {
+				wtx, ok = op.tx.(*fkv.WTX)
+				if !ok {
+					return fmt.Errorf("invalid txn type %T for kv write", op.tx)
+				}
+			}
 
-	if len(bmRows) > 0 {
-		// When op.tx is nil, a write transaction (WTX) is opened automatically.
-		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
-		// will fail, causing transaction errors. To handle high-volume row
-		// processing, use the API instead.
-		var wtx *fkv.WTX
-		var ok bool
-		if op.tx != nil {
-			wtx, ok = op.tx.(*fkv.WTX)
-			if !ok {
-				op.err = fmt.Errorf("invalid txn type %T for kv write", op.tx)
-				return
+			table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
+			if err != nil {
+				return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
+			}
+
+			err = table.Update(op.ctx, bmRows, wtx)
+			if err != nil {
+				return err
 			}
 		}
 
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
-		if err != nil {
-			op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
-			return
-		}
-
-		err = table.Update(op.ctx, bmRows, wtx)
-		if err != nil {
-			op.err = err
-			return
-		}
-	}
-}
-
-func (op *UpdateOp) close() {
-	op.basicOperator.close("update operator")
-	op.cancel()
+		return nil
+	})
 }
 
 type DeleteOp struct {
 	basicOperator
 	plan   *plan.DeleteOp
-	cancel context.CancelFunc
 	kvBase *bm.Base
 	tx     fkv.Txn
 }
 
-func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, cancel context.CancelFunc, wg *sync.WaitGroup, kvBase *bm.Base, tx fkv.Txn) Operator {
+func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, kvBase *bm.Base, tx fkv.Txn) Operator {
 	op := new(DeleteOp)
-	op.initBasicOperator(ctx, wg)
+	op.initBasicOperator(ctx)
 	op.plan = plan
-	op.cancel = cancel
 	op.kvBase = kvBase
 	op.tx = tx
 	return op
 }
 
 // Start implements operator interface.
-func (op *DeleteOp) Start() {
-	op.wg.Add(1)
-	defer op.close()
+func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		var keys []uint64
+		it := op.input
+		for row := range it.Range() {
+			jointRow, ok := row.(*sqltypes.JointRow)
+			if ok {
+				row = jointRow.GetChild(0)
+			}
 
-	var keys []uint64
-	for row := range op.input {
-		jointRow, ok := row.(*sqltypes.JointRow)
-		if ok {
-			row = jointRow.GetChild(0)
+			switch row.(type) {
+			case *sqltypes.KVRow:
+				keys = append(keys, uint64(row.PrimaryKey()))
+			}
+		}
+		if it.Error() != nil {
+			return it.Error()
 		}
 
-		switch row.(type) {
-		case *sqltypes.KVRow:
-			keys = append(keys, uint64(row.PrimaryKey()))
+		select {
+		case <-op.ctx.Done():
+			return op.ctx.Err()
+		default:
 		}
-	}
 
-	select {
-	case <-op.ctx.Done():
-		op.err = op.ctx.Err()
-		return
-	default:
-	}
+		dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
+		dmlLog.RLock()
+		defer dmlLog.RUnlock()
 
-	dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
-	dmlLog.RLock()
-	defer dmlLog.RUnlock()
+		if len(keys) > 0 {
+			// When op.tx is nil, a write transaction (WTX) is opened automatically.
+			// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
+			// will fail, causing transaction errors. To handle high-volume row
+			// processing, use the API instead.
+			var wtx *fkv.WTX
+			var ok bool
+			if op.tx != nil {
+				wtx, ok = op.tx.(*fkv.WTX)
+				if !ok {
+					return fmt.Errorf("invalid txn type %T for kv write", op.tx)
+				}
+			}
 
-	if len(keys) > 0 {
-		// When op.tx is nil, a write transaction (WTX) is opened automatically.
-		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
-		// will fail, causing transaction errors. To handle high-volume row
-		// processing, use the API instead.
-		var wtx *fkv.WTX
-		var ok bool
-		if op.tx != nil {
-			wtx, ok = op.tx.(*fkv.WTX)
-			if !ok {
-				op.err = fmt.Errorf("invalid txn type %T for kv write", op.tx)
-				return
+			table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
+			if err != nil {
+				return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
+			}
+
+			err = table.Delete(op.ctx, keys, wtx)
+			if err != nil {
+				return err
 			}
 		}
 
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
-		if err != nil {
-			op.err = fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
-			return
-		}
-
-		err = table.Delete(op.ctx, keys, wtx)
-		if err != nil {
-			op.err = err
-			return
-		}
-	}
-}
-
-func (op *DeleteOp) close() {
-	op.basicOperator.close("delete operator")
-	op.cancel()
+		return nil
+	})
 }

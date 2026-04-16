@@ -2,10 +2,10 @@ package execute
 
 import (
 	"context"
-	"fmt"
-	"sync"
 
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 // ResultOp is the operator for outputing plain rows. (e.g. EXPLAIN statement)
@@ -14,25 +14,20 @@ type ResultOp struct {
 	plan *plan.ResultOp
 }
 
-func NewResultOp(plan *plan.ResultOp, ctx context.Context, wg *sync.WaitGroup) *ResultOp {
+func NewResultOp(plan *plan.ResultOp, ctx context.Context) *ResultOp {
 	op := new(ResultOp)
-	op.initBasicOperator(ctx, wg)
+	op.initBasicOperator(ctx)
 	op.plan = plan
 	return op
 }
 
-func (op *ResultOp) Start() {
-	op.wg.Add(1)
-	go op.start()
-}
-
-func (op *ResultOp) start() {
-	defer op.close("result operator")
-
-	for _, row := range op.plan.Rows {
-		if err := writeRow(op.ctx, op.output, row); err != nil {
-			op.err = fmt.Errorf("result operator: %w", err)
-			return
+func (op *ResultOp) Output() utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		for _, row := range op.plan.Rows {
+			if !yield(row) {
+				return nil
+			}
 		}
-	}
+		return nil
+	})
 }
