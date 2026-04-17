@@ -32,6 +32,7 @@ type SelectPlanner struct {
 	stmt *ast.SelectStmt
 	tree *JoinPlans
 
+	tables     map[TableKey]*bm.Table
 	tableStats map[string]*plans.TableStats
 
 	// interestingOrders is a map from table ID to a list of column keys.
@@ -42,6 +43,11 @@ type SelectPlanner struct {
 	onlyLoopJoin  bool
 	onlyMergeJoin bool
 	onlyHashJoin  bool
+}
+
+type TableKey struct {
+	BaseID  string
+	TableID string
 }
 
 type BuildJoinPlanFunc func(
@@ -56,6 +62,7 @@ func newPlanner(qc *queryContext, flags Flags) *SelectPlanner {
 	planner.qc = qc
 	planner.tree = new(JoinPlans)
 	planner.tableStats = make(map[string]*plans.TableStats)
+	planner.tables = make(map[TableKey]*bm.Table)
 	planner.onlyLoopJoin = flags.OnlyLoopJoin
 	planner.onlyMergeJoin = flags.OnlyMergeJoin
 	planner.onlyHashJoin = flags.OnlyHashJoin
@@ -123,6 +130,7 @@ func (planner *SelectPlanner) buildJoinPlans() error {
 			if err != nil {
 				return fmt.Errorf("failed to get dc table %s: %w", x.Name.Name, err)
 			}
+			planner.tables[TableKey{BaseID: kvBase.ID, TableID: table.Id}] = table
 			ts := newTableSet(&TableElement{kvBase.ID, table.Id})
 			planner.tree.Set(0, index, ts)
 			index++
@@ -186,6 +194,7 @@ func (planner *SelectPlanner) buildJoinTableSets(joinNode ast.ResultSet, index *
 		if err != nil {
 			return fmt.Errorf("failed to get dc table %s: %w", node.Name.Name, err)
 		}
+		planner.tables[TableKey{BaseID: base.ID, TableID: table.Id}] = table
 		ts := newTableSet(&TableElement{base.ID, table.Id})
 		planner.tree.Set(0, *index, ts)
 		(*index)++
@@ -259,6 +268,7 @@ func (planner *SelectPlanner) buildLeftJoinNode(joinNode ast.ResultSet) (*JoinNo
 		if err != nil {
 			return nil, fmt.Errorf("failed to get dc table %s: %w", node.Name.Name, err)
 		}
+		planner.tables[TableKey{BaseID: base.ID, TableID: table.Id}] = table
 		root.elements = []*TableElement{{base.ID, table.Id}}
 		root.plans = newPlanGroup()
 		root.joinType = ast.NoJoin
@@ -285,8 +295,8 @@ func (planner *SelectPlanner) buildLeftJoinNode(joinNode ast.ResultSet) (*JoinNo
 			return nil, fmt.Errorf("requires join condition on all referenced tables")
 		}
 		sort.Slice(elements, func(i, j int) bool {
-			v1 := TableKey(elements[i].baseID, elements[i].tableID)
-			v2 := TableKey(elements[j].baseID, elements[j].tableID)
+			v1 := MakeTableKey(elements[i].baseID, elements[i].tableID)
+			v2 := MakeTableKey(elements[j].baseID, elements[j].tableID)
 			return v1 < v2
 		})
 		root.elements = elements
@@ -413,7 +423,7 @@ func (planner *SelectPlanner) pushdownJoinPredicates(elements []*TableElement, n
 // containElements checks whether all table elements in e2 are contained in e1.
 func containElements(e1, e2 []*TableElement) bool {
 	for _, element := range e2 {
-		if !contains(e1, TableKey(element.baseID, element.tableID)) {
+		if !contains(e1, MakeTableKey(element.baseID, element.tableID)) {
 			return false
 		}
 	}
@@ -421,38 +431,29 @@ func containElements(e1, e2 []*TableElement) bool {
 }
 
 func (planner *SelectPlanner) attachStatistics() error {
-	for _, kvBase := range planner.qc.bases.KV {
-		tables, err := kvBase.GetTables(nil)
+	for tableKey, table := range planner.tables {
+		rowCount, err := table.RowCount()
 		if err != nil {
 			return err
 		}
-		for _, table := range tables {
-			if table.IsDeleted {
-				continue
-			}
-			rowCount, err := table.RowCount()
-			if err != nil {
-				return err
-			}
-			stats, _ := table.GetTableStats()
+		stats, _ := table.GetTableStats()
 
-			var tableStats plans.TableStats
-			tableStats.BaseID = kvBase.ID
-			tableStats.TableID = table.Id
-			tableStats.Name = table.Name
-			tableStats.RowCount = rowCount
-			tableStats.SizePerItem = make(map[string]float64)
-			if stats != nil && stats.RowCount > 0 {
-				tableStats.SizePerRow = float64(stats.TableSize) / float64(stats.RowCount)
-				for indexID, indexSize := range stats.IndexSize {
-					tableStats.SizePerItem[indexID] = float64(indexSize) / float64(stats.RowCount)
-				}
+		var tableStats plans.TableStats
+		tableStats.BaseID = tableKey.BaseID
+		tableStats.TableID = tableKey.TableID
+		tableStats.Name = table.Name
+		tableStats.RowCount = rowCount
+		tableStats.SizePerItem = make(map[string]float64)
+		if stats != nil && stats.RowCount > 0 {
+			tableStats.SizePerRow = float64(stats.TableSize) / float64(stats.RowCount)
+			for indexID, indexSize := range stats.IndexSize {
+				tableStats.SizePerItem[indexID] = float64(indexSize) / float64(stats.RowCount)
 			}
-			if tableStats.SizePerRow == 0 || EstimateRowSize {
-				tableStats.SizePerRow = estimateRowSizeByColumns(table.Columns)
-			}
-			planner.tableStats[TableKey(kvBase.ID, table.Id)] = &tableStats
 		}
+		if tableStats.SizePerRow == 0 || EstimateRowSize {
+			tableStats.SizePerRow = estimateRowSizeByColumns(table.Columns)
+		}
+		planner.tableStats[MakeTableKey(tableKey.BaseID, tableKey.TableID)] = &tableStats
 	}
 
 	if planner.tree.Height() == 0 {
@@ -469,9 +470,9 @@ func (planner *SelectPlanner) attachStatistics() error {
 			continue
 		}
 		element := ts.tableElems[0]
-		ts.tableRows = float64(planner.tableStats[TableKey(element.baseID, element.tableID)].RowCount)
+		ts.tableRows = float64(planner.tableStats[MakeTableKey(element.baseID, element.tableID)].RowCount)
 		ts.predicateSelectivity = estimateSelectivity(planner.qc, mixPredicates(ts.predicates))
-		ts.sizePerRow = planner.tableStats[TableKey(element.baseID, element.tableID)].SizePerRow
+		ts.sizePerRow = planner.tableStats[MakeTableKey(element.baseID, element.tableID)].SizePerRow
 	}
 
 	for i := 1; i < planner.tree.Height(); i++ {
@@ -508,8 +509,8 @@ func (planner *SelectPlanner) calculateJoinRows(root *JoinNode) {
 		}
 
 		for _, cond := range root.joinConditions {
-			if !contains(root.elements, TableKey(cond.Base1ID, cond.Table1ID)) ||
-				!contains(root.elements, TableKey(cond.Base2ID, cond.Table2ID)) {
+			if !contains(root.elements, MakeTableKey(cond.Base1ID, cond.Table1ID)) ||
+				!contains(root.elements, MakeTableKey(cond.Base2ID, cond.Table2ID)) {
 				continue
 			}
 
@@ -518,8 +519,8 @@ func (planner *SelectPlanner) calculateJoinRows(root *JoinNode) {
 
 			var cardinality float64
 			if !ok1 && !ok2 {
-				t1RowCount := planner.tableStats[TableKey(cond.Base1ID, cond.Table1ID)].RowCount
-				t2RowCount := planner.tableStats[TableKey(cond.Base2ID, cond.Table2ID)].RowCount
+				t1RowCount := planner.tableStats[MakeTableKey(cond.Base1ID, cond.Table1ID)].RowCount
+				t2RowCount := planner.tableStats[MakeTableKey(cond.Base2ID, cond.Table2ID)].RowCount
 				cardinality = float64(min(t1RowCount, t2RowCount))
 			} else if ok1 && ok2 {
 				cardinality = max(cardinality1, cardinality2)
@@ -542,8 +543,8 @@ func (planner *SelectPlanner) calculateJoinRows(root *JoinNode) {
 		root.sizePerRow = sizePerRow
 	} else if len(root.elements) == 1 {
 		element := root.elements[0]
-		root.tableRows = float64(planner.tableStats[TableKey(element.baseID, element.tableID)].RowCount)
-		root.sizePerRow = float64(planner.tableStats[TableKey(element.baseID, element.tableID)].SizePerRow)
+		root.tableRows = float64(planner.tableStats[MakeTableKey(element.baseID, element.tableID)].RowCount)
+		root.sizePerRow = float64(planner.tableStats[MakeTableKey(element.baseID, element.tableID)].SizePerRow)
 	}
 }
 
@@ -558,8 +559,8 @@ func (planner *SelectPlanner) calculateIntermediateRows(ts *TableSet) {
 	}
 
 	for _, cond := range planner.qc.joinConditions {
-		if !contains(ts.tableElems, TableKey(cond.Base1ID, cond.Table1ID)) ||
-			!contains(ts.tableElems, TableKey(cond.Base2ID, cond.Table2ID)) {
+		if !contains(ts.tableElems, MakeTableKey(cond.Base1ID, cond.Table1ID)) ||
+			!contains(ts.tableElems, MakeTableKey(cond.Base2ID, cond.Table2ID)) {
 			continue
 		}
 
@@ -568,8 +569,8 @@ func (planner *SelectPlanner) calculateIntermediateRows(ts *TableSet) {
 
 		var cardinality float64
 		if !ok1 && !ok2 {
-			t1RowCount := planner.tableStats[TableKey(cond.Base1ID, cond.Table1ID)].RowCount
-			t2RowCount := planner.tableStats[TableKey(cond.Base2ID, cond.Table2ID)].RowCount
+			t1RowCount := planner.tableStats[MakeTableKey(cond.Base1ID, cond.Table1ID)].RowCount
+			t2RowCount := planner.tableStats[MakeTableKey(cond.Base2ID, cond.Table2ID)].RowCount
 			cardinality = float64(min(t1RowCount, t2RowCount))
 		} else if ok1 && ok2 {
 			cardinality = max(cardinality1, cardinality2)
@@ -592,8 +593,8 @@ func (planner *SelectPlanner) findInterestingSortOrders() {
 	orders := make(map[string][]string)
 
 	for _, cond := range planner.qc.joinConditions {
-		key1 := TableKey(cond.Base1ID, cond.Table1ID)
-		key2 := TableKey(cond.Base2ID, cond.Table2ID)
+		key1 := MakeTableKey(cond.Base1ID, cond.Table1ID)
+		key2 := MakeTableKey(cond.Base2ID, cond.Table2ID)
 		if !containsString(orders[key1], cond.Column1Key) {
 			orders[key1] = append(orders[key1], cond.Column1Key)
 		}
@@ -605,7 +606,7 @@ func (planner *SelectPlanner) findInterestingSortOrders() {
 	if planner.stmt.Distinct {
 		expr, ok := planner.qc.selectList[0].Expr.(*ast.ColumnNameExpr)
 		if ok && expr.TableID != "" {
-			key := TableKey(expr.BaseID, expr.TableID)
+			key := MakeTableKey(expr.BaseID, expr.TableID)
 			if !containsString(orders[key], expr.Key) {
 				orders[key] = append(orders[key], expr.Key)
 			}
@@ -615,7 +616,7 @@ func (planner *SelectPlanner) findInterestingSortOrders() {
 	if planner.stmt.OrderBy != nil {
 		expr, ok := planner.stmt.OrderBy.Items.List[0].Expr.(*ast.ColumnNameExpr)
 		if ok && expr.TableID != "" {
-			key := TableKey(expr.BaseID, expr.TableID)
+			key := MakeTableKey(expr.BaseID, expr.TableID)
 			if !containsString(orders[key], expr.Key) {
 				orders[key] = append(orders[key], expr.Key)
 			}
@@ -675,7 +676,7 @@ func (planner *SelectPlanner) buildTableScanPlans(ts *TableSet) {
 	var (
 		baseID     = ts.tableElems[0].baseID
 		tableID    = ts.tableElems[0].tableID
-		tableKey   = TableKey(baseID, tableID)
+		tableKey   = MakeTableKey(baseID, tableID)
 		stats      = planner.tableStats[tableKey]
 		joinIndex  = planner.qc.tableJoinIndex[tableKey]
 		predicates = mixPredicates(ts.predicates)
@@ -695,7 +696,7 @@ func (planner *SelectPlanner) buildIndexScanPlans(ts *TableSet) {
 	var (
 		baseID     = ts.tableElems[0].baseID
 		tableID    = ts.tableElems[0].tableID
-		tableKey   = TableKey(baseID, tableID)
+		tableKey   = MakeTableKey(baseID, tableID)
 		stats      = planner.tableStats[tableKey]
 		joinIndex  = planner.qc.tableJoinIndex[tableKey]
 		predicates = mixPredicates(ts.predicates)
@@ -728,8 +729,8 @@ func (planner *SelectPlanner) buildIndexScanPlans(ts *TableSet) {
 			plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
 			plan.Cost.SizePerRow = ts.sizePerRow
 
-			ts.plans.SetSPlan(TableKey(baseID, tableID, columnKey), plan)
-			ts.plans.SetOPlan(TableKey(baseID, tableID, columnKey), plan)
+			ts.plans.SetSPlan(MakeTableKey(baseID, tableID, columnKey), plan)
+			ts.plans.SetOPlan(MakeTableKey(baseID, tableID, columnKey), plan)
 		}
 	}
 
@@ -788,7 +789,7 @@ func (planner *SelectPlanner) matchConditionalPlans(ts *TableSet, table *bm.Tabl
 func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, table *bm.Table, index *bm.Index, depth int, conds map[string]*columnConds, quals []plans.Qualifier, selectivities float64) {
 	var (
 		baseID      = ts.tableElems[0].baseID
-		tableKey    = TableKey(baseID, table.Id)
+		tableKey    = MakeTableKey(baseID, table.Id)
 		columnKey   = index.ColumnKeys[depth]
 		tableStats  = planner.tableStats[tableKey]
 		predicates  = mixPredicates(ts.predicates)
@@ -848,7 +849,7 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, table *bm.Tabl
 		selectivities = selectivities * getPrefixSelectivity(cond.likeValue, columnStats)
 		quals = append(quals, plans.NewLikeQual(cond.likeValue))
 		if depth == 0 {
-			planKey = TableKey(baseID, table.Id, columnKey)
+			planKey = MakeTableKey(baseID, table.Id, columnKey)
 		}
 
 	case cond.hasLower || cond.hasUpper:
@@ -864,7 +865,7 @@ func (planner *SelectPlanner) buildConditionalPlans(ts *TableSet, table *bm.Tabl
 		selectivities = selectivities * getRangeSelectivity(cond.loValue, cond.upValue, columnStats)
 		quals = append(quals, plans.NewRangeQual(cond.rangeKind, cond.loValue, cond.upValue, cond.lowerInc, cond.upperInc))
 		if depth == 0 {
-			planKey = TableKey(baseID, table.Id, columnKey)
+			planKey = MakeTableKey(baseID, table.Id, columnKey)
 		}
 	}
 
@@ -950,8 +951,8 @@ func (planner *SelectPlanner) buildJoinNodePlans(root *JoinNode) {
 
 func (planner *SelectPlanner) searchJoinNodeLoopJoinPlans(root *JoinNode) {
 	for _, cond := range root.joinConditions {
-		t1Key := TableKey(cond.Base1ID, cond.Table1ID)
-		t2Key := TableKey(cond.Base2ID, cond.Table2ID)
+		t1Key := MakeTableKey(cond.Base1ID, cond.Table1ID)
+		t2Key := MakeTableKey(cond.Base2ID, cond.Table2ID)
 		if !contains(root.elements, t1Key) ||
 			!contains(root.elements, t2Key) {
 			continue
@@ -985,8 +986,8 @@ func (planner *SelectPlanner) buildJoinNodeLoopJoinPlans(root, outerTable, inner
 		return
 	}
 
-	outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
-	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+	outerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base1ID, cond.Table1ID)]
+	innerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base2ID, cond.Table2ID)]
 
 	for _, item := range outerTable.plans.OItems() {
 		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, isPrimaryKey, cond, planner.tableStats)
@@ -1012,8 +1013,8 @@ func (planner *SelectPlanner) buildJoinNodeLoopJoinPlans(root, outerTable, inner
 
 func (planner *SelectPlanner) searchJoinNodeMergeJoinPlans(root *JoinNode) {
 	for _, cond := range root.joinConditions {
-		t1Key := TableKey(cond.Base1ID, cond.Table1ID)
-		t2Key := TableKey(cond.Base2ID, cond.Table2ID)
+		t1Key := MakeTableKey(cond.Base1ID, cond.Table1ID)
+		t2Key := MakeTableKey(cond.Base2ID, cond.Table2ID)
 		if !contains(root.elements, t1Key) ||
 			!contains(root.elements, t2Key) {
 			continue
@@ -1036,8 +1037,8 @@ func (planner *SelectPlanner) searchJoinNodeMergeJoinPlans(root *JoinNode) {
 
 func (planner *SelectPlanner) buildJoinNodeMergeJoinPlans(root, outerTable, innerTable *JoinNode, cond *JoinCondition, onExpr ast.ExprNode) {
 	var (
-		key1 = TableKey(cond.Base1ID, cond.Table1ID, cond.Column1Key)
-		key2 = TableKey(cond.Base2ID, cond.Table2ID, cond.Column2Key)
+		key1 = MakeTableKey(cond.Base1ID, cond.Table1ID, cond.Column1Key)
+		key2 = MakeTableKey(cond.Base2ID, cond.Table2ID, cond.Column2Key)
 
 		// The splan1 and splan2 are the cheapest start-up cost plans for
 		// innertable and outertable.
@@ -1127,8 +1128,8 @@ func (planner *SelectPlanner) buildJoinNodeMergeJoinPlans(root, outerTable, inne
 		// The generated plan is compared with existing plan of same presorted
 		// key, and the cheaper one is kept.
 		if p := root.plans.GetSPlan(key); p == nil || startupCost < p.Cost.StartUpCost {
-			outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
-			innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+			outerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base1ID, cond.Table1ID)]
+			innerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base2ID, cond.Table2ID)]
 
 			plan := plans.NewMergeJoinPlan(
 				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), root.joinType, onExpr,
@@ -1144,8 +1145,8 @@ func (planner *SelectPlanner) buildJoinNodeMergeJoinPlans(root, outerTable, inne
 		// The generated plan is compared with existing plan of same presorted
 		// key, and the cheaper one is kept.
 		if p := root.plans.GetOPlan(key); p == nil || overallCost < p.Cost.OverallCost {
-			outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
-			innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+			outerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base1ID, cond.Table1ID)]
+			innerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base2ID, cond.Table2ID)]
 
 			plan := plans.NewMergeJoinPlan(
 				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(root.predicates), root.joinType, onExpr,
@@ -1162,8 +1163,8 @@ func (planner *SelectPlanner) buildJoinNodeMergeJoinPlans(root, outerTable, inne
 
 func (planner *SelectPlanner) searchJoinNodeHashJoinPlans(root *JoinNode) {
 	for _, cond := range root.joinConditions {
-		t1Key := TableKey(cond.Base1ID, cond.Table1ID)
-		t2Key := TableKey(cond.Base2ID, cond.Table2ID)
+		t1Key := MakeTableKey(cond.Base1ID, cond.Table1ID)
+		t2Key := MakeTableKey(cond.Base2ID, cond.Table2ID)
 		if !contains(root.elements, t1Key) ||
 			!contains(root.elements, t2Key) {
 			continue
@@ -1230,8 +1231,8 @@ func (planner *SelectPlanner) buildJoinNodeHashJoinPlans(root, outerTable, inner
 	splan2 = oplan2
 	startupCost := splan1.Plan.Cost.StartUpCost + splan2.Plan.Cost.OverallCost + costHash(splan2.Plan.Cost.OutputRows)
 	overallCost := oplan1.Plan.Cost.OverallCost + oplan2.Plan.Cost.OverallCost + costHash(oplan2.Plan.Cost.OutputRows)
-	outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
-	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+	outerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base1ID, cond.Table1ID)]
+	innerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base2ID, cond.Table2ID)]
 
 	// The memSize is calculated based on the average size per row and the total output rows.
 	// Since rows are stored in protocol buffer format and loaded into memory without format conversion,
@@ -1312,7 +1313,7 @@ func (planner *SelectPlanner) searchLoopJoinPlans(ts *TableSet) {
 			} else {
 				continue
 			}
-			if !planner.joinContains(outerTableElems, TableKey(condition.Base1ID, condition.Table1ID)) {
+			if !planner.joinContains(outerTableElems, MakeTableKey(condition.Base1ID, condition.Table1ID)) {
 				continue
 			}
 
@@ -1343,8 +1344,8 @@ func (planner *SelectPlanner) joinContains(elements []*TableElement, key string)
 }
 
 func (planner *SelectPlanner) buildLoopJoinPlans(ts, outerTable, innerTable *TableSet, indexID string, isPrimaryKey bool, cond *JoinCondition) {
-	outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
-	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+	outerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base1ID, cond.Table1ID)]
+	innerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base2ID, cond.Table2ID)]
 
 	// Presorting is not required for loop joins. So we only consider the
 	// minimum overall-cost plans.
@@ -1402,11 +1403,11 @@ func (planner *SelectPlanner) searchJoinPlans(ts *TableSet, buildPlans BuildJoin
 
 		// select the join condition that matches innertable and outertable
 		for _, condition := range planner.qc.joinConditions {
-			if planner.joinContains(outerTableElems, TableKey(condition.Base1ID, condition.Table1ID)) &&
-				planner.joinContains(innerTableElems, TableKey(condition.Base2ID, condition.Table2ID)) {
+			if planner.joinContains(outerTableElems, MakeTableKey(condition.Base1ID, condition.Table1ID)) &&
+				planner.joinContains(innerTableElems, MakeTableKey(condition.Base2ID, condition.Table2ID)) {
 				// do nothing
-			} else if planner.joinContains(outerTableElems, TableKey(condition.Base2ID, condition.Table2ID)) &&
-				planner.joinContains(innerTableElems, TableKey(condition.Base1ID, condition.Table1ID)) {
+			} else if planner.joinContains(outerTableElems, MakeTableKey(condition.Base2ID, condition.Table2ID)) &&
+				planner.joinContains(innerTableElems, MakeTableKey(condition.Base1ID, condition.Table1ID)) {
 				condition.SwapT1T2()
 			} else {
 				continue
@@ -1419,8 +1420,8 @@ func (planner *SelectPlanner) searchJoinPlans(ts *TableSet, buildPlans BuildJoin
 
 func (planner *SelectPlanner) buildMergeJoinPlans(ts, outerTable, innerTable *TableSet, cond *JoinCondition) {
 	var (
-		key1 = TableKey(cond.Base1ID, cond.Table1ID, cond.Column1Key)
-		key2 = TableKey(cond.Base2ID, cond.Table2ID, cond.Column2Key)
+		key1 = MakeTableKey(cond.Base1ID, cond.Table1ID, cond.Column1Key)
+		key2 = MakeTableKey(cond.Base2ID, cond.Table2ID, cond.Column2Key)
 
 		// The splan1 and splan2 are the cheapest start-up cost plans for
 		// innertable and outertable.
@@ -1510,8 +1511,8 @@ func (planner *SelectPlanner) buildMergeJoinPlans(ts, outerTable, innerTable *Ta
 		// The generated plan is compared with existing plan of same presorted
 		// key, and the cheaper one is kept.
 		if p := ts.plans.GetSPlan(key); p == nil || startupCost < p.Cost.StartUpCost {
-			outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
-			innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+			outerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base1ID, cond.Table1ID)]
+			innerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base2ID, cond.Table2ID)]
 
 			plan := plans.NewMergeJoinPlan(
 				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), ast.InnerJoin, nil,
@@ -1527,8 +1528,8 @@ func (planner *SelectPlanner) buildMergeJoinPlans(ts, outerTable, innerTable *Ta
 		// The generated plan is compared with existing plan of same presorted
 		// key, and the cheaper one is kept.
 		if p := ts.plans.GetOPlan(key); p == nil || overallCost < p.Cost.OverallCost {
-			outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
-			innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+			outerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base1ID, cond.Table1ID)]
+			innerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base2ID, cond.Table2ID)]
 
 			plan := plans.NewMergeJoinPlan(
 				outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, mixPredicates(ts.predicates), ast.InnerJoin, nil,
@@ -1589,8 +1590,8 @@ func (planner *SelectPlanner) buildHashJoinPlans(ts, outerTable, innerTable *Tab
 	splan2 = oplan2
 	startupCost := splan1.Plan.Cost.StartUpCost + splan2.Plan.Cost.OverallCost + costHash(splan2.Plan.Cost.OutputRows)
 	overallCost := oplan1.Plan.Cost.OverallCost + oplan2.Plan.Cost.OverallCost + costHash(oplan2.Plan.Cost.OutputRows)
-	outerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base1ID, cond.Table1ID)]
-	innerJoinIndex := planner.qc.tableJoinIndex[TableKey(cond.Base2ID, cond.Table2ID)]
+	outerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base1ID, cond.Table1ID)]
+	innerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base2ID, cond.Table2ID)]
 
 	memSize := int64(oplan2.Plan.Cost.SizePerRow * oplan2.Plan.Cost.OutputRows * 2)
 	if hjMemTracker.CheckExceed(memSize) {
@@ -1743,7 +1744,7 @@ func (planner *SelectPlanner) buildDedupPlan(group *PlanGroup) *PlanGroup {
 	sortKeys, exprs := getSortKeysFromDistinct(planner.qc, planner.qc.selectList)
 	cartesianProduct := getCartesianProduct(planner.qc, sortKeys)
 	if len(sortKeys) > 0 && sortKeys[0].TableID != "" {
-		key = TableKey(sortKeys[0].BaseID, sortKeys[0].TableID, sortKeys[0].ColumnKey)
+		key = MakeTableKey(sortKeys[0].BaseID, sortKeys[0].TableID, sortKeys[0].ColumnKey)
 	}
 
 	if key != "" && group.GetSPlan(key) != nil {
@@ -1801,7 +1802,7 @@ func (planner *SelectPlanner) buildOrderPlan(group *PlanGroup) *PlanGroup {
 
 	sortKeys, exprs := getSortKeysFromOrder(planner.qc, planner.stmt.OrderBy)
 	if len(sortKeys) > 0 && sortKeys[0].TableID != "" {
-		key = TableKey(sortKeys[0].BaseID, sortKeys[0].TableID, sortKeys[0].ColumnKey)
+		key = MakeTableKey(sortKeys[0].BaseID, sortKeys[0].TableID, sortKeys[0].ColumnKey)
 	}
 
 	if key != "" && group.GetSPlan(key) != nil {

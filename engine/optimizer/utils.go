@@ -527,7 +527,7 @@ func getSortKey(qc *queryContext, baseID, tableID, columnKey string) plans.SortK
 	key.BaseID = baseID
 	key.TableID = tableID
 	key.ColumnKey = columnKey
-	key.JoinIndex = qc.tableJoinIndex[TableKey(baseID, tableID)]
+	key.JoinIndex = qc.tableJoinIndex[MakeTableKey(baseID, tableID)]
 	return key
 }
 
@@ -555,7 +555,7 @@ func getSortKeysFromGroup(qc *queryContext, group *ast.GroupByClause) (keys []pl
 				BaseID:          expr.BaseID,
 				TableID:         expr.TableID,
 				ColumnKey:       expr.Key,
-				JoinIndex:       qc.tableJoinIndex[TableKey(expr.BaseID, expr.TableID)],
+				JoinIndex:       qc.tableJoinIndex[MakeTableKey(expr.BaseID, expr.TableID)],
 				MultiValueGroup: singleGroup,
 			})
 		case *ast.FormulaExpr:
@@ -582,7 +582,7 @@ func getSortKeysFromOrder(qc *queryContext, order *ast.OrderByClause) (keys []pl
 				BaseID:    expr.BaseID,
 				TableID:   expr.TableID,
 				ColumnKey: expr.Key,
-				JoinIndex: qc.tableJoinIndex[TableKey(expr.BaseID, expr.TableID)],
+				JoinIndex: qc.tableJoinIndex[MakeTableKey(expr.BaseID, expr.TableID)],
 				SortMap:   sortMap,
 				Reverse:   item.Desc,
 			})
@@ -647,7 +647,7 @@ func getSortKeysFromDistinct(qc *queryContext, fields []*ast.SelectField) (keys 
 				BaseID:    expr.BaseID,
 				TableID:   expr.TableID,
 				ColumnKey: expr.Key,
-				JoinIndex: qc.tableJoinIndex[TableKey(expr.BaseID, expr.TableID)],
+				JoinIndex: qc.tableJoinIndex[MakeTableKey(expr.BaseID, expr.TableID)],
 			})
 			exprs = append(exprs, field.Expr)
 		} else if field.Expr != nil {
