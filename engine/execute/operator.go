@@ -22,6 +22,8 @@ import (
 )
 
 var (
+	StopOpLoop error = errors.New("stop operator loop")
+
 	sortBufferDir string
 )
 
