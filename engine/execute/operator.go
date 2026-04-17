@@ -22,6 +22,9 @@ import (
 )
 
 var (
+	// When a yield function returns false, the operator must stop its loop and
+	// not call the yield function again. Use this error to break out of deeply
+	// nested yield call stacks.
 	StopOpLoop error = errors.New("stop operator loop")
 
 	sortBufferDir string
