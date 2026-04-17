@@ -79,7 +79,7 @@ func (op *LoopJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 		it := op.inputs.outerTableInput
 		for row := range it.Range() {
 			err = op.scanInners(row, yield)
-			if errors.Is(err, StopOpLoop) {
+			if errors.Is(err, ErrStopOpLoop) {
 				return nil
 			} else if err != nil {
 				return fmt.Errorf("loop join operator: failed to scan inners: %w", err)
@@ -217,7 +217,7 @@ func (op *LoopJoinOp) writeInnerRow(outerRow sqltypes.SQLRow, innerRow *sqltypes
 	evalExprs(row, op.plan.SelectList)
 
 	if !yield(row) {
-		return StopOpLoop
+		return ErrStopOpLoop
 	}
 
 	return nil
@@ -232,7 +232,7 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow, yield func(sq
 		row := op.joinRow(outerRow, sqltypes.NewJointRow())
 		evalExprs(row, op.plan.SelectList)
 		if !yield(row) {
-			return StopOpLoop
+			return ErrStopOpLoop
 		}
 		return nil
 	}
@@ -268,7 +268,7 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow, yield func(sq
 		row := op.joinRow(outerRow, sqltypes.NewJointRow())
 		evalExprs(row, op.plan.SelectList)
 		if !yield(row) {
-			return StopOpLoop
+			return ErrStopOpLoop
 		}
 		return nil
 	}
@@ -382,7 +382,7 @@ func (op *LoopJoinOp) writeLeftJoinInnerRow(outerRow sqltypes.SQLRow, innerRow *
 	evalExprs(row, op.plan.SelectList)
 
 	if !yield(row) {
-		return 0, StopOpLoop
+		return 0, ErrStopOpLoop
 	}
 
 	return 1, nil
@@ -482,7 +482,7 @@ func (op *MergeJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 			v2 := op.row2.Gets(op.plan.InnerJoinIndex, op.plan.InnerColumnKey)
 			if c := op.cmp(v1, v2); c < 0 {
 				err := op.mergeLeftJoinRow(op.row1, yield)
-				if errors.Is(err, StopOpLoop) {
+				if errors.Is(err, ErrStopOpLoop) {
 					return nil
 				} else if err != nil {
 					return err
@@ -495,7 +495,7 @@ func (op *MergeJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 			}
 
 			err := op.mergeInner(v1, next1, next2, yield)
-			if errors.Is(err, StopOpLoop) {
+			if errors.Is(err, ErrStopOpLoop) {
 				return nil
 			} else if err != nil {
 				return fmt.Errorf("merge join operator: %w", err)
@@ -505,7 +505,7 @@ func (op *MergeJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 		if op.plan.IsLeftJoin() && op.row1 != nil {
 			for op.row1 != nil {
 				err := op.mergeLeftJoinRow(op.row1, yield)
-				if errors.Is(err, StopOpLoop) {
+				if errors.Is(err, ErrStopOpLoop) {
 					return nil
 				} else if err != nil {
 					return err
@@ -581,7 +581,7 @@ func (op *MergeJoinOp) mergeInner(v any, next1, next2 func() (sqltypes.SQLRow, b
 			evalExprs(row, op.plan.SelectList)
 
 			if !yield(row) {
-				return StopOpLoop
+				return ErrStopOpLoop
 			}
 		}
 		if !matched {
@@ -608,7 +608,7 @@ func (op *MergeJoinOp) mergeLeftJoinRow(outerRow sqltypes.SQLRow, yield func(sql
 	evalExprs(row, op.plan.SelectList)
 
 	if !yield(row) {
-		return StopOpLoop
+		return ErrStopOpLoop
 	}
 
 	return nil
@@ -677,7 +677,7 @@ func (op *HashJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 		it := op.inputs[0]
 		for outerRow := range it.Range() {
 			err := op.getInner(outerRow, yield)
-			if errors.Is(err, StopOpLoop) {
+			if errors.Is(err, ErrStopOpLoop) {
 				return nil
 			} else if err != nil {
 				return err
@@ -766,7 +766,7 @@ func (op *HashJoinOp) getInnerByValue(outerRow sqltypes.SQLRow, v any, yield fun
 		evalExprs(row, op.plan.SelectList)
 
 		if !yield(row) {
-			return StopOpLoop
+			return ErrStopOpLoop
 		}
 	}
 
@@ -782,7 +782,7 @@ func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow, yield func(sqlt
 		row := op.joinRow(outerRow, sqltypes.NewJointRow())
 		evalExprs(row, op.plan.SelectList)
 		if !yield(row) {
-			return StopOpLoop
+			return ErrStopOpLoop
 		}
 		return nil
 	}
@@ -821,7 +821,7 @@ func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow, yield func(sqlt
 		evalExprs(row, op.plan.SelectList)
 
 		if !yield(row) {
-			return StopOpLoop
+			return ErrStopOpLoop
 		}
 	}
 
@@ -847,7 +847,7 @@ func (op *HashJoinOp) getLeftJoinInnerByValue(outerRow sqltypes.SQLRow, v any, y
 		evalExprs(row, op.plan.SelectList)
 
 		if !yield(row) {
-			return matched, StopOpLoop
+			return matched, ErrStopOpLoop
 		}
 	}
 

@@ -95,14 +95,14 @@ func (op *DedupOp) partialSortedDedup(yield func(sqltypes.SQLRow) bool) error {
 					return fmt.Errorf("dedup operator: %w", err)
 				}
 				err := op.dedupExternalRows(yield)
-				if errors.Is(err, StopOpLoop) {
+				if errors.Is(err, ErrStopOpLoop) {
 					return nil
 				} else if err != nil {
 					return fmt.Errorf("dedup operator: %w", err)
 				}
 			} else {
 				err := op.dedupBufferedRows(yield)
-				if errors.Is(err, StopOpLoop) {
+				if errors.Is(err, ErrStopOpLoop) {
 					return nil
 				} else if err != nil {
 					return fmt.Errorf("dedup operator: %w", err)
@@ -151,14 +151,14 @@ func (op *DedupOp) unsortedDedup(yield func(sqltypes.SQLRow) bool) error {
 			return fmt.Errorf("dedup operator: %w", err)
 		}
 		err := op.dedupExternalRows(yield)
-		if errors.Is(err, StopOpLoop) {
+		if errors.Is(err, ErrStopOpLoop) {
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("dedup operator: %w", err)
 		}
 	} else {
 		err := op.dedupBufferedRows(yield)
-		if errors.Is(err, StopOpLoop) {
+		if errors.Is(err, ErrStopOpLoop) {
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("dedup operator: %w", err)
@@ -187,7 +187,7 @@ func (op *DedupOp) dedupExternalRows(yield func(sqltypes.SQLRow) bool) error {
 		}
 
 		if !yield(prev) {
-			return StopOpLoop
+			return ErrStopOpLoop
 		}
 	}
 	return nil
@@ -201,7 +201,7 @@ func (op *DedupOp) dedupBufferedRows(yield func(sqltypes.SQLRow) bool) error {
 	for i, row := range op.bc.buf {
 		if i+1 == len(op.bc.buf) || op.less(row, op.bc.buf[i+1]) {
 			if !yield(row) {
-				return StopOpLoop
+				return ErrStopOpLoop
 			}
 		}
 	}

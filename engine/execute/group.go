@@ -131,7 +131,7 @@ func (op *SortGroupOp) fullSortedGroup(yield func(sqltypes.SQLRow) bool) error {
 
 		if nextValue == nil || op.less(currValue, nextValue) {
 			err := op.sendAggregatedRow(currValue, aggs, yield)
-			if errors.Is(err, StopOpLoop) {
+			if errors.Is(err, ErrStopOpLoop) {
 				return nil
 			} else if err != nil {
 				return fmt.Errorf("group operator: %w", err)
@@ -182,14 +182,14 @@ func (op *SortGroupOp) partialSortedGroup(yield func(sqltypes.SQLRow) bool) erro
 					return fmt.Errorf("group operator: %w", err)
 				}
 				err := op.groupExternalRows(yield)
-				if errors.Is(err, StopOpLoop) {
+				if errors.Is(err, ErrStopOpLoop) {
 					return nil
 				} else if err != nil {
 					return fmt.Errorf("group operator: %w", err)
 				}
 			} else {
 				err := op.groupBufferedRows(yield)
-				if errors.Is(err, StopOpLoop) {
+				if errors.Is(err, ErrStopOpLoop) {
 					return nil
 				} else if err != nil {
 					return fmt.Errorf("group operator: %w", err)
@@ -239,14 +239,14 @@ func (op *SortGroupOp) unsortedGroup(yield func(sqltypes.SQLRow) bool) error {
 			return fmt.Errorf("group operator: %w", err)
 		}
 		err := op.groupExternalRows(yield)
-		if errors.Is(err, StopOpLoop) {
+		if errors.Is(err, ErrStopOpLoop) {
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("group operator: %w", err)
 		}
 	} else {
 		err := op.groupBufferedRows(yield)
-		if errors.Is(err, StopOpLoop) {
+		if errors.Is(err, ErrStopOpLoop) {
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("group operator: %w", err)
@@ -354,7 +354,7 @@ func (op *SortGroupOp) sendAggregatedRow(row sqltypes.SQLRow, aggs []ast.AggFunc
 	}
 
 	if !yield(out) {
-		return StopOpLoop
+		return ErrStopOpLoop
 	}
 	return nil
 }

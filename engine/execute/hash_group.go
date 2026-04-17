@@ -136,7 +136,7 @@ func (op *HashGroupOp) group(yield func(sqltypes.SQLRow) bool) error {
 			item.row.Set(fn.Text(), outputAggNode(fn))
 		}
 		err := op.sendAggregatedRow(item.row, yield)
-		if errors.Is(err, StopOpLoop) {
+		if errors.Is(err, ErrStopOpLoop) {
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("hash group operator: %w", err)
@@ -187,7 +187,7 @@ func (op *HashGroupOp) sendAggregatedRow(out sqltypes.SQLRow, yield func(sqltype
 	}
 
 	if !yield(out) {
-		return StopOpLoop
+		return ErrStopOpLoop
 	}
 	return nil
 }
