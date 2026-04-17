@@ -303,7 +303,7 @@ func (table *Table) unmarshalRow(data []byte, pkey uint64, tx fkv.Txn) (sqltypes
 		fieldName := protoreflect.Name("_" + column.Key)
 		value := sqltypes.UnmarshalPbField(data, rowDesc, fieldName)
 		row[column.Key] = value
-		if column.NeedChunk() && value == nil {
+		if column.NeedChunk() && (value == nil || value == true) {
 			prefix := makeChunkPrefixKey(table.Id, column.Key, pkey)
 			valsList, err := tx.GetRangeValues([][]byte{prefix})
 			if err != nil {
