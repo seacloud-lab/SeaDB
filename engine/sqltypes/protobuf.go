@@ -478,6 +478,10 @@ func decodeListValue(value *schemapb.ListValue) (Kind, any, error) {
 		return KindSlice, nil, nil
 	}
 
+	if len(value.Values) == 0 {
+		return KindSlice, nil, nil
+	}
+
 	kind := KindDefault
 	elements := make([]any, len(value.Values))
 	for i, e := range value.Values {
