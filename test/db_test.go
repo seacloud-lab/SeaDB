@@ -1164,6 +1164,38 @@ func Example_where_67() {
 	// null | null | null | null | null
 }
 
+func Example_where_68() {
+	run("SELECT _pk, list_text FROM tb_name WHERE id IS NULL;")
+	// Unordered output:
+	// 6 | null
+}
+
+func Example_where_69() {
+	run("SELECT _pk, list_text FROM tb_name WHERE id IS NOT NULL;")
+	// Unordered output:
+	// 1 | ["111","222"]
+	// 2 | ["333"]
+	// 3 | null
+	// 4 | ["111"]
+	// 5 | null
+}
+
+func Example_where_70() {
+	run("SELECT _pk, id FROM tb_name WHERE list_text IS NULL;")
+	// Unordered output:
+	// 3 | "111"
+	// 5 | "333"
+	// 6 | null
+}
+
+func Example_where_71() {
+	run("SELECT _pk, id FROM tb_name WHERE list_text IS NOT NULL;")
+	// Unordered output:
+	// 1 | "444"
+	// 2 | "555"
+	// 4 | "222"
+}
+
 func Example_where_int_1() {
 	run("SELECT id FROM tb_name WHERE sum_int = 3;")
 	// Unordered output:

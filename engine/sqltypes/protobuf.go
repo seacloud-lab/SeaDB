@@ -478,6 +478,10 @@ func decodeListValue(value *schemapb.ListValue) (Kind, any, error) {
 		return KindSlice, nil, nil
 	}
 
+	if len(value.Values) == 0 {
+		return KindSlice, nil, nil
+	}
+
 	kind := KindDefault
 	elements := make([]any, len(value.Values))
 	for i, e := range value.Values {
@@ -502,7 +506,9 @@ func decodeChunkOrValue(value *schemapb.ChunkOrValue) any {
 
 	switch x := value.Data.(type) {
 	case *schemapb.ChunkOrValue_InlineChunk:
-		return nil
+		// Return true as a placeholder. When this column is only accessed by IsNullEpxr, the expr will get this placeholder.
+		// If the column is accessed by other epxr's, its value will be retrieved from KVRow.ChunkValue.
+		return true
 	case *schemapb.ChunkOrValue_InlineValue:
 		_, v, err := DecodePbValue(x.InlineValue)
 		if err != nil {

@@ -1153,6 +1153,12 @@ func extractRefColumnsFromExpr(qc *queryContext, tcs map[TableColumn]int, node a
 				tcs[tc] = 1
 			}
 			expr.JoinIndex = qc.tableJoinIndex[MakeTableKey(expr.BaseID, expr.TableID)]
+		case *ast.IsNullExpr:
+			// RefColumns is only used to determine which columns need to be cached and which chunks need to be loaded.
+			// Columns that are referenced solely by ast.IsNullExpr do not need to have their values fetched or stored, and therefore do not need to be added to RefColumns.
+			if _, ok := expr.Expr.(*ast.ColumnNameExpr); ok {
+				return false
+			}
 		}
 		return true
 	})

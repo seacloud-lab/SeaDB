@@ -655,7 +655,7 @@ func unmarshalRow(table *Table, data []byte, pk uint64) (sqltypes.Row, error) {
 		if val != nil {
 			row[col.Key] = val
 		}
-		if col.NeedChunk() && val == nil {
+		if col.NeedChunk() && (val == nil || val == true) {
 			prefix := makeChunkPrefixKey(tableId, col.Key, pk)
 			valsList, err := tx.GetRangeValues([][]byte{prefix})
 			if err != nil {
