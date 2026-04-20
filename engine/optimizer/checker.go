@@ -499,16 +499,16 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 		qc.TableName = name
 	}
 
-	qc.tableJoinIndex[TableKey(baseID, table.Id)] = *joinIndex
+	qc.tableJoinIndex[MakeTableKey(baseID, table.Id)] = *joinIndex
 	(*joinIndex)++
 
-	qc.tblCols[TableKey(baseID, name)] = table.ColumnsByName
+	qc.tblCols[MakeTableKey(baseID, name)] = table.ColumnsByName
 	if ref.AsName != "" {
 		qc.tblRefs[ref.AsName] = &ast.TableNameRef{
 			BaseID: baseID, ID: table.Id, Name: table.Name,
 		}
 	} else {
-		qc.tblRefs[TableKey(baseID, name)] = &ast.TableNameRef{
+		qc.tblRefs[MakeTableKey(baseID, name)] = &ast.TableNameRef{
 			BaseID: baseID, ID: table.Id, Name: table.Name,
 		}
 	}
@@ -572,11 +572,11 @@ func checkJoinOnExpr(qc *queryContext, rs ast.ResultSet) ([]string, []string, er
 		var tableName string
 		baseID := x.Name.Schema
 		name := x.Name.Name
-		colName := TableKey(baseID, name)
+		colName := MakeTableKey(baseID, name)
 		if x.AsName != "" {
 			tableName = x.AsName
 		} else {
-			tableName = TableKey(baseID, name)
+			tableName = MakeTableKey(baseID, name)
 		}
 		return []string{tableName}, []string{colName}, nil
 	}
@@ -647,7 +647,7 @@ func expandAsteriskField(qc *queryContext, stmt *ast.SelectStmt) ([]*ast.SelectF
 		} else if field.WildCard.Table != "" {
 			baseIDs = append(baseIDs, qc.kvBase.ID)
 			tableName := field.WildCard.Table
-			tblRef := qc.tblRefs[TableKey(qc.kvBase.ID, tableName)]
+			tblRef := qc.tblRefs[MakeTableKey(qc.kvBase.ID, tableName)]
 			if tblRef == nil {
 				// check alias of table name
 				tblRef = qc.tblRefs[tableName]
@@ -769,7 +769,7 @@ func produceProjection(qc *queryContext, index int, expr ast.ExprNode, convertKe
 	projection.BaseID = cname.BaseID
 	projection.TableID = cname.TableID
 	projection.ColumnKey = cname.Key
-	projection.JoinIndex = qc.tableJoinIndex[TableKey(cname.BaseID, cname.TableID)]
+	projection.JoinIndex = qc.tableJoinIndex[MakeTableKey(cname.BaseID, cname.TableID)]
 
 	if cname.Table == "" {
 		return &projection
@@ -872,7 +872,7 @@ func getColumnDataFromAggFunc(qc *queryContext, node ast.AggFuncNode) interface{
 	if !ok {
 		return nil
 	}
-	col := qc.tblCols[TableKey(cname.BaseID, cname.Table)][column.Name]
+	col := qc.tblCols[MakeTableKey(cname.BaseID, cname.Table)][column.Name]
 	return col.Data
 }
 
@@ -930,7 +930,7 @@ func checkSQLGroup(qc *queryContext, fields []*ast.SelectField, from *ast.TableR
 		if col.BaseID == "" {
 			key = col.Key
 		} else {
-			key = TableKey(col.BaseID, col.TableID, col.Key)
+			key = MakeTableKey(col.BaseID, col.TableID, col.Key)
 		}
 		qc.groupMap[key] = i
 
@@ -959,7 +959,7 @@ func checkSQLGroup(qc *queryContext, fields []*ast.SelectField, from *ast.TableR
 		if col.BaseID == "" {
 			key = col.Key
 		} else {
-			key = TableKey(col.BaseID, col.TableID, col.Key)
+			key = MakeTableKey(col.BaseID, col.TableID, col.Key)
 		}
 		if _, ok := qc.groupMap[key]; !ok {
 			err := fmt.Errorf("columns in group by should match columns in select")
@@ -990,12 +990,12 @@ func checkSQLHaving(qc *queryContext, having *ast.HavingClause) error {
 			if x.BaseID == "" {
 				key = x.Key
 			} else {
-				key = TableKey(x.BaseID, x.TableID, x.Key)
+				key = MakeTableKey(x.BaseID, x.TableID, x.Key)
 			}
 			if _, ok := qc.groupMap[key]; !ok {
 				outputKey := x.Key
 				if x.BaseID != "" {
-					outputKey = TableKey(x.BaseID, x.Table, x.Name)
+					outputKey = MakeTableKey(x.BaseID, x.Table, x.Name)
 				}
 				err = fmt.Errorf("column \"%v\" must appear in the GROUP BY clause or be used in an aggregate function", outputKey)
 				return false
@@ -1093,7 +1093,7 @@ func extractRefColumns(qc *queryContext, stmt *ast.SelectStmt) error {
 	}
 
 	for tc := range refColumns {
-		key := TableKey(tc.BaseID, tc.TableName)
+		key := MakeTableKey(tc.BaseID, tc.TableName)
 		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
 	}
 
@@ -1101,7 +1101,7 @@ func extractRefColumns(qc *queryContext, stmt *ast.SelectStmt) error {
 		if count <= 1 {
 			continue
 		}
-		key := TableKey(tc.BaseID, tc.TableName)
+		key := MakeTableKey(tc.BaseID, tc.TableName)
 		reusedColumnIndex, ok := qc.ReusedColumns[key]
 		if !ok {
 			reusedColumnIndex = make(map[string]int)
@@ -1114,7 +1114,7 @@ func extractRefColumns(qc *queryContext, stmt *ast.SelectStmt) error {
 	}
 
 	for tc := range filterColumns {
-		key := TableKey(tc.BaseID, tc.TableName)
+		key := MakeTableKey(tc.BaseID, tc.TableName)
 		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
 	}
 
@@ -1139,7 +1139,7 @@ func extractRefColumnsFromExpr(qc *queryContext, tcs map[TableColumn]int, node a
 				} else {
 					tcs[tc] = 1
 				}
-				expr.JoinIndex = qc.tableJoinIndex[TableKey(expr.BaseID, expr.TableID)]
+				expr.JoinIndex = qc.tableJoinIndex[MakeTableKey(expr.BaseID, expr.TableID)]
 			}
 		case *formulaAST.SQLColumnExpr:
 			tc := TableColumn{
@@ -1152,7 +1152,7 @@ func extractRefColumnsFromExpr(qc *queryContext, tcs map[TableColumn]int, node a
 			} else {
 				tcs[tc] = 1
 			}
-			expr.JoinIndex = qc.tableJoinIndex[TableKey(expr.BaseID, expr.TableID)]
+			expr.JoinIndex = qc.tableJoinIndex[MakeTableKey(expr.BaseID, expr.TableID)]
 		}
 		return true
 	})
@@ -1330,7 +1330,7 @@ func checkJoinConditions(qc *queryContext, refs []ast.ResultSet) error {
 }
 
 func traverseJoinTables(qc *queryContext, baseID, tableName string, exploredTables map[string]struct{}) {
-	key := TableKey(baseID, tableName)
+	key := MakeTableKey(baseID, tableName)
 	if _, ok := exploredTables[key]; !ok {
 		exploredTables[key] = struct{}{}
 	} else {
@@ -1409,9 +1409,9 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 
 	if stmt.Where != nil {
 		refs := make(map[string]*ast.TableNameRef)
-		refs[TableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
+		refs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
 		tblCols := make(map[string]sqltypes.Columns)
-		tblCols[TableKey(qc.kvBase.ID, name)] = table.ColumnsByName
+		tblCols[MakeTableKey(qc.kvBase.ID, name)] = table.ColumnsByName
 		_, _, err = stmt.Where.Check(refs, tblCols, nil)
 		if err != nil {
 			return err
@@ -1421,7 +1421,7 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 	refColumns := make(map[TableColumn]int)
 	extractRefColumnsFromExpr(qc, refColumns, stmt.Where)
 	for tc := range refColumns {
-		key := TableKey(qc.kvBase.ID, tc.TableName)
+		key := MakeTableKey(qc.kvBase.ID, tc.TableName)
 		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
 		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
 	}
@@ -1465,9 +1465,9 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 
 	if stmt.Where != nil {
 		refs := make(map[string]*ast.TableNameRef)
-		refs[TableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
+		refs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
 		tblCols := make(map[string]sqltypes.Columns)
-		tblCols[TableKey(qc.kvBase.ID, name)] = table.ColumnsByName
+		tblCols[MakeTableKey(qc.kvBase.ID, name)] = table.ColumnsByName
 		_, _, err = stmt.Where.Check(refs, tblCols, nil)
 		if err != nil {
 			return err
@@ -1477,7 +1477,7 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 	refColumns := make(map[TableColumn]int)
 	extractRefColumnsFromExpr(qc, refColumns, stmt.Where)
 	for tc := range refColumns {
-		key := TableKey(qc.kvBase.ID, tc.TableName)
+		key := MakeTableKey(qc.kvBase.ID, tc.TableName)
 		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
 		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
 	}

@@ -50,8 +50,8 @@ func (tree *JoinPlans) Find(elements ...*TableElement) (*TableSet, bool) {
 	}
 
 	sort.Slice(elements, func(i, j int) bool {
-		v1 := TableKey(elements[i].baseID, elements[i].tableID)
-		v2 := TableKey(elements[j].baseID, elements[j].tableID)
+		v1 := MakeTableKey(elements[i].baseID, elements[i].tableID)
+		v2 := MakeTableKey(elements[j].baseID, elements[j].tableID)
 		return v1 < v2
 	})
 	for _, tableSet := range tree.levels[len(elements)-1] {
@@ -90,8 +90,8 @@ func (tree *JoinTree) Find(elements ...*TableElement) (*JoinNode, bool) {
 	}
 
 	sort.Slice(elements, func(i, j int) bool {
-		v1 := TableKey(elements[i].baseID, elements[i].tableID)
-		v2 := TableKey(elements[j].baseID, elements[j].tableID)
+		v1 := MakeTableKey(elements[i].baseID, elements[i].tableID)
+		v2 := MakeTableKey(elements[j].baseID, elements[j].tableID)
 		return v1 < v2
 	})
 
@@ -165,8 +165,8 @@ type TableElement struct {
 
 func newTableSet(elements ...*TableElement) *TableSet {
 	sort.Slice(elements, func(i, j int) bool {
-		v1 := TableKey(elements[i].baseID, elements[i].tableID)
-		v2 := TableKey(elements[j].baseID, elements[j].tableID)
+		v1 := MakeTableKey(elements[i].baseID, elements[i].tableID)
+		v2 := MakeTableKey(elements[j].baseID, elements[j].tableID)
 		return v1 < v2
 	})
 	tableSet := new(TableSet)
@@ -312,10 +312,10 @@ func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, indexID string, i
 		cardinality      float64
 		joinsPerOuterRow float64
 
-		outerTableRowCount    = float64(tableStats[TableKey(cond.Base1ID, cond.Table1ID)].RowCount)
-		innerTableRowCount    = float64(tableStats[TableKey(cond.Base2ID, cond.Table2ID)].RowCount)
-		innerTableSizePerRow  = tableStats[TableKey(cond.Base2ID, cond.Table2ID)].SizePerRow
-		innerIndexSizePerItem = tableStats[TableKey(cond.Base2ID, cond.Table2ID)].SizePerItem[indexID]
+		outerTableRowCount    = float64(tableStats[MakeTableKey(cond.Base1ID, cond.Table1ID)].RowCount)
+		innerTableRowCount    = float64(tableStats[MakeTableKey(cond.Base2ID, cond.Table2ID)].RowCount)
+		innerTableSizePerRow  = tableStats[MakeTableKey(cond.Base2ID, cond.Table2ID)].SizePerRow
+		innerIndexSizePerItem = tableStats[MakeTableKey(cond.Base2ID, cond.Table2ID)].SizePerItem[indexID]
 	)
 
 	count := getElementsCount(qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
@@ -358,7 +358,7 @@ func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, indexID string, i
 
 func contains(list []*TableElement, str string) bool {
 	for _, item := range list {
-		key := TableKey(item.baseID, item.tableID)
+		key := MakeTableKey(item.baseID, item.tableID)
 		if key == str {
 			return true
 		}
