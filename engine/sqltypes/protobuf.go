@@ -506,7 +506,8 @@ func decodeChunkOrValue(value *schemapb.ChunkOrValue) any {
 
 	switch x := value.Data.(type) {
 	case *schemapb.ChunkOrValue_InlineChunk:
-		// Return false when a chunk exists, which is used to optimize the ast.IsNullExpr.
+		// Return true as a placeholder. When this column is only accessed by IsNullEpxr, the expr will get this placeholder.
+		// If the column is accessed by other epxr's, its value will be retrieved from KVRow.ChunkValue.
 		return true
 	case *schemapb.ChunkOrValue_InlineValue:
 		_, v, err := DecodePbValue(x.InlineValue)
