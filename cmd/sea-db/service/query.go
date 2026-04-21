@@ -202,6 +202,11 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: err.Error(),
 				Code:    http.StatusRequestTimeout,
 			}
+		case fkv.IsTxConflict(err):
+			return &appError{
+				Message: "conflict with another transaction",
+				Code:    http.StatusConflict,
+			}
 		default:
 			return &appError{
 				Error:   err,
