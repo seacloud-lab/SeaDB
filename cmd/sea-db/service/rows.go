@@ -11,6 +11,7 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/gorilla/mux"
@@ -103,6 +104,13 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 	if !replace {
 		pks, err := kvTable.Insert(ctx, rows, nil)
 		if err != nil {
+			if fkv.IsTxConflict(err) {
+				return pks, len(pks), &appError{
+					Error:   fmt.Errorf("failed to insert rows to base %s: %w", uuid, err),
+					Message: "conflict with another transaction",
+					Code:    http.StatusConflict,
+				}
+			}
 			return pks, len(pks), &appError{
 				Error:   fmt.Errorf("failed to insert rows to base %s: %w", uuid, err),
 				Message: "internal server error",
@@ -114,6 +122,13 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 	} else {
 		pks, err := kvTable.Replace(ctx, rows, nil)
 		if err != nil {
+			if fkv.IsTxConflict(err) {
+				return pks, len(pks), &appError{
+					Error:   fmt.Errorf("failed to replace rows to base %s: %w", uuid, err),
+					Message: "conflict with another transaction",
+					Code:    http.StatusConflict,
+				}
+			}
 			return pks, len(pks), &appError{
 				Error:   fmt.Errorf("failed to replace rows to base %s: %w", uuid, err),
 				Message: "internal server error",
@@ -304,6 +319,13 @@ func updateRows(ctx context.Context, token, uid, uuid, tableId, tableName string
 
 	err = bmTable.Update(ctx, bmUpdatedRows, nil)
 	if err != nil {
+		if fkv.IsTxConflict(err) {
+			return &appError{
+				Error:   fmt.Errorf("failed to update rows in base %s from basemanager: %w", uuid, err),
+				Message: "conflict with another transaction",
+				Code:    http.StatusConflict,
+			}
+		}
 		return &appError{
 			Error:   fmt.Errorf("failed to update rows in base %s from basemanager: %w", uuid, err),
 			Message: "internal server error",
@@ -444,6 +466,13 @@ func deleteRows(ctx context.Context, token, uuid, tableId, tableName string, row
 
 	err = bmTable.Delete(ctx, rowPKs, nil)
 	if err != nil {
+		if fkv.IsTxConflict(err) {
+			return 0, &appError{
+				Error:   fmt.Errorf("failed to delete rows in base %s: %w", uuid, err),
+				Message: "conflict with another transaction",
+				Code:    http.StatusConflict,
+			}
+		}
 		return 0, &appError{
 			Error:   fmt.Errorf("failed to delete rows in base %s: %w", uuid, err),
 			Message: "internal server error",
