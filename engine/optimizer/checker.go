@@ -117,6 +117,7 @@ func (err CheckError) Is(target error) bool {
 
 func NewQueryContext(ctx context.Context, bases *Bases) *queryContext {
 	qc := &queryContext{
+		ctx:            ctx,
 		tblRefs:        make(map[string]*ast.TableNameRef),
 		tblCols:        make(map[string]sqltypes.Columns),
 		fieldAlias:     make(map[string]ast.AliasInfo),

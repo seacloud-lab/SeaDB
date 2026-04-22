@@ -2,7 +2,6 @@ package execute
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"iter"
 
@@ -77,12 +76,13 @@ func (op *LoopJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 		defer op.cal.Close()
 
 		it := op.inputs.outerTableInput
+		it = utils.Interrupt(it, op.ctx)
 		for row := range it.Range() {
-			err = op.scanInners(row, yield)
-			if errors.Is(err, ErrStopOpLoop) {
-				return nil
-			} else if err != nil {
+			stop, err := op.scanInners(row, yield)
+			if err != nil {
 				return fmt.Errorf("loop join operator: failed to scan inners: %w", err)
+			} else if stop {
+				return nil
 			}
 		}
 		if it.Error() != nil {
@@ -93,54 +93,58 @@ func (op *LoopJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 	})
 }
 
-func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) error {
+func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) (bool, error) {
 	if op.plan.IsLeftJoin() {
 		return op.scanLeftJoinInners(outerRow, yield)
 	}
 	v1 := outerRow.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
 	// skip matching NULL values
 	if sqltypes.IsNull(v1) {
-		return nil
+		return false, nil
 	}
 
 	if op.plan.OpType == plan.JoinOpIn && !op.isInnerListColumn {
 		slice, ok := v1.(*sqltypes.SQLSlice)
 		if !ok || len(slice.Elements) == 0 {
-			return nil
+			return false, nil
 		}
 		for _, v := range slice.Elements {
-			err := op.scanInnersByValue(outerRow, v, yield)
+			stop, err := op.scanInnersByValue(outerRow, v, yield)
 			if err != nil {
-				return err
+				return false, err
+			} else if stop {
+				return true, nil
 			}
 		}
-		return nil
+		return false, nil
 	} else {
 		return op.scanInnersByValue(outerRow, v1, yield)
 	}
 }
 
-func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any, yield func(sqltypes.SQLRow) bool) error {
+func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any, yield func(sqltypes.SQLRow) bool) (bool, error) {
 	if op.kvIndex.IsPrimaryKey() {
 		it := op.kvIndex.ScanPrimaryKey(op.rowMeta, []any{v}, false, op.tx)
+		it = utils.Interrupt(it, op.ctx)
 		for row := range it.Range() {
 			v1 := row.Get(op.plan.InnerColumnKey)
 			if op.cmp(v1, v) != 0 {
 				break
 			}
-			err := op.writeInnerRow(outerRow, row, yield)
-			if err != nil {
-				return err
+			stop := op.writeInnerRow(outerRow, row, yield)
+			if stop {
+				return true, nil
 			}
 		}
 		if it.Error() != nil {
-			return fmt.Errorf("failed to scan index values: %w", it.Error())
+			return false, fmt.Errorf("failed to scan index values: %w", it.Error())
 		}
 
-		return nil
+		return false, nil
 	} else {
 		var pkeys []uint64
 		it := op.kvIndex.Scan([]any{v}, false, op.tx)
+		it = utils.Interrupt(it, op.ctx)
 		for item := range it.Range() {
 			v1 := item.Value[op.plan.InnerColumnKey]
 			if op.cmp(v1, v) != 0 {
@@ -149,47 +153,51 @@ func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any, yield f
 			pkeys = append(pkeys, item.Key)
 
 			if len(pkeys) >= vectorizedFetchRows {
-				err := op.fetchRows(outerRow, pkeys, yield)
+				stop, err := op.fetchRows(outerRow, pkeys, yield)
 				if err != nil {
-					return err
+					return false, err
+				} else if stop {
+					return true, nil
 				}
 				pkeys = nil
 			}
 		}
 		if it.Error() != nil {
-			return fmt.Errorf("failed to scan index: %w", it.Error())
+			return false, fmt.Errorf("failed to scan index: %w", it.Error())
 		}
 
 		if len(pkeys) > 0 {
-			err := op.fetchRows(outerRow, pkeys, yield)
+			stop, err := op.fetchRows(outerRow, pkeys, yield)
 			if err != nil {
-				return err
+				return false, err
+			} else if stop {
+				return true, nil
 			}
 		}
 
-		return nil
+		return false, nil
 	}
 }
 
-func (op *LoopJoinOp) fetchRows(outerRow sqltypes.SQLRow, pkeys []uint64, yield func(sqltypes.SQLRow) bool) error {
+func (op *LoopJoinOp) fetchRows(outerRow sqltypes.SQLRow, pkeys []uint64, yield func(sqltypes.SQLRow) bool) (bool, error) {
 	innerRows, err := op.kvTable.ReadRows(pkeys, op.rowMeta, op.tx)
 	if err != nil {
-		return fmt.Errorf("failed to read rows: %w", err)
+		return false, fmt.Errorf("failed to read rows: %w", err)
 	}
 
 	for _, innerRow := range innerRows {
-		err := op.writeInnerRow(outerRow, innerRow, yield)
-		if err != nil {
-			return err
+		stop := op.writeInnerRow(outerRow, innerRow, yield)
+		if stop {
+			return true, nil
 		}
 	}
 
-	return nil
+	return false, nil
 }
 
-func (op *LoopJoinOp) writeInnerRow(outerRow sqltypes.SQLRow, innerRow *sqltypes.KVRow, yield func(sqltypes.SQLRow) bool) error {
+func (op *LoopJoinOp) writeInnerRow(outerRow sqltypes.SQLRow, innerRow *sqltypes.KVRow, yield func(sqltypes.SQLRow) bool) bool {
 	if innerRow == nil {
-		return nil
+		return false
 	}
 
 	if op.cal != nil {
@@ -197,7 +205,7 @@ func (op *LoopJoinOp) writeInnerRow(outerRow sqltypes.SQLRow, innerRow *sqltypes
 	}
 
 	if !op.satisfy(op.plan.InnerTableFilter, innerRow) {
-		return nil
+		return false
 	}
 
 	if op.cal != nil {
@@ -207,34 +215,30 @@ func (op *LoopJoinOp) writeInnerRow(outerRow sqltypes.SQLRow, innerRow *sqltypes
 	row := op.joinRow(outerRow, innerRow)
 
 	if !op.satisfy(op.plan.OnFilter, row) {
-		return nil
+		return false
 	}
 
 	if !op.satisfy(op.plan.MultiTableFilter, row) {
-		return nil
+		return false
 	}
 
 	evalExprs(row, op.plan.SelectList)
 
-	if !yield(row) {
-		return ErrStopOpLoop
-	}
-
-	return nil
+	return !yield(row)
 }
 
-func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) error {
+func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) (bool, error) {
 	v1 := outerRow.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
 	if sqltypes.IsNull(v1) {
 		if !op.satisfy(op.plan.MultiTableFilter, outerRow) {
-			return nil
+			return false, nil
 		}
 		row := op.joinRow(outerRow, sqltypes.NewJointRow())
 		evalExprs(row, op.plan.SelectList)
 		if !yield(row) {
-			return ErrStopOpLoop
+			return true, nil
 		}
-		return nil
+		return false, nil
 	}
 
 	matched := false
@@ -242,9 +246,11 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow, yield func(sq
 		slice, ok := v1.(*sqltypes.SQLSlice)
 		if ok {
 			for _, v := range slice.Elements {
-				n, err := op.scanLeftJoinInnersByValue(outerRow, v, yield)
+				n, stop, err := op.scanLeftJoinInnersByValue(outerRow, v, yield)
 				if err != nil {
-					return err
+					return false, err
+				} else if stop {
+					return true, nil
 				}
 				if n {
 					matched = true
@@ -252,9 +258,11 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow, yield func(sq
 			}
 		}
 	} else {
-		n, err := op.scanLeftJoinInnersByValue(outerRow, v1, yield)
+		n, stop, err := op.scanLeftJoinInnersByValue(outerRow, v1, yield)
 		if err != nil {
-			return err
+			return false, err
+		} else if stop {
+			return true, nil
 		}
 		if n {
 			matched = true
@@ -263,42 +271,44 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow, yield func(sq
 
 	if !matched {
 		if !op.satisfy(op.plan.MultiTableFilter, outerRow) {
-			return nil
+			return false, nil
 		}
 		row := op.joinRow(outerRow, sqltypes.NewJointRow())
 		evalExprs(row, op.plan.SelectList)
 		if !yield(row) {
-			return ErrStopOpLoop
+			return true, nil
 		}
-		return nil
+		return false, nil
 	}
 
-	return nil
+	return false, nil
 }
 
-func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any, yield func(sqltypes.SQLRow) bool) (bool, error) {
+func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any, yield func(sqltypes.SQLRow) bool) (bool, bool, error) {
 	matched := false
 	if op.kvIndex.IsPrimaryKey() {
 		it := op.kvIndex.ScanPrimaryKey(op.rowMeta, []any{v}, false, op.tx)
+		it = utils.Interrupt(it, op.ctx)
 		for row := range it.Range() {
 			v1 := row.Get(op.plan.InnerColumnKey)
 			if op.cmp(v1, v) != 0 {
 				break
 			}
-			n, err := op.writeLeftJoinInnerRow(outerRow, row, yield)
-			if err != nil {
-				return matched, err
+			n, stop := op.writeLeftJoinInnerRow(outerRow, row, yield)
+			if stop {
+				return matched, true, nil
 			}
 			if n > 0 {
 				matched = true
 			}
 		}
 		if it.Error() != nil {
-			return matched, fmt.Errorf("failed to scan index values: %w", it.Error())
+			return matched, false, fmt.Errorf("failed to scan index values: %w", it.Error())
 		}
 	} else {
 		var pkeys []uint64
 		it := op.kvIndex.Scan([]any{v}, false, op.tx)
+		it = utils.Interrupt(it, op.ctx)
 		for item := range it.Range() {
 			v1 := item.Value[op.plan.InnerColumnKey]
 			if op.cmp(v1, v) != 0 {
@@ -307,9 +317,11 @@ func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any,
 			pkeys = append(pkeys, item.Key)
 
 			if len(pkeys) >= vectorizedFetchRows {
-				n, err := op.fetchLeftJoinRows(outerRow, pkeys, yield)
+				n, stop, err := op.fetchLeftJoinRows(outerRow, pkeys, yield)
 				if err != nil {
-					return matched, err
+					return matched, false, err
+				} else if stop {
+					return matched, true, nil
 				}
 				if n > 0 {
 					matched = true
@@ -318,13 +330,15 @@ func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any,
 			}
 		}
 		if it.Error() != nil {
-			return matched, fmt.Errorf("failed to scan index: %w", it.Error())
+			return matched, false, fmt.Errorf("failed to scan index: %w", it.Error())
 		}
 
 		if len(pkeys) > 0 {
-			n, err := op.fetchLeftJoinRows(outerRow, pkeys, yield)
+			n, stop, err := op.fetchLeftJoinRows(outerRow, pkeys, yield)
 			if err != nil {
-				return matched, err
+				return matched, false, err
+			} else if stop {
+				return matched, true, nil
 			}
 			if n > 0 {
 				matched = true
@@ -332,30 +346,30 @@ func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any,
 		}
 	}
 
-	return matched, nil
+	return matched, false, nil
 }
 
-func (op *LoopJoinOp) fetchLeftJoinRows(outerRow sqltypes.SQLRow, pkeys []uint64, yield func(sqltypes.SQLRow) bool) (int, error) {
+func (op *LoopJoinOp) fetchLeftJoinRows(outerRow sqltypes.SQLRow, pkeys []uint64, yield func(sqltypes.SQLRow) bool) (int, bool, error) {
 	innerRows, err := op.kvTable.ReadRows(pkeys, op.rowMeta, op.tx)
 	if err != nil {
-		return 0, fmt.Errorf("failed to read rows: %w", err)
+		return 0, false, fmt.Errorf("failed to read rows: %w", err)
 	}
 
 	matched := 0
 	for _, innerRow := range innerRows {
-		n, err := op.writeLeftJoinInnerRow(outerRow, innerRow, yield)
-		if err != nil {
-			return 0, err
+		n, stop := op.writeLeftJoinInnerRow(outerRow, innerRow, yield)
+		if stop {
+			return 0, true, nil
 		}
 		matched += n
 	}
 
-	return matched, nil
+	return matched, false, nil
 }
 
-func (op *LoopJoinOp) writeLeftJoinInnerRow(outerRow sqltypes.SQLRow, innerRow *sqltypes.KVRow, yield func(sqltypes.SQLRow) bool) (int, error) {
+func (op *LoopJoinOp) writeLeftJoinInnerRow(outerRow sqltypes.SQLRow, innerRow *sqltypes.KVRow, yield func(sqltypes.SQLRow) bool) (int, bool) {
 	if innerRow == nil {
-		return 0, nil
+		return 0, false
 	}
 
 	if op.cal != nil {
@@ -363,7 +377,7 @@ func (op *LoopJoinOp) writeLeftJoinInnerRow(outerRow sqltypes.SQLRow, innerRow *
 	}
 
 	if !op.satisfy(op.plan.InnerTableFilter, innerRow) {
-		return 0, nil
+		return 0, false
 	}
 
 	if op.cal != nil {
@@ -372,20 +386,20 @@ func (op *LoopJoinOp) writeLeftJoinInnerRow(outerRow sqltypes.SQLRow, innerRow *
 
 	row := op.joinRow(outerRow, innerRow)
 	if !op.satisfy(op.plan.OnFilter, row) {
-		return 0, nil
+		return 0, false
 	}
 
 	if !op.satisfy(op.plan.MultiTableFilter, row) {
-		return 1, nil
+		return 1, false
 	}
 
 	evalExprs(row, op.plan.SelectList)
 
 	if !yield(row) {
-		return 0, ErrStopOpLoop
+		return 0, true
 	}
 
-	return 1, nil
+	return 1, false
 }
 
 // initIndexIter inits the index iterator if there are imported rows.
@@ -469,8 +483,10 @@ func (op *MergeJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 			op.cmp = sqltypes.CompareDescNL
 		}
 
-		next1, stop1 := iter.Pull(op.inputs[0].Range())
-		next2, stop2 := iter.Pull(op.inputs[1].Range())
+		it1 := utils.Interrupt(op.inputs[0], op.ctx)
+		it2 := utils.Interrupt(op.inputs[1], op.ctx)
+		next1, stop1 := iter.Pull(it1.Range())
+		next2, stop2 := iter.Pull(it2.Range())
 		defer stop1()
 		defer stop2()
 
@@ -481,11 +497,9 @@ func (op *MergeJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 			v1 := op.row1.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
 			v2 := op.row2.Gets(op.plan.InnerJoinIndex, op.plan.InnerColumnKey)
 			if c := op.cmp(v1, v2); c < 0 {
-				err := op.mergeLeftJoinRow(op.row1, yield)
-				if errors.Is(err, ErrStopOpLoop) {
+				stop := op.mergeLeftJoinRow(op.row1, yield)
+				if stop {
 					return nil
-				} else if err != nil {
-					return err
 				}
 				op.row1, _ = next1()
 				continue
@@ -494,38 +508,36 @@ func (op *MergeJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 				continue
 			}
 
-			err := op.mergeInner(v1, next1, next2, yield)
-			if errors.Is(err, ErrStopOpLoop) {
-				return nil
-			} else if err != nil {
+			stop, err := op.mergeInner(v1, next1, next2, yield)
+			if err != nil {
 				return fmt.Errorf("merge join operator: %w", err)
+			} else if stop {
+				return nil
 			}
 		}
 
 		if op.plan.IsLeftJoin() && op.row1 != nil {
 			for op.row1 != nil {
-				err := op.mergeLeftJoinRow(op.row1, yield)
-				if errors.Is(err, ErrStopOpLoop) {
+				stop := op.mergeLeftJoinRow(op.row1, yield)
+				if stop {
 					return nil
-				} else if err != nil {
-					return err
 				}
 				op.row1, _ = next1()
 			}
 		}
 
-		if op.inputs[0].Error() != nil {
-			return fmt.Errorf("merge join operator: %w", op.inputs[0].Error())
+		if it1.Error() != nil {
+			return fmt.Errorf("merge join operator: %w", it1.Error())
 		}
-		if op.inputs[1].Error() != nil {
-			return fmt.Errorf("merge join operator: %w", op.inputs[1].Error())
+		if it2.Error() != nil {
+			return fmt.Errorf("merge join operator: %w", it2.Error())
 		}
 
 		return nil
 	})
 }
 
-func (op *MergeJoinOp) mergeInner(v any, next1, next2 func() (sqltypes.SQLRow, bool), yield func(sqltypes.SQLRow) bool) error {
+func (op *MergeJoinOp) mergeInner(v any, next1, next2 func() (sqltypes.SQLRow, bool), yield func(sqltypes.SQLRow) bool) (bool, error) {
 	buf := newFifoBuffer(SortBufferThreshold)
 	defer buf.Close()
 
@@ -539,7 +551,7 @@ func (op *MergeJoinOp) mergeInner(v any, next1, next2 func() (sqltypes.SQLRow, b
 
 		err := buf.Push(innerRow)
 		if err != nil {
-			return fmt.Errorf("failed to push row: %w", err)
+			return false, fmt.Errorf("failed to push row: %w", err)
 		}
 	}
 
@@ -553,14 +565,14 @@ func (op *MergeJoinOp) mergeInner(v any, next1, next2 func() (sqltypes.SQLRow, b
 
 		err := buf.Rewind()
 		if err != nil {
-			return fmt.Errorf("failed to rewind buffer: %w", err)
+			return false, fmt.Errorf("failed to rewind buffer: %w", err)
 		}
 
 		matched := false
 		for {
 			item, err := buf.Pop()
 			if err != nil {
-				return fmt.Errorf("failed to pop row: %w", err)
+				return false, fmt.Errorf("failed to pop row: %w", err)
 			} else if item == nil {
 				break
 			}
@@ -581,37 +593,33 @@ func (op *MergeJoinOp) mergeInner(v any, next1, next2 func() (sqltypes.SQLRow, b
 			evalExprs(row, op.plan.SelectList)
 
 			if !yield(row) {
-				return ErrStopOpLoop
+				return true, nil
 			}
 		}
 		if !matched {
-			err := op.mergeLeftJoinRow(outerRow, yield)
-			if err != nil {
-				return err
+			stop := op.mergeLeftJoinRow(outerRow, yield)
+			if stop {
+				return true, nil
 			}
 		}
 	}
 
-	return nil
+	return false, nil
 }
 
-func (op *MergeJoinOp) mergeLeftJoinRow(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) error {
+func (op *MergeJoinOp) mergeLeftJoinRow(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) bool {
 	if !op.plan.IsLeftJoin() {
-		return nil
+		return false
 	}
 
 	row := op.joinRow(outerRow, sqltypes.NewJointRow())
 	if !op.satisfy(op.plan.Filter, row) {
-		return nil
+		return false
 	}
 
 	evalExprs(row, op.plan.SelectList)
 
-	if !yield(row) {
-		return ErrStopOpLoop
-	}
-
-	return nil
+	return !yield(row)
 }
 
 func (op *MergeJoinOp) joinRow(outerRow, innerRow sqltypes.SQLRow) *sqltypes.JointRow {
@@ -674,13 +682,11 @@ func (op *HashJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 			return fmt.Errorf("failed to build hash table: %v", err)
 		}
 
-		it := op.inputs[0]
+		it := utils.Interrupt(op.inputs[0], op.ctx)
 		for outerRow := range it.Range() {
-			err := op.getInner(outerRow, yield)
-			if errors.Is(err, ErrStopOpLoop) {
+			stop := op.getInner(outerRow, yield)
+			if stop {
 				return nil
-			} else if err != nil {
-				return err
 			}
 		}
 		if it.Error() != nil {
@@ -712,7 +718,7 @@ func (op *HashJoinOp) build() error {
 
 	op.ht = NewHashTable(column.Kind)
 
-	it := op.inputs[1]
+	it := utils.Interrupt(op.inputs[1], op.ctx)
 	for row := range it.Range() {
 		value := row.Gets(op.plan.InnerJoinIndex, op.plan.InnerColumnKey)
 		op.ht.Set(value, row)
@@ -724,33 +730,33 @@ func (op *HashJoinOp) build() error {
 	return nil
 }
 
-func (op *HashJoinOp) getInner(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) error {
+func (op *HashJoinOp) getInner(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) bool {
 	if op.plan.IsLeftJoin() {
 		return op.getLeftJoinInner(outerRow, yield)
 	}
 	v := outerRow.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
 	if sqltypes.IsNull(v) {
-		return nil
+		return false
 	}
 
 	if op.plan.OpType == plan.JoinOpIn {
 		slice, ok := v.(*sqltypes.SQLSlice)
 		if !ok {
-			return nil
+			return false
 		}
 		for _, e := range slice.Elements {
-			err := op.getInnerByValue(outerRow, e, yield)
-			if err != nil {
-				return err
+			stop := op.getInnerByValue(outerRow, e, yield)
+			if stop {
+				return true
 			}
 		}
-		return nil
+		return false
 	} else {
 		return op.getInnerByValue(outerRow, v, yield)
 	}
 }
 
-func (op *HashJoinOp) getInnerByValue(outerRow sqltypes.SQLRow, v any, yield func(sqltypes.SQLRow) bool) error {
+func (op *HashJoinOp) getInnerByValue(outerRow sqltypes.SQLRow, v any, yield func(sqltypes.SQLRow) bool) bool {
 	rows := op.ht.Get(v)
 	for _, innerRow := range rows {
 		row := op.joinRow(outerRow, innerRow)
@@ -766,25 +772,22 @@ func (op *HashJoinOp) getInnerByValue(outerRow sqltypes.SQLRow, v any, yield fun
 		evalExprs(row, op.plan.SelectList)
 
 		if !yield(row) {
-			return ErrStopOpLoop
+			return true
 		}
 	}
 
-	return nil
+	return false
 }
 
-func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) error {
+func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) bool {
 	v := outerRow.Gets(op.plan.OuterJoinIndex, op.plan.OuterColumnKey)
 	if sqltypes.IsNull(v) {
 		if !op.satisfy(op.plan.Filter, outerRow) {
-			return nil
+			return false
 		}
 		row := op.joinRow(outerRow, sqltypes.NewJointRow())
 		evalExprs(row, op.plan.SelectList)
-		if !yield(row) {
-			return ErrStopOpLoop
-		}
-		return nil
+		return !yield(row)
 	}
 
 	matched := false
@@ -793,9 +796,9 @@ func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow, yield func(sqlt
 		slice, ok := v.(*sqltypes.SQLSlice)
 		if ok {
 			for _, e := range slice.Elements {
-				n, err := op.getLeftJoinInnerByValue(outerRow, e, yield)
-				if err != nil {
-					return err
+				n, stop := op.getLeftJoinInnerByValue(outerRow, e, yield)
+				if stop {
+					return true
 				}
 				if n {
 					matched = true
@@ -803,9 +806,9 @@ func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow, yield func(sqlt
 			}
 		}
 	} else {
-		n, err := op.getLeftJoinInnerByValue(outerRow, v, yield)
-		if err != nil {
-			return err
+		n, stop := op.getLeftJoinInnerByValue(outerRow, v, yield)
+		if stop {
+			return true
 		}
 		if n {
 			matched = true
@@ -815,20 +818,20 @@ func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow, yield func(sqlt
 	if !matched {
 		row := op.joinRow(outerRow, sqltypes.NewJointRow())
 		if !op.satisfy(op.plan.Filter, row) {
-			return nil
+			return false
 		}
 
 		evalExprs(row, op.plan.SelectList)
 
 		if !yield(row) {
-			return ErrStopOpLoop
+			return true
 		}
 	}
 
-	return nil
+	return false
 }
 
-func (op *HashJoinOp) getLeftJoinInnerByValue(outerRow sqltypes.SQLRow, v any, yield func(sqltypes.SQLRow) bool) (bool, error) {
+func (op *HashJoinOp) getLeftJoinInnerByValue(outerRow sqltypes.SQLRow, v any, yield func(sqltypes.SQLRow) bool) (bool, bool) {
 	matched := false
 
 	rows := op.ht.Get(v)
@@ -847,11 +850,11 @@ func (op *HashJoinOp) getLeftJoinInnerByValue(outerRow sqltypes.SQLRow, v any, y
 		evalExprs(row, op.plan.SelectList)
 
 		if !yield(row) {
-			return matched, ErrStopOpLoop
+			return matched, true
 		}
 	}
 
-	return matched, nil
+	return matched, false
 }
 
 func (op *HashJoinOp) joinRow(outerRow, innerRow sqltypes.SQLRow) *sqltypes.JointRow {

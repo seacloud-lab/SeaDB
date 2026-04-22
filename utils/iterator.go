@@ -1,6 +1,9 @@
 package utils
 
-import "iter"
+import (
+	"context"
+	"iter"
+)
 
 // Iter is a simple iterator wrapper that captures errors.
 // Usage:
@@ -55,6 +58,28 @@ func Batch[V any](it Iter[V], size int) Iter[[]V] {
 			yield(items)
 		}
 		return nil
+	})
+}
+
+func Interrupt[V any](it Iter[V], ctx context.Context) Iter[V] {
+	return NewIter(func(yield func(V) bool) error {
+		const count int = 1000
+
+		var i int
+		for item := range it.Range() {
+			if i++; i%count == 0 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				default:
+				}
+			}
+
+			if !yield(item) {
+				return nil
+			}
+		}
+		return it.Error()
 	})
 }
 

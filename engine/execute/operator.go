@@ -21,12 +21,11 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-var (
-	// When a yield function returns false, the operator must stop its loop and
-	// not call the yield function again. Use this error to break out of deeply
-	// nested yield call stacks.
-	ErrStopOpLoop error = errors.New("stop operator loop")
+const (
+	Interrupt int = 1000
+)
 
+var (
 	sortBufferDir string
 )
 

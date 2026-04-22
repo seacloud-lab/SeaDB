@@ -67,6 +67,7 @@ func (op *TableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
 		chunkedColumnIndex := buildChunkedColumnIndex(kvTable, op.queryColumns.RefColumns)
 		rowMeta := kvTable.NewKVRowMeta(op.queryColumns.ReusedColumnIndex, chunkedColumnIndex)
 		it := kvTable.ScanKVRows(rowMeta, op.tx)
+		it = utils.Interrupt(it, op.ctx)
 		for kvRow := range it.Range() {
 			if skippedCount < op.plan.Offset {
 				skippedCount++
@@ -214,6 +215,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 			startValues := append(prefixValues, value)
 			if kvIndex.IsPrimaryKey() {
 				it := kvIndex.ScanPrimaryKey(op.rowMeta, startValues, false, op.tx)
+				it = utils.Interrupt(it, op.ctx)
 				for row := range it.Range() {
 					if op.cmp(value, row.PrimaryKey()) != 0 {
 						break
@@ -227,6 +229,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 				}
 			} else {
 				it := kvIndex.Scan(startValues, false, op.tx)
+				it = utils.Interrupt(it, op.ctx)
 				for item := range it.Range() {
 					if op.compareValues(item, startValues) != 0 {
 						break
@@ -276,6 +279,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 
 		if kvIndex.IsPrimaryKey() {
 			it := kvIndex.ScanPrimaryKey(op.rowMeta, startValues, op.plan.Descending, op.tx)
+			it = utils.Interrupt(it, op.ctx)
 			for row := range it.Range() {
 				if end != nil && op.cmp(row.PrimaryKey(), end) > 0 {
 					break
@@ -289,6 +293,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 			}
 		} else {
 			it := kvIndex.Scan(startValues, op.plan.Descending, op.tx)
+			it = utils.Interrupt(it, op.ctx)
 			for item := range it.Range() {
 				if op.compareValues(item, prefixValues) != 0 {
 					break
@@ -329,6 +334,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 	case *plan.LikeQual:
 		startValues := append(prefixValues, x.Value)
 		it := kvIndex.Scan(startValues, op.plan.Descending, op.tx)
+		it = utils.Interrupt(it, op.ctx)
 		for item := range it.Range() {
 			if op.compareValues(item, prefixValues) != 0 {
 				break
@@ -370,6 +376,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 		kvRowPKs := make(map[uint64]struct{})
 		for _, value := range x.Values {
 			it := kvIndex.Scan([]any{value}, op.plan.Descending, op.tx)
+			it = utils.Interrupt(it, op.ctx)
 			for item := range it.Range() {
 				if op.compareValues(item, prefixValues) != 0 {
 					break
@@ -451,10 +458,10 @@ func (op *IndexScanOp) writeKVRows(yield func(sqltypes.SQLRow) bool, kvRows ...*
 		evalExprs(row, op.plan.SelectList)
 
 		if !yield(row) {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func evalExprs(row sqltypes.SQLRow, fields []*ast.SelectField) {

@@ -3,7 +3,6 @@ package execute
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
@@ -135,11 +134,11 @@ func (op *HashGroupOp) group(yield func(sqltypes.SQLRow) bool) error {
 		for _, fn := range item.aggs {
 			item.row.Set(fn.Text(), outputAggNode(fn))
 		}
-		err := op.sendAggregatedRow(item.row, yield)
-		if errors.Is(err, ErrStopOpLoop) {
-			return nil
-		} else if err != nil {
+		stop, err := op.sendAggregatedRow(item.row, yield)
+		if err != nil {
 			return fmt.Errorf("hash group operator: %w", err)
+		} else if stop {
+			return nil
 		}
 	}
 
@@ -158,38 +157,38 @@ func (op *HashGroupOp) makeOutRow(row sqltypes.SQLRow) sqltypes.Row {
 	return out
 }
 
-func (op *HashGroupOp) sendAggregatedRow(out sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) error {
+func (op *HashGroupOp) sendAggregatedRow(out sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) (bool, error) {
 	if op.plan.HavingClause != nil {
 		kind, val, err := op.plan.HavingClause.Expr.Eval(out)
 		if err != nil {
-			return fmt.Errorf("failed to evaluate having clause: %w", err)
+			return false, fmt.Errorf("failed to evaluate having clause: %w", err)
 		}
 		switch kind {
 		case sqltypes.KindBool:
 			if v, _ := val.(bool); !v {
-				return nil
+				return false, nil
 			}
 		case sqltypes.KindFloat64:
 			if v, _ := val.(float64); v == 0 {
-				return nil
+				return false, nil
 			}
 		case sqltypes.KindFloat32:
 			if v, _ := val.(float32); v == 0 {
-				return nil
+				return false, nil
 			}
 		case sqltypes.KindInt:
 			if v, _ := val.(int64); v == 0 {
-				return nil
+				return false, nil
 			}
 		default:
-			return fmt.Errorf("having clause must return a boolean expression")
+			return false, fmt.Errorf("having clause must return a boolean expression")
 		}
 	}
 
 	if !yield(out) {
-		return ErrStopOpLoop
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
 type groupItem struct {

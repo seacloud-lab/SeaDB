@@ -2,7 +2,6 @@ package execute
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"iter"
 
@@ -94,18 +93,18 @@ func (op *DedupOp) partialSortedDedup(yield func(sqltypes.SQLRow) bool) error {
 				if err := op.bc.InitHeap(); err != nil {
 					return fmt.Errorf("dedup operator: %w", err)
 				}
-				err := op.dedupExternalRows(yield)
-				if errors.Is(err, ErrStopOpLoop) {
-					return nil
-				} else if err != nil {
+				stop, err := op.dedupExternalRows(yield)
+				if err != nil {
 					return fmt.Errorf("dedup operator: %w", err)
+				} else if stop {
+					return nil
 				}
 			} else {
-				err := op.dedupBufferedRows(yield)
-				if errors.Is(err, ErrStopOpLoop) {
-					return nil
-				} else if err != nil {
+				stop, err := op.dedupBufferedRows(yield)
+				if err != nil {
 					return fmt.Errorf("dedup operator: %w", err)
+				} else if stop {
+					return nil
 				}
 			}
 			op.bc.buf = op.bc.buf[:0]
@@ -150,31 +149,31 @@ func (op *DedupOp) unsortedDedup(yield func(sqltypes.SQLRow) bool) error {
 		if err := op.bc.InitHeap(); err != nil {
 			return fmt.Errorf("dedup operator: %w", err)
 		}
-		err := op.dedupExternalRows(yield)
-		if errors.Is(err, ErrStopOpLoop) {
-			return nil
-		} else if err != nil {
+		stop, err := op.dedupExternalRows(yield)
+		if err != nil {
 			return fmt.Errorf("dedup operator: %w", err)
+		} else if stop {
+			return nil
 		}
 	} else {
-		err := op.dedupBufferedRows(yield)
-		if errors.Is(err, ErrStopOpLoop) {
-			return nil
-		} else if err != nil {
+		stop, err := op.dedupBufferedRows(yield)
+		if err != nil {
 			return fmt.Errorf("dedup operator: %w", err)
+		} else if stop {
+			return nil
 		}
 	}
 
 	return nil
 }
 
-func (op *DedupOp) dedupExternalRows(yield func(sqltypes.SQLRow) bool) error {
+func (op *DedupOp) dedupExternalRows(yield func(sqltypes.SQLRow) bool) (bool, error) {
 	var err error
 	var prev, curr sqltypes.SQLRow
 	for ; ; prev = curr {
 		curr, err = op.bc.PopHeap()
 		if err != nil {
-			return fmt.Errorf("failed to dedup external rows: %w", err)
+			return false, fmt.Errorf("failed to dedup external rows: %w", err)
 		}
 		if prev == nil && curr == nil {
 			break
@@ -187,25 +186,25 @@ func (op *DedupOp) dedupExternalRows(yield func(sqltypes.SQLRow) bool) error {
 		}
 
 		if !yield(prev) {
-			return ErrStopOpLoop
+			return true, nil
 		}
 	}
-	return nil
+	return false, nil
 }
 
-func (op *DedupOp) dedupBufferedRows(yield func(sqltypes.SQLRow) bool) error {
+func (op *DedupOp) dedupBufferedRows(yield func(sqltypes.SQLRow) bool) (bool, error) {
 	if err := op.bc.SortBuffer(op.ctx); err != nil {
-		return err
+		return false, err
 	}
 
 	for i, row := range op.bc.buf {
 		if i+1 == len(op.bc.buf) || op.less(row, op.bc.buf[i+1]) {
 			if !yield(row) {
-				return ErrStopOpLoop
+				return true, nil
 			}
 		}
 	}
-	return nil
+	return false, nil
 }
 
 // make the row with nil value corresponding to the sorting key always be sorted at the end

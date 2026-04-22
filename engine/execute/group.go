@@ -2,7 +2,6 @@ package execute
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"iter"
 
@@ -130,11 +129,11 @@ func (op *SortGroupOp) fullSortedGroup(yield func(sqltypes.SQLRow) bool) error {
 		}
 
 		if nextValue == nil || op.less(currValue, nextValue) {
-			err := op.sendAggregatedRow(currValue, aggs, yield)
-			if errors.Is(err, ErrStopOpLoop) {
-				return nil
-			} else if err != nil {
+			stop, err := op.sendAggregatedRow(currValue, aggs, yield)
+			if err != nil {
 				return fmt.Errorf("group operator: %w", err)
+			} else if stop {
+				return nil
 			}
 			aggs = op.cloneAggNodes()
 		}
@@ -181,18 +180,18 @@ func (op *SortGroupOp) partialSortedGroup(yield func(sqltypes.SQLRow) bool) erro
 				if err := op.bc.InitHeap(); err != nil {
 					return fmt.Errorf("group operator: %w", err)
 				}
-				err := op.groupExternalRows(yield)
-				if errors.Is(err, ErrStopOpLoop) {
-					return nil
-				} else if err != nil {
+				stop, err := op.groupExternalRows(yield)
+				if err != nil {
 					return fmt.Errorf("group operator: %w", err)
+				} else if stop {
+					return nil
 				}
 			} else {
-				err := op.groupBufferedRows(yield)
-				if errors.Is(err, ErrStopOpLoop) {
-					return nil
-				} else if err != nil {
+				stop, err := op.groupBufferedRows(yield)
+				if err != nil {
 					return fmt.Errorf("group operator: %w", err)
+				} else if stop {
+					return nil
 				}
 			}
 			op.bc.buf = op.bc.buf[:0]
@@ -238,32 +237,32 @@ func (op *SortGroupOp) unsortedGroup(yield func(sqltypes.SQLRow) bool) error {
 		if err := op.bc.InitHeap(); err != nil {
 			return fmt.Errorf("group operator: %w", err)
 		}
-		err := op.groupExternalRows(yield)
-		if errors.Is(err, ErrStopOpLoop) {
-			return nil
-		} else if err != nil {
+		stop, err := op.groupExternalRows(yield)
+		if err != nil {
 			return fmt.Errorf("group operator: %w", err)
+		} else if stop {
+			return nil
 		}
 	} else {
-		err := op.groupBufferedRows(yield)
-		if errors.Is(err, ErrStopOpLoop) {
-			return nil
-		} else if err != nil {
+		stop, err := op.groupBufferedRows(yield)
+		if err != nil {
 			return fmt.Errorf("group operator: %w", err)
+		} else if stop {
+			return nil
 		}
 	}
 
 	return nil
 }
 
-func (op *SortGroupOp) groupExternalRows(yield func(sqltypes.SQLRow) bool) error {
+func (op *SortGroupOp) groupExternalRows(yield func(sqltypes.SQLRow) bool) (bool, error) {
 	var err error
 	var prev, curr sqltypes.SQLRow
 	aggs := op.cloneAggNodes()
 	for ; ; prev = curr {
 		curr, err = op.bc.PopHeap()
 		if err != nil {
-			return err
+			return false, err
 		}
 		if prev == nil && curr == nil {
 			break
@@ -273,47 +272,51 @@ func (op *SortGroupOp) groupExternalRows(yield func(sqltypes.SQLRow) bool) error
 
 		for _, fn := range aggs {
 			if err := fn.Update(prev); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if curr != nil && !op.less(prev, curr) {
 			continue
 		}
 
-		err = op.sendAggregatedRow(prev, aggs, yield)
+		stop, err := op.sendAggregatedRow(prev, aggs, yield)
 		if err != nil {
-			return err
+			return false, err
+		} else if stop {
+			return true, nil
 		}
 		aggs = op.cloneAggNodes()
 	}
-	return nil
+	return false, nil
 }
 
-func (op *SortGroupOp) groupBufferedRows(yield func(sqltypes.SQLRow) bool) error {
+func (op *SortGroupOp) groupBufferedRows(yield func(sqltypes.SQLRow) bool) (bool, error) {
 	if err := op.bc.SortBuffer(op.ctx); err != nil {
-		return err
+		return false, err
 	}
 
 	aggs := op.cloneAggNodes()
 	for i, row := range op.bc.buf {
 		for _, fn := range aggs {
 			if err := fn.Update(row); err != nil {
-				return err
+				return false, err
 			}
 		}
 
 		if i+1 == len(op.bc.buf) || op.less(row, op.bc.buf[i+1]) {
-			err := op.sendAggregatedRow(row, aggs, yield)
+			stop, err := op.sendAggregatedRow(row, aggs, yield)
 			if err != nil {
-				return err
+				return false, err
+			} else if stop {
+				return true, nil
 			}
 			aggs = op.cloneAggNodes()
 		}
 	}
-	return nil
+	return false, nil
 }
 
-func (op *SortGroupOp) sendAggregatedRow(row sqltypes.SQLRow, aggs []ast.AggFuncNode, yield func(sqltypes.SQLRow) bool) error {
+func (op *SortGroupOp) sendAggregatedRow(row sqltypes.SQLRow, aggs []ast.AggFuncNode, yield func(sqltypes.SQLRow) bool) (bool, error) {
 	out := make(sqltypes.Row)
 	for _, key := range op.plan.SortKeys {
 		if jointRow, ok := row.(*sqltypes.JointRow); ok && key.TableID != "" {
@@ -329,34 +332,34 @@ func (op *SortGroupOp) sendAggregatedRow(row sqltypes.SQLRow, aggs []ast.AggFunc
 	if op.plan.HavingClause != nil {
 		kind, val, err := op.plan.HavingClause.Expr.Eval(out)
 		if err != nil {
-			return fmt.Errorf("failed to evaluate having clause: %w", err)
+			return false, fmt.Errorf("failed to evaluate having clause: %w", err)
 		}
 		switch kind {
 		case sqltypes.KindBool:
 			if v, _ := val.(bool); !v {
-				return nil
+				return false, nil
 			}
 		case sqltypes.KindFloat64:
 			if v, _ := val.(float64); v == 0 {
-				return nil
+				return false, nil
 			}
 		case sqltypes.KindFloat32:
 			if v, _ := val.(float32); v == 0 {
-				return nil
+				return false, nil
 			}
 		case sqltypes.KindInt:
 			if v, _ := val.(int64); v == 0 {
-				return nil
+				return false, nil
 			}
 		default:
-			return fmt.Errorf("having clause must return a boolean expression")
+			return false, fmt.Errorf("having clause must return a boolean expression")
 		}
 	}
 
 	if !yield(out) {
-		return ErrStopOpLoop
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
 // make the row with null value corresponding to the sorting key always be sorted at the end
