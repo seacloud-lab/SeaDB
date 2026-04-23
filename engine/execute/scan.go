@@ -220,7 +220,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 					if op.cmp(value, row.PrimaryKey()) != 0 {
 						break
 					}
-					if !op.writeKVRows(yield, row) {
+					if op.writeKVRows(yield, row) {
 						return nil
 					}
 				}
@@ -245,7 +245,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 					if err != nil {
 						return err
 					}
-					if !op.writeKVRows(yield, kvRows...) {
+					if op.writeKVRows(yield, kvRows...) {
 						return nil
 					}
 					pkeys = nil
@@ -257,7 +257,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 			if err != nil {
 				return err
 			}
-			if !op.writeKVRows(yield, kvRows...) {
+			if op.writeKVRows(yield, kvRows...) {
 				return nil
 			}
 		}
@@ -284,7 +284,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 				if end != nil && op.cmp(row.PrimaryKey(), end) > 0 {
 					break
 				}
-				if !op.writeKVRows(yield, row) {
+				if op.writeKVRows(yield, row) {
 					return nil
 				}
 			}
@@ -310,7 +310,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 					if err != nil {
 						return err
 					}
-					if !op.writeKVRows(yield, kvRows...) {
+					if op.writeKVRows(yield, kvRows...) {
 						return nil
 					}
 					pkeys = nil
@@ -324,7 +324,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 				if err != nil {
 					return err
 				}
-				if !op.writeKVRows(yield, kvRows...) {
+				if op.writeKVRows(yield, kvRows...) {
 					return nil
 				}
 			}
@@ -351,7 +351,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 				if err != nil {
 					return err
 				}
-				if !op.writeKVRows(yield, kvRows...) {
+				if op.writeKVRows(yield, kvRows...) {
 					return nil
 				}
 				pkeys = nil
@@ -366,7 +366,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 			if err != nil {
 				return err
 			}
-			if !op.writeKVRows(yield, kvRows...) {
+			if op.writeKVRows(yield, kvRows...) {
 				return nil
 			}
 		}
@@ -401,7 +401,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 				if err != nil {
 					return err
 				}
-				if !op.writeKVRows(yield, kvRows...) {
+				if op.writeKVRows(yield, kvRows...) {
 					return nil
 				}
 				pkeys = nil
@@ -412,7 +412,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) 
 			if err != nil {
 				return err
 			}
-			if !op.writeKVRows(yield, kvRows...) {
+			if op.writeKVRows(yield, kvRows...) {
 				return nil
 			}
 		}
