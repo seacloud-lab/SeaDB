@@ -148,11 +148,9 @@ func executeInsert(kvMetaBase *bm.Base, sql string, params ...any) error {
 		return err
 	}
 
-	it := plan.Op.Output()
-	for range it.Range() {
-	}
-	if it.Error() != nil {
-		return it.Error()
+	_, err = execute.Execute(plan)
+	if err != nil {
+		return fmt.Errorf("failed to execute plan: %w", err)
 	}
 
 	return nil
@@ -173,7 +171,7 @@ func executeUpdate(kvBase *bm.Base, sql string) error {
 
 	_, err = execute.Execute(plan)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to execute plan: %w", err)
 	}
 
 	return nil

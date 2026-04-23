@@ -573,11 +573,9 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 		return err
 	}
 
-	it := plan.Op.Output()
-	for range it.Range() {
-	}
-	if it.Error() != nil {
-		return it.Error()
+	_, err = execute.Execute(plan)
+	if err != nil {
+		return err
 	}
 
 	return nil

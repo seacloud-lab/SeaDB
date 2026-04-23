@@ -58,11 +58,10 @@ func insertStmt(kvBase *bm.Base, t *testing.T) {
 			t.Error(err)
 			continue
 		}
-		it := plan.Op.Output()
-		for range it.Range() {
-		}
-		if it.Error() != nil {
-			t.Error(it.Error())
+		_, err = execute.Execute(plan)
+		if err != nil {
+			t.Error(err)
+			continue
 		}
 
 		sql = fmt.Sprintf("select %s,%s from %s where %s = '%s'", nameCol, c.columnName, insertTableName, nameCol, c.columnName)

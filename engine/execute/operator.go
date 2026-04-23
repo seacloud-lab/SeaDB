@@ -21,10 +21,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-const (
-	Interrupt int = 1000
-)
-
 var (
 	sortBufferDir string
 )
