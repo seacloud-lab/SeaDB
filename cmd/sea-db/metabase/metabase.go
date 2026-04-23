@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sync"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/execute"
@@ -115,33 +114,22 @@ func executeQuery(kvBase *bm.Base, sql string) ([]sqltypes.Row, error) {
 	}
 	selectStmt, _ := node.(*ast.SelectStmt)
 
-	var wg sync.WaitGroup
 	ctx := context.Background()
 	flags := optimizer.Flags{ConvertKeys: true}
 	bases := optimizer.NewBases()
 	bases.KV[kvBase.ID] = kvBase
-	_, plan, err := optimizer.OptimizeSelectStmt(ctx, &wg, selectStmt, nil, bases, flags, nil)
+	_, plan, err := optimizer.OptimizeSelectStmt(ctx, selectStmt, nil, bases, flags, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	op, err := execute.Execute(plan)
-	if err != nil {
-		return nil, err
-	}
-
-	data, err := execute.Output(op)
+	data, err := execute.Execute(plan)
 	if err != nil {
 		return nil, err
 	}
 
 	var rows []sqltypes.Row
 	if err := json.Unmarshal(data, &rows); err != nil {
-		return nil, err
-	}
-
-	wg.Wait()
-	if err := execute.Error(ctx, plan); err != nil {
 		return nil, err
 	}
 
@@ -155,16 +143,14 @@ func executeInsert(kvMetaBase *bm.Base, sql string, params ...any) error {
 	}
 	insertStmt, _ := node.(*ast.InsertStmt)
 
-	var wg sync.WaitGroup
-	plan, err := optimizer.OptimizeInsertStmt(context.Background(), &wg, insertStmt, params, kvMetaBase, true, "", "", nil)
+	plan, err := optimizer.OptimizeInsertStmt(context.Background(), insertStmt, params, kvMetaBase, true, "", "", nil)
 	if err != nil {
 		return err
 	}
-	plan.Op.Start()
 
-	wg.Wait()
-	if err := plan.Op.Error(); err != nil {
-		return err
+	_, err = execute.Execute(plan)
+	if err != nil {
+		return fmt.Errorf("failed to execute plan: %w", err)
 	}
 
 	return nil
@@ -177,21 +163,15 @@ func executeUpdate(kvBase *bm.Base, sql string) error {
 	}
 	updateStmt, _ := node.(*ast.UpdateStmt)
 
-	var wg sync.WaitGroup
 	ctx := context.Background()
-	plan, err := optimizer.OptimizeUpdateStmt(ctx, &wg, updateStmt, nil, kvBase, "", "", nil)
+	plan, err := optimizer.OptimizeUpdateStmt(ctx, updateStmt, nil, kvBase, "", "", nil)
 	if err != nil {
 		return err
 	}
 
 	_, err = execute.Execute(plan)
 	if err != nil {
-		return err
-	}
-
-	wg.Wait()
-	if err := execute.Error(ctx, plan); err != nil {
-		return err
+		return fmt.Errorf("failed to execute plan: %w", err)
 	}
 
 	return nil
@@ -207,9 +187,8 @@ func executeDelete(kvBase *bm.Base, sql string) error {
 		return fmt.Errorf("not a delete statement")
 	}
 
-	var wg sync.WaitGroup
 	ctx := context.Background()
-	plan, err := optimizer.OptimizeDeleteStmt(ctx, &wg, deleteStmt, nil, kvBase, "", nil)
+	plan, err := optimizer.OptimizeDeleteStmt(ctx, deleteStmt, nil, kvBase, "", nil)
 	if err != nil {
 		return fmt.Errorf("failed to optimize delete stmt: %w", err)
 	}
@@ -217,12 +196,6 @@ func executeDelete(kvBase *bm.Base, sql string) error {
 	_, err = execute.Execute(plan)
 	if err != nil {
 		return fmt.Errorf("failed to execute plan: %w", err)
-	}
-
-	wg.Wait()
-	err = execute.Error(ctx, plan)
-	if err != nil {
-		return fmt.Errorf("failed to execute op: %w", err)
 	}
 
 	return nil

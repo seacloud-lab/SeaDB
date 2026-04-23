@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"sync"
 
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 type MultiValueGroupOp struct {
@@ -19,77 +19,73 @@ type MultiValueGroupOp struct {
 	buf *bytes.Buffer
 }
 
-func NewMultiValueGroupOp(plan *plan.MultiValueGroupOp, ctx context.Context, wg *sync.WaitGroup) *MultiValueGroupOp {
+func NewMultiValueGroupOp(plan *plan.MultiValueGroupOp, ctx context.Context) *MultiValueGroupOp {
 	op := new(MultiValueGroupOp)
-	op.initBasicOperator(ctx, wg)
+	op.initBasicOperator(ctx)
 	op.plan = plan
 	op.buf = &bytes.Buffer{}
 	return op
 }
 
-func (op *MultiValueGroupOp) Start() {
-	op.wg.Add(1)
-	go op.start()
-}
-
-func (op *MultiValueGroupOp) close() {
-	op.basicOperator.close("multi-value-group-operator")
-}
-
-func (op *MultiValueGroupOp) start() {
-	defer op.close()
-	groupedRows := make(map[string]sqltypes.SQLRow)
-	groupKeys := make([]string, 0)
-	allKeys := make([]string, 0, len(op.plan.ExtendedFields))
-	for _, field := range op.plan.ExtendedFields {
-		allKeys = append(allKeys, field.Key)
-		_, ok := field.Expr.(ast.AggFuncNode)
-		if ok {
-			continue
+func (op *MultiValueGroupOp) Output() utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		groupedRows := make(map[string]sqltypes.SQLRow)
+		groupKeys := make([]string, 0)
+		allKeys := make([]string, 0, len(op.plan.ExtendedFields))
+		for _, field := range op.plan.ExtendedFields {
+			allKeys = append(allKeys, field.Key)
+			_, ok := field.Expr.(ast.AggFuncNode)
+			if ok {
+				continue
+			}
+			groupKeys = append(groupKeys, field.Key)
 		}
-		groupKeys = append(groupKeys, field.Key)
-	}
 
-	for row := range op.input {
-		slices := make([]*sqltypes.SQLSlice, 0, len(op.plan.MultiValueGroupKeys))
-		sliceKeys := make([]string, 0, len(op.plan.MultiValueGroupKeys))
+		it := op.input
+		for row := range it.Range() {
+			slices := make([]*sqltypes.SQLSlice, 0, len(op.plan.MultiValueGroupKeys))
+			sliceKeys := make([]string, 0, len(op.plan.MultiValueGroupKeys))
 
-		for _, key := range op.plan.MultiValueGroupKeys {
-			if slice, ok := row.Get(key).(*sqltypes.SQLSlice); ok {
-				// if the slice only contains 1 or less element, no additional processing is required.
-				if len(slice.Elements) > 1 {
-					slices = append(slices, slice)
-					sliceKeys = append(sliceKeys, key)
+			for _, key := range op.plan.MultiValueGroupKeys {
+				if slice, ok := row.Get(key).(*sqltypes.SQLSlice); ok {
+					// if the slice only contains 1 or less element, no additional processing is required.
+					if len(slice.Elements) > 1 {
+						slices = append(slices, slice)
+						sliceKeys = append(sliceKeys, key)
+					}
+				}
+			}
+			for _, out := range cartesianProduct(row, allKeys, sliceKeys, slices) {
+				code := op.hashCode(out, groupKeys)
+				if old, ok := groupedRows[code]; ok {
+					op.updateAggRow(old, out)
+				} else {
+					groupedRows[code] = out
 				}
 			}
 		}
-		for _, out := range cartesianProduct(row, allKeys, sliceKeys, slices) {
-			code := op.hashCode(out, groupKeys)
-			if old, ok := groupedRows[code]; ok {
-				op.updateAggRow(old, out)
-			} else {
-				groupedRows[code] = out
-			}
-		}
-	}
-
-	for _, r := range groupedRows {
-		// process avg values.
-		for avgKey, keys := range op.plan.AssistsAvgKeysMap {
-			sumVal := getFloatNum(r.Get(keys[0]))
-			countVal := getFloatNum(r.Get(keys[1]))
-			if countVal == 0 {
-				r.Set(avgKey, nil)
-				continue
-			}
-			r.Set(avgKey, sumVal/countVal)
+		if it.Error() != nil {
+			return it.Error()
 		}
 
-		if err := writeRow(op.ctx, op.output, r); err != nil {
-			op.err = fmt.Errorf("multi_value_group operator: %w", err)
-			return
+		for _, r := range groupedRows {
+			// process avg values.
+			for avgKey, keys := range op.plan.AssistsAvgKeysMap {
+				sumVal := getFloatNum(r.Get(keys[0]))
+				countVal := getFloatNum(r.Get(keys[1]))
+				if countVal == 0 {
+					r.Set(avgKey, nil)
+					continue
+				}
+				r.Set(avgKey, sumVal/countVal)
+			}
+
+			if !yield(r) {
+				return nil
+			}
 		}
-	}
+		return nil
+	})
 }
 
 func cartesianProduct(data sqltypes.SQLRow, allKeys []string, sliceKeys []string, slices []*sqltypes.SQLSlice) []sqltypes.SQLRow {

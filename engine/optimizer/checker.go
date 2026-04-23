@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sync"
 
 	formulaAST "github.com/seafileltd/sea-db/engine/formula/parser"
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
@@ -38,14 +37,7 @@ type queryContext struct {
 	// ReusedColumns records columns that are accessed multiple times.
 	ReusedColumns map[string]map[string]int
 
-	// ctx and cancel are used to stop the operator in the middle of the
-	// execution.
-	ctx    context.Context
-	cancel context.CancelFunc
-
-	// wg will be passed to physical operators. So one can wait for them to
-	// finish.
-	wg *sync.WaitGroup
+	ctx context.Context
 
 	// The following fields are used only with single-table queries.
 	// TableName and kvTable refer to the table used in the query.
@@ -123,8 +115,9 @@ func (err CheckError) Is(target error) bool {
 	return ok
 }
 
-func NewQueryContext(ctx context.Context, wg *sync.WaitGroup, bases *Bases) *queryContext {
+func NewQueryContext(ctx context.Context, bases *Bases) *queryContext {
 	qc := &queryContext{
+		ctx:            ctx,
 		tblRefs:        make(map[string]*ast.TableNameRef),
 		tblCols:        make(map[string]sqltypes.Columns),
 		fieldAlias:     make(map[string]ast.AliasInfo),
@@ -134,7 +127,6 @@ func NewQueryContext(ctx context.Context, wg *sync.WaitGroup, bases *Bases) *que
 		ReusedColumns:  make(map[string]map[string]int),
 		txById:         make(map[string]fkv.Txn),
 		tableJoinIndex: make(map[string]int),
-		wg:             wg,
 		metadata:       new(sqltypes.OutputMetadata),
 	}
 
@@ -144,13 +136,6 @@ func NewQueryContext(ctx context.Context, wg *sync.WaitGroup, bases *Bases) *que
 		break
 	}
 
-	// ctx passed from user requests already has cancel function.
-	// Calling WithCancel() again returns a new context that will be canceled
-	// when the parent context is canceled so it works in this case.
-	// Some internal queries (such as metabase) pass a ctx without cancel function.
-	// We'll have to call WithCancel in this case since select queries
-	// always requires a context with cancel function.
-	qc.ctx, qc.cancel = context.WithCancel(ctx)
 	return qc
 }
 

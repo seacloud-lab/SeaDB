@@ -418,6 +418,9 @@ func (table *Table) CopyColumn(srcColumnName, dstColumnName string) (string, err
 			updatedRows = updatedRows[:0]
 		}
 	}
+	if it.Error() != nil {
+		return "", it.Error()
+	}
 	if len(updatedRows) > 0 {
 		err := t.Update(context.Background(), updatedRows, nil)
 		if err != nil {

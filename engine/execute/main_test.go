@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 const (
@@ -24,19 +25,31 @@ func TestMain(m *testing.M) {
 	os.Exit(exitCode)
 }
 
-func sendValues(inputValues []int, ch chan sqltypes.SQLRow) {
-	for _, num := range inputValues {
-		n1 := float64(num)
-		ch <- sqltypes.Row{"n1": n1}
-	}
-	close(ch)
+func sendValues(inputValues []int) utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		for _, val := range inputValues {
+			row := sqltypes.Row{
+				"n1": float64(val),
+			}
+			if !yield(row) {
+				return nil
+			}
+		}
+		return nil
+	})
 }
 
-func sendMultiValues(inputValues []int, ch chan sqltypes.SQLRow) {
-	for _, num := range inputValues {
-		n1 := float64(uint8(num >> 8))
-		n2 := float64(uint8(num))
-		ch <- sqltypes.Row{"n1": n1, "n2": n2}
-	}
-	close(ch)
+func sendMultiValues(inputValues []int) utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		for _, val := range inputValues {
+			row := sqltypes.Row{
+				"n1": float64(uint8(val >> 8)),
+				"n2": float64(uint8(val)),
+			}
+			if !yield(row) {
+				return nil
+			}
+		}
+		return nil
+	})
 }

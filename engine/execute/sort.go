@@ -3,11 +3,12 @@ package execute
 import (
 	"context"
 	"fmt"
+	"iter"
 	"sort"
-	"sync"
 
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 // SortOp implements order by operation
@@ -17,70 +18,59 @@ type SortOp struct {
 	bc   *bufferController
 }
 
-func NewSortOp(plan *plan.SortOp, ctx context.Context, wg *sync.WaitGroup) *SortOp {
+func NewSortOp(plan *plan.SortOp, ctx context.Context) *SortOp {
 	op := new(SortOp)
-	op.initBasicOperator(ctx, wg)
+	op.initBasicOperator(ctx)
 	op.plan = plan
-	op.bc = newBufferController(op)
 	return op
 }
 
-// Start implements the operator interface
-func (op *SortOp) Start() {
-	op.wg.Add(1)
-	go op.start()
-}
+func (op *SortOp) Output() utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		op.bc = newBufferController(op)
+		defer op.bc.Close()
 
-func (op *SortOp) start() {
-	defer op.close()
-
-	if op.plan.SortPrefix == len(op.plan.SortKeys) {
-		for row := range op.input {
-			if err := writeRow(op.ctx, op.output, row); err != nil {
-				op.err = err
-				return
-			}
+		if op.plan.SortPrefix == len(op.plan.SortKeys) {
+			op.input.Range()(yield)
+			return op.input.Error()
 		}
-		return
-	}
 
-	if op.plan.SortPrefix > 0 {
-		op.partialSort()
-		return
-	}
+		if op.plan.SortPrefix > 0 {
+			return op.partialSort(yield)
+		}
 
-	op.sort()
+		return op.sort(yield)
+	})
 }
 
-func (op *SortOp) partialSort() {
-	external := false
-	curr := <-op.input
-	next := <-op.input
+func (op *SortOp) partialSort(yield func(sqltypes.SQLRow) bool) error {
+	next, stop := iter.Pull(op.input.Range())
+	defer stop()
 
-	for curr != nil {
-		op.bc.AppendBuffer(curr)
+	external := false
+	currValue, _ := next()
+	nextValue, _ := next()
+
+	for currValue != nil {
+		op.bc.AppendBuffer(currValue)
 
 		if !op.plan.ForceInMem && op.bc.bufSize >= SortBufferThreshold {
 			external = true
 			if err := op.bc.SortBuffer(op.ctx); err != nil {
-				op.err = fmt.Errorf("sort operator: %w", err)
-				return
+				return fmt.Errorf("sort operator: %w", err)
 			}
 			if err := op.bc.SwapOut(); err != nil {
-				op.err = fmt.Errorf("sort operator: %w", err)
-				return
+				return fmt.Errorf("sort operator: %w", err)
 			}
 		}
 
-		if next == nil || op.lessByPartialKeys(curr, next) {
+		if nextValue == nil || op.lessByPartialKeys(currValue, nextValue) {
 			if err := op.bc.SortBuffer(op.ctx); err != nil {
-				op.err = fmt.Errorf("sort operator: %w", err)
-				return
+				return fmt.Errorf("sort operator: %w", err)
 			}
 			if external {
 				if err := op.bc.SwapOut(); err != nil {
-					op.err = fmt.Errorf("sort operator: %w", err)
-					return
+					return fmt.Errorf("sort operator: %w", err)
 				}
 				op.bc.InitHeap()
 			}
@@ -93,54 +83,54 @@ func (op *SortOp) partialSort() {
 					row, op.bc.buf = op.bc.buf[0], op.bc.buf[1:]
 				}
 				if op.err != nil {
-					op.err = fmt.Errorf("sort operator: %w", op.err)
-					return
+					return fmt.Errorf("sort operator: %w", op.err)
 				}
 				if row == nil {
 					break
 				}
 
-				if err := writeRow(op.ctx, op.output, row); err != nil {
-					op.err = err
-					return
+				if !yield(row) {
+					return nil
 				}
 			}
 
 			external = false
 		}
 
-		curr = next
-		next = <-op.input
+		currValue = nextValue
+		nextValue, _ = next()
 	}
+
+	return op.input.Error()
 }
 
-func (op *SortOp) sort() {
+func (op *SortOp) sort(yield func(sqltypes.SQLRow) bool) error {
 	external := false
 
-	for row := range op.input {
+	it := op.input
+	for row := range it.Range() {
 		op.bc.AppendBuffer(row)
 
 		if !op.plan.ForceInMem && op.bc.bufSize >= SortBufferThreshold {
 			external = true
 			if err := op.bc.SortBuffer(op.ctx); err != nil {
-				op.err = fmt.Errorf("sort operator: %w", err)
-				return
+				return fmt.Errorf("sort operator: %w", err)
 			}
 			if err := op.bc.SwapOut(); err != nil {
-				op.err = fmt.Errorf("sort operator: %w", err)
-				return
+				return fmt.Errorf("sort operator: %w", err)
 			}
 		}
 	}
+	if it.Error() != nil {
+		return it.Error()
+	}
 
 	if err := op.bc.SortBuffer(op.ctx); err != nil {
-		op.err = fmt.Errorf("sort operator: %w", err)
-		return
+		return fmt.Errorf("sort operator: %w", err)
 	}
 	if external {
 		if err := op.bc.SwapOut(); err != nil {
-			op.err = fmt.Errorf("sort operator: %w", err)
-			return
+			return fmt.Errorf("sort operator: %w", err)
 		}
 		op.bc.InitHeap()
 	}
@@ -153,23 +143,18 @@ func (op *SortOp) sort() {
 			row, op.bc.buf = op.bc.buf[0], op.bc.buf[1:]
 		}
 		if op.err != nil {
-			op.err = fmt.Errorf("sort operator: %w", op.err)
-			return
+			return fmt.Errorf("sort operator: %w", op.err)
 		}
 		if row == nil {
 			break
 		}
 
-		if err := writeRow(op.ctx, op.output, row); err != nil {
-			op.err = err
-			return
+		if !yield(row) {
+			return nil
 		}
 	}
-}
 
-func (op *SortOp) close() {
-	op.basicOperator.close("sort operator")
-	op.bc.Close()
+	return nil
 }
 
 // less sorts single-select and multi-select options by their positions in the column metadata.

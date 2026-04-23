@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/seafileltd/sea-db/engine/formula"
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
@@ -30,9 +29,9 @@ type TableScanOp struct {
 	user         *utils.UserInfo
 }
 
-func NewTableScanOp(plan *plan.TableScanOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *TableScanOp {
+func NewTableScanOp(plan *plan.TableScanOp, ctx context.Context, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *TableScanOp {
 	op := new(TableScanOp)
-	op.initBasicOperator(ctx, wg)
+	op.initBasicOperator(ctx)
 
 	op.plan = plan
 	op.kvBase = kvBase
@@ -42,73 +41,64 @@ func NewTableScanOp(plan *plan.TableScanOp, ctx context.Context, wg *sync.WaitGr
 	return op
 }
 
-func (op *TableScanOp) Start() {
-	op.wg.Add(1)
-	go op.start()
-}
+func (op *TableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		skippedCount := int64(0)
 
-func (op *TableScanOp) start() {
-	defer op.close("table scan operator")
-	skippedCount := int64(0)
-	// Waiting for the link-formulas to be calculated via duckdb.
-	if op.input != nil {
-		<-op.input
-	}
-
-	if op.tx == nil {
-		var err error
-		op.tx, err = op.kvBase.NewReadTx()
-		if err != nil {
-			op.err = fmt.Errorf("failed to start read tx: %w", err)
-			return
-		}
-		defer op.tx.Close()
-	}
-
-	cal, _ := formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
-	defer cal.Close()
-
-	kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
-	if errors.Is(err, bm.ErrTableNotExist) {
-		return
-	} else if err != nil {
-		op.err = fmt.Errorf("table scan operator: %w", err)
-		return
-	}
-
-	chunkedColumnIndex := buildChunkedColumnIndex(kvTable, op.queryColumns.RefColumns)
-	rowMeta := kvTable.NewKVRowMeta(op.queryColumns.ReusedColumnIndex, chunkedColumnIndex)
-	it := kvTable.ScanKVRows(rowMeta, op.tx)
-	for kvRow := range it.Range() {
-		if skippedCount < op.plan.Offset {
-			skippedCount++
-			continue
+		if op.tx == nil {
+			var err error
+			op.tx, err = op.kvBase.NewReadTx()
+			if err != nil {
+				return fmt.Errorf("failed to start read tx: %w", err)
+			}
+			defer op.tx.Close()
 		}
 
-		row := sqltypes.SQLRow(kvRow)
+		cal, _ := formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
+		defer cal.Close()
 
-		if cal != nil {
-			cal.Calc(row, nil, formula.FilterMode)
-		}
-		if !op.satisfy(op.plan.Filter, row) {
-			continue
-		}
-
-		if cal != nil {
-			cal.Calc(row, nil, formula.CalculateMode)
+		kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
+		if errors.Is(err, bm.ErrTableNotExist) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("table scan operator: %w", err)
 		}
 
-		evalExprs(row, op.plan.SelectList)
-		err = op.writeRow(row)
-		if err != nil {
-			op.err = fmt.Errorf("table scan operator: %w", err)
-			return
+		chunkedColumnIndex := buildChunkedColumnIndex(kvTable, op.queryColumns.RefColumns)
+		rowMeta := kvTable.NewKVRowMeta(op.queryColumns.ReusedColumnIndex, chunkedColumnIndex)
+		it := kvTable.ScanKVRows(rowMeta, op.tx)
+		it = utils.Interrupt(it, op.ctx)
+		for kvRow := range it.Range() {
+			if skippedCount < op.plan.Offset {
+				skippedCount++
+				continue
+			}
+
+			row := sqltypes.SQLRow(kvRow)
+
+			if cal != nil {
+				cal.Calc(row, nil, formula.FilterMode)
+			}
+			if !op.satisfy(op.plan.Filter, row) {
+				continue
+			}
+
+			if cal != nil {
+				cal.Calc(row, nil, formula.CalculateMode)
+			}
+
+			evalExprs(row, op.plan.SelectList)
+
+			if !yield(row) {
+				return nil
+			}
 		}
-	}
-	if it.Error() != nil {
-		op.err = fmt.Errorf("table scan operator: %w", it.Error())
-		return
-	}
+		if it.Error() != nil {
+			return fmt.Errorf("table scan operator: %w", it.Error())
+		}
+
+		return nil
+	})
 }
 
 func buildChunkedColumnIndex(table *bm.Table, refColumns []string) map[string]int {
@@ -144,9 +134,9 @@ type IndexScanOp struct {
 	user    *utils.UserInfo
 }
 
-func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, wg *sync.WaitGroup, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *IndexScanOp {
+func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *IndexScanOp {
 	op := new(IndexScanOp)
-	op.initBasicOperator(ctx, wg)
+	op.initBasicOperator(ctx)
 
 	op.plan = plan
 	op.kvBase = kvBase
@@ -157,62 +147,50 @@ func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, wg *sync.WaitGr
 	return op
 }
 
-func (op *IndexScanOp) Start() {
-	op.wg.Add(1)
-	go op.start()
-}
-
-func (op *IndexScanOp) start() {
-	defer op.close("index scan operator")
-
-	// Waiting for the link-formulas to be calculated via duckdb.
-	if op.input != nil {
-		<-op.input
-	}
-
-	var err error
-	if op.tx == nil {
-		op.tx, err = op.kvBase.NewReadTx()
-		if err != nil {
-			op.err = fmt.Errorf("failed to start read tx: %w", err)
-			return
+func (op *IndexScanOp) Output() utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		if op.tx == nil {
+			var err error
+			op.tx, err = op.kvBase.NewReadTx()
+			if err != nil {
+				return fmt.Errorf("failed to start read tx: %w", err)
+			}
+			defer op.tx.Close()
 		}
-		defer op.tx.Close()
-	}
 
-	kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
-	if err != nil {
-		op.err = fmt.Errorf("index scan operator: kv table %s not found: %w", op.plan.TableID, err)
-		return
-	}
-	op.kvTable = kvTable
+		kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
+		if err != nil {
+			return fmt.Errorf("index scan operator: kv table %s not found: %w", op.plan.TableID, err)
+		}
+		op.kvTable = kvTable
 
-	kvIndex, ok := kvTable.Indexes[op.plan.IndexID]
-	if !ok {
-		op.err = fmt.Errorf("index scan operator: index %s not found in table %s", op.plan.IndexID, op.plan.TableName)
-		return
-	}
+		kvIndex, ok := kvTable.Indexes[op.plan.IndexID]
+		if !ok {
+			return fmt.Errorf("index scan operator: index %s not found in table %s", op.plan.IndexID, op.plan.TableName)
+		}
 
-	chunkedColumnIndex := buildChunkedColumnIndex(kvTable, op.queryColumns.RefColumns)
-	op.rowMeta = kvTable.NewKVRowMeta(op.queryColumns.ReusedColumnIndex, chunkedColumnIndex)
+		chunkedColumnIndex := buildChunkedColumnIndex(kvTable, op.queryColumns.RefColumns)
+		op.rowMeta = kvTable.NewKVRowMeta(op.queryColumns.ReusedColumnIndex, chunkedColumnIndex)
 
-	if op.plan.Descending {
-		op.cmp = sqltypes.CompareDescNL
-	} else {
-		op.cmp = sqltypes.CompareAscNF
-	}
+		if op.plan.Descending {
+			op.cmp = sqltypes.CompareDescNL
+		} else {
+			op.cmp = sqltypes.CompareAscNF
+		}
 
-	op.cal, _ = formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
-	defer op.cal.Close()
+		op.cal, _ = formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
+		defer op.cal.Close()
 
-	err = op.scanIndex(kvIndex)
-	if err != nil {
-		op.err = fmt.Errorf("index scan operator: %w", err)
-		return
-	}
+		err = op.scanIndex(kvIndex, yield)
+		if err != nil {
+			return fmt.Errorf("index scan operator: %w", err)
+		}
+
+		return nil
+	})
 }
 
-func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
+func (op *IndexScanOp) scanIndex(kvIndex *bm.Index, yield func(sqltypes.SQLRow) bool) error {
 	var (
 		pkeys        []uint64
 		prefixValues []any
@@ -237,13 +215,13 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 			startValues := append(prefixValues, value)
 			if kvIndex.IsPrimaryKey() {
 				it := kvIndex.ScanPrimaryKey(op.rowMeta, startValues, false, op.tx)
+				it = utils.Interrupt(it, op.ctx)
 				for row := range it.Range() {
 					if op.cmp(value, row.PrimaryKey()) != 0 {
 						break
 					}
-					err := op.writeKVRow(row)
-					if err != nil {
-						return err
+					if !op.writeKVRows(yield, row) {
+						return nil
 					}
 				}
 				if it.Error() != nil {
@@ -251,6 +229,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 				}
 			} else {
 				it := kvIndex.Scan(startValues, false, op.tx)
+				it = utils.Interrupt(it, op.ctx)
 				for item := range it.Range() {
 					if op.compareValues(item, startValues) != 0 {
 						break
@@ -262,18 +241,24 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 				}
 
 				if len(pkeys) >= vectorizedFetchRows {
-					err := op.fetchRows(pkeys)
+					kvRows, err := op.fetchRows(pkeys)
 					if err != nil {
 						return err
+					}
+					if !op.writeKVRows(yield, kvRows...) {
+						return nil
 					}
 					pkeys = nil
 				}
 			}
 		}
 		if len(pkeys) > 0 {
-			err := op.fetchRows(pkeys)
+			kvRows, err := op.fetchRows(pkeys)
 			if err != nil {
 				return err
+			}
+			if !op.writeKVRows(yield, kvRows...) {
+				return nil
 			}
 		}
 
@@ -294,13 +279,13 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 
 		if kvIndex.IsPrimaryKey() {
 			it := kvIndex.ScanPrimaryKey(op.rowMeta, startValues, op.plan.Descending, op.tx)
+			it = utils.Interrupt(it, op.ctx)
 			for row := range it.Range() {
 				if end != nil && op.cmp(row.PrimaryKey(), end) > 0 {
 					break
 				}
-				err := op.writeKVRow(row)
-				if err != nil {
-					return err
+				if !op.writeKVRows(yield, row) {
+					return nil
 				}
 			}
 			if it.Error() != nil {
@@ -308,6 +293,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 			}
 		} else {
 			it := kvIndex.Scan(startValues, op.plan.Descending, op.tx)
+			it = utils.Interrupt(it, op.ctx)
 			for item := range it.Range() {
 				if op.compareValues(item, prefixValues) != 0 {
 					break
@@ -320,9 +306,12 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 				pkeys = append(pkeys, item.Key)
 
 				if len(pkeys) >= vectorizedFetchRows {
-					err := op.fetchRows(pkeys)
+					kvRows, err := op.fetchRows(pkeys)
 					if err != nil {
 						return err
+					}
+					if !op.writeKVRows(yield, kvRows...) {
+						return nil
 					}
 					pkeys = nil
 				}
@@ -331,9 +320,12 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 				return fmt.Errorf("failed to scan index: %w", it.Error())
 			}
 			if len(pkeys) > 0 {
-				err := op.fetchRows(pkeys)
+				kvRows, err := op.fetchRows(pkeys)
 				if err != nil {
 					return err
+				}
+				if !op.writeKVRows(yield, kvRows...) {
+					return nil
 				}
 			}
 		}
@@ -342,6 +334,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 	case *plan.LikeQual:
 		startValues := append(prefixValues, x.Value)
 		it := kvIndex.Scan(startValues, op.plan.Descending, op.tx)
+		it = utils.Interrupt(it, op.ctx)
 		for item := range it.Range() {
 			if op.compareValues(item, prefixValues) != 0 {
 				break
@@ -354,9 +347,12 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 			pkeys = append(pkeys, item.Key)
 
 			if len(pkeys) >= vectorizedFetchRows {
-				err := op.fetchRows(pkeys)
+				kvRows, err := op.fetchRows(pkeys)
 				if err != nil {
 					return err
+				}
+				if !op.writeKVRows(yield, kvRows...) {
+					return nil
 				}
 				pkeys = nil
 			}
@@ -366,9 +362,12 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 		}
 
 		if len(pkeys) > 0 {
-			err := op.fetchRows(pkeys)
+			kvRows, err := op.fetchRows(pkeys)
 			if err != nil {
 				return err
+			}
+			if !op.writeKVRows(yield, kvRows...) {
+				return nil
 			}
 		}
 
@@ -377,6 +376,7 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 		kvRowPKs := make(map[uint64]struct{})
 		for _, value := range x.Values {
 			it := kvIndex.Scan([]any{value}, op.plan.Descending, op.tx)
+			it = utils.Interrupt(it, op.ctx)
 			for item := range it.Range() {
 				if op.compareValues(item, prefixValues) != 0 {
 					break
@@ -397,17 +397,23 @@ func (op *IndexScanOp) scanIndex(kvIndex *bm.Index) error {
 			pkeys = append(pkeys, pkey)
 
 			if len(pkeys) >= vectorizedFetchRows {
-				err := op.fetchRows(pkeys)
+				kvRows, err := op.fetchRows(pkeys)
 				if err != nil {
 					return err
+				}
+				if !op.writeKVRows(yield, kvRows...) {
+					return nil
 				}
 				pkeys = nil
 			}
 		}
 		if len(pkeys) > 0 {
-			err := op.fetchRows(pkeys)
+			kvRows, err := op.fetchRows(pkeys)
 			if err != nil {
 				return err
+			}
+			if !op.writeKVRows(yield, kvRows...) {
+				return nil
 			}
 		}
 	}
@@ -426,47 +432,36 @@ func (op *IndexScanOp) compareValues(item *bm.IndexItem, values []any) int {
 	return 0
 }
 
-func (op *IndexScanOp) fetchRows(pkeys []uint64) error {
+func (op *IndexScanOp) fetchRows(pkeys []uint64) ([]*sqltypes.KVRow, error) {
 	kvRows, err := op.kvTable.ReadRows(pkeys, op.rowMeta, op.tx)
 	if err != nil {
-		return fmt.Errorf("failed to read row: %w", err)
+		return nil, fmt.Errorf("failed to read row: %w", err)
 	}
-
-	for _, kvRow := range kvRows {
-		err := op.writeKVRow(kvRow)
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return kvRows, nil
 }
 
-func (op *IndexScanOp) writeKVRow(kvRow *sqltypes.KVRow) error {
-	if kvRow == nil {
-		return nil
-	}
+func (op *IndexScanOp) writeKVRows(yield func(sqltypes.SQLRow) bool, kvRows ...*sqltypes.KVRow) bool {
+	for _, kvRow := range kvRows {
+		row := sqltypes.SQLRow(kvRow)
 
-	row := sqltypes.SQLRow(kvRow)
+		if op.cal != nil {
+			op.cal.Calc(row, nil, formula.FilterMode)
+		}
+		if !op.satisfy(op.plan.Filter, row) {
+			continue
+		}
 
-	if op.cal != nil {
-		op.cal.Calc(row, nil, formula.FilterMode)
-	}
-	if !op.satisfy(op.plan.Filter, row) {
-		return nil
-	}
+		if op.cal != nil {
+			op.cal.Calc(row, nil, formula.CalculateMode)
+		}
 
-	if op.cal != nil {
-		op.cal.Calc(row, nil, formula.CalculateMode)
-	}
+		evalExprs(row, op.plan.SelectList)
 
-	evalExprs(row, op.plan.SelectList)
-	err := op.writeRow(row)
-	if err != nil {
-		return err
+		if !yield(row) {
+			return true
+		}
 	}
-
-	return nil
+	return false
 }
 
 func evalExprs(row sqltypes.SQLRow, fields []*ast.SelectField) {

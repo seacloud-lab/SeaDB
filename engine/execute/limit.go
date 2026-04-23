@@ -2,10 +2,10 @@ package execute
 
 import (
 	"context"
-	"fmt"
-	"sync"
 
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 // InMemLimitOp represents order by operator.
@@ -14,38 +14,37 @@ type InMemLimitOp struct {
 	plan *plan.LimitOp
 }
 
-func NewLimitOp(plan *plan.LimitOp, ctx context.Context, wg *sync.WaitGroup) *InMemLimitOp {
+func NewLimitOp(plan *plan.LimitOp, ctx context.Context) *InMemLimitOp {
 	op := new(InMemLimitOp)
-	op.initBasicOperator(ctx, wg)
+	op.initBasicOperator(ctx)
 	op.plan = plan
 	return op
 }
 
-// Start implements operator interface.
-func (op *InMemLimitOp) Start() {
-	op.wg.Add(1)
-	go op.start()
-}
+func (op *InMemLimitOp) Output() utils.Iter[sqltypes.SQLRow] {
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		offset := op.plan.Offset
+		limit := op.plan.Count
 
-func (op *InMemLimitOp) start() {
-	defer op.close("limit operator")
+		it := op.input
+		for row := range it.Range() {
+			if offset > 0 {
+				offset--
+				continue
+			}
 
-	for i := 0; i < int(op.plan.Offset); i++ {
-		row := <-op.input
-		if row == nil {
-			return
-		}
-	}
+			// if skip is true, we just output all rows.
+			if !op.plan.Skip {
+				if limit <= 0 {
+					break
+				}
+				limit--
+			}
 
-	// if skip is true, we just output all rows.
-	for i := 0; i < int(op.plan.Count) || op.plan.Skip; i++ {
-		row := <-op.input
-		if row == nil {
-			return
+			if !yield(row) {
+				return nil
+			}
 		}
-		if err := writeRow(op.ctx, op.output, row); err != nil {
-			op.err = fmt.Errorf("limit operator: %w", err)
-			return
-		}
-	}
+		return it.Error()
+	})
 }

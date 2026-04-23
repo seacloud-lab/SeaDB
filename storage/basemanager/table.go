@@ -879,7 +879,7 @@ func (table *Table) ReadRows(pkeys []uint64, meta *sqltypes.KVRowMeta, tx fkv.Tx
 	return rows, nil
 }
 
-func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx fkv.Txn) *utils.Iter[*sqltypes.KVRow] {
+func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx fkv.Txn) utils.Iter[*sqltypes.KVRow] {
 	return utils.NewIter(func(yield func(*sqltypes.KVRow) bool) error {
 		valueDesc := table.rowSchema.Messages().ByName("Value")
 		prefix := append([]byte{rowKeyFlag}, table.Id...)

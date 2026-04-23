@@ -42,7 +42,7 @@ type Txn interface {
 	// GetRangeValues retrieves multiple range values for the given prefix keys.
 	GetRangeValues(keys [][]byte) ([][][]byte, error)
 	// Please refer to the fkv.Scan method for details.
-	Scan(prefix []byte, begin []byte, reverse bool) *utils.Iter2[[]byte, []byte]
+	Scan(prefix []byte, begin []byte, reverse bool) utils.Iter2[[]byte, []byte]
 	EstimateSize(prefix []byte) (int64, error)
 
 	// Following methods are used internally, which require fully encoded keys.
@@ -272,7 +272,7 @@ retry:
 	return keys, nil
 }
 
-func (rtx *RTX) Scan(prefix []byte, begin []byte, reverse bool) *utils.Iter2[[]byte, []byte] {
+func (rtx *RTX) Scan(prefix []byte, begin []byte, reverse bool) utils.Iter2[[]byte, []byte] {
 	return rtx.fkv.Scan(prefix, begin, reverse, rtx)
 }
 
@@ -501,7 +501,7 @@ func (wtx *WTX) clearPrefix(prefix fdb.KeyConvertible) {
 	wtx.rawTx.ClearRange(r)
 }
 
-func (wtx *WTX) Scan(prefix []byte, begin []byte, reverse bool) *utils.Iter2[[]byte, []byte] {
+func (wtx *WTX) Scan(prefix []byte, begin []byte, reverse bool) utils.Iter2[[]byte, []byte] {
 	wtx.txnSize += len(begin)
 	return wtx.fkv.Scan(prefix, begin, reverse, wtx)
 }

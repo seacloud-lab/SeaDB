@@ -635,7 +635,7 @@ type IndexItem struct {
 // Scan(nil, true) yields: [("b", 4), ("ab", 3), ("a", 2), (null, 1)]
 // Scan(["a"], false) yields: [("a", 2), ("ab", 3), ("b", 4)]
 // Scan(["a"], true) yields: [("ab", 3), ("a", 2), (null, 1)]
-func (index *Index) Scan(startValues []any, reverse bool, tx fkv.Txn) *utils.Iter[*IndexItem] {
+func (index *Index) Scan(startValues []any, reverse bool, tx fkv.Txn) utils.Iter[*IndexItem] {
 	return utils.NewIter(func(yield func(*IndexItem) bool) error {
 		prefix := append([]byte{indexKeyFlag}, index.Id...)
 
@@ -672,7 +672,7 @@ func (index *Index) Scan(startValues []any, reverse bool, tx fkv.Txn) *utils.Ite
 
 // ScanPrimaryKey returns an iterator that scans the rows incrementally.
 // Since the primary key itself is ordered, the row can be retrieved directly based on the primary key during scanning.
-func (index *Index) ScanPrimaryKey(meta *sqltypes.KVRowMeta, startValues []any, reverse bool, tx fkv.Txn) *utils.Iter[*sqltypes.KVRow] {
+func (index *Index) ScanPrimaryKey(meta *sqltypes.KVRowMeta, startValues []any, reverse bool, tx fkv.Txn) utils.Iter[*sqltypes.KVRow] {
 	return utils.NewIter(func(yield func(*sqltypes.KVRow) bool) error {
 		if !index.IsPrimaryKey() {
 			return fmt.Errorf("index is not primary key index")

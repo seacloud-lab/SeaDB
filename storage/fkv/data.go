@@ -101,7 +101,7 @@ func (fkv *FKV) Add(key, val []byte) error {
 //
 // The start key must match the prefix if it is not nil. It is recommended to
 // use the prefix to limit the scan range for better performance.
-func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) *utils.Iter2[[]byte, []byte] {
+func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) utils.Iter2[[]byte, []byte] {
 	return utils.NewIter2(func(yield func([]byte, []byte) bool) error {
 		r, err := fdb.PrefixRange(fkv.makeDataKey(prefix))
 		if err != nil {
