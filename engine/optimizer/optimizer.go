@@ -82,10 +82,17 @@ func OptimizeSelectStmt(ctx context.Context, stmt *ast.SelectStmt, params []inte
 		return nil, nil, CheckError{err: err}
 	}
 
+	if qc.planCacheItem.Plan != nil {
+		execNode := buildPhysicalPlan(qc, qc.planCacheItem.Plan, tx)
+		return qc.metadata, execNode, nil
+	}
+
 	plan, err := buildSelectPlan(qc, stmt, flags)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to plan select statement: %w", err)
 	}
+	updateCachedPlan(qc.planCacheItem, plan)
+
 	execNode := buildPhysicalPlan(qc, plan, tx)
 	return qc.metadata, execNode, nil
 }
