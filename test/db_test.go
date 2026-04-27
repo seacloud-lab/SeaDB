@@ -3,7 +3,6 @@ package test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -21,6 +20,8 @@ import (
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
+
+	"github.com/bytedance/sonic"
 )
 
 var testdata = map[string]string{
@@ -122,7 +123,7 @@ func initBMBase(files map[string]string) error {
 	return nil
 }
 
-type Row map[string]json.RawMessage
+type Row map[string]sonic.NoCopyRawMessage
 
 func execOnBase(name, sql string, params []interface{}, flags optimizer.Flags) ([]Row, *sqltypes.OutputMetadata, error) {
 	uuid := testdata[name]
@@ -173,7 +174,7 @@ func execOnBase(name, sql string, params []interface{}, flags optimizer.Flags) (
 	switch node.(type) {
 	// Only SELECT and EXPLAIN statements return rows.
 	case *ast.SelectStmt, *ast.ExplainStmt:
-		if err := json.Unmarshal(data, &rows); err != nil {
+		if err := sonic.Unmarshal(data, &rows); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -210,7 +211,7 @@ func runExplains(name, sql string) string {
 				fmt.Fprint(&buf, " | ")
 			}
 			var val interface{}
-			json.Unmarshal(row[col.Key], &val)
+			sonic.Unmarshal(row[col.Key], &val)
 			fmt.Fprint(&buf, val)
 		}
 	}

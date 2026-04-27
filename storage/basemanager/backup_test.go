@@ -1,7 +1,6 @@
 package basemanager
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 
+	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/assert"
 )
@@ -34,7 +34,7 @@ func createMockStorageServer() *httptest.Server {
 			for _, b := range testBackups {
 				res = append(res, b)
 			}
-			b, _ := json.Marshal(res)
+			b, _ := sonic.Marshal(res)
 			_, _ = writer.Write(b)
 		})
 

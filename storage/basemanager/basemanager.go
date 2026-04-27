@@ -3,7 +3,6 @@ package basemanager
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +18,7 @@ import (
 	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
+	"github.com/bytedance/sonic"
 	"github.com/dgraph-io/ristretto/z"
 	genuuid "github.com/google/uuid"
 	log "github.com/sirupsen/logrus"
@@ -681,7 +681,7 @@ func SetBase(uuid string, jsonData []byte) error {
 	defer base.Close()
 
 	var db BaseValue
-	if err := json.Unmarshal(jsonData, &db); err != nil {
+	if err := sonic.Unmarshal(jsonData, &db); err != nil {
 		return fmt.Errorf("failed to import from dtable: %w", err)
 	}
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,6 +16,7 @@ import (
 	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
+	"github.com/bytedance/sonic"
 	"github.com/dgraph-io/ristretto/z"
 	log "github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
@@ -309,7 +309,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 
 	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
 
-	value, err := json.Marshal(table)
+	value, err := sonic.Marshal(table)
 	if err != nil {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
@@ -424,7 +424,7 @@ func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
 	it := tx.Scan(prefix, nil, false)
 	for _, val := range it.Range() {
 		var table Table
-		err := json.Unmarshal(val, &table)
+		err := sonic.Unmarshal(val, &table)
 		if err != nil {
 			return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 		}
@@ -516,7 +516,7 @@ func (base *Base) readTableByID(id string, tx fkv.Txn) (*Table, error) {
 		return nil, fmt.Errorf("failed to get db item: %w", err)
 	}
 	var table Table
-	err = json.Unmarshal(value, &table)
+	err = sonic.Unmarshal(value, &table)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 	}
@@ -547,7 +547,7 @@ func initializeIndexKinds(table *Table) error {
 		}
 	}
 	if needSaveColumnKinds {
-		value, err := json.Marshal(table)
+		value, err := sonic.Marshal(table)
 		if err != nil {
 			return fmt.Errorf("failed to marshal json: %w", err)
 		}
@@ -948,7 +948,7 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 	it := tx.Scan(prefix, nil, false)
 	for _, val := range it.Range() {
 		var table Table
-		err := json.Unmarshal(val, &table)
+		err := sonic.Unmarshal(val, &table)
 		if err != nil {
 			return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 		}

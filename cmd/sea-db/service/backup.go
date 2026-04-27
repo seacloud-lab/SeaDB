@@ -2,7 +2,6 @@
 package service
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
 
+	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
 )
 
@@ -335,7 +335,7 @@ func queryBackupTaskCB(w http.ResponseWriter, r *http.Request) *appError {
 	result := backupBaseTaskRsp{
 		Status: status,
 	}
-	bts, _ := json.Marshal(result)
+	bts, _ := sonic.Marshal(result)
 	_, _ = w.Write(bts)
 	return nil
 }

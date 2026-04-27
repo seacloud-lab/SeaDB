@@ -2,7 +2,6 @@ package test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agiledragon/gomonkey/v2"
 	"github.com/seafileltd/sea-db/engine/execute"
 	"github.com/seafileltd/sea-db/engine/formula"
 	parser2 "github.com/seafileltd/sea-db/engine/formula/parser"
@@ -21,6 +19,9 @@ import (
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
+
+	"github.com/agiledragon/gomonkey/v2"
+	"github.com/bytedance/sonic"
 )
 
 var _testuser = &utils.UserInfo{
@@ -828,7 +829,7 @@ func testFilter(t *testing.T, base *bm.Base) {
 
 func checkWithDbSql(base *bm.Base, tableId string, want []string, filter string) error {
 	var conditions []interface{}
-	_ = json.Unmarshal([]byte(filter), &conditions)
+	_ = sonic.Unmarshal([]byte(filter), &conditions)
 	sql, err := formula.FilterToDbSql(base, tableId, nil, nil, false, 0, 1000, conditions, "AND", _testuser)
 	if err != nil {
 		return err
@@ -858,7 +859,7 @@ func checkWithDbSql(base *bm.Base, tableId string, want []string, filter string)
 	switch node.(type) {
 	// Only SELECT and EXPLAIN statements return rows.
 	case *ast.SelectStmt:
-		if err := json.Unmarshal(data, &rows); err != nil {
+		if err := sonic.Unmarshal(data, &rows); err != nil {
 			return err
 		}
 	default:
@@ -878,7 +879,7 @@ func checkWithDbSql(base *bm.Base, tableId string, want []string, filter string)
 
 func checkWithFormula(base *bm.Base, tableId string, want []string, filter string) error {
 	var conditions []interface{}
-	_ = json.Unmarshal([]byte(filter), &conditions)
+	_ = sonic.Unmarshal([]byte(filter), &conditions)
 
 	formulaStr, err := formula.GenFormulaCondition(base, tableId, "AND", conditions, _testuser)
 	if err != nil {

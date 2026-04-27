@@ -2,9 +2,9 @@ package optimizer
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
+	"github.com/bytedance/sonic"
 	formulaAST "github.com/seafileltd/sea-db/engine/formula/parser"
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
@@ -742,7 +742,7 @@ func produceOutputColumn(qc *queryContext, index int, field *ast.SelectField, ki
 func produceProjection(qc *queryContext, index int, expr ast.ExprNode, convertKeys, convertLink bool, convertDate bool) *plan.Projection {
 	var projection plan.Projection
 
-	data, _ := json.Marshal(qc.metadata.Columns[index].ID)
+	data, _ := sonic.Marshal(qc.metadata.Columns[index].ID)
 	projection.Key = string(data)
 
 	cname, ok := expr.(*ast.ColumnNameExpr)

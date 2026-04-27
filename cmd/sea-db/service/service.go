@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/utils"
 
+	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
 	log "github.com/sirupsen/logrus"
 )
@@ -189,7 +189,7 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(appErr.Code)
 	errMsg := appErr.Message
-	if !json.Valid([]byte(appErr.Message)) {
+	if !sonic.Valid([]byte(appErr.Message)) {
 		errMsg = fmt.Sprintf("{\"error_message\":%q}", appErr.Message)
 	}
 	fmt.Fprintln(w, errMsg)
@@ -302,7 +302,7 @@ func logAccessInfo(start time.Time, r *http.Request, user *utils.UserInfo, dtabl
 }
 
 func encodeJSON(x interface{}) []byte {
-	data, _ := json.Marshal(x)
+	data, _ := sonic.Marshal(x)
 	return data
 }
 

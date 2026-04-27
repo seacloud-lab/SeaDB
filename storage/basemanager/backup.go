@@ -3,7 +3,6 @@ package basemanager
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/DataDog/zstd"
+	"github.com/bytedance/sonic"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -524,7 +524,7 @@ func ListBackedUpBases() ([]BackedUpBase, error) {
 	}
 
 	var bases []BackedUpBase
-	err = json.Unmarshal(data, &bases)
+	err = sonic.Unmarshal(data, &bases)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse backed up bases: %w", err)
 	}
@@ -549,7 +549,7 @@ func listBackups(uuid string) ([]Backup, error) {
 		return nil, err
 	}
 	var backups []Backup
-	err = json.Unmarshal(body, &backups)
+	err = sonic.Unmarshal(body, &backups)
 	if err != nil {
 		return nil, err
 	}
