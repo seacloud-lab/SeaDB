@@ -196,7 +196,7 @@ func CheckRefBaseList(node ast.Node, accessIDs []string) (map[string]struct{}, e
 }
 
 // CheckSelectStmt does the semantic check for a select statement.
-func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{}, convertKeys, convertLink bool, convertDate bool) error {
+func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{}, flags Flags) error {
 	// Formulas have to be parsed before filling params.
 	err := parseFormulasInSelectStmt(stmt)
 	if err != nil {
@@ -211,7 +211,7 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{
 	if err != nil {
 		return err
 	}
-	err = checkSQLSelectList(qc, stmt, convertKeys, convertLink, convertDate)
+	err = checkSQLSelectList(qc, stmt, flags.ConvertKeys, flags.ConvertLink, flags.ConvertDate)
 	if err != nil {
 		return err
 	}
@@ -262,7 +262,7 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{
 		return err
 	}
 
-	err = checkCachedPlan(qc, stmt, params)
+	err = checkCachedPlan(qc, stmt, params, flags)
 	if err != nil {
 		return err
 	}
@@ -1495,31 +1495,37 @@ func fillParamsInDeleteStmt(stmt *ast.DeleteStmt, params []interface{}) error {
 	return nil
 }
 
-func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any) error {
+func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any, flags Flags) error {
 	// Multi-statement queries are not cached.
 	if stmt.Hash == "" {
 		return nil
 	}
 
 	qc.planCacheItem.Key = stmt.Hash
+	qc.planCacheItem.Flags = flags
 	qc.planCacheItem.Params = params
 	qc.planCacheItem.Tables = make(map[string]string)
 	qc.planCacheItem.TableSizes = make(map[string]int64)
 	qc.planCacheItem.StatsMTimes = make(map[string]int64)
 
 	for _, ref := range qc.tblRefs {
-		table, err := qc.kvBase.GetTableByID(ref.ID, false, qc.tx)
+		base, ok := qc.bases.KV[ref.BaseID]
+		if !ok {
+			return fmt.Errorf("no such base: %v", ref.BaseID)
+		}
+		table, err := base.GetTableByID(ref.ID, false, qc.tx)
 		if err != nil {
 			return err
 		}
-		qc.planCacheItem.Tables[table.Id] = table.Hash
+		key := base.ID + ":" + table.Id
+		qc.planCacheItem.Tables[key] = table.Hash
 
 		stats, err := table.GetTableStats()
 		if err != nil {
-			return err
+			continue
 		}
-		qc.planCacheItem.TableSizes[table.Id] = stats.TableSize
-		qc.planCacheItem.StatsMTimes[table.Id] = stats.CreatedAt
+		qc.planCacheItem.TableSizes[key] = stats.TableSize
+		qc.planCacheItem.StatsMTimes[key] = stats.CreatedAt
 	}
 
 	old, ok := planCache.Get(stmt.Hash)
@@ -1529,6 +1535,9 @@ func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any) error
 	// If the parameters, tables, table sizes, or table stats mtime have
 	// changed significantly since the plan was cached, we consider the cached
 	// plan to be stale and do not use it.
+	if qc.planCacheItem.Flags != old.Flags {
+		return nil
+	}
 	if !reflect.DeepEqual(qc.planCacheItem.Params, old.Params) {
 		return nil
 	}

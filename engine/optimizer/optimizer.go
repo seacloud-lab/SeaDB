@@ -77,14 +77,17 @@ func MakeTableKey(elements ...string) string {
 // Finally, the physical plan is generated from the logical plan.
 func OptimizeSelectStmt(ctx context.Context, stmt *ast.SelectStmt, params []interface{}, bases *Bases, flags Flags, tx fkv.Txn) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
 	qc := NewQueryContext(ctx, bases)
-	err := CheckSelectStmt(qc, stmt, params, flags.ConvertKeys, flags.ConvertLink, flags.ConvertDate)
+	err := CheckSelectStmt(qc, stmt, params, flags)
 	if err != nil {
 		return nil, nil, CheckError{err: err}
 	}
 
 	if qc.planCacheItem.Plan != nil {
-		execNode := buildPhysicalPlan(qc, qc.planCacheItem.Plan, tx)
-		return qc.metadata, execNode, nil
+		if !hjMemTracker.CheckExceed(qc.planCacheItem.Plan.MemSize) {
+			hjMemTracker.Consume(qc.planCacheItem.Plan.MemSize)
+			execNode := buildPhysicalPlan(qc, qc.planCacheItem.Plan, tx)
+			return qc.metadata, execNode, nil
+		}
 	}
 
 	plan, err := buildSelectPlan(qc, stmt, flags)
@@ -150,7 +153,7 @@ func OptimizeDeleteStmt(ctx context.Context, stmt *ast.DeleteStmt, params []inte
 
 func OptimizeExplainStmt(ctx context.Context, stmt *ast.ExplainStmt, params []interface{}, bases *Bases, flags Flags) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
 	qc := NewQueryContext(ctx, bases)
-	err := CheckSelectStmt(qc, stmt.Select, params, false, false, false)
+	err := CheckSelectStmt(qc, stmt.Select, params, flags)
 	if err != nil {
 		return nil, nil, CheckError{err: err}
 	}

@@ -24,6 +24,7 @@ type PlanCacheItem struct {
 	Key  string
 	Plan *plan.PlanNode
 
+	Flags       Flags
 	Params      []any
 	Tables      map[string]string
 	TableSizes  map[string]int64
@@ -63,6 +64,10 @@ func (cache *PlanCache) Set(arg PlanCacheItem) {
 	cache.mutex.Lock()
 	defer cache.mutex.Unlock()
 
+	old, ok := cache.items[arg.Key]
+	if ok {
+		cache.delListNode(old)
+	}
 	item := &arg
 	cache.items[item.Key] = item
 	cache.addListNode(item)
