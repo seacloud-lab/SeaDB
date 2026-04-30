@@ -39,9 +39,6 @@ func ReleaseHashJoinMemory(b int64) {
 type Flags struct {
 	ConvertKeys bool
 
-	// This flag forces the optimizer to use table scan plan.
-	ForceTableScan bool
-
 	ConvertLink bool
 
 	ConvertDate bool
