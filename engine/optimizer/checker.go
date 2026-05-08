@@ -3,6 +3,7 @@ package optimizer
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"github.com/bytedance/sonic"
 	formulaAST "github.com/seafileltd/sea-db/engine/formula/parser"
@@ -73,6 +74,8 @@ type queryContext struct {
 	// skipLimit if true, we don't set default row limit and don't limit the results count.
 	// Currently only available for creating links by join.
 	skipLimit bool
+
+	planCacheItem PlanCacheItem
 }
 
 // JoinCondition stores conditions like "table1.column1 = table2.column2" or "table1.column1 in table2.list_column"
@@ -193,7 +196,7 @@ func CheckRefBaseList(node ast.Node, accessIDs []string) (map[string]struct{}, e
 }
 
 // CheckSelectStmt does the semantic check for a select statement.
-func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{}, convertKeys, convertLink bool, convertDate bool) error {
+func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{}, flags Flags) error {
 	// Formulas have to be parsed before filling params.
 	err := parseFormulasInSelectStmt(stmt)
 	if err != nil {
@@ -204,11 +207,11 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{
 		return err
 	}
 
-	err = checkSQLFrom(qc, stmt.From, params)
+	err = checkSQLFrom(qc, stmt.From)
 	if err != nil {
 		return err
 	}
-	err = checkSQLSelectList(qc, stmt, convertKeys, convertLink, convertDate)
+	err = checkSQLSelectList(qc, stmt, flags.ConvertKeys, flags.ConvertLink, flags.ConvertDate)
 	if err != nil {
 		return err
 	}
@@ -255,6 +258,11 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{
 	}
 
 	err = extractInnerJoinConditions(qc, stmt)
+	if err != nil {
+		return err
+	}
+
+	err = checkCachedPlan(qc, stmt, params, flags)
 	if err != nil {
 		return err
 	}
@@ -432,7 +440,7 @@ func parameterKind(val interface{}) (sqltypes.Kind, interface{}, error) {
 	return sqltypes.KindError, nil, fmt.Errorf("invalid parameter type: %T", val)
 }
 
-func checkSQLFrom(qc *queryContext, from *ast.TableRefsClause, params []any) error {
+func checkSQLFrom(qc *queryContext, from *ast.TableRefsClause) error {
 	if from == nil {
 		return nil
 	}
@@ -1485,4 +1493,75 @@ func fillParamsInDeleteStmt(stmt *ast.DeleteStmt, params []interface{}) error {
 		return fmt.Errorf("too many parameters")
 	}
 	return nil
+}
+
+func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any, flags Flags) error {
+	// Multi-statement queries are not cached.
+	if stmt.Hash == "" {
+		return nil
+	}
+
+	qc.planCacheItem.Key = stmt.Hash
+	qc.planCacheItem.Flags = flags
+	qc.planCacheItem.Params = params
+	qc.planCacheItem.Tables = make(map[string]string)
+	qc.planCacheItem.TableSizes = make(map[string]int64)
+	qc.planCacheItem.StatsMTimes = make(map[string]int64)
+
+	for _, ref := range qc.tblRefs {
+		base, ok := qc.bases.KV[ref.BaseID]
+		if !ok {
+			return fmt.Errorf("no such base: %v", ref.BaseID)
+		}
+		table, err := base.GetTableByID(ref.ID, false, qc.tx)
+		if err != nil {
+			return err
+		}
+		key := base.ID + ":" + table.Id
+		qc.planCacheItem.Tables[key] = table.Hash
+
+		stats, err := table.GetTableStats()
+		if err != nil {
+			continue
+		}
+		qc.planCacheItem.TableSizes[key] = stats.TableSize
+		qc.planCacheItem.StatsMTimes[key] = stats.CreatedAt
+	}
+
+	old, ok := planCache.Get(stmt.Hash)
+	if !ok {
+		return nil
+	}
+	// If the parameters, tables, table sizes, or table stats mtime have
+	// changed significantly since the plan was cached, we consider the cached
+	// plan to be stale and do not use it.
+	if qc.planCacheItem.Flags != old.Flags {
+		return nil
+	}
+	if !reflect.DeepEqual(qc.planCacheItem.Params, old.Params) {
+		return nil
+	}
+	if !reflect.DeepEqual(qc.planCacheItem.Tables, old.Tables) {
+		return nil
+	}
+	if !reflect.DeepEqual(qc.planCacheItem.TableSizes, old.TableSizes) {
+		return nil
+	}
+	for k, v := range qc.planCacheItem.StatsMTimes {
+		if v-old.StatsMTimes[k] > 3600 {
+			return nil
+		}
+	}
+
+	qc.planCacheItem.Plan = old.Plan
+	return nil
+}
+
+func updateCachedPlan(item PlanCacheItem, plan *plan.PlanNode) {
+	if item.Key == "" {
+		return
+	}
+
+	item.Plan = plan
+	planCache.Set(item)
 }

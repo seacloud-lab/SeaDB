@@ -149,6 +149,10 @@ type SelectStmt struct {
 	Having   *HavingClause
 	OrderBy  *OrderByClause
 	Limit    *Limit
+
+	// Hash stores the hex-encoded SHA-1 value of the raw SQL string. It is
+	// used for caching the execution plan of the statement.
+	Hash string
 }
 
 type InsertStmt struct {

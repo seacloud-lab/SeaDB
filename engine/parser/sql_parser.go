@@ -2,6 +2,8 @@ package parser
 
 import (
 	"bytes"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -300,13 +302,17 @@ func Parse(stmt string) (ast.Node, error) {
 	nodes, err := ParseMulti(stmt)
 	if err != nil {
 		return nil, err
+	} else if len(nodes) == 0 {
+		return nil, nil
+	}
+	node := nodes[0]
+
+	if x, ok := node.(*ast.SelectStmt); ok {
+		hash := sha1.Sum([]byte(stmt))
+		x.Hash = hex.EncodeToString(hash[:])
 	}
 
-	if len(nodes) > 0 {
-		return nodes[0], nil
-	}
-
-	return nil, nil
+	return node, nil
 }
 
 // ParseMulti is the entry point for parsing a statement string contains multi sql.

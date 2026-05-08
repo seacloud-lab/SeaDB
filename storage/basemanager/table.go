@@ -3,7 +3,9 @@ package basemanager
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -73,6 +75,10 @@ type Table struct {
 	DeletedIndexes []string `json:"deleted_indexes"` // only accessed within basemanager
 
 	Base *Base `json:"-"`
+
+	// Hash is used to detect whether the table metadata has been changed. It
+	// is calculated by hashing the JSON representation of the table metadata.
+	Hash string `json:"-"`
 
 	rowSchema *RowSchema
 
@@ -430,7 +436,7 @@ func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
 		}
 		// When getting a table by name, because the name is not unique, it is necessary to skip tables with the same name that have been deleted.
 		if !table.IsDeleted && table.Name == name {
-			err := initializeTable(base, &table, tx)
+			err := initializeTable(base, &table, val, tx)
 			if err != nil {
 				return nil, err
 			}
@@ -520,7 +526,7 @@ func (base *Base) readTableByID(id string, tx fkv.Txn) (*Table, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 	}
-	err = initializeTable(base, &table, tx)
+	err = initializeTable(base, &table, value, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -561,15 +567,18 @@ func initializeIndexKinds(table *Table) error {
 	return nil
 }
 
-func initializeTable(base *Base, table *Table, tx fkv.Txn) error {
+func initializeTable(base *Base, table *Table, data []byte, tx fkv.Txn) error {
 	if table.Indexes == nil {
 		table.Indexes = make(map[string]*Index)
 	}
+
+	table.Base = base
+	hash := sha1.Sum(data)
+	table.Hash = hex.EncodeToString(hash[:])
+
 	// We keep the deleted index out of the table.Indexes map because it's not
 	// a real index.
 	table.initializeDeletedIndex()
-
-	table.Base = base
 
 	err := table.initializeColumns()
 	if err != nil {
@@ -952,7 +961,7 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 		}
-		err = initializeTable(base, &table, tx)
+		err = initializeTable(base, &table, val, tx)
 		if err != nil && !errors.Is(err, fkv.ErrKeyNotFound) {
 			return nil, err
 		}

@@ -39,9 +39,6 @@ func ReleaseHashJoinMemory(b int64) {
 type Flags struct {
 	ConvertKeys bool
 
-	// This flag forces the optimizer to use table scan plan.
-	ForceTableScan bool
-
 	ConvertLink bool
 
 	ConvertDate bool
@@ -77,15 +74,25 @@ func MakeTableKey(elements ...string) string {
 // Finally, the physical plan is generated from the logical plan.
 func OptimizeSelectStmt(ctx context.Context, stmt *ast.SelectStmt, params []interface{}, bases *Bases, flags Flags, tx fkv.Txn) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
 	qc := NewQueryContext(ctx, bases)
-	err := CheckSelectStmt(qc, stmt, params, flags.ConvertKeys, flags.ConvertLink, flags.ConvertDate)
+	err := CheckSelectStmt(qc, stmt, params, flags)
 	if err != nil {
 		return nil, nil, CheckError{err: err}
+	}
+
+	if qc.planCacheItem.Plan != nil {
+		if !hjMemTracker.CheckExceed(qc.planCacheItem.Plan.MemSize) {
+			hjMemTracker.Consume(qc.planCacheItem.Plan.MemSize)
+			execNode := buildPhysicalPlan(qc, qc.planCacheItem.Plan, tx)
+			return qc.metadata, execNode, nil
+		}
 	}
 
 	plan, err := buildSelectPlan(qc, stmt, flags)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to plan select statement: %w", err)
 	}
+	updateCachedPlan(qc.planCacheItem, plan)
+
 	execNode := buildPhysicalPlan(qc, plan, tx)
 	return qc.metadata, execNode, nil
 }
@@ -143,7 +150,7 @@ func OptimizeDeleteStmt(ctx context.Context, stmt *ast.DeleteStmt, params []inte
 
 func OptimizeExplainStmt(ctx context.Context, stmt *ast.ExplainStmt, params []interface{}, bases *Bases, flags Flags) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
 	qc := NewQueryContext(ctx, bases)
-	err := CheckSelectStmt(qc, stmt.Select, params, false, false, false)
+	err := CheckSelectStmt(qc, stmt.Select, params, flags)
 	if err != nil {
 		return nil, nil, CheckError{err: err}
 	}
