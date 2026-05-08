@@ -2,7 +2,6 @@ package basemanager
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/fkv"
 
+	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
 )
 
@@ -129,7 +129,7 @@ func prepareDatabase(t *testing.T, filename, baseID string) {
 	}
 
 	var db BaseValue
-	if err := json.Unmarshal(data, &db); err != nil {
+	if err := sonic.Unmarshal(data, &db); err != nil {
 		t.Fatalf("failed to import from dtable: %v", err)
 	}
 

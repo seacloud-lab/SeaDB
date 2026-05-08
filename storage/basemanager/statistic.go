@@ -1,7 +1,6 @@
 package basemanager
 
 import (
-	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -9,6 +8,8 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/fkv"
+
+	"github.com/bytedance/sonic"
 )
 
 const (
@@ -104,7 +105,7 @@ func (table *Table) updateTableStats(tx fkv.Txn, count int64) error {
 		}
 	}
 
-	data, err := json.Marshal(stats)
+	data, err := sonic.Marshal(stats)
 	if err != nil {
 		return fmt.Errorf("failed to marshal: %w", err)
 	}
@@ -147,7 +148,7 @@ func (table *Table) updateColumnStats(tx fkv.Txn, count int64, rows []*sqltypes.
 			stats.NullFreq, stats.ElementsCount, stats.Buckets = table.generateHistogram(col, rows)
 		}
 
-		data, err := json.Marshal(stats)
+		data, err := sonic.Marshal(stats)
 		if err != nil {
 			return fmt.Errorf("failed to marshal: %w", err)
 		}
@@ -251,7 +252,7 @@ func (table *Table) GetTableStats() (*sqltypes.TableStats, error) {
 		return nil, fmt.Errorf("failed to read key %#v: %w", string(key), err)
 	}
 	var stats sqltypes.TableStats
-	err = json.Unmarshal(data, &stats)
+	err = sonic.Unmarshal(data, &stats)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal: %w", err)
 	}
@@ -265,7 +266,7 @@ func (table *Table) GetColumnStats(colKey string) (*sqltypes.ColumnStats, error)
 		return nil, fmt.Errorf("failed to read key %#v: %w", string(key), err)
 	}
 	var stats sqltypes.ColumnStats
-	err = json.Unmarshal(data, &stats)
+	err = sonic.Unmarshal(data, &stats)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal: %w", err)
 	}

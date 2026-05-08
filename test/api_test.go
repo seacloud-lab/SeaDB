@@ -1,21 +1,22 @@
 package test
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/gorilla/mux"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/cmd/sea-db/service"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
+
+	"github.com/bytedance/sonic"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/gorilla/mux"
 	"github.com/steinfletcher/apitest"
 )
 
@@ -152,7 +153,7 @@ func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
 		return err
 	}
 	for i, c := range testCases {
-		requestBody, err := json.Marshal(c)
+		requestBody, err := sonic.Marshal(c)
 		if err != nil {
 			return fmt.Errorf("test case[%d] error: %w", i, err)
 		}
@@ -260,7 +261,7 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 		"[6,7]",
 	}
 	for i, c := range testInsertCases {
-		requestBody, err := json.Marshal(c)
+		requestBody, err := sonic.Marshal(c)
 		if err != nil {
 			return fmt.Errorf("test insert case[%d] error: %w", i, err)
 		}
@@ -288,7 +289,7 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 
 	url = fmt.Sprintf("%s:%d", `http://127.0.0.1`, option.General.Port) + `/api/v1/` + apiTestUUID + `/rows/`
 	for i, c := range testDeleteCases {
-		requestBody, err := json.Marshal(c)
+		requestBody, err := sonic.Marshal(c)
 		if err != nil {
 			return fmt.Errorf("test delete case[%d] error: %w", i, err)
 		}
@@ -381,7 +382,7 @@ func replaceRowsTest(t *testing.T, handler *mux.Router) error {
 		"[10,11]",
 	}
 	for i, c := range testReplaceCases {
-		requestBody, err := json.Marshal(c)
+		requestBody, err := sonic.Marshal(c)
 		if err != nil {
 			return fmt.Errorf("test insert case[%d] error: %w", i, err)
 		}
@@ -452,7 +453,7 @@ func queryTest(t *testing.T, handler *mux.Router) error {
 	}
 
 	for i, c := range testQueryWriteCase {
-		requestBody, err := json.Marshal(c)
+		requestBody, err := sonic.Marshal(c)
 		if err != nil {
 			return fmt.Errorf("test query update case[%d] error: %w", i, err)
 		}
@@ -470,7 +471,7 @@ func queryTest(t *testing.T, handler *mux.Router) error {
 	}
 
 	for i, c := range testQueryReadCase {
-		requestBody, err := json.Marshal(c)
+		requestBody, err := sonic.Marshal(c)
 		if err != nil {
 			return fmt.Errorf("test query select case[%d] error: %w", i, err)
 		}

@@ -1,10 +1,10 @@
 package utils
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/pprof"
 
+	"github.com/bytedance/sonic"
 	"github.com/dgraph-io/ristretto/z"
 	"github.com/gorilla/mux"
 )
@@ -50,6 +50,6 @@ func jemallocCB(w http.ResponseWriter, r *http.Request) {
 }
 
 func encodeJSON(x interface{}) []byte {
-	data, _ := json.Marshal(x)
+	data, _ := sonic.Marshal(x)
 	return data
 }

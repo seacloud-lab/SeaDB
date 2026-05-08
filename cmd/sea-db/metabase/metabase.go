@@ -2,7 +2,6 @@ package metabase
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
@@ -14,6 +13,7 @@ import (
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
 
+	"github.com/bytedance/sonic"
 	"github.com/dgraph-io/ristretto/z"
 	log "github.com/sirupsen/logrus"
 )
@@ -129,7 +129,7 @@ func executeQuery(kvBase *bm.Base, sql string) ([]sqltypes.Row, error) {
 	}
 
 	var rows []sqltypes.Row
-	if err := json.Unmarshal(data, &rows); err != nil {
+	if err := sonic.Unmarshal(data, &rows); err != nil {
 		return nil, err
 	}
 

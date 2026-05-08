@@ -3,7 +3,6 @@ package sqltypes
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
@@ -12,6 +11,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/bytedance/sonic"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/bsoncodec"
 	"go.mongodb.org/mongo-driver/bson/bsontype"
@@ -59,9 +59,9 @@ func NewSQLSlice(elmtKind Kind) *SQLSlice {
 
 func (s *SQLSlice) MarshalJSON() ([]byte, error) {
 	if s.Elements == nil {
-		return json.Marshal(make([]interface{}, 0))
+		return sonic.Marshal(make([]interface{}, 0))
 	}
-	return json.Marshal(s.Elements)
+	return sonic.Marshal(s.Elements)
 }
 
 // DisplayValue returns the first element when the slice length is 1 or the element kind is String or Boolean, otherwise it returns nil.

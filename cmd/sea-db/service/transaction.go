@@ -2,13 +2,13 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
 
+	"github.com/bytedance/sonic"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
 	"github.com/seafileltd/sea-db/storage/basemanager"
@@ -56,7 +56,7 @@ func beginTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	data, _ := json.Marshal(beginTxnResponse{TxnId: id})
+	data, _ := sonic.Marshal(beginTxnResponse{TxnId: id})
 	_, _ = rsp.Write(data)
 	return nil
 }
@@ -96,7 +96,7 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := sonic.Unmarshal(body, &req); err != nil {
 		return &appError{
 			Error:   err,
 			Message: "invalid http body: failed to parse json",

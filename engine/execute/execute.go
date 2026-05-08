@@ -2,13 +2,13 @@ package execute
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 
+	"github.com/bytedance/sonic"
 	"github.com/dgraph-io/ristretto/z"
 )
 
@@ -73,7 +73,7 @@ func Execute(plan *ExecPlanNode) ([]byte, error) {
 		if it.Error() != nil {
 			return nil, it.Error()
 		}
-		data, err := json.Marshal(rows)
+		data, err := sonic.Marshal(rows)
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal rows to json: %w", err)
 		}

@@ -1,9 +1,10 @@
 package sqltypes
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/bytedance/sonic"
 )
 
 var (
@@ -375,7 +376,7 @@ type Kind int
 
 func (k *Kind) UnmarshalJSON(b []byte) error {
 	strKind := ""
-	err := json.Unmarshal(b, &strKind)
+	err := sonic.Unmarshal(b, &strKind)
 	if err != nil {
 		return err
 	}

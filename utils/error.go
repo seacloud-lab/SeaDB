@@ -1,9 +1,10 @@
 package utils
 
 import (
-	"encoding/json"
 	"fmt"
 	"runtime/debug"
+
+	"github.com/bytedance/sonic"
 )
 
 type FormulaErr struct {
@@ -15,7 +16,7 @@ func (err *FormulaErr) Error() string {
 }
 
 func (err *FormulaErr) MarshalJSON() ([]byte, error) {
-	return json.Marshal(err.Err)
+	return sonic.Marshal(err.Err)
 }
 
 type AppError struct {

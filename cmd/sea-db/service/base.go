@@ -1,7 +1,6 @@
 package service
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
+	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
 )
 
@@ -47,7 +47,7 @@ func statsCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Code: http.StatusInternalServerError}
 	}
 
-	jsonstr, err := json.Marshal(statsInfo)
+	jsonstr, err := sonic.Marshal(statsInfo)
 	if err != nil {
 		err := fmt.Errorf("failed to convert stats info to json: %v", err)
 		return &appError{Error: err, Code: http.StatusInternalServerError}
@@ -79,7 +79,7 @@ func statsBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Code: http.StatusInternalServerError}
 	}
 
-	jsonstr, err := json.Marshal(bases)
+	jsonstr, err := sonic.Marshal(bases)
 	if err != nil {
 		err := fmt.Errorf("failed to convert bases to json: %v", err)
 		return &appError{Error: err, Code: http.StatusInternalServerError}
@@ -97,7 +97,7 @@ func statsOneBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Code: http.StatusInternalServerError}
 	}
 
-	jsonstr, err := json.Marshal(info)
+	jsonstr, err := sonic.Marshal(info)
 	if err != nil {
 		err := fmt.Errorf("failed to convert base info to json: %v", err)
 		return &appError{Error: err, Code: http.StatusInternalServerError}
@@ -132,7 +132,7 @@ func getMetadataCB(rsp http.ResponseWriter, req *http.Request) *appError {
 		}
 	}
 
-	data, _ := json.Marshal(metadataRes)
+	data, _ := sonic.Marshal(metadataRes)
 	rsp.Write(data)
 	return nil
 }

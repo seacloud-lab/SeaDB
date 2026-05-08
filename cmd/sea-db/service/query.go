@@ -3,7 +3,6 @@ package service
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +21,7 @@ import (
 	"github.com/seafileltd/sea-db/storage/fkv"
 	"github.com/seafileltd/sea-db/utils"
 
+	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
 	log "github.com/sirupsen/logrus"
 )
@@ -51,7 +51,7 @@ type QueryRequest struct {
 type queryResponse struct {
 	Success    bool                    `json:"success"`
 	ErrorMsg   string                  `json:"error_message"`
-	Results    json.RawMessage         `json:"results"`
+	Results    sonic.NoCopyRawMessage  `json:"results"`
 	Metadata   []sqltypes.OutputColumn `json:"metadata"`
 	IsJoinStmt bool                    `json:"is_join_stmt"`
 }
@@ -86,9 +86,9 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	if err := json.Unmarshal(body, &queryReq); err != nil {
+	if err := sonic.Unmarshal(body, &queryReq); err != nil {
 		queryRes.ErrorMsg = "invalid http body: failed to parse json"
-		msg, _ := json.Marshal(queryRes)
+		msg, _ := sonic.Marshal(queryRes)
 		return &appError{
 			Error:   err,
 			Message: string(msg),
@@ -97,7 +97,7 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	if queryReq.Sql == "" {
 		queryRes.ErrorMsg = "invalid http body: missing sql payload"
-		msg, _ := json.Marshal(queryRes)
+		msg, _ := sonic.Marshal(queryRes)
 		return &appError{
 			Message: string(msg),
 			Code:    http.StatusBadRequest,
@@ -252,9 +252,9 @@ func queryMultiBasesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	if err := json.Unmarshal(body, &queryReq); err != nil {
+	if err := sonic.Unmarshal(body, &queryReq); err != nil {
 		queryRes.ErrorMsg = "invalid http body: failed to parse json"
-		msg, _ := json.Marshal(queryRes)
+		msg, _ := sonic.Marshal(queryRes)
 		return &appError{
 			Error:   err,
 			Message: string(msg),
@@ -263,7 +263,7 @@ func queryMultiBasesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	if queryReq.Sql == "" {
 		queryRes.ErrorMsg = "invalid http body: missing sql payload"
-		msg, _ := json.Marshal(queryRes)
+		msg, _ := sonic.Marshal(queryRes)
 		return &appError{
 			Message: string(msg),
 			Code:    http.StatusBadRequest,
@@ -756,7 +756,7 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 		err = fmt.Errorf("failed to read request body: %w", err)
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
-	err = json.Unmarshal(body, &req)
+	err = sonic.Unmarshal(body, &req)
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
@@ -869,7 +869,7 @@ func deleteIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 		err = fmt.Errorf("failed to read request body: %w", err)
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
-	err = json.Unmarshal(body, &req)
+	err = sonic.Unmarshal(body, &req)
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}

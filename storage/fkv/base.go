@@ -1,12 +1,12 @@
 package fkv
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 
 	"github.com/apple/foundationdb/bindings/go/src/fdb"
+	"github.com/bytedance/sonic"
 )
 
 var (
@@ -59,7 +59,7 @@ func (fkv *FKV) initBaseInfo(pkey uint32, wtx *WTX) error {
 	info := BaseInfo{
 		PKey: pkey,
 	}
-	val, err := json.Marshal(info)
+	val, err := sonic.Marshal(info)
 	if err != nil {
 		return fmt.Errorf("failed to marshal base info: %w", err)
 	}
@@ -91,7 +91,7 @@ func (fkv *FKV) loadBaseInfo() error {
 		return ErrBaseNotFound
 	}
 
-	err = json.Unmarshal(val, &fkv.info)
+	err = sonic.Unmarshal(val, &fkv.info)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal base info: %w", err)
 	}

@@ -1,8 +1,9 @@
 package sqltypes
 
 import (
-	"encoding/json"
 	"time"
+
+	"github.com/bytedance/sonic"
 )
 
 // Time
@@ -14,7 +15,7 @@ type Time struct {
 }
 
 func (s Time) MarshalJSON() ([]byte, error) {
-	return json.Marshal(s.Time)
+	return sonic.Marshal(s.Time)
 }
 
 func (s Time) ConvertISOStandard() string {

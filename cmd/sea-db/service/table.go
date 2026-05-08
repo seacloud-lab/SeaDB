@@ -1,7 +1,6 @@
 package service
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +9,7 @@ import (
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
 
+	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
 )
 
@@ -39,7 +39,7 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		err = fmt.Errorf("failed to read request body: %w", err)
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
-	err = json.Unmarshal(body, &req)
+	err = sonic.Unmarshal(body, &req)
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
@@ -94,7 +94,7 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		err = fmt.Errorf("failed to read request body: %w", err)
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
-	err = json.Unmarshal(body, &req)
+	err = sonic.Unmarshal(body, &req)
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
@@ -143,7 +143,7 @@ func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		err = fmt.Errorf("failed to read request body: %w", err)
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
-	err = json.Unmarshal(body, &req)
+	err = sonic.Unmarshal(body, &req)
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
@@ -198,7 +198,7 @@ func updateRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		err = fmt.Errorf("failed to read request body: %w", err)
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
-	err = json.Unmarshal(body, &req)
+	err = sonic.Unmarshal(body, &req)
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
