@@ -13,7 +13,7 @@ var (
 type envConfig struct {
 	Host     string `envconfig:"SEADB_CLUSTER_MANAGER_HOST" default:"0.0.0.0"`
 	Port     string `envconfig:"SEADB_CLUSTER_MANAGER_PORT" default:"8890"`
-	LogDir   string `envconfig:"SEADB_CLUSTER_MANAGER_LOG_DIR"`
+	LogDir   string `envconfig:"SEADB_LOG_DIR"`
 	LogLevel string `envconfig:"SEADB_CLUSTER_MANAGER_LOG_LEVEL" default:"info"`
 
 	EtcdEndpoints []string `envconfig:"SEADB_ETCD_ENDPOINTS"`
@@ -27,7 +27,7 @@ func Load() error {
 	}
 
 	if Env.LogDir == "" {
-		return fmt.Errorf("SEADB_CLUSTER_MANAGER_LOG_DIR must be specified")
+		return fmt.Errorf("SEADB_LOG_DIR must be specified")
 	}
 
 	return nil

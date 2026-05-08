@@ -18,7 +18,7 @@ var (
 type envConfig struct {
 	Host     string `envconfig:"SEADB_PROXY_HOST" default:"0.0.0.0"`
 	Port     string `envconfig:"SEADB_PROXY_PORT" default:"8888"`
-	LogDir   string `envconfig:"SEADB_PROXY_LOG_DIR"`
+	LogDir   string `envconfig:"SEADB_LOG_DIR"`
 	LogLevel string `envconfig:"SEADB_PROXY_LOG_LEVEL" default:"info"`
 
 	EtcdEndpoints []string `envconfig:"SEADB_ETCD_ENDPOINTS"`
@@ -34,7 +34,7 @@ func Load() error {
 	}
 
 	if Env.LogDir == "" {
-		return fmt.Errorf("SEADB_PROXY_LOG_DIR must be specified")
+		return fmt.Errorf("SEADB_LOG_DIR must be specified")
 	}
 	if Env.ClusterManagerUrl == "" {
 		return fmt.Errorf("SEADB_CLUSTER_MANAGER_URL must be specified")
