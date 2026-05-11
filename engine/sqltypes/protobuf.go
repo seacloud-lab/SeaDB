@@ -98,7 +98,6 @@ func UnmarshalAllPbFields(data []byte, desc protoreflect.MessageDescriptor, fiel
 
 		values[pos] = v
 		remaining--
-		delete(positionByFieldNumber, tag)
 		// Exit once all target fields are decoded
 		if remaining == 0 {
 			return values, nil
