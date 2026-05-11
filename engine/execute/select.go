@@ -9,6 +9,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/utils"
+	log "github.com/sirupsen/logrus"
 )
 
 // SelectOp is the root operator of a SELECT query plan. It projects rows to
@@ -17,6 +18,8 @@ type SelectOp struct {
 	Plan *plan.SelectOp
 	ctx  context.Context
 
+	columnKeys []string
+
 	input utils.Iter[sqltypes.SQLRow]
 }
 
@@ -24,6 +27,11 @@ func NewSelectOp(plan *plan.SelectOp, ctx context.Context) *SelectOp {
 	op := new(SelectOp)
 	op.Plan = plan
 	op.ctx = ctx
+
+	op.columnKeys = make([]string, len(op.Plan.Projections))
+	for i, p := range op.Plan.Projections {
+		op.columnKeys[i] = p.ColumnKey
+	}
 	return op
 }
 
@@ -47,6 +55,7 @@ func (op *SelectOp) WriteJSON(buf *bytes.Buffer) error {
 			buf.WriteString("{")
 		}
 
+		values := op.getValues(row)
 		for j, projection := range op.Plan.Projections {
 			if j > 0 {
 				buf.WriteString(",")
@@ -54,7 +63,7 @@ func (op *SelectOp) WriteJSON(buf *bytes.Buffer) error {
 
 			buf.WriteString(projection.Key)
 			buf.WriteString(":")
-			buf.Write(op.cast(row, projection))
+			buf.Write(op.cast(values[j], projection))
 		}
 
 		buf.WriteString("}")
@@ -69,14 +78,30 @@ func (op *SelectOp) WriteJSON(buf *bytes.Buffer) error {
 	return nil
 }
 
-func (op *SelectOp) cast(row sqltypes.SQLRow, p *plan.Projection) []byte {
-	var value interface{}
-	if jointRow, ok := row.(*sqltypes.JointRow); ok && p.TableID != "" {
-		value = jointRow.Gets(p.JoinIndex, p.ColumnKey)
-	} else {
-		value = row.Get(p.ColumnKey)
+func (op *SelectOp) getValues(row sqltypes.SQLRow) []any {
+	switch x := row.(type) {
+	case *sqltypes.JointRow:
+		values := make([]any, len(op.Plan.Projections))
+		for i, p := range op.Plan.Projections {
+			if p.TableID != "" {
+				value := x.Gets(p.JoinIndex, p.ColumnKey)
+				values[i] = value
+			} else {
+				value := x.Get(p.ColumnKey)
+				values[i] = value
+			}
+		}
+		return values
+	default:
+		values, err := row.GetColumns(op.columnKeys)
+		if err != nil {
+			log.Errorf("failed to get row values: %v", err)
+		}
+		return values
 	}
+}
 
+func (op *SelectOp) cast(value any, p *plan.Projection) []byte {
 	if p.ProcessLink {
 		if x, ok := value.(*sqltypes.SQLSlice); ok {
 			if x.Elements == nil {

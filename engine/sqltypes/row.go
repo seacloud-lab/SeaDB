@@ -19,6 +19,7 @@ type SQLRow interface {
 	Get(key string) any
 	GetWithoutCache(key string) any
 	Gets(index int, column string) any
+	GetColumns(keys []string) ([]any, error)
 	Set(key string, val any)
 	Exist(key string) bool
 	PrimaryKey() int64
@@ -208,6 +209,68 @@ func (row *KVRow) GetWithoutCache(key string) any {
 	return v
 }
 
+func (row *KVRow) GetColumns(keys []string) ([]any, error) {
+	values := make([]any, len(keys))
+	fieldNameToIndex := make(map[protoreflect.Name]int, len(keys))
+	uncachedKeysIndex := make([]int, 0, len(keys))
+
+	index := 0
+	for i, key := range keys {
+		if key == "_pk" {
+			values[i] = float64(row.PKey)
+			continue
+		}
+
+		if row.ExprValues != nil {
+			val, ok := row.ExprValues[key]
+			if ok {
+				values[i] = val
+				continue
+			}
+		}
+
+		if row.meta == nil {
+			continue
+		}
+
+		columnIndex, reused := row.meta.ReusedColumnIndex[key]
+		if reused && row.Values[columnIndex].Valid {
+			values[i] = row.Values[columnIndex].Value
+			continue
+		}
+
+		if row.meta.Descriptor == nil {
+			continue
+		}
+
+		chunkedColumnIndex, ok := row.meta.ChunkedColumnIndex[key]
+		if ok && row.ChunkValues[chunkedColumnIndex].Valid {
+			v := row.ChunkValues[chunkedColumnIndex].Value
+			values[i] = v
+			continue
+		}
+
+		fieldNameToIndex[row.meta.FieldNames[key]] = index
+		uncachedKeysIndex = append(uncachedKeysIndex, i)
+		index++
+	}
+
+	if len(fieldNameToIndex) == 0 {
+		return values, nil
+	}
+
+	pbValues, err := UnmarshalAllPbFields(row.Raw, row.meta.Descriptor, fieldNameToIndex)
+	if err != nil {
+		return values, err
+	}
+
+	for i, value := range pbValues {
+		values[uncachedKeysIndex[i]] = value
+	}
+
+	return values, nil
+}
+
 func (row *KVRow) Gets(index int, column string) any {
 	return row.Get(column)
 }
@@ -321,6 +384,15 @@ func (row DocRow) GetWithoutCache(key string) any {
 	return row.Get(key)
 }
 
+func (row *DocRow) GetColumns(keys []string) ([]any, error) {
+	values := make([]any, len(keys))
+	for i, key := range keys {
+		values[i] = row.Get(key)
+	}
+
+	return values, nil
+}
+
 func (row DocRow) Gets(index int, column string) any {
 	return row.Get(column)
 }
@@ -360,6 +432,15 @@ func (row Row) Get(key string) any {
 
 func (row Row) GetWithoutCache(key string) any {
 	return row.Get(key)
+}
+
+func (row Row) GetColumns(keys []string) ([]any, error) {
+	values := make([]any, len(keys))
+	for i, key := range keys {
+		values[i] = row.Get(key)
+	}
+
+	return values, nil
 }
 
 func (row Row) Gets(index int, column string) any {
@@ -413,6 +494,10 @@ func (row *JointRow) Get(key string) any {
 
 func (row *JointRow) GetWithoutCache(key string) any {
 	return row.Get(key)
+}
+
+func (row *JointRow) GetColumns(keys []string) ([]any, error) {
+	return nil, fmt.Errorf("not supported")
 }
 
 func (row *JointRow) Set(key string, val any) {
