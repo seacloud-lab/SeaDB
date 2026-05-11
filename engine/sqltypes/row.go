@@ -211,10 +211,9 @@ func (row *KVRow) GetWithoutCache(key string) any {
 
 func (row *KVRow) GetColumns(keys []string) ([]any, error) {
 	values := make([]any, len(keys))
-	fieldNameToIndex := make(map[protoreflect.Name]int, len(keys))
-	uncachedKeysIndex := make([]int, 0, len(keys))
+	pendingFieldNames := make([]protoreflect.Name, 0, len(keys))
+	pendingPositions := make([]int, 0, len(keys))
 
-	index := 0
 	for i, key := range keys {
 		if key == "_pk" {
 			values[i] = float64(row.PKey)
@@ -245,27 +244,25 @@ func (row *KVRow) GetColumns(keys []string) ([]any, error) {
 
 		chunkedColumnIndex, ok := row.meta.ChunkedColumnIndex[key]
 		if ok && row.ChunkValues[chunkedColumnIndex].Valid {
-			v := row.ChunkValues[chunkedColumnIndex].Value
-			values[i] = v
+			values[i] = row.ChunkValues[chunkedColumnIndex].Value
 			continue
 		}
 
-		fieldNameToIndex[row.meta.FieldNames[key]] = index
-		uncachedKeysIndex = append(uncachedKeysIndex, i)
-		index++
+		pendingFieldNames = append(pendingFieldNames, row.meta.FieldNames[key])
+		pendingPositions = append(pendingPositions, i)
 	}
 
-	if len(fieldNameToIndex) == 0 {
+	if len(pendingFieldNames) == 0 {
 		return values, nil
 	}
 
-	pbValues, err := UnmarshalAllPbFields(row.Raw, row.meta.Descriptor, fieldNameToIndex)
+	pbValues, err := UnmarshalAllPbFields(row.Raw, row.meta.Descriptor, pendingFieldNames)
 	if err != nil {
 		return values, err
 	}
 
 	for i, value := range pbValues {
-		values[uncachedKeysIndex[i]] = value
+		values[pendingPositions[i]] = value
 	}
 
 	return values, nil

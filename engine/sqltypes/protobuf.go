@@ -21,19 +21,28 @@ import (
 // the wire data rather than relying on field ordering.
 //
 // It performs a sequential scan over the protobuf wire format and
-// skips fields not present in fieldNameToIndex without decoding them.
-func UnmarshalAllPbFields(data []byte, desc protoreflect.MessageDescriptor, fieldNameToIndex map[protoreflect.Name]int) ([]any, error) {
-	if len(data) == 0 {
-		return nil, nil
+// skips fields not present in fieldNames without decoding them. The returned
+// values slice always preserves the same order as fieldNames.
+func UnmarshalAllPbFields(data []byte, desc protoreflect.MessageDescriptor, fieldNames []protoreflect.Name) ([]any, error) {
+	values := make([]any, len(fieldNames))
+	if len(data) == 0 || len(fieldNames) == 0 {
+		return values, nil
 	}
 
-	numValues := len(fieldNameToIndex)
-	if numValues == 0 {
-		return nil, nil
+	positionByFieldNumber := make(map[protowire.Number]int, len(fieldNames))
+	remaining := 0
+	for i, fieldName := range fieldNames {
+		fd := desc.Fields().ByName(fieldName)
+		if fd == nil {
+			continue
+		}
+		positionByFieldNumber[fd.Number()] = i
+		remaining++
+	}
+	if remaining == 0 {
+		return values, nil
 	}
 
-	numDecoded := 0
-	values := make([]any, numValues)
 	for len(data) > 0 {
 		tag, tp, n := protowire.ConsumeTag(data)
 		if n < 0 {
@@ -54,7 +63,7 @@ func UnmarshalAllPbFields(data []byte, desc protoreflect.MessageDescriptor, fiel
 			continue
 		}
 
-		index, ok := fieldNameToIndex[fd.Name()]
+		pos, ok := positionByFieldNumber[tag]
 		if !ok {
 			// Skip unneeded field
 			data = data[n:]
@@ -87,10 +96,11 @@ func UnmarshalAllPbFields(data []byte, desc protoreflect.MessageDescriptor, fiel
 		}
 		data = data[n:]
 
-		values[index] = v
-		numDecoded++
+		values[pos] = v
+		remaining--
+		delete(positionByFieldNumber, tag)
 		// Exit once all target fields are decoded
-		if numDecoded == numValues {
+		if remaining == 0 {
 			return values, nil
 		}
 	}
