@@ -18,7 +18,9 @@ type SelectOp struct {
 	Plan *plan.SelectOp
 	ctx  context.Context
 
-	columnKeys []string
+	columnKeys            []string
+	columnKeysByJoinIndex map[int][]string
+	positionsByJoinIndex  map[int][]int
 
 	input utils.Iter[sqltypes.SQLRow]
 }
@@ -29,9 +31,26 @@ func NewSelectOp(plan *plan.SelectOp, ctx context.Context) *SelectOp {
 	op.ctx = ctx
 
 	op.columnKeys = make([]string, len(op.Plan.Projections))
+	op.columnKeysByJoinIndex = make(map[int][]string)
+	op.positionsByJoinIndex = make(map[int][]int)
+
 	for i, p := range op.Plan.Projections {
 		op.columnKeys[i] = p.ColumnKey
+
+		joinIndex := p.JoinIndex
+		if p.TableID == "" {
+			joinIndex = -1
+		}
+
+		keys := op.columnKeysByJoinIndex[joinIndex]
+		keys = append(keys, p.ColumnKey)
+		positions := op.positionsByJoinIndex[joinIndex]
+		positions = append(positions, i)
+
+		op.columnKeysByJoinIndex[joinIndex] = keys
+		op.positionsByJoinIndex[joinIndex] = positions
 	}
+
 	return op
 }
 
@@ -82,13 +101,25 @@ func (op *SelectOp) getValues(row sqltypes.SQLRow) []any {
 	switch x := row.(type) {
 	case *sqltypes.JointRow:
 		values := make([]any, len(op.Plan.Projections))
-		for i, p := range op.Plan.Projections {
-			if p.TableID != "" {
-				value := x.Gets(p.JoinIndex, p.ColumnKey)
-				values[i] = value
+		for joinIndex, keys := range op.columnKeysByJoinIndex {
+			if joinIndex >= 0 {
+				joinValues, err := x.GetsColumns(joinIndex, keys)
+				if err != nil {
+					log.Errorf("failed to get joint row values: %v", err)
+				}
+				positions := op.positionsByJoinIndex[joinIndex]
+				for i, value := range joinValues {
+					values[positions[i]] = value
+				}
 			} else {
-				value := x.Get(p.ColumnKey)
-				values[i] = value
+				joinValues, err := x.GetColumns(keys)
+				if err != nil {
+					log.Errorf("failed to get joint row values: %v", err)
+				}
+				positions := op.positionsByJoinIndex[joinIndex]
+				for i, value := range joinValues {
+					values[positions[i]] = value
+				}
 			}
 		}
 		return values

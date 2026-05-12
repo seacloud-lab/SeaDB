@@ -494,7 +494,21 @@ func (row *JointRow) GetWithoutCache(key string) any {
 }
 
 func (row *JointRow) GetColumns(keys []string) ([]any, error) {
-	return nil, fmt.Errorf("not supported")
+	values := make([]any, len(keys))
+	for i, key := range keys {
+		values[i] = row.Get(key)
+	}
+
+	return values, nil
+}
+
+func (row *JointRow) GetsColumns(index int, keys []string) ([]any, error) {
+	child := row.children[index]
+	if child == nil {
+		values := make([]any, len(keys))
+		return values, nil
+	}
+	return child.GetColumns(keys)
 }
 
 func (row *JointRow) Set(key string, val any) {
