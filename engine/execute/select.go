@@ -18,11 +18,15 @@ type SelectOp struct {
 	Plan *plan.SelectOp
 	ctx  context.Context
 
-	columnKeys            []string
-	columnKeysByJoinIndex map[int][]string
-	positionsByJoinIndex  map[int][]int
+	columnKeys       []string
+	projectionGroups map[int]*projectionGroup
 
 	input utils.Iter[sqltypes.SQLRow]
+}
+
+type projectionGroup struct {
+	keys      []string
+	positions []int
 }
 
 func NewSelectOp(plan *plan.SelectOp, ctx context.Context) *SelectOp {
@@ -31,8 +35,7 @@ func NewSelectOp(plan *plan.SelectOp, ctx context.Context) *SelectOp {
 	op.ctx = ctx
 
 	op.columnKeys = make([]string, len(op.Plan.Projections))
-	op.columnKeysByJoinIndex = make(map[int][]string)
-	op.positionsByJoinIndex = make(map[int][]int)
+	op.projectionGroups = make(map[int]*projectionGroup)
 
 	for i, p := range op.Plan.Projections {
 		op.columnKeys[i] = p.ColumnKey
@@ -42,13 +45,13 @@ func NewSelectOp(plan *plan.SelectOp, ctx context.Context) *SelectOp {
 			joinIndex = -1
 		}
 
-		keys := op.columnKeysByJoinIndex[joinIndex]
-		keys = append(keys, p.ColumnKey)
-		positions := op.positionsByJoinIndex[joinIndex]
-		positions = append(positions, i)
-
-		op.columnKeysByJoinIndex[joinIndex] = keys
-		op.positionsByJoinIndex[joinIndex] = positions
+		group := op.projectionGroups[joinIndex]
+		if group == nil {
+			group = &projectionGroup{}
+			op.projectionGroups[joinIndex] = group
+		}
+		group.keys = append(group.keys, p.ColumnKey)
+		group.positions = append(group.positions, i)
 	}
 
 	return op
@@ -101,25 +104,21 @@ func (op *SelectOp) getValues(row sqltypes.SQLRow) []any {
 	switch x := row.(type) {
 	case *sqltypes.JointRow:
 		values := make([]any, len(op.Plan.Projections))
-		for joinIndex, keys := range op.columnKeysByJoinIndex {
+		for joinIndex, group := range op.projectionGroups {
+			var (
+				joinValues []any
+				err        error
+			)
 			if joinIndex >= 0 {
-				joinValues, err := x.GetsColumns(joinIndex, keys)
-				if err != nil {
-					log.Errorf("failed to get joint row values: %v", err)
-				}
-				positions := op.positionsByJoinIndex[joinIndex]
-				for i, value := range joinValues {
-					values[positions[i]] = value
-				}
+				joinValues, err = x.GetsColumns(joinIndex, group.keys)
 			} else {
-				joinValues, err := x.GetColumns(keys)
-				if err != nil {
-					log.Errorf("failed to get joint row values: %v", err)
-				}
-				positions := op.positionsByJoinIndex[joinIndex]
-				for i, value := range joinValues {
-					values[positions[i]] = value
-				}
+				joinValues, err = x.GetColumns(group.keys)
+			}
+			if err != nil {
+				log.Errorf("failed to get joint row values: %v", err)
+			}
+			for i, value := range joinValues {
+				values[group.positions[i]] = value
 			}
 		}
 		return values
