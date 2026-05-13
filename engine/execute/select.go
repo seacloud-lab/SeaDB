@@ -9,6 +9,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/utils"
+	log "github.com/sirupsen/logrus"
 )
 
 // SelectOp is the root operator of a SELECT query plan. It projects rows to
@@ -17,13 +18,42 @@ type SelectOp struct {
 	Plan *plan.SelectOp
 	ctx  context.Context
 
+	columnKeys       []string
+	projectionGroups map[int]*projectionGroup
+
 	input utils.Iter[sqltypes.SQLRow]
+}
+
+type projectionGroup struct {
+	keys      []string
+	positions []int
 }
 
 func NewSelectOp(plan *plan.SelectOp, ctx context.Context) *SelectOp {
 	op := new(SelectOp)
 	op.Plan = plan
 	op.ctx = ctx
+
+	op.columnKeys = make([]string, len(op.Plan.Projections))
+	op.projectionGroups = make(map[int]*projectionGroup)
+
+	for i, p := range op.Plan.Projections {
+		op.columnKeys[i] = p.ColumnKey
+
+		joinIndex := p.JoinIndex
+		if p.TableID == "" {
+			joinIndex = -1
+		}
+
+		group := op.projectionGroups[joinIndex]
+		if group == nil {
+			group = &projectionGroup{}
+			op.projectionGroups[joinIndex] = group
+		}
+		group.keys = append(group.keys, p.ColumnKey)
+		group.positions = append(group.positions, i)
+	}
+
 	return op
 }
 
@@ -47,6 +77,7 @@ func (op *SelectOp) WriteJSON(buf *bytes.Buffer) error {
 			buf.WriteString("{")
 		}
 
+		values := op.getValues(row)
 		for j, projection := range op.Plan.Projections {
 			if j > 0 {
 				buf.WriteString(",")
@@ -54,7 +85,7 @@ func (op *SelectOp) WriteJSON(buf *bytes.Buffer) error {
 
 			buf.WriteString(projection.Key)
 			buf.WriteString(":")
-			buf.Write(op.cast(row, projection))
+			buf.Write(op.cast(values[j], projection))
 		}
 
 		buf.WriteString("}")
@@ -69,14 +100,38 @@ func (op *SelectOp) WriteJSON(buf *bytes.Buffer) error {
 	return nil
 }
 
-func (op *SelectOp) cast(row sqltypes.SQLRow, p *plan.Projection) []byte {
-	var value interface{}
-	if jointRow, ok := row.(*sqltypes.JointRow); ok && p.TableID != "" {
-		value = jointRow.Gets(p.JoinIndex, p.ColumnKey)
-	} else {
-		value = row.Get(p.ColumnKey)
+func (op *SelectOp) getValues(row sqltypes.SQLRow) []any {
+	switch x := row.(type) {
+	case *sqltypes.JointRow:
+		values := make([]any, len(op.Plan.Projections))
+		for joinIndex, group := range op.projectionGroups {
+			var (
+				joinValues []any
+				err        error
+			)
+			if joinIndex >= 0 {
+				joinValues, err = x.GetsColumns(joinIndex, group.keys)
+			} else {
+				joinValues, err = x.GetColumns(group.keys)
+			}
+			if err != nil {
+				log.Errorf("failed to get joint row values: %v", err)
+			}
+			for i, value := range joinValues {
+				values[group.positions[i]] = value
+			}
+		}
+		return values
+	default:
+		values, err := row.GetColumns(op.columnKeys)
+		if err != nil {
+			log.Errorf("failed to get row values: %v", err)
+		}
+		return values
 	}
+}
 
+func (op *SelectOp) cast(value any, p *plan.Projection) []byte {
 	if p.ProcessLink {
 		if x, ok := value.(*sqltypes.SQLSlice); ok {
 			if x.Elements == nil {

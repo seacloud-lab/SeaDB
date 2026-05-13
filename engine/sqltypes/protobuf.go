@@ -13,6 +13,100 @@ import (
 	schemapb "github.com/seafileltd/sea-db/engine/sqltypes/schema"
 )
 
+// UnmarshalAllPbFields unmarshals values of all referenced columns
+// from protobuf-encoded data using a selective decoding strategy.
+//
+// Protobuf fields are not guaranteed to be encoded in tag order.
+// Therefore, decoding must be performed by sequentially scanning
+// the wire data rather than relying on field ordering.
+//
+// It performs a sequential scan over the protobuf wire format and
+// skips fields not present in fieldNames without decoding them. The returned
+// values slice always preserves the same order as fieldNames.
+func UnmarshalAllPbFields(data []byte, desc protoreflect.MessageDescriptor, fieldNames []protoreflect.Name) ([]any, error) {
+	values := make([]any, len(fieldNames))
+	if len(data) == 0 || len(fieldNames) == 0 {
+		return values, nil
+	}
+
+	positionByFieldNumber := make(map[protowire.Number]int, len(fieldNames))
+	remaining := 0
+	for i, fieldName := range fieldNames {
+		fd := desc.Fields().ByName(fieldName)
+		if fd == nil {
+			continue
+		}
+		positionByFieldNumber[fd.Number()] = i
+		remaining++
+	}
+	if remaining == 0 {
+		return values, nil
+	}
+
+	for len(data) > 0 {
+		tag, tp, n := protowire.ConsumeTag(data)
+		if n < 0 {
+			return values, fmt.Errorf("failed to consume tag")
+		} else if tag > protowire.MaxValidNumber {
+			return values, fmt.Errorf("invalid tag number")
+		}
+
+		fd := desc.Fields().ByNumber(tag)
+		if fd == nil {
+			// Skip mismatch Descriptor
+			data = data[n:]
+			n = protowire.ConsumeFieldValue(tag, tp, data)
+			if n <= 0 {
+				return values, fmt.Errorf("failed to consume field value")
+			}
+			data = data[n:]
+			continue
+		}
+
+		pos, ok := positionByFieldNumber[tag]
+		if !ok {
+			// Skip unneeded field
+			data = data[n:]
+			n = protowire.ConsumeFieldValue(tag, tp, data)
+			if n <= 0 {
+				return values, fmt.Errorf("failed to consume field value")
+			}
+			data = data[n:]
+			continue
+		}
+
+		var v any
+		switch {
+		case fd.IsMap():
+			// The map type is not in use. skip.
+			data = data[n:]
+			n = protowire.ConsumeFieldValue(tag, tp, data)
+			if n <= 0 {
+				return values, fmt.Errorf("failed to consume field value")
+			}
+			data = data[n:]
+			continue
+		case fd.IsList():
+			v, n = unmarshalList(data, fd)
+		default:
+			v, n = unmarshalScalar(data, fd)
+		}
+		if n <= 0 {
+			return values, fmt.Errorf("failed to unmarshal value")
+		}
+		data = data[n:]
+
+		values[pos] = v
+		remaining--
+		// Exit once all target fields are decoded
+		if remaining == 0 {
+			return values, nil
+		}
+	}
+
+	return values, nil
+}
+
 // UnmarshalPbField unmarshals the value of a column from the given protobuf data.
 // It returns nil if the field is not found or if there is an error during
 // unmarshaling.
