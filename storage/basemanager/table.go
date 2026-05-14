@@ -80,6 +80,8 @@ type Table struct {
 	// is calculated by hashing the JSON representation of the table metadata.
 	Hash string `json:"-"`
 
+	CC *ConcurrencyController `json:"-"`
+
 	rowSchema *RowSchema
 
 	pkCache *PKCache
@@ -597,6 +599,7 @@ func initializeTable(base *Base, table *Table, data []byte, tx fkv.Txn) error {
 	}
 
 	table.rowMeta = table.NewKVRowMeta(nil, BuildChunkedColumnIndex(table.Columns))
+	table.CC = base.meta.GetCC(table.Id)
 
 	return nil
 }

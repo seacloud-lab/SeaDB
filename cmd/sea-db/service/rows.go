@@ -317,6 +317,20 @@ func updateRows(ctx context.Context, token, uid, uuid, tableId, tableName string
 		}
 	}
 
+	pks := make([]uint64, len(updatedRows))
+	for i := range updatedRows {
+		pks[i] = updatedRows[i].PrimaryKey
+	}
+	blocker, err := bmTable.CC.ModifyRows(ctx, pks)
+	if err != nil {
+		return &appError{
+			Error:   fmt.Errorf("failed to update rows in base %s from basemanager: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer blocker.Close()
+
 	err = bmTable.Update(ctx, bmUpdatedRows, nil)
 	if err != nil {
 		if fkv.IsTxConflict(err) {
