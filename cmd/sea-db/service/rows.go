@@ -246,8 +246,6 @@ type UpdateRowsResponse struct {
 
 func updateRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := UpdateRowsRequest{}
 	rsp := UpdateRowsResponse{}
@@ -267,7 +265,7 @@ func updateRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusRequestEntityTooLarge,
 		}
 	}
-	appErr := updateRows(r.Context(), jwtToken, user.UserName, uuid, req.TableId, req.TableName, req.Updates)
+	appErr := updateRows(r.Context(), uuid, req.TableId, req.TableName, req.Updates)
 	if appErr != nil {
 		return appErr
 	}
@@ -278,7 +276,7 @@ func updateRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-func updateRows(ctx context.Context, token, uid, uuid, tableId, tableName string, updatedRows []UpdatedRow) *appError {
+func updateRows(ctx context.Context, uuid, tableId, tableName string, updatedRows []UpdatedRow) *appError {
 	kvBase, err := basemanager.GetBase(uuid, false)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrBaseNotExist) {
