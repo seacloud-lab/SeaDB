@@ -246,8 +246,6 @@ type UpdateRowsResponse struct {
 
 func updateRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := UpdateRowsRequest{}
 	rsp := UpdateRowsResponse{}
@@ -267,7 +265,7 @@ func updateRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusRequestEntityTooLarge,
 		}
 	}
-	appErr := updateRows(r.Context(), jwtToken, user.UserName, uuid, req.TableId, req.TableName, req.Updates)
+	appErr := updateRows(r.Context(), uuid, req.TableId, req.TableName, req.Updates)
 	if appErr != nil {
 		return appErr
 	}
@@ -278,7 +276,7 @@ func updateRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-func updateRows(ctx context.Context, token, uid, uuid, tableId, tableName string, updatedRows []UpdatedRow) *appError {
+func updateRows(ctx context.Context, uuid, tableId, tableName string, updatedRows []UpdatedRow) *appError {
 	kvBase, err := basemanager.GetBase(uuid, false)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrBaseNotExist) {
@@ -316,6 +314,20 @@ func updateRows(ctx context.Context, token, uid, uuid, tableId, tableName string
 			Code:    http.StatusBadRequest,
 		}
 	}
+
+	pks := make([]uint64, len(updatedRows))
+	for i := range updatedRows {
+		pks[i] = updatedRows[i].PrimaryKey
+	}
+	blocker, err := bmTable.CC.ModifyRows(ctx, pks)
+	if err != nil {
+		return &appError{
+			Error:   fmt.Errorf("failed to update rows in base %s from basemanager: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer blocker.Close()
 
 	err = bmTable.Update(ctx, bmUpdatedRows, nil)
 	if err != nil {

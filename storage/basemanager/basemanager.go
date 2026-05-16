@@ -122,6 +122,9 @@ type BaseMeta struct {
 
 	dmlLogByTableId map[string]*DMLLog
 	dmlLogMutex     sync.Mutex
+
+	ccCache      map[string]*ConcurrencyController
+	ccCacheMutex sync.Mutex
 }
 
 func (meta *BaseMeta) GetDMLLog(tableId string) *DMLLog {
@@ -135,6 +138,19 @@ func (meta *BaseMeta) GetDMLLog(tableId string) *DMLLog {
 	}
 
 	return dmlLog
+}
+
+func (meta *BaseMeta) GetCC(tableID string) *ConcurrencyController {
+	meta.ccCacheMutex.Lock()
+	defer meta.ccCacheMutex.Unlock()
+
+	cc, ok := meta.ccCache[tableID]
+	if !ok {
+		cc = newConcurrencyController()
+		meta.ccCache[tableID] = cc
+	}
+
+	return cc
 }
 
 // Base is a database object for a given dtable.
@@ -206,6 +222,7 @@ func getBase(uuid string, create bool) (*Base, error) {
 		meta = new(BaseMeta)
 		meta.pkCacheById = make(map[string]*PKCache)
 		meta.dmlLogByTableId = make(map[string]*DMLLog)
+		meta.ccCache = make(map[string]*ConcurrencyController)
 		baseMetaMgr[uuid] = meta
 	}
 	base.meta = meta
