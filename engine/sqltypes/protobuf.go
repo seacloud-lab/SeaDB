@@ -358,8 +358,8 @@ func unmarshalPackedScalar(data []byte, fd protoreflect.FieldDescriptor) (any, i
 			return nil, -1
 		}
 
-		v := unmarshalMessage(chunk, msg)
-		if v == nil {
+		v, err := unmarshalMessage(chunk, msg)
+		if err != nil {
 			return nil, -1
 		}
 		return v, offset
@@ -486,8 +486,8 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 			return nil, -1
 		}
 
-		v := unmarshalMessage(chunk, msg)
-		if v == nil {
+		v, err := unmarshalMessage(chunk, msg)
+		if err != nil {
 			return nil, -1
 		}
 		return v, offset
@@ -496,9 +496,9 @@ func unmarshalScalar(data []byte, fd protoreflect.FieldDescriptor) (any, int) {
 	}
 }
 
-func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor) any {
+func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor) (any, error) {
 	if len(chunk) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	switch msg.FullName() {
@@ -506,53 +506,53 @@ func unmarshalMessage(chunk []byte, msg protoreflect.MessageDescriptor) any {
 		value := &schemapb.Compressed{}
 		err := proto.Unmarshal(chunk, value)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		_, v, err := decodeCompressed(value)
 		if err != nil {
-			return nil
+			return nil, err
 		}
-		return v
+		return v, nil
 	case "google.protobuf.Timestamp":
 		value := &timestamppb.Timestamp{}
 		err := proto.Unmarshal(chunk, value)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 
-		return value.AsTime().Local()
+		return value.AsTime().Local(), nil
 	case "schema.Value":
 		value := &schemapb.Value{}
 		err := proto.Unmarshal(chunk, value)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		_, v, err := DecodePbValue(value)
 		if err != nil {
-			return nil
+			return nil, err
 		}
-		return v
+		return v, nil
 	case "schema.ListValue":
 		value := &schemapb.ListValue{}
 		err := proto.Unmarshal(chunk, value)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		_, v, err := decodeListValue(value)
 		if err != nil {
-			return nil
+			return nil, err
 		}
-		return v
+		return v, nil
 	case "schema.ChunkOrValue":
 		value := &schemapb.ChunkOrValue{}
 		err := proto.Unmarshal(chunk, value)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		return decodeChunkOrValue(value)
 	}
 
-	return nil
+	return nil, fmt.Errorf("unsupported message")
 }
 
 func decodeCompressed(value *schemapb.Compressed) (Kind, any, error) {
@@ -593,25 +593,25 @@ func decodeListValue(value *schemapb.ListValue) (Kind, any, error) {
 	return KindSlice, slice, nil
 }
 
-func decodeChunkOrValue(value *schemapb.ChunkOrValue) any {
+func decodeChunkOrValue(value *schemapb.ChunkOrValue) (any, error) {
 	if value == nil {
-		return nil
+		return nil, nil
 	}
 
 	switch x := value.Data.(type) {
 	case *schemapb.ChunkOrValue_InlineChunk:
 		// Return true as a placeholder. When this column is only accessed by IsNullEpxr, the expr will get this placeholder.
 		// If the column is accessed by other epxr's, its value will be retrieved from KVRow.ChunkValue.
-		return true
+		return true, nil
 	case *schemapb.ChunkOrValue_InlineValue:
 		_, v, err := DecodePbValue(x.InlineValue)
 		if err != nil {
-			return nil
+			return nil, err
 		}
-		return v
+		return v, nil
 	}
 
-	return nil
+	return nil, nil
 }
 
 func DecodePbValue(v *schemapb.Value) (Kind, any, error) {
