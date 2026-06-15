@@ -479,7 +479,7 @@ const singleQuotationMark rune = 39
 // this is a "
 const doubleQuotationMark rune = 34
 
-// In Our formula there are three transfer symbols are allowed
+// In Our formula there are four transfer symbols are allowed
 // 1. A string in double quotes,we allow backslash with double quotes to denote a literal double quote just like this \",
 // it will be identified as ". Notice: single quote escape is not required, but we allow this usage: \',
 // it will be treated as a single quote.
@@ -489,6 +489,8 @@ const doubleQuotationMark rune = 34
 // it will be treated as a double quota.
 //
 // 3. We allow two consecutive backslashes represent the backslash itself, just like \\, it will be identified as \
+//
+// 4. \n is identified as a line feed (LF, 0x0A), so that CONCATENATE can join values with a newline separator.
 func scanString(l *lexer.L) int {
 	l.Rewind()
 	ending := l.Next()
@@ -519,6 +521,12 @@ func scanString(l *lexer.L) int {
 			if l.Peek() == escapeRune {
 				l.Next()
 				buf.WriteRune(ch0)
+				continue
+			}
+			// \n -> real line feed, so CONCATENATE(..., "\n", ...) can produce a newline.
+			if l.Peek() == 'n' {
+				l.Next()
+				buf.WriteRune('\n')
 				continue
 			}
 			// if the backslash is not followed by a valid rune

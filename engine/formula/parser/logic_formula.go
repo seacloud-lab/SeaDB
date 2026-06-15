@@ -130,7 +130,7 @@ func (expr *IfExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	_, err = expr.V1.SQLCheck(binding)
+	kind, err := expr.V1.SQLCheck(binding)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -140,7 +140,8 @@ func (expr *IfExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 			return sqltypes.KindError, err
 		}
 	}
-	return sqltypes.KindOther, nil
+	expr.Kind = kind
+	return kind, nil
 }
 
 func (expr *IfExpr) Text() string {
@@ -264,13 +265,18 @@ func (expr *IfsExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*Colum
 }
 
 func (expr *IfsExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
-	for _, e := range expr.List.List {
-		_, err := e.SQLCheck(binding)
+	kind := sqltypes.KindOther
+	for i, e := range expr.List.List {
+		k, err := e.SQLCheck(binding)
 		if err != nil {
 			return sqltypes.KindError, err
 		}
+		if i == 1 {
+			kind = k
+		}
 	}
-	return sqltypes.KindOther, nil
+	expr.Kind = kind
+	return kind, nil
 }
 
 func (expr *IfsExpr) Text() string {

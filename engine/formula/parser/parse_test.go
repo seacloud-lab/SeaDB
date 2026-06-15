@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/seafileltd/sea-db/engine/lexer"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
 type TestCase struct {
@@ -132,6 +133,7 @@ func TestParse(t *testing.T) {
 		{"mid({身份证号}, 17, 1)", nil}, // utf8 white space
 		{"mid({身份证号}, 17, 1)", nil},
 		{"iserror('hello-world')", nil},
+		{`concatenate('a', "\n", 'b')`, nil}, // \n inside a string literal is parsed as a newline
 	}
 
 	for _, v := range table {
@@ -225,5 +227,154 @@ func TestConditionParse(t *testing.T) {
 		if err != nil {
 			t.Errorf("failed to parse sql statemnt: %v", err)
 		}
+	}
+}
+
+func TestDateFunctionSQLCheck(t *testing.T) {
+	table := []struct {
+		in   string
+		kind sqltypes.Kind
+	}{
+		{"hour(now())", sqltypes.KindFloat64},
+		{"hours(now(),now())", sqltypes.KindFloat64},
+	}
+
+	for _, v := range table {
+		expr, err := Parse(v.in)
+		if err != nil {
+			t.Fatalf("failed to parse formula %q: %v", v.in, err)
+		}
+		kind, err := expr.SQLCheck(&SQLCheckBinding{})
+		if err != nil {
+			t.Fatalf("failed to check formula %q: %v", v.in, err)
+		}
+		if kind != v.kind {
+			t.Errorf("formula %q: expected kind %v, got %v", v.in, v.kind, kind)
+		}
+	}
+}
+
+func TestDateFunctionSQLCheckCachesConstTime(t *testing.T) {
+	table := []struct {
+		in    string
+		check func(*testing.T, ExprNode)
+	}{
+		{"dateadd('2022-12-01', 1, 'days')", func(t *testing.T, expr ExprNode) {
+			if expr.(*DateAddExpr).v == nil {
+				t.Fatal("expected DATEADD time value to be cached")
+			}
+		}},
+		{"datedif('2022-12-01', '2022-12-03')", func(t *testing.T, expr ExprNode) {
+			dateDifExpr := expr.(*DateDifExpr)
+			if dateDifExpr.startTime == nil || dateDifExpr.endTime == nil {
+				t.Fatal("expected DATEDIF time values to be cached")
+			}
+		}},
+		{"day('2022-12-01')", func(t *testing.T, expr ExprNode) {
+			if expr.(*DayExpr).v == nil {
+				t.Fatal("expected DAY time value to be cached")
+			}
+		}},
+		{"days('2022-12-01', '2022-12-03')", func(t *testing.T, expr ExprNode) {
+			daysExpr := expr.(*DaysExpr)
+			if daysExpr.startTime == nil || daysExpr.endTime == nil {
+				t.Fatal("expected DAYS time values to be cached")
+			}
+		}},
+		{"eomonth('2022-12-01', 1)", func(t *testing.T, expr ExprNode) {
+			if expr.(*EoMonthExpr).start == nil {
+				t.Fatal("expected EOMONTH time value to be cached")
+			}
+		}},
+		{"hour('2022-12-01 01:02:03')", func(t *testing.T, expr ExprNode) {
+			if expr.(*HourExpr).v == nil {
+				t.Fatal("expected HOUR time value to be cached")
+			}
+		}},
+		{"hours('2022-12-01 01:00:00', '2022-12-01 03:00:00')", func(t *testing.T, expr ExprNode) {
+			hoursExpr := expr.(*HoursExpr)
+			if hoursExpr.startTime == nil || hoursExpr.endTime == nil {
+				t.Fatal("expected HOURS time values to be cached")
+			}
+		}},
+		{"minute('2022-12-01 01:02:03')", func(t *testing.T, expr ExprNode) {
+			if expr.(*MinuteExpr).v == nil {
+				t.Fatal("expected MINUTE time value to be cached")
+			}
+		}},
+		{"month('2022-12-01')", func(t *testing.T, expr ExprNode) {
+			if expr.(*MonthExpr).v == nil {
+				t.Fatal("expected MONTH time value to be cached")
+			}
+		}},
+		{"months('2022-12-01', '2023-01-01')", func(t *testing.T, expr ExprNode) {
+			monthsExpr := expr.(*MonthsExpr)
+			if monthsExpr.startTime == nil || monthsExpr.endTime == nil {
+				t.Fatal("expected MONTHS time values to be cached")
+			}
+		}},
+		{"networkdays('2022-12-01', '2022-12-03')", func(t *testing.T, expr ExprNode) {
+			networkDaysExpr := expr.(*NetWorkDaysExpr)
+			if networkDaysExpr.startTime == nil || networkDaysExpr.endTime == nil {
+				t.Fatal("expected NETWORKDAYS time values to be cached")
+			}
+		}},
+		{"second('2022-12-01 01:02:03')", func(t *testing.T, expr ExprNode) {
+			if expr.(*SecondExpr).v == nil {
+				t.Fatal("expected SECOND time value to be cached")
+			}
+		}},
+		{"weekday('2022-12-01')", func(t *testing.T, expr ExprNode) {
+			if expr.(*WeekDayExpr).v == nil {
+				t.Fatal("expected WEEKDAY time value to be cached")
+			}
+		}},
+		{"weeknum('2022-12-01')", func(t *testing.T, expr ExprNode) {
+			if expr.(*WeekNumExpr).v == nil {
+				t.Fatal("expected WEEKNUM time value to be cached")
+			}
+		}},
+		{"year('2022-12-01')", func(t *testing.T, expr ExprNode) {
+			if expr.(*YearExpr).v == nil {
+				t.Fatal("expected YEAR time value to be cached")
+			}
+		}},
+		{"startofweek('2022-12-01')", func(t *testing.T, expr ExprNode) {
+			if expr.(*StartOfWeekExpr).v == nil {
+				t.Fatal("expected STARTOFWEEK time value to be cached")
+			}
+		}},
+		{"quarter('2022-12-01')", func(t *testing.T, expr ExprNode) {
+			if expr.(*QuarterExpr).v == nil {
+				t.Fatal("expected QUARTER time value to be cached")
+			}
+		}},
+		{"isodate('2022-12-01')", func(t *testing.T, expr ExprNode) {
+			if expr.(*ISODateExpr).v == nil {
+				t.Fatal("expected ISODATE time value to be cached")
+			}
+		}},
+		{"isoweeknum('2022-12-01')", func(t *testing.T, expr ExprNode) {
+			if expr.(*ISOWeekNumExpr).v == nil {
+				t.Fatal("expected ISOWEEKNUM time value to be cached")
+			}
+		}},
+		{"isomonth('2022-12-01')", func(t *testing.T, expr ExprNode) {
+			if expr.(*ISOMonthExpr).v == nil {
+				t.Fatal("expected ISOMONTH time value to be cached")
+			}
+		}},
+	}
+
+	for _, v := range table {
+		expr, err := Parse(v.in)
+		if err != nil {
+			t.Fatalf("failed to parse formula %q: %v", v.in, err)
+		}
+		_, err = expr.SQLCheck(&SQLCheckBinding{})
+		if err != nil {
+			t.Fatalf("failed to check formula %q: %v", v.in, err)
+		}
+		v.check(t, expr)
 	}
 }
