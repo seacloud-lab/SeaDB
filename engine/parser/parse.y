@@ -105,6 +105,7 @@ node ast.Node
     upper "UPPER"
     value "VALUE"
     rowid "ROWID"
+    autonumber "AUTONUMBER"
 
     date "DATE"
     dateadd "DATEADD"
@@ -1373,6 +1374,10 @@ TextFuncExpr:
 |   rowid '(' ')'
     {
         $$ = &ast.FormulaExpr{V:"ROWID()"}
+    }
+|   autonumber '(' formulaString ')'
+    {
+        $$ = &ast.FormulaExpr{V: "AUTONUMBER(" + $3 + ")"}
     }
 
 DateFuncExpr:

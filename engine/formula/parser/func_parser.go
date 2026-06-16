@@ -141,6 +141,7 @@ var tokenMap = map[string]int{
 	"UPPER":       upper,
 	"VALUE":       value,
 	"ROWID":       rowid,
+	"AUTONUMBER":  autonumber,
 	"DATE":        date,
 	"DATEADD":     dateadd,
 	"DATEDIF":     datedif,

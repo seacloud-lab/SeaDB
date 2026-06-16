@@ -69,6 +69,7 @@ node ExprNode
     upper "UPPER"
     value "VALUE"
     rowid "ROWID"
+    autonumber "AUTONUMBER"
 
     date "DATE"
     dateadd "DATEADD"
@@ -570,6 +571,10 @@ TextFunc:
 |   rowid '(' ')'
     {
         $$=&RowIdExpr{}
+    }
+|   autonumber '(' Expression ')'
+    {
+        $$ = &AutoNumberExpr{V: $3.(ExprNode)}
     }
 
 DateFunc:

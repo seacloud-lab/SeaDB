@@ -198,6 +198,7 @@ var formulaMap = map[string]int{
 	"XOR":         xor,
 	"SWITCH":      switchKwd,
 	"ISEMPTY":     isempty,
+	"AUTONUMBER":  autonumber,
 }
 
 var tokenMap = map[string]int{

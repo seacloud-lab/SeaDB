@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
@@ -408,6 +409,7 @@ func TestTextFormula(t *testing.T) {
 }
 
 func testTextFormula(t *testing.T, baseID string) {
+	prefix := time.Now().Format("20060102")
 	list := []TestCase{
 		{"concatenate('Sea', 'Table')", "Table1", false, []interface{}{"SeaTable"}},
 		{"CONCATENATE({Name}, {guose}, {tianxiang})", "Table1", true, []interface{}{"小强0小美0很好0", "小强1小美1很好1", "小强2小美2很好2", "小强2小美2很好2", "小强2小美2很好2", "小强2小美2很好2", ""}},
@@ -459,6 +461,9 @@ func testTextFormula(t *testing.T, baseID string) {
 		{"Text({Number1}, 'dollar')", "Table1", true, []interface{}{"$10.000000", "$2.000000", "$10.000000", "", "$-4.000000", "$66.660000", ""}},
 		{"Text({Number1})", "Table1", false, []interface{}{"10", "2", "10", "", "-4", "66.66", ""}},
 		{"Value('E123')", "Table1", false, []interface{}{float64(123)}},
+		{"autonumber('TEST-0000')", "Table1", false, []interface{}{"TEST-0001", "TEST-0002", "TEST-0003", "TEST-0004", "TEST-0005", "TEST-0006", "TEST-0007"}},
+		{"autonumber('000')", "Table1", false, []interface{}{"001", "002", "003", "004", "005", "006", "007"}},
+		{"autonumber('YYYYMMDD-00')", "Table1", false, []interface{}{prefix + "-01", prefix + "-02", prefix + "-03", prefix + "-04", prefix + "-05", prefix + "-06", prefix + "-07"}},
 	}
 
 	base, err := initBase(baseID, "./testdata/dtable2.json")

@@ -132,6 +132,7 @@ func TestParse(t *testing.T) {
 		{"mid({身份证号}, 17, 1)", nil}, // utf8 white space
 		{"mid({身份证号}, 17, 1)", nil},
 		{"iserror('hello-world')", nil},
+		{"autonumber('test-4')", nil},
 	}
 
 	for _, v := range table {
