@@ -410,6 +410,7 @@ func TestTextFormula(t *testing.T) {
 func testTextFormula(t *testing.T, baseID string) {
 	list := []TestCase{
 		{"concatenate('Sea', 'Table')", "Table1", false, []interface{}{"SeaTable"}},
+		{`concatenate('a', "\n", 'b')`, "Table1", false, []interface{}{"a\nb"}},
 		{"CONCATENATE({Name}, {guose}, {tianxiang})", "Table1", true, []interface{}{"小强0小美0很好0", "小强1小美1很好1", "小强2小美2很好2", "小强2小美2很好2", "小强2小美2很好2", "小强2小美2很好2", ""}},
 		{"CONCATENATE({Name}, ' 和 ', {guose})", "Table1", true, []interface{}{"小强0 和 小美0", "小强1 和 小美1", "小强2 和 小美2", "小强2 和 小美2", "小强2 和 小美2", "小强2 和 小美2", " 和 "}},
 		// enable_precision is false, so concatenate result should contain decimal points.

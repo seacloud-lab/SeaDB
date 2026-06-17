@@ -11,31 +11,6 @@ import (
 	"github.com/seafileltd/sea-db/utils"
 )
 
-func convertTime(value interface{}) (sqltypes.Time, error) {
-	var t sqltypes.Time
-	var err error
-
-	switch v := value.(type) {
-	case sqltypes.Time:
-		return v, err
-	case string:
-		val, err := time.ParseInLocation(time.RFC3339Nano, v, time.Local)
-		if err == nil {
-			return sqltypes.Time{Time: val}, nil
-		}
-		val, err = utils.ParseTime(v)
-		if err != nil {
-			return sqltypes.Time{Time: val}, ErrValue
-		}
-		return sqltypes.Time{Time: val}, nil
-	case *sqltypes.SQLSlice:
-		_, displayValue := getDisplayValue(value)
-		return convertTime(displayValue)
-	}
-
-	return t, ErrValue
-}
-
 type DateExpr struct {
 	Year  ExprNode
 	Month ExprNode
@@ -187,16 +162,9 @@ func (expr *DateAddExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*C
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, v, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(v)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	if expr.Count != nil {
 		err = expr.Count.Check(tblID, kvBase, refs)
@@ -225,6 +193,10 @@ func (expr *DateAddExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*C
 
 func (expr *DateAddExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -434,35 +406,21 @@ func (expr *DateDifExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*C
 		return err
 	}
 
-	valueExpr, ok := expr.Start.(*ValueExpr)
-	if ok {
-		_, v, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(v)
-		if err != nil {
-			return err
-		}
-		expr.startTime = &t
+	err = cacheConstTimeValue(expr.Start, &expr.startTime)
+	if err != nil {
+		return err
 	}
 
 	err = expr.End.Check(tblID, kvBase, refs)
 	if err != nil {
 		return err
 	}
-	valueExpr, ok = expr.End.(*ValueExpr)
-	if ok {
-		_, v, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(v)
-		if err != nil {
-			return err
-		}
-		expr.endTime = &t
+
+	err = cacheConstTimeValue(expr.End, &expr.endTime)
+	if err != nil {
+		return err
 	}
+
 	if expr.Unit != nil {
 		err := expr.Unit.Check(tblID, kvBase, refs)
 		if err != nil {
@@ -477,7 +435,15 @@ func (expr *DateDifExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, erro
 	if err != nil {
 		return sqltypes.KindError, err
 	}
+	err = cacheConstTimeValue(expr.Start, &expr.startTime)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
 	_, err = expr.End.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.End, &expr.endTime)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -756,22 +722,19 @@ func (expr *DayExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*Colum
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	return nil
 }
 
 func (expr *DayExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -840,34 +803,20 @@ func (expr *DaysExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*Colu
 	if err != nil {
 		return err
 	}
-	valueExpr, ok := expr.Start.(*ValueExpr)
-	if ok {
-		_, v, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(v)
-		if err != nil {
-			return err
-		}
-		expr.startTime = &t
+
+	err = cacheConstTimeValue(expr.Start, &expr.startTime)
+	if err != nil {
+		return err
 	}
 
 	err = expr.End.Check(tblID, kvBase, refs)
 	if err != nil {
 		return err
 	}
-	valueExpr, ok = expr.End.(*ValueExpr)
-	if ok {
-		_, v, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(v)
-		if err != nil {
-			return err
-		}
-		expr.endTime = &t
+
+	err = cacheConstTimeValue(expr.End, &expr.endTime)
+	if err != nil {
+		return err
 	}
 	return nil
 }
@@ -877,7 +826,15 @@ func (expr *DaysExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) 
 	if err != nil {
 		return sqltypes.KindError, err
 	}
+	err = cacheConstTimeValue(expr.Start, &expr.startTime)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
 	_, err = expr.End.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.End, &expr.endTime)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -979,17 +936,9 @@ func (expr *EoMonthExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*C
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.Start.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		var t sqltypes.Time
-		t, err = convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.start = &t
+	err = cacheConstTimeValue(expr.Start, &expr.start)
+	if err != nil {
+		return err
 	}
 	err = expr.Months.Check(tblID, kvBase, refs)
 	if err != nil {
@@ -1000,6 +949,10 @@ func (expr *EoMonthExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*C
 
 func (expr *EoMonthExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.Start.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.Start, &expr.start)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -1103,16 +1056,9 @@ func (expr *HourExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*Colu
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	return nil
 }
@@ -1122,7 +1068,11 @@ func (expr *HourExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) 
 	if err != nil {
 		return sqltypes.KindError, err
 	}
-	return sqltypes.KindTime, nil
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	return sqltypes.KindFloat64, nil
 }
 
 func (expr *HourExpr) Text() string {
@@ -1188,33 +1138,17 @@ func (expr *HoursExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*Col
 	if err != nil {
 		return err
 	}
-	valueExpr, ok := expr.Start.(*ValueExpr)
-	if ok {
-		_, v, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(v)
-		if err != nil {
-			return err
-		}
-		expr.startTime = &t
+	err = cacheConstTimeValue(expr.Start, &expr.startTime)
+	if err != nil {
+		return err
 	}
 	err = expr.End.Check(tblID, kvBase, refs)
 	if err != nil {
 		return err
 	}
-	valueExpr, ok = expr.End.(*ValueExpr)
-	if ok {
-		_, v, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(v)
-		if err != nil {
-			return err
-		}
-		expr.endTime = &t
+	err = cacheConstTimeValue(expr.End, &expr.endTime)
+	if err != nil {
+		return err
 	}
 	return nil
 }
@@ -1224,7 +1158,15 @@ func (expr *HoursExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
+	err = cacheConstTimeValue(expr.Start, &expr.startTime)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
 	_, err = expr.End.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.End, &expr.endTime)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -1325,22 +1267,19 @@ func (expr *MinuteExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*Co
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	return nil
 }
 
 func (expr *MinuteExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -1407,22 +1346,19 @@ func (expr *MonthExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*Col
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	return nil
 }
 
 func (expr *MonthExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -1491,33 +1427,17 @@ func (expr *MonthsExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*Co
 	if err != nil {
 		return err
 	}
-	valueExpr, ok := expr.Start.(*ValueExpr)
-	if ok {
-		_, v, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(v)
-		if err != nil {
-			return err
-		}
-		expr.startTime = &t
+	err = cacheConstTimeValue(expr.Start, &expr.startTime)
+	if err != nil {
+		return err
 	}
 	err = expr.End.Check(tblID, kvBase, refs)
 	if err != nil {
 		return err
 	}
-	valueExpr, ok = expr.End.(*ValueExpr)
-	if ok {
-		_, v, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(v)
-		if err != nil {
-			return err
-		}
-		expr.endTime = &t
+	err = cacheConstTimeValue(expr.End, &expr.endTime)
+	if err != nil {
+		return err
 	}
 	return nil
 }
@@ -1527,7 +1447,15 @@ func (expr *MonthsExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error
 	if err != nil {
 		return sqltypes.KindError, err
 	}
+	err = cacheConstTimeValue(expr.Start, &expr.startTime)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
 	_, err = expr.End.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.End, &expr.endTime)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -1631,19 +1559,7 @@ func (expr *NetWorkDaysExpr) Check(tblID string, kvBase *bm.Base, refs map[strin
 	if err != nil {
 		return err
 	}
-	valueExpr, ok := expr.Start.(*ValueExpr)
-	if ok {
-		_, v, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(v)
-		if err != nil {
-			return err
-		}
-		expr.startTime = &t
-	}
-	err = expr.End.Check(tblID, kvBase, refs)
+	err = cacheConstTimeValue(expr.Start, &expr.startTime)
 	if err != nil {
 		return err
 	}
@@ -1651,17 +1567,9 @@ func (expr *NetWorkDaysExpr) Check(tblID string, kvBase *bm.Base, refs map[strin
 	if err != nil {
 		return err
 	}
-	valueExpr, ok = expr.End.(*ValueExpr)
-	if ok {
-		_, v, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(v)
-		if err != nil {
-			return err
-		}
-		expr.endTime = &t
+	err = cacheConstTimeValue(expr.End, &expr.endTime)
+	if err != nil {
+		return err
 	}
 	if expr.List != nil {
 		for _, e := range expr.List.List {
@@ -1680,7 +1588,15 @@ func (expr *NetWorkDaysExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, 
 	if err != nil {
 		return sqltypes.KindError, err
 	}
+	err = cacheConstTimeValue(expr.Start, &expr.startTime)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
 	_, err = expr.End.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.End, &expr.endTime)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -1920,22 +1836,19 @@ func (expr *SecondExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*Co
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	return nil
 }
 
 func (expr *SecondExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -2045,16 +1958,9 @@ func (expr *WeekDayExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*C
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	if expr.Start != nil {
 		err := expr.Start.Check(tblID, kvBase, refs)
@@ -2067,6 +1973,10 @@ func (expr *WeekDayExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*C
 
 func (expr *WeekDayExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -2199,16 +2109,9 @@ func (expr *WeekNumExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*C
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	if expr.Start != nil {
 		err := expr.Start.Check(tblID, kvBase, refs)
@@ -2221,6 +2124,10 @@ func (expr *WeekNumExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*C
 
 func (expr *WeekNumExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -2362,22 +2269,19 @@ func (expr *YearExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*Colu
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	return nil
 }
 
 func (expr *YearExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -2452,16 +2356,9 @@ func (expr *StartOfWeekExpr) Check(tblID string, kvBase *bm.Base, refs map[strin
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	if expr.Start != nil {
 		err := expr.Start.Check(tblID, kvBase, refs)
@@ -2474,6 +2371,10 @@ func (expr *StartOfWeekExpr) Check(tblID string, kvBase *bm.Base, refs map[strin
 
 func (expr *StartOfWeekExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -2611,22 +2512,19 @@ func (expr *QuarterExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*C
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	return nil
 }
 
 func (expr *QuarterExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -2707,22 +2605,19 @@ func (expr *ISODateExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*C
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	return nil
 }
 
 func (expr *ISODateExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -2800,22 +2695,19 @@ func (expr *ISOWeekNumExpr) Check(tblID string, kvBase *bm.Base, refs map[string
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	return nil
 }
 
 func (expr *ISOWeekNumExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -2890,22 +2782,19 @@ func (expr *ISOMonthExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*
 	if err != nil {
 		return err
 	}
-	if valueExpr, ok := expr.V.(*ValueExpr); ok {
-		_, value, err := valueExpr.Eval(nil, nil)
-		if err != nil {
-			return err
-		}
-		t, err := convertTime(value)
-		if err != nil {
-			return err
-		}
-		expr.v = &t
+	err = cacheConstTimeValue(expr.V, &expr.v)
+	if err != nil {
+		return err
 	}
 	return nil
 }
 
 func (expr *ISOMonthExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, error) {
 	_, err := expr.V.SQLCheck(binding)
+	if err != nil {
+		return sqltypes.KindError, err
+	}
+	err = cacheConstTimeValue(expr.V, &expr.v)
 	if err != nil {
 		return sqltypes.KindError, err
 	}
@@ -2970,4 +2859,46 @@ func (expr *ISOMonthExpr) CalcResultInfo() ResultInfo {
 		ResultType:      ResultTypeNumber,
 		OperatedColumns: expr.V.CalcResultInfo().OperatedColumns,
 	}
+}
+
+func convertTime(value interface{}) (sqltypes.Time, error) {
+	var t sqltypes.Time
+	var err error
+
+	switch v := value.(type) {
+	case sqltypes.Time:
+		return v, err
+	case string:
+		val, err := time.ParseInLocation(time.RFC3339Nano, v, time.Local)
+		if err == nil {
+			return sqltypes.Time{Time: val}, nil
+		}
+		val, err = utils.ParseTime(v)
+		if err != nil {
+			return sqltypes.Time{Time: val}, ErrValue
+		}
+		return sqltypes.Time{Time: val}, nil
+	case *sqltypes.SQLSlice:
+		_, displayValue := getDisplayValue(value)
+		return convertTime(displayValue)
+	}
+
+	return t, ErrValue
+}
+
+func cacheConstTimeValue(expr ExprNode, cache **sqltypes.Time) error {
+	valueExpr, ok := expr.(*ValueExpr)
+	if !ok {
+		return nil
+	}
+	_, value, err := valueExpr.Eval(nil, nil)
+	if err != nil {
+		return err
+	}
+	t, err := convertTime(value)
+	if err != nil {
+		return err
+	}
+	*cache = &t
+	return nil
 }

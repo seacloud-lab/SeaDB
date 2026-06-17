@@ -164,6 +164,7 @@ var formulaMap = map[string]int{
 	"DAYS":        days,
 	"EOMONTH":     eomonth,
 	"HOUR":        hour,
+	"HOURS":       hours,
 	"MINUTE":      minute,
 	"MONTH":       month,
 	"MONTHS":      months,

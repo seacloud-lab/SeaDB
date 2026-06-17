@@ -1186,6 +1186,22 @@ func Example_where_71() {
 	// 4 | "222"
 }
 
+func Example_where_if_formula() {
+	run("SELECT id FROM tb_name WHERE IF(checkbox, 1, 0) = 1;")
+	// Unordered output:
+	// "111"
+	// "222"
+	// "555"
+}
+
+func Example_where_ifs_formula() {
+	run("SELECT id FROM tb_name WHERE IFS(checkbox, 1, TRUE(), 0) = 1;")
+	// Unordered output:
+	// "111"
+	// "222"
+	// "555"
+}
+
 func Example_where_int_1() {
 	run("SELECT id FROM tb_name WHERE sum_int = 3;")
 	// Unordered output:
@@ -3883,4 +3899,298 @@ func TestQueryParameters(t *testing.T) {
 	if !strings.Contains(err.Error(), "too many parameters") {
 		t.Fatalf("expected too many parameters error but got %v", err)
 	}
+}
+
+// TestFormulaFunctionsInSQLSelect covers formula functions usable in SQL SELECT.
+// DATETIMEFORMAT and ISOWEEKNUM are not registered in the SQL formulaMap, so
+// they are only available through the formula calculator and are out of scope here.
+func TestFormulaFunctionsInSQLSelect(t *testing.T) {
+	const dateTimeLen = len("2006-01-02T15:04:05")
+	jsonDateTime := func(raw []byte) string {
+		s := strings.Trim(string(raw), `"`)
+		if s == "null" || len(s) < dateTimeLen {
+			return s
+		}
+		return s[:dateTimeLen]
+	}
+
+	t.Run("constants", func(t *testing.T) {
+		sql := "SELECT " +
+			"DATE(2020, 1, 1) AS f_date, " +
+			"DATEADD('2022-06-24', 1, 'days') AS f_dateadd_day, " +
+			"DATEADD('2022-06-24', 1, 'months') AS f_dateadd_month, " +
+			"DATEADD('2022-06-24', 1, 'years') AS f_dateadd_year, " +
+			"DATEDIF('2020-01-01', '2020-01-02', 'D') AS f_datedif, " +
+			"DAY('2022-06-24') AS f_day, " +
+			"DAYS('2019-05-17', '2019-11-18') AS f_days, " +
+			"EOMONTH('2019-12-04', 3) AS f_eomonth, " +
+			"HOUR('2019-11-18 14:18') AS f_hour, " +
+			"HOURS('2020-05-17 13:14', '2020-05-17 15:14') AS f_hours, " +
+			"MINUTE('2019-11-18 14:18') AS f_minute, " +
+			"MONTH('2019-11-18') AS f_month, " +
+			"MONTHS('2019-08-13', '2019-12-04') AS f_months, " +
+			"NETWORKDAYS('2019-11-18', '2019-11-24') AS f_networkdays, " +
+			"SECOND('2019-11-18 12:23:32') AS f_second, " +
+			"WEEKDAY('2019-12-04') AS f_weekday, " +
+			"WEEKNUM('2022-06-01') AS f_weeknum, " +
+			"YEAR('2019-11-18') AS f_year " +
+			"FROM tb_name LIMIT 1"
+		rows, _, err := execOnBase("basic", sql, nil, optimizer.Flags{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("expected 1 row, got %d", len(rows))
+		}
+		expectedDates := map[string]string{
+			"f_date":          "2020-01-01T00:00:00",
+			"f_dateadd_day":   "2022-06-25T00:00:00",
+			"f_dateadd_month": "2022-07-24T00:00:00",
+			"f_dateadd_year":  "2023-06-24T00:00:00",
+			"f_eomonth":       "2020-03-31T00:00:00",
+		}
+		for col, want := range expectedDates {
+			if got := jsonDateTime(rows[0][col]); got != want {
+				t.Errorf("%s: want %s, got %s", col, want, got)
+			}
+		}
+		expected := map[string]string{
+			"f_datedif":     `1`,
+			"f_day":         `24`,
+			"f_days":        `185`,
+			"f_hour":        `14`,
+			"f_hours":       `2`,
+			"f_minute":      `18`,
+			"f_month":       `11`,
+			"f_months":      `3`,
+			"f_networkdays": `5`,
+			"f_second":      `32`,
+			"f_weekday":     `4`,
+			"f_weeknum":     `23`,
+			"f_year":        `2019`,
+		}
+		for col, want := range expected {
+			if got := string(rows[0][col]); got != want {
+				t.Errorf("%s: want %s, got %s", col, want, got)
+			}
+		}
+	})
+
+	t.Run("math_text_logical_constants", func(t *testing.T) {
+		sql := "SELECT " +
+			"ABS(-3) AS f_abs, " +
+			"ADD(1, 2) AS f_add, " +
+			"CEILING(1.2) AS f_ceiling, " +
+			"DIVIDE(7, 2) AS f_divide, " +
+			"EQUAL(2, 2) AS f_equal, " +
+			"EVEN(3) AS f_even, " +
+			"FLOOR(1.8) AS f_floor, " +
+			"GREATER(2, 1) AS f_greater, " +
+			"GREATEREQ(2, 2) AS f_greatereq, " +
+			"LESSTHAN(1, 2) AS f_lessthan, " +
+			"LESSTHANEQ(2, 2) AS f_lessthaneq, " +
+			"MOD(7, 4) AS f_mod, " +
+			"MULTIPLY(2, 3) AS f_multiply, " +
+			"POWER(2, 3) AS f_power, " +
+			"ROUND(1.234, 2) AS f_round, " +
+			"ROUNDDOWN(1.239, 2) AS f_rounddown, " +
+			"ROUNDUP(1.231, 2) AS f_roundup, " +
+			"SIGN(-5) AS f_sign, " +
+			"SQRT(9) AS f_sqrt, " +
+			"SUBTRACT(5, 2) AS f_subtract, " +
+			"UNEQUAL(1, 2) AS f_unequal, " +
+			"CONCATENATE('Sea', 'Table') AS f_concatenate, " +
+			"EXACT('Sea', 'Sea') AS f_exact, " +
+			"FIND('a', 'SeaTable') AS f_find, " +
+			"LEN('SeaTable') AS f_len, " +
+			"LEFT('SeaTable', 3) AS f_left, " +
+			"LOWER('SeaTable') AS f_lower, " +
+			"MID('SeaTable', 4, 5) AS f_mid, " +
+			"REPLACE('SeaTable', 4, 5, 'Base') AS f_replace, " +
+			"REPT('Go', 2) AS f_rept, " +
+			"RIGHT('SeaTable', 5) AS f_right, " +
+			"SEARCH('table', 'SeaTable') AS f_search, " +
+			"SUBSTITUTE('foo bar foo', 'foo', 'sea') AS f_substitute, " +
+			"TRIM('  SeaTable  ') AS f_trim, " +
+			"UPPER('SeaTable') AS f_upper, " +
+			"VALUE('12.5') AS f_value, " +
+			"AND(EQUAL(1, 1), GREATER(2, 1)) AS f_and, " +
+			"OR(EQUAL(1, 2), GREATER(2, 1)) AS f_or, " +
+			"NOT(EQUAL(1, 2)) AS f_not, " +
+			"IF(EQUAL(1, 1), 'yes', 'no') AS f_if, " +
+			"IFS(EQUAL(1, 2), 'no', EQUAL(1, 1), 'yes') AS f_ifs, " +
+			"XOR(EQUAL(1, 1), EQUAL(1, 2)) AS f_xor, " +
+			"SWITCH('b', 'a', 1, 'b', 2, 0) AS f_switch " +
+			"FROM tb_name LIMIT 1"
+		rows, _, err := execOnBase("basic", sql, nil, optimizer.Flags{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("expected 1 row, got %d", len(rows))
+		}
+		expected := map[string]string{
+			"f_abs":         `3`,
+			"f_add":         `3`,
+			"f_ceiling":     `2`,
+			"f_divide":      `3.5`,
+			"f_equal":       `true`,
+			"f_even":        `4`,
+			"f_floor":       `1`,
+			"f_greater":     `true`,
+			"f_greatereq":   `true`,
+			"f_lessthan":    `true`,
+			"f_lessthaneq":  `true`,
+			"f_mod":         `3`,
+			"f_multiply":    `6`,
+			"f_power":       `8`,
+			"f_round":       `1.23`,
+			"f_rounddown":   `1.23`,
+			"f_roundup":     `1.24`,
+			"f_sign":        `-1`,
+			"f_sqrt":        `3`,
+			"f_subtract":    `3`,
+			"f_unequal":     `true`,
+			"f_concatenate": `"SeaTable"`,
+			"f_exact":       `true`,
+			"f_find":        `3`,
+			"f_len":         `8`,
+			"f_left":        `"Sea"`,
+			"f_lower":       `"seatable"`,
+			"f_mid":         `"Table"`,
+			"f_replace":     `"SeaBase"`,
+			"f_rept":        `"GoGo"`,
+			"f_right":       `"Table"`,
+			"f_search":      `4`,
+			"f_substitute":  `"sea bar sea"`,
+			"f_trim":        `"SeaTable"`,
+			"f_upper":       `"SEATABLE"`,
+			"f_value":       `12.5`,
+			"f_and":         `true`,
+			"f_or":          `true`,
+			"f_not":         `true`,
+			"f_if":          `"yes"`,
+			"f_ifs":         `"yes"`,
+			"f_xor":         `true`,
+			"f_switch":      `2`,
+		}
+		for col, want := range expected {
+			if got := string(rows[0][col]); got != want {
+				t.Errorf("%s: want %s, got %s", col, want, got)
+			}
+		}
+	})
+
+	// DATEADD on a date column, covering both the implicit day unit, an
+	// explicit unit and the propagation of null rows.
+	t.Run("dateadd_date_column", func(t *testing.T) {
+		sql := "SELECT `date` AS src_date, " +
+			"DATEADD(`date`, 10) AS same_date, " +
+			"DATEADD(`date`, 10, 'days') AS added_date, " +
+			"DATEADD('2022-06-24', 1, 'months') AS const_added " +
+			"FROM tb_name"
+		rows, _, err := execOnBase("basic", sql, nil, optimizer.Flags{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expected := map[string]int{
+			`2021-05-05T00:00:00| 2021-05-05T00:00:00| 2021-05-15T00:00:00`: 1,
+			`2021-05-04T00:00:00| 2021-05-04T00:00:00| 2021-05-14T00:00:00`: 1,
+			`2021-04-28T00:00:00| 2021-04-28T00:00:00| 2021-05-08T00:00:00`: 1,
+			`2021-05-12T00:00:00| 2021-05-12T00:00:00| 2021-05-22T00:00:00`: 1,
+			`2021-05-13T00:00:00| 2021-05-13T00:00:00| 2021-05-23T00:00:00`: 1,
+			`null| null| null`: 1,
+		}
+		constAdded := "2022-07-24T00:00:00"
+		if len(rows) != len(expected) {
+			t.Fatalf("expected %d rows, got %d", len(expected), len(rows))
+		}
+		for _, row := range rows {
+			if got := jsonDateTime(row["const_added"]); got != constAdded {
+				t.Fatalf("expected const_added %s, got %s", constAdded, got)
+			}
+			key := jsonDateTime(row["A7lo"]) + "| " + jsonDateTime(row["same_date"]) + "| " + jsonDateTime(row["added_date"])
+			if expected[key] == 0 {
+				t.Fatalf("unexpected formula result row: %s", key)
+			}
+			expected[key]--
+		}
+	})
+
+	// Date-column input for the remaining date formulas. The row is pinned by
+	// _id so the assertions are stable. The chosen row is 2021-05-05 (Wed).
+	t.Run("date_column_formulas", func(t *testing.T) {
+		sql := "SELECT " +
+			"DAY(`date`) AS f_day, " +
+			"DAYS('2021-05-01', `date`) AS f_days, " +
+			"EOMONTH(`date`, 3) AS f_eomonth, " +
+			"DATEDIF('2021-05-01', `date`, 'D') AS f_datedif, " +
+			"MONTHS(`date`, '2022-06-01') AS f_months, " +
+			"NETWORKDAYS(`date`, '2021-05-12') AS f_networkdays, " +
+			"WEEKDAY(`date`) AS f_weekday, " +
+			"WEEKNUM(`date`) AS f_weeknum, " +
+			"MONTH(`date`) AS f_month, " +
+			"YEAR(`date`) AS f_year " +
+			"FROM tb_name WHERE row_id = 'RuPGfYmCQEa6foFIxvhthw'"
+		rows, _, err := execOnBase("basic", sql, nil, optimizer.Flags{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("expected 1 row, got %d", len(rows))
+		}
+		expectedDates := map[string]string{
+			"f_eomonth": "2021-08-31T00:00:00",
+		}
+		for col, want := range expectedDates {
+			if got := jsonDateTime(rows[0][col]); got != want {
+				t.Errorf("%s: want %s, got %s", col, want, got)
+			}
+		}
+		expected := map[string]string{
+			"f_day":         `5`,
+			"f_days":        `4`,
+			"f_datedif":     `4`,
+			"f_months":      `12`,
+			"f_networkdays": `6`,
+			"f_weekday":     `4`,
+			"f_weeknum":     `19`,
+			"f_month":       `5`,
+			"f_year":        `2021`,
+		}
+		for col, want := range expected {
+			if got := string(rows[0][col]); got != want {
+				t.Errorf("%s: want %s, got %s", col, want, got)
+			}
+		}
+	})
+
+	// Time-column input for sub-day formulas. tb.time has format
+	// 'YYYY-MM-DD HH:mm', the pinned row is 2021-05-25 10:30.
+	t.Run("time_column_formulas", func(t *testing.T) {
+		sql := "SELECT " +
+			"HOUR(`time`) AS f_hour, " +
+			"HOURS(`time`, '2021-05-25 12:30') AS f_hours, " +
+			"MINUTE(`time`) AS f_minute, " +
+			"SECOND(`time`) AS f_second " +
+			"FROM tb WHERE row_id = 'PTWVbJU5QuKbuExroCscLQ'"
+		rows, _, err := execOnBase("basic", sql, nil, optimizer.Flags{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("expected 1 row, got %d", len(rows))
+		}
+		expected := map[string]string{
+			"f_hour":   `10`,
+			"f_hours":  `2`,
+			"f_minute": `30`,
+			"f_second": `0`,
+		}
+		for col, want := range expected {
+			if got := string(rows[0][col]); got != want {
+				t.Errorf("%s: want %s, got %s", col, want, got)
+			}
+		}
+	})
 }
