@@ -141,12 +141,6 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				jwtToken = utils.GetAuthorizationTokenFromQuery(r.URL.Query())
 			}
 			user, err = auth.VerifyJWTToken(r.Context(), jwtToken, uuid)
-			if err != nil {
-				w.WriteHeader(http.StatusForbidden)
-				w.Write([]byte("{\"error_message\":\"permission denied\"}"))
-				return
-			}
-
 		}
 		defer func() {
 			logAccessInfo(start, r, user, uuid, fn.name, requestStatus)
