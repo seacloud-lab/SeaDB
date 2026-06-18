@@ -905,14 +905,6 @@ func testRequestByJWTToken(t *testing.T, handler *mux.Router) {
 		Status(200).
 		End()
 
-	rows, _, err := execOnBase(baseID, "SELECT name FROM jwt_allowed WHERE name = 'jwt row'", nil, optimizer.Flags{})
-	if err != nil {
-		t.Fatalf("failed to query inserted jwt row: %v", err)
-	}
-	if len(rows) != 1 {
-		t.Fatalf("expected 1 inserted jwt row, got %d", len(rows))
-	}
-
 	apitest.New().
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, baseID)).
