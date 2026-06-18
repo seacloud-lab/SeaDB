@@ -22,7 +22,6 @@ var (
 
 	server          *http.Server
 	reqInfoData     = ReqInfoData{Data: make(map[string]*utils.ReqInfo)}
-	tokenVerifier   *utils.TokenVerifier
 	enableStdLogOut bool
 )
 
@@ -30,7 +29,6 @@ func Init() error {
 	AccessLog.SetFormatter(utils.NewLogFormatter("sea-db-access", utils.AccessLog))
 	SlowLog.SetFormatter(utils.NewLogFormatter("sea-db-access", utils.AccessLog))
 	enableStdLogOut = utils.LogToStdout()
-	tokenVerifier = utils.NewTokenVerifier(option.Auth.PrivateKey)
 
 	server = newServer()
 	go serve()
@@ -142,7 +140,13 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if jwtToken == "" {
 				jwtToken = utils.GetAuthorizationTokenFromQuery(r.URL.Query())
 			}
-			user, err = tokenVerifier.Verify(jwtToken, uuid)
+			user, err = auth.VerifyJWTToken(r.Context(), jwtToken, uuid)
+			if err != nil {
+				w.WriteHeader(http.StatusForbidden)
+				w.Write([]byte("{\"error_message\":\"permission denied\"}"))
+				return
+			}
+
 		}
 		defer func() {
 			logAccessInfo(start, r, user, uuid, fn.name, requestStatus)

@@ -20,6 +20,7 @@ var (
 	authCache        *Cache
 	authStore        *Store
 	derivedHashGroup singleflight.Group
+	tokenVerifier    *utils.TokenVerifier
 )
 
 const userCacheSaltLen = 16
@@ -41,6 +42,8 @@ func Init() error {
 	if err != nil {
 		return err
 	}
+
+	tokenVerifier = utils.NewTokenVerifier(option.Auth.PrivateKey)
 
 	return nil
 }
@@ -316,4 +319,32 @@ func parseEncoded(encoded string) (CryptoCodec, []byte, string, error) {
 	default:
 		return nil, nil, "", fmt.Errorf("unsupported encryption algorithm %s", algo)
 	}
+}
+
+func VerifyJWTToken(ctx context.Context, token, baseID string) (*utils.UserInfo, error) {
+	userInfo, err = tokenVerifier.Verify(jwtToken, baseID)
+	if err != nil {
+		return nil, err
+	}
+
+	roles, err := getRoles(ctx, userInfo.UserName)
+	if err != nil {
+		return nil, err
+	}
+
+	isDBAdmin, err := checkRoles(roles)
+	if err != nil {
+		return nil, err
+	}
+
+	if isDBAdmin {
+		return userInfo, nil
+	}
+
+	err := checkBaseAccess(ctx, baseID, userInfo)
+	if err != nil {
+		return nil, err
+	}
+
+	return userInfo, nil
 }

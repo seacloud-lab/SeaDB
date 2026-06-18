@@ -892,7 +892,7 @@ func deleteIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 		case errors.Is(err, basemanager.ErrPermissionDenied):
 			return &appError{
 				Message: "permission denied",
-				Code:    http.StatusBadRequest,
+				Code:    http.StatusForbidden,
 			}
 
 		default:

@@ -52,6 +52,10 @@ func (verifier *TokenVerifier) Verify(tokenString, baseID string) (*UserInfo, er
 		return nil, ErrTokenExpired
 	}
 
+	if baseID != claims.BaseID {
+		return user, fmt.Errorf("base id from jwt doesn't match")
+	}
+
 	user.BaseID = claims.BaseID
 	user.UserName = claims.UserName
 	user.Tables = claims.Tables
