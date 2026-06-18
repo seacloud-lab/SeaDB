@@ -20,6 +20,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 var (
@@ -50,6 +51,16 @@ func initMock() error {
 func createTokenStr() string {
 	tokenStr := basicAuthHeader(adminUser, adminPass)
 	return tokenStr
+}
+
+func createJWTTokenStr(baseID string, tables, permissions []string) (string, error) {
+	username := "test@auth.local"
+	tokenStr, err := utils.GenJWTToken(baseID, username, option.Auth.PrivateKey, tables, permissions)
+	if err != nil {
+		return "", err
+	}
+	tokenStr = "Bearer " + tokenStr
+	return tokenStr, nil
 }
 
 func TestAPI(t *testing.T) {
@@ -156,7 +167,12 @@ func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
-	tokenStr := createTokenStr()
+	tables := []string{"Table1", "Table2"}
+	permissions := []string{"all"}
+	tokenStr, err := createJWTTokenStr(apiTestUUID, tables, permissions)
+	if err != nil {
+		return err
+	}
 	for i, c := range testCases {
 		requestBody, err := sonic.Marshal(c)
 		if err != nil {
@@ -256,7 +272,12 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
-	tokenStr := createTokenStr()
+	tables := []string{"Table1", "Table3"}
+	permissions := []string{"all"}
+	tokenStr, err := createJWTTokenStr(apiTestUUID, tables, permissions)
+	if err != nil {
+		return err
+	}
 
 	wantPKs := []string{
 		"[4,5]",
@@ -374,7 +395,12 @@ func replaceRowsTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
-	tokenStr := createTokenStr()
+	tables := []string{"Table1"}
+	permissions := []string{"all"}
+	tokenStr, err := createJWTTokenStr(apiTestUUID, tables, permissions)
+	if err != nil {
+		return err
+	}
 
 	wantPKs := []string{
 		"[8,9]",
@@ -446,7 +472,12 @@ func queryTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
-	tokenStr := createTokenStr()
+	tables := []string{"Table1"}
+	permissions := []string{"all"}
+	tokenStr, err := createJWTTokenStr(apiTestUUID, tables, permissions)
+	if err != nil {
+		return err
+	}
 
 	for i, c := range testQueryWriteCase {
 		requestBody, err := sonic.Marshal(c)
@@ -548,6 +579,7 @@ func userManagerTest(t *testing.T, handler *mux.Router) {
 
 	testRequestByUser(t, handler)
 	testRequestByAPIKeys(t, handler)
+	//testRequestByJWTToken(t, handler)
 
 	testDeleteAPIKeys(t, handler)
 	testDeleteUsers(t, handler)
@@ -801,6 +833,9 @@ func testRequestByAPIKeys(t *testing.T, handler *mux.Router) {
 			Status(200).
 			End()
 	}
+}
+
+func testRequestByJWTToken(t *testing.T, handler *mux.Router) {
 }
 
 func testDeleteAPIKeys(t *testing.T, handler *mux.Router) {

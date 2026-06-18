@@ -23,6 +23,7 @@ var (
 	Metrics = &config.Metrics
 	Cluster = &config.Cluster
 	Testing = &config.Testing
+	Auth    = &config.Auth
 
 	Others OtherConfig
 )
@@ -88,6 +89,10 @@ type Config struct {
 
 	Testing struct {
 		DisableAuthorization bool
+	}
+
+	Auth struct {
+		PrivateKey string `envconfig:"JWT_PRIVATE_KEY"`
 	}
 }
 
@@ -189,6 +194,10 @@ func Load() error {
 		if len(config.Cluster.Endpoints) == 0 {
 			return fmt.Errorf("invalid configuration: SEADB_CLUSTER_ETCD_ENDPOINTS must be specified")
 		}
+	}
+
+	if config.Auth.PrivateKey == "" {
+		return fmt.Errorf("invalid configuration: JWT_PRIVATE_KEY must be specified")
 	}
 
 	return nil

@@ -7,7 +7,10 @@ import (
 	"net/http"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/utils"
+
+	"github.com/gorilla/mux"
 )
 
 type AddUserRequest struct {
@@ -348,6 +351,52 @@ func getAPIKeysCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
+	rsp.Write(encodeJSON(res))
+
+	return nil
+}
+
+type JWTTokenRequest struct {
+	Tables      []string `json:"tables"`
+	Permissions []string `json:"permissions"`
+}
+
+type JWTTokenResponse struct {
+	Token string `json:"jwt_token"`
+}
+
+func getJWTTokenCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	uuid := mux.Vars(r)["dtable-uuid"]
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+
+	req := JWTTokenRequest{}
+	res := JWTTokenResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err := fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{
+			Error:   err,
+			Message: "invalid request: failed to parse json",
+			Code:    http.StatusBadRequest,
+		}
+	}
+	err = json.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	token, err := utils.GenJWTToken(uuid, user.UserName, option.Auth.PrivateKey, req.Tables, req.Permissions)
+	if err != nil {
+		err := fmt.Errorf("failed to list api keys: %w", err)
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	res.Token = token
 	rsp.Write(encodeJSON(res))
 
 	return nil

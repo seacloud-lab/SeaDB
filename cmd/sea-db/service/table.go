@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
@@ -34,6 +36,10 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	if strings.Contains(req.TableName, "*") {
+		return &appError{Message: "table names must not contain *", Code: http.StatusBadRequest}
 	}
 
 	tableId, err := basemanager.CreateTable(uuid, req.TableName)
@@ -83,8 +89,14 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	err = basemanager.DeleteTable(uuid, req.TableId, req.TableName)
+	err = basemanager.DeleteTable(r.Context(), uuid, req.TableId, req.TableName)
 	if err != nil {
+		if errors.Is(err, basemanager.ErrPermissionDenied) {
+			return &appError{
+				Message: "permission denied",
+				Code:    http.StatusForbidden,
+			}
+		}
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
@@ -124,7 +136,7 @@ func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	err = basemanager.UpdateTable(uuid, req.TableId, req.TableName, req.NewTableName)
+	err = basemanager.UpdateTable(r.Context(), uuid, req.TableId, req.TableName, req.NewTableName)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrTableExist) {
 			return &appError{
@@ -157,6 +169,7 @@ type UpdateRowCountResponse struct {
 
 func updateRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
+	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
 
 	req := UpdateRowCountRequest{}
 	res := UpdateRowCountResponse{}
@@ -191,6 +204,10 @@ func updateRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, true)
 	if appErr != nil {
 		return appErr
+	}
+
+	if !user.CanWriteTable(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	basemanager.RecalculateRowCountChannel <- &basemanager.UpdateRowCountTask{BaseId: uuid, TableId: table.Id}

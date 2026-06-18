@@ -44,6 +44,7 @@ const (
 var (
 	ErrBaseNotExist       = fmt.Errorf("base not exist")
 	ErrNeedRedirectLeader = fmt.Errorf("the request should process by leader")
+	ErrPermissionDenied   = fmt.Errorf("permission denied")
 	tmpDir                string
 
 	BackupQueue = make(chan BackupTask, 100)

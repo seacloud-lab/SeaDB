@@ -59,7 +59,7 @@ type queryResponse struct {
 func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	info, start, requestStatus := "SQL:", time.Now(), RequestStatusFailed
 	uuid := mux.Vars(r)["dtable-uuid"]
-	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
 	defer func() { logAccessInfo(start, r, user, uuid, info, requestStatus) }()
 
 	queryReq := QueryRequest{}
@@ -195,6 +195,11 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			return &appError{
 				Message: "conflict with another transaction",
 				Code:    http.StatusConflict,
+			}
+		case errors.Is(err, basemanager.ErrPermissionDenied):
+			return &appError{
+				Message: "permission denied",
+				Code:    http.StatusForbidden,
 			}
 		default:
 			return &appError{
@@ -781,6 +786,11 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 				Message: err.Error(),
 			}
+		case errors.Is(err, basemanager.ErrPermissionDenied):
+			return &appError{
+				Code:    http.StatusForbidden,
+				Message: "permission denied",
+			}
 		default:
 			return &appError{
 				Code:    http.StatusInternalServerError,
@@ -808,6 +818,11 @@ func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []st
 		return "", fmt.Errorf("the table id %q is not exist: %w", tableID, err)
 	} else if err != nil {
 		return "", fmt.Errorf("failed to get table %s from kv base %s: %w", tableID, uuid, err)
+	}
+
+	user := ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	if !user.CanWriteTable(table.Name) {
+		return "", basemanager.ErrPermissionDenied
 	}
 
 	if isSync {
@@ -859,7 +874,7 @@ func deleteIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	err = deleteIndex(uuid, req.TableID, req.IndexID)
+	err = deleteIndex(r.Context(), uuid, req.TableID, req.IndexID)
 	if err != nil {
 		switch {
 		case errors.Is(err, basemanager.ErrBaseNotExist):
@@ -871,6 +886,12 @@ func deleteIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 		case errors.Is(err, basemanager.ErrTableNotExist):
 			return &appError{
 				Message: "table not found in big data storage",
+				Code:    http.StatusBadRequest,
+			}
+
+		case errors.Is(err, basemanager.ErrPermissionDenied):
+			return &appError{
+				Message: "permission denied",
 				Code:    http.StatusBadRequest,
 			}
 
@@ -888,7 +909,7 @@ func deleteIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-func deleteIndex(uuid, tableID string, indexID string) error {
+func deleteIndex(ctx context.Context, uuid, tableID string, indexID string) error {
 	base, err := basemanager.GetBase(uuid, false)
 	if err != nil {
 		return fmt.Errorf("failed to get base %s in basemanager: %w", uuid, err)
@@ -898,6 +919,11 @@ func deleteIndex(uuid, tableID string, indexID string) error {
 	table, err := base.GetTableByID(tableID, false, nil)
 	if err != nil {
 		return fmt.Errorf("failed to get table %s from bm base %s: %w", tableID, uuid, err)
+	}
+
+	user := ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	if !user.CanWriteTable(table.Name) {
+		return basemanager.ErrPermissionDenied
 	}
 
 	err = table.DeleteIndex(indexID)
