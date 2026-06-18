@@ -24,6 +24,7 @@ type CreateTableResponse struct {
 
 func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
+	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
 
 	req := CreateTableRequest{}
 	res := CreateTableResponse{}
@@ -40,6 +41,10 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	if strings.Contains(req.TableName, "*") {
 		return &appError{Message: "table names must not contain *", Code: http.StatusBadRequest}
+	}
+
+	if !user.CanWriteTable(req.TableName) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	tableId, err := basemanager.CreateTable(uuid, req.TableName)

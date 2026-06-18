@@ -290,7 +290,7 @@ func UpdateTable(ctx context.Context, baseID, tableId, tableName, newTableName s
 	}
 
 	user := ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanWriteTable(table.Name) || !user.CanWriteTable(newTableName) {
 		return ErrPermissionDenied
 	}
 

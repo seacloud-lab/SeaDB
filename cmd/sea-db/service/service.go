@@ -118,7 +118,6 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"GET BASE METADATA",
 			"DELETE BASE",
 			"UPDATE BASE ROW COUNT",
-			"CREATE TABLE",
 			"REQUEST INFO",
 			"STOP REQUESTS",
 			"QUERY ADD INDEX TASK",
