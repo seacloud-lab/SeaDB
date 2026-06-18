@@ -48,11 +48,6 @@ func initMock() error {
 	return nil
 }
 
-func createTokenStr() string {
-	tokenStr := basicAuthHeader(adminUser, adminPass)
-	return tokenStr
-}
-
 func createJWTTokenStr(baseID string, tables, permissions []string) (string, error) {
 	username := "test@auth.local"
 	tokenStr, err := utils.GenJWTToken(baseID, username, option.Auth.PrivateKey, tables, permissions)
