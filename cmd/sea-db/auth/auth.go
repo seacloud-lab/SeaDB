@@ -322,7 +322,15 @@ func parseEncoded(encoded string) (CryptoCodec, []byte, string, error) {
 }
 
 func VerifyJWTToken(ctx context.Context, token, baseID string) (*utils.UserInfo, error) {
-	userInfo, err = tokenVerifier.Verify(jwtToken, baseID)
+	if option.Testing.DisableAuthorization {
+		return &utils.UserInfo{
+			UserName:    "test@auth.local",
+			BaseID:      baseID,
+			Tables:      []string{"*"},
+			Permissions: []string{"all"},
+		}, nil
+	}
+	userInfo, err := tokenVerifier.Verify(token, baseID)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +349,7 @@ func VerifyJWTToken(ctx context.Context, token, baseID string) (*utils.UserInfo,
 		return userInfo, nil
 	}
 
-	err := checkBaseAccess(ctx, baseID, userInfo)
+	err = checkBaseAccess(ctx, baseID, userInfo)
 	if err != nil {
 		return nil, err
 	}
