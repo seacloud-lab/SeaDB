@@ -27,7 +27,7 @@ type CreateColumnResponse struct {
 
 func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := CreateColumnRequest{}
 	res := CreateColumnResponse{}
@@ -109,7 +109,7 @@ type DelColumnResponse struct {
 
 func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := DelColumnRequest{}
 	res := DelColumnResponse{}
@@ -179,7 +179,7 @@ type UpdateColumnResponse struct {
 
 func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := UpdateColumnRequest{}
 	res := UpdateColumnResponse{}
@@ -263,7 +263,7 @@ type CreateColumnOptionResponse struct {
 
 func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := CreateColumnOptionRequest{}
 	res := CreateColumnOptionResponse{}
@@ -343,7 +343,7 @@ type DelColumnOptionResponse struct {
 
 func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := DelColumnOptionRequest{}
 	res := DelColumnOptionResponse{}
@@ -443,7 +443,7 @@ type UpdateColumnOptionResponse struct {
 
 func updateColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := UpdateColumnOptionRequest{}
 	res := UpdateColumnOptionResponse{}
@@ -531,7 +531,7 @@ type CopyColumnResponse struct {
 
 func copyColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := CopyColumnRequest{}
 	res := CopyColumnResponse{}

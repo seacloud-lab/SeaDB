@@ -101,12 +101,11 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		uuid := mux.Vars(r)["dtable-uuid"]
 		token := r.Header.Get("Authorization")
 
-		isJWTAuth := false
 		switch fn.name {
 		case "CREATE BASE":
 			// No need to check the base owner before creating a new base,
 			// since all users are allowed to create bases.
-			user, err = auth.Verify(r.Context(), token, "")
+			user, err = auth.Verify(r.Context(), token, "", false)
 		case "QUERY MULTI BASE",
 			"BEGIN TXN",
 			"COMMIT TXN",
@@ -132,14 +131,9 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"DELETE API KEY",
 			"GET API KEYS",
 			"GET JWT TOKEN":
-			user, err = auth.Verify(r.Context(), token, uuid)
+			user, err = auth.Verify(r.Context(), token, uuid, false)
 		default:
-			isJWTAuth = true
-			jwtToken := utils.GetAuthorizationToken(r.Header)
-			if jwtToken == "" {
-				jwtToken = utils.GetAuthorizationTokenFromQuery(r.URL.Query())
-			}
-			user, err = auth.VerifyJWTToken(r.Context(), jwtToken, uuid)
+			user, err = auth.Verify(r.Context(), token, uuid, true)
 		}
 		defer func() {
 			logAccessInfo(start, r, user, uuid, fn.name, requestStatus)
@@ -159,11 +153,7 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// some API need to check user admin permission, so we store user into context.
-		if isJWTAuth {
-			r = r.WithContext(context.WithValue(r.Context(), utils.JWTUserInfoKey, user))
-		} else {
-			r = r.WithContext(context.WithValue(r.Context(), utils.UserInfoKey, user))
-		}
+		r = r.WithContext(context.WithValue(r.Context(), utils.UserInfoKey, user))
 	}
 
 	defer func() {

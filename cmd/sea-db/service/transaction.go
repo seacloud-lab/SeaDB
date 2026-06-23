@@ -55,7 +55,7 @@ func beginTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
-	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	start, requestStatus := time.Now(), RequestStatusFailed
 	txnId := mux.Vars(r)["txn-id"]

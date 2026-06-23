@@ -235,7 +235,7 @@ func getExistTableIds(base *Base) (map[string]struct{}, error) {
 }
 
 // DeleteTable deletes an existing table in base.
-func DeleteTable(ctx context.Context, baseID, tableId, tableName string) error {
+func DeleteTable(baseID, tableId, tableName string) error {
 	base, err := GetBase(baseID, false)
 	if err != nil {
 		return err
@@ -248,11 +248,6 @@ func DeleteTable(ctx context.Context, baseID, tableId, tableName string) error {
 			return nil
 		}
 		return err
-	}
-
-	user := ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
-	if !user.CanWriteTable(table.Name) {
-		return ErrPermissionDenied
 	}
 
 	base.meta.Lock()
@@ -270,7 +265,7 @@ func DeleteTable(ctx context.Context, baseID, tableId, tableName string) error {
 }
 
 // UpdateTable updates an existing table's name in base.
-func UpdateTable(ctx context.Context, baseID, tableId, tableName, newTableName string) error {
+func UpdateTable(baseID, tableId, tableName, newTableName string) error {
 	base, err := GetBase(baseID, false)
 	if err != nil {
 		return err
@@ -287,11 +282,6 @@ func UpdateTable(ctx context.Context, baseID, tableId, tableName, newTableName s
 	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
 	if err != nil {
 		return err
-	}
-
-	user := ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
-	if !user.CanWriteTable(table.Name) || !user.CanWriteTable(newTableName) {
-		return ErrPermissionDenied
 	}
 
 	base.meta.Lock()

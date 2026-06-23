@@ -13,6 +13,7 @@ const (
 
 type UserInfo struct {
 	IsDBAdmin bool
+	IsJWTAuth bool
 	UserName  string
 	Roles     []string
 	BaseID    string
@@ -25,12 +26,13 @@ type UserInfo struct {
 
 type requestUser int
 
-const (
-	UserInfoKey    = requestUser(1)
-	JWTUserInfoKey = requestUser(2)
-)
+const UserInfoKey = requestUser(1)
 
 func (user *UserInfo) CanWriteTable(tableName string) bool {
+	if !user.IsJWTAuth {
+		return true
+	}
+
 	if !user.matchTable(tableName) {
 		return false
 	}
@@ -45,6 +47,10 @@ func (user *UserInfo) CanWriteTable(tableName string) bool {
 }
 
 func (user *UserInfo) CanReadTable(tableName string) bool {
+	if !user.IsJWTAuth {
+		return true
+	}
+
 	if !user.matchTable(tableName) {
 		return false
 	}

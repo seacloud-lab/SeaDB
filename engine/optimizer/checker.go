@@ -213,11 +213,11 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{
 		return err
 	}
 
-	user, _ := qc.ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user, _ := qc.ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if user != nil {
 		for _, ref := range qc.tblRefs {
 			if !user.CanReadTable(ref.Name) {
-				return bm.ErrPermissionDenied
+				return ErrTablePermissionDenied
 			}
 		}
 	}
@@ -1365,9 +1365,9 @@ func checkInsertStmt(qc *queryContext, stmt *ast.InsertStmt, params []interface{
 
 	name := stmt.Table.Name.Name
 
-	user, _ := qc.ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user, _ := qc.ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if user != nil && !user.CanWriteTable(name) {
-		return bm.ErrPermissionDenied
+		return ErrTablePermissionDenied
 	}
 
 	table, err := qc.kvBase.GetTableByName(name, false, qc.tx)
@@ -1412,9 +1412,9 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 
 	name := stmt.Table.Name.Name
 
-	user, _ := qc.ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user, _ := qc.ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if user != nil && !user.CanWriteTable(name) {
-		return bm.ErrPermissionDenied
+		return ErrTablePermissionDenied
 	}
 
 	table, err := qc.kvBase.GetTableByName(name, false, qc.tx)
@@ -1479,9 +1479,9 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 
 	name := stmt.Table.Name.Name
 
-	user, _ := qc.ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user, _ := qc.ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if user != nil && !user.CanWriteTable(name) {
-		return bm.ErrPermissionDenied
+		return ErrTablePermissionDenied
 	}
 
 	table, err := qc.kvBase.GetTableByName(name, false, qc.tx)

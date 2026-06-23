@@ -34,6 +34,7 @@ var (
 	ErrUpdatePermissionDenied = errors.New("select only permission can not update")
 	ErrDeletePermissionDenied = errors.New("select only permission can not delete")
 	ErrInsertBaseNotExist     = errors.New("insert on non-existent base")
+	ErrTablePermissionDenied  = errors.New("no permission to access table")
 )
 
 type QueryRequest struct {
@@ -59,7 +60,7 @@ type queryResponse struct {
 func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	info, start, requestStatus := "SQL:", time.Now(), RequestStatusFailed
 	uuid := mux.Vars(r)["dtable-uuid"]
-	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	defer func() { logAccessInfo(start, r, user, uuid, info, requestStatus) }()
 
 	queryReq := QueryRequest{}
@@ -196,7 +197,7 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: "conflict with another transaction",
 				Code:    http.StatusConflict,
 			}
-		case errors.Is(err, basemanager.ErrPermissionDenied):
+		case errors.Is(err, optimizer.ErrTablePermissionDenied):
 			return &appError{
 				Message: "permission denied",
 				Code:    http.StatusForbidden,
@@ -786,7 +787,7 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 				Message: err.Error(),
 			}
-		case errors.Is(err, basemanager.ErrPermissionDenied):
+		case errors.Is(err, ErrTablePermissionDenied):
 			return &appError{
 				Code:    http.StatusForbidden,
 				Message: "permission denied",
@@ -820,9 +821,9 @@ func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []st
 		return "", fmt.Errorf("failed to get table %s from kv base %s: %w", tableID, uuid, err)
 	}
 
-	user := ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.CanWriteTable(table.Name) {
-		return "", basemanager.ErrPermissionDenied
+		return "", ErrTablePermissionDenied
 	}
 
 	if isSync {
@@ -889,7 +890,7 @@ func deleteIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 			}
 
-		case errors.Is(err, basemanager.ErrPermissionDenied):
+		case errors.Is(err, ErrTablePermissionDenied):
 			return &appError{
 				Message: "permission denied",
 				Code:    http.StatusForbidden,
@@ -921,9 +922,9 @@ func deleteIndex(ctx context.Context, uuid, tableID string, indexID string) erro
 		return fmt.Errorf("failed to get table %s from bm base %s: %w", tableID, uuid, err)
 	}
 
-	user := ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.CanWriteTable(table.Name) {
-		return basemanager.ErrPermissionDenied
+		return ErrTablePermissionDenied
 	}
 
 	err = table.DeleteIndex(indexID)

@@ -20,7 +20,6 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/utils"
 )
 
 var (
@@ -50,7 +49,7 @@ func initMock() error {
 
 func createJWTTokenStr(baseID string, tables, permissions []string) (string, error) {
 	username := "test@auth.local"
-	tokenStr, err := utils.GenJWTToken(baseID, username, option.Auth.PrivateKey, tables, permissions)
+	tokenStr, err := authpkg.GenJWTToken(baseID, username, option.Auth.PrivateKey, tables, permissions)
 	if err != nil {
 		return "", err
 	}

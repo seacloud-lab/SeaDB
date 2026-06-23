@@ -33,7 +33,7 @@ type InsertRowsResponse struct {
 func insertRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
 	jwtToken := utils.GetAuthorizationToken(r.Header)
-	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	applyDefault := strings.ToUpper(r.URL.Query().Get("apply_default")) == "TRUE"
 	req := InsertRowsRequest{}
@@ -95,7 +95,7 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 		return nil, 0, appErr
 	}
 
-	user := ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.CanWriteTable(kvTable.Name) {
 		return nil, 0, &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
@@ -315,7 +315,7 @@ func updateRows(ctx context.Context, uuid, tableId, tableName string, updatedRow
 		return appErr
 	}
 
-	user := ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.CanWriteTable(bmTable.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
@@ -490,7 +490,7 @@ func deleteRows(ctx context.Context, token, uuid, tableId, tableName string, row
 		return 0, appErr
 	}
 
-	user := ctx.Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.CanWriteTable(bmTable.Name) {
 		return 0, &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}

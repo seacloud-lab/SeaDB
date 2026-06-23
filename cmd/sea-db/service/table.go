@@ -24,7 +24,7 @@ type CreateTableResponse struct {
 
 func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := CreateTableRequest{}
 	res := CreateTableResponse{}
@@ -80,6 +80,7 @@ type DelTableResponse struct {
 
 func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := DelTableRequest{}
 	res := DelTableResponse{}
@@ -94,14 +95,34 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	err = basemanager.DeleteTable(r.Context(), uuid, req.TableId, req.TableName)
+	base, err := basemanager.GetBase(uuid, false)
 	if err != nil {
-		if errors.Is(err, basemanager.ErrPermissionDenied) {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
 			return &appError{
-				Message: "permission denied",
-				Code:    http.StatusForbidden,
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
 			}
 		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, true)
+	if appErr != nil {
+		return appErr
+	}
+
+	if !user.CanWriteTable(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
+	}
+
+	err = basemanager.DeleteTable(uuid, req.TableId, req.TableName)
+	if err != nil {
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
@@ -127,6 +148,7 @@ type UpdateTableResponse struct {
 
 func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := UpdateTableRequest{}
 	res := UpdateTableResponse{}
@@ -141,7 +163,33 @@ func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	err = basemanager.UpdateTable(r.Context(), uuid, req.TableId, req.TableName, req.NewTableName)
+	base, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, true)
+	if appErr != nil {
+		return appErr
+	}
+
+	if !user.CanWriteTable(table.Name) || user.CanWriteTable(req.NewTableName) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
+	}
+
+	err = basemanager.UpdateTable(uuid, req.TableId, req.TableName, req.NewTableName)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrTableExist) {
 			return &appError{
@@ -174,7 +222,7 @@ type UpdateRowCountResponse struct {
 
 func updateRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	user := r.Context().Value(utils.JWTUserInfoKey).(*utils.UserInfo)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := UpdateRowCountRequest{}
 	res := UpdateRowCountResponse{}

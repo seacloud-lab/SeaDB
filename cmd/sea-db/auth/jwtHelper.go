@@ -1,9 +1,11 @@
-package utils
+package auth
 
 import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -32,8 +34,8 @@ func NewTokenVerifier(key string) *TokenVerifier {
 }
 
 // return error means token illegal or base id in jwt doesn't match the input base id
-func (verifier *TokenVerifier) Verify(tokenString, baseID string) (*UserInfo, error) {
-	user := new(UserInfo)
+func (verifier *TokenVerifier) Verify(tokenString, baseID string) (*utils.UserInfo, error) {
+	user := new(utils.UserInfo)
 
 	claims := new(Claims)
 	token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (interface{}, error) {
@@ -60,6 +62,7 @@ func (verifier *TokenVerifier) Verify(tokenString, baseID string) (*UserInfo, er
 	user.UserName = claims.UserName
 	user.Tables = claims.Tables
 	user.Permissions = claims.Permissions
+	user.IsJWTAuth = true
 
 	return user, nil
 }

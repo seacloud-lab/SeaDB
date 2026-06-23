@@ -386,7 +386,7 @@ func getJWTTokenCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
-	token, err := utils.GenJWTToken(uuid, user.UserName, option.Auth.PrivateKey, req.Tables, req.Permissions)
+	token, err := auth.GenJWTToken(uuid, user.UserName, option.Auth.PrivateKey, req.Tables, req.Permissions)
 	if err != nil {
 		err := fmt.Errorf("failed to list api keys: %w", err)
 		return &appError{
