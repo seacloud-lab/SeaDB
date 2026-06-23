@@ -1,9 +1,6 @@
 package utils
 
-import (
-	"regexp"
-	"strings"
-)
+import "strings"
 
 const (
 	PermRead  = "read"
@@ -74,7 +71,46 @@ func (user *UserInfo) matchTable(tableName string) bool {
 	return false
 }
 
+// matchString matches a literal string with '*' wildcards, where '*' can
+// match any sequence of bytes, including an empty sequence.
 func matchString(pattern, s string) bool {
-	rePattern := "^" + strings.ReplaceAll(regexp.QuoteMeta(pattern), "\\*", ".*") + "$"
-	return regexp.MustCompile(rePattern).MatchString(s)
+	if pattern == "*" || pattern == s {
+		return true
+	}
+
+	if !strings.Contains(pattern, "*") {
+		return false
+	}
+
+	var (
+		p      int
+		i      int
+		star   = -1
+		matchI int
+	)
+
+	// Greedily consume the input and backtrack only to the most recent '*'.
+	for i < len(s) {
+		switch {
+		case p < len(pattern) && pattern[p] == s[i]:
+			p++
+			i++
+		case p < len(pattern) && pattern[p] == '*':
+			star = p
+			matchI = i
+			p++
+		case star >= 0:
+			p = star + 1
+			matchI++
+			i = matchI
+		default:
+			return false
+		}
+	}
+
+	for p < len(pattern) && pattern[p] == '*' {
+		p++
+	}
+
+	return p == len(pattern)
 }

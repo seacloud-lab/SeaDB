@@ -52,3 +52,33 @@ func checkError(tt *testing.T, str string) {
 		tt.Fatalf("expected to return an error %q", str)
 	}
 }
+
+func TestMatchString(tt *testing.T) {
+	testCases := []struct {
+		name    string
+		pattern string
+		input   string
+		want    bool
+	}{
+		{name: "exact match", pattern: "Table1", input: "Table1", want: true},
+		{name: "exact mismatch", pattern: "Table1", input: "Table2", want: false},
+		{name: "single wildcard", pattern: "*", input: "Table1", want: true},
+		{name: "prefix wildcard", pattern: "Table*", input: "Table1", want: true},
+		{name: "suffix wildcard", pattern: "*Table", input: "UserTable", want: true},
+		{name: "middle wildcard", pattern: "T*1", input: "Table1", want: true},
+		{name: "multiple wildcards", pattern: "T*e*1", input: "Table1", want: true},
+		{name: "empty wildcard match", pattern: "Table*", input: "Table", want: true},
+		{name: "wildcard no match", pattern: "Table*1", input: "Table", want: false},
+		{name: "empty string exact", pattern: "", input: "", want: true},
+		{name: "empty string wildcard", pattern: "*", input: "", want: true},
+	}
+
+	for _, tc := range testCases {
+		tt.Run(tc.name, func(tt *testing.T) {
+			got := matchString(tc.pattern, tc.input)
+			if got != tc.want {
+				tt.Fatalf("matchString(%q, %q) = %v, want %v", tc.pattern, tc.input, got, tc.want)
+			}
+		})
+	}
+}
