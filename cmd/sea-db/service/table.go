@@ -185,7 +185,7 @@ func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) || user.CanWriteTable(req.NewTableName) {
+	if !user.CanWriteTable(table.Name) || !user.CanWriteTable(req.NewTableName) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 

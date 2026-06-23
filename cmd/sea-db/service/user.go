@@ -386,9 +386,23 @@ func getJWTTokenCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
 
+	if len(req.Tables) == 0 {
+		return &appError{Message: "invalid request: missing tables", Code: http.StatusBadRequest}
+	}
+
+	if len(req.Permissions) == 0 {
+		return &appError{Message: "invalid request: missing permissions", Code: http.StatusBadRequest}
+	}
+
+	for _, perm := range req.Permissions {
+		if perm != utils.PermRead && perm != utils.PermWrite && perm != utils.PermAll {
+			return &appError{Message: "invalid request: invalid permission", Code: http.StatusBadRequest}
+		}
+	}
+
 	token, err := auth.GenJWTToken(uuid, user.UserName, option.Auth.PrivateKey, req.Tables, req.Permissions)
 	if err != nil {
-		err := fmt.Errorf("failed to list api keys: %w", err)
+		err := fmt.Errorf("failed to generate jwt token: %w", err)
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
