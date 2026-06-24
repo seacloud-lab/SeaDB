@@ -1,7 +1,5 @@
 package utils
 
-import "strings"
-
 const (
 	PermRead  = "read"
 	PermWrite = "write"
@@ -74,12 +72,8 @@ func (user *UserInfo) matchTable(tableName string) bool {
 // matchString matches a literal string with '*' wildcards, where '*' can
 // match any sequence of bytes, including an empty sequence.
 func matchString(pattern, s string) bool {
-	if pattern == "*" || pattern == s {
+	if pattern == "*" {
 		return true
-	}
-
-	if !strings.Contains(pattern, "*") {
-		return false
 	}
 
 	var (

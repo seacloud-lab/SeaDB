@@ -68,9 +68,17 @@ func TestMatchString(tt *testing.T) {
 		{name: "middle wildcard", pattern: "T*1", input: "Table1", want: true},
 		{name: "multiple wildcards", pattern: "T*e*1", input: "Table1", want: true},
 		{name: "empty wildcard match", pattern: "Table*", input: "Table", want: true},
-		{name: "wildcard no match", pattern: "Table*1", input: "Table", want: false},
+		{name: "wildcard no match short suffix", pattern: "Table*1", input: "Table", want: false},
+		{name: "wildcard no match trailing digits", pattern: "Table*1", input: "Table123", want: false},
 		{name: "empty string exact", pattern: "", input: "", want: true},
 		{name: "empty string wildcard", pattern: "*", input: "", want: true},
+		{name: "wildcard matches middle segment", pattern: "Table*Name", input: "TableUserName", want: true},
+		{name: "wildcard matches suffix segment", pattern: "*Table", input: "UserTable", want: true},
+		{name: "wildcard matches trailing segment", pattern: "Table*", input: "TableUser", want: true},
+		{name: "multiple wildcards with suffix", pattern: "Table*Name*2026", input: "TableUserNameProd2026", want: true},
+		{name: "multiple wildcards suffix mismatch", pattern: "Table*Name*2026", input: "TableUserNameProd2025", want: false},
+		{name: "wildcard retries after partial suffix mismatch", pattern: "Table*Name", input: "TableNaXName", want: true},
+		{name: "wildcard backtracks before suffix", pattern: "Table*Name", input: "TableUserProdName", want: true},
 	}
 
 	for _, tc := range testCases {
