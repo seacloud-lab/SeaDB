@@ -20,18 +20,112 @@ var (
 	authCache        *Cache
 	authStore        *Store
 	derivedHashGroup singleflight.Group
+	tokenVerifier    *TokenVerifier
 )
 
-const userCacheSaltLen = 16
+const (
+	userCacheSaltLen = 16
+
+	AuthTypeBasic  AuthType = "basic"
+	AuthTypeAPIKey AuthType = "apiKey"
+	AuthTypeJWT    AuthType = "jwt"
+)
+
+type AuthType string
+
+type Auth interface {
+	Type() AuthType
+	Verify(context.Context, string) (*utils.UserInfo, bool, error)
+}
 
 type BasicAuth struct {
 	UserName string
 	Password string
 }
 
+func (basic *BasicAuth) Type() AuthType {
+	return AuthTypeBasic
+}
+
+func (basic *BasicAuth) Verify(ctx context.Context, baseID string) (*utils.UserInfo, bool, error) {
+	if basic.UserName == "" {
+		return nil, false, errors.New("missing username")
+	}
+	hash, ok := authCache.GetBasicAuth(basic.UserName)
+	if !ok {
+		var err error
+		hash, err = authStore.GetBasicAuth(ctx, basic.UserName)
+		if err != nil {
+			return nil, false, err
+		}
+		authCache.SetBasicAuth(basic.UserName, hash)
+	}
+
+	ok, err := verifyPassword(basic.UserName, basic.Password, hash)
+	if err != nil {
+		return nil, false, err
+	}
+
+	userInfo := &utils.UserInfo{
+		UserName: basic.UserName,
+		BaseID:   baseID,
+	}
+	return userInfo, ok, nil
+}
+
 type APIKeyAuth struct {
 	KeyID string
 	Key   string
+}
+
+func (apiKey *APIKeyAuth) Type() AuthType {
+	return AuthTypeAPIKey
+}
+
+func (apiKey *APIKeyAuth) Verify(ctx context.Context, baseID string) (*utils.UserInfo, bool, error) {
+	entry, ok := authCache.GetAPIKey(apiKey.KeyID)
+	if !ok {
+		key, err := authStore.GetAPIKey(ctx, apiKey.KeyID)
+		if err != nil {
+			return nil, false, err
+		}
+		entry = APIKeyEntry{
+			UserName:      key.UserName,
+			Key:           key.HashedKey,
+			KeyExpireTime: key.ExpireTime,
+		}
+		authCache.SetAPIKey(apiKey.KeyID, entry)
+	}
+	if entry.KeyExpireTime >= 0 && time.Now().Unix() > entry.KeyExpireTime {
+		return nil, false, errors.New("api key is expired")
+	}
+	ok, err := verifyPassword(entry.UserName, apiKey.Key, entry.Key)
+	if err != nil {
+		return nil, false, err
+	}
+
+	userInfo := &utils.UserInfo{
+		UserName: entry.UserName,
+		BaseID:   baseID,
+	}
+	return userInfo, ok, nil
+}
+
+type JWTAuth struct {
+	Token string
+}
+
+func (jwt *JWTAuth) Type() AuthType {
+	return AuthTypeJWT
+}
+
+func (jwt *JWTAuth) Verify(ctx context.Context, baseID string) (*utils.UserInfo, bool, error) {
+	userInfo, err := tokenVerifier.Verify(jwt.Token, baseID)
+	if err != nil {
+		return nil, false, err
+	}
+
+	return userInfo, true, nil
 }
 
 func Init() error {
@@ -42,45 +136,44 @@ func Init() error {
 		return err
 	}
 
+	tokenVerifier = NewTokenVerifier(option.Auth.PrivateKey)
+
 	return nil
 }
 
-func Verify(ctx context.Context, token, baseID string) (*utils.UserInfo, error) {
+func Verify(ctx context.Context, token, baseID string, supportJWT bool) (*utils.UserInfo, error) {
 	if option.Testing.DisableAuthorization {
 		return &utils.UserInfo{
 			UserName: "test@auth.local",
 			BaseID:   baseID,
 		}, nil
 	}
-	basic, apiKey, err := parseAuthorizationHeader(token)
+	auth, err := parseAuthorizationHeader(token)
 	if err != nil {
 		return nil, err
 	}
 
-	var username string
-	switch {
-	case basic != nil:
-		ok, err := verifyBasicAuth(ctx, basic)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, errors.New("invalid password")
-		}
-		username = basic.UserName
-	case apiKey != nil:
-		user, ok, err := verifyAPIKey(ctx, apiKey)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, errors.New("invalid api key")
-		}
-		username = user
-	default:
-		return nil, errors.New("missing auth credentials")
+	if auth.Type() == AuthTypeJWT && !supportJWT {
+		return nil, errors.New("invalid auth type")
 	}
 
+	userInfo, ok, err := auth.Verify(ctx, baseID)
+	if err != nil {
+		return nil, err
+	}
+
+	if !ok {
+		switch auth.(type) {
+		case *BasicAuth:
+			return nil, errors.New("invalid password")
+		case *APIKeyAuth:
+			return nil, errors.New("invalid api key")
+		case *JWTAuth:
+			return nil, errors.New("invalid jwt token")
+		}
+	}
+
+	username := userInfo.UserName
 	roles, err := getRoles(ctx, username)
 	if err != nil {
 		return nil, err
@@ -91,12 +184,8 @@ func Verify(ctx context.Context, token, baseID string) (*utils.UserInfo, error) 
 		return nil, err
 	}
 
-	userInfo := &utils.UserInfo{
-		IsDBAdmin: isDBAdmin,
-		UserName:  username,
-		Roles:     roles,
-		BaseID:    baseID,
-	}
+	userInfo.IsDBAdmin = isDBAdmin
+	userInfo.Roles = roles
 	if isDBAdmin {
 		return userInfo, nil
 	}
@@ -110,38 +199,42 @@ func Verify(ctx context.Context, token, baseID string) (*utils.UserInfo, error) 
 	return userInfo, nil
 }
 
-func parseAuthorizationHeader(header string) (*BasicAuth, *APIKeyAuth, error) {
+func parseAuthorizationHeader(header string) (Auth, error) {
 	if header == "" {
-		return nil, nil, errors.New("missing authorization header")
+		return nil, errors.New("missing authorization header")
 	}
 	if strings.HasPrefix(header, "Basic ") {
 		payload := strings.TrimSpace(strings.TrimPrefix(header, "Basic "))
 		decoded, err := base64.StdEncoding.DecodeString(payload)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		parts := strings.SplitN(string(decoded), ":", 2)
 		if len(parts) != 2 {
-			return nil, nil, errors.New("invalid basic auth")
+			return nil, errors.New("invalid basic auth")
 		}
-		return &BasicAuth{UserName: parts[0], Password: parts[1]}, nil, nil
+		return &BasicAuth{UserName: parts[0], Password: parts[1]}, nil
 	}
 	if strings.HasPrefix(header, "ApiKey ") {
 		payload := strings.TrimSpace(strings.TrimPrefix(header, "ApiKey "))
 		decoded, err := base64.RawURLEncoding.DecodeString(payload)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		parts := strings.SplitN(string(decoded), ":", 2)
 		if len(parts) != 2 {
-			return nil, nil, errors.New("invalid api key")
+			return nil, errors.New("invalid api key")
 		}
 		if parts[0] == "" || parts[1] == "" {
-			return nil, nil, errors.New("invalid api key")
+			return nil, errors.New("invalid api key")
 		}
-		return nil, &APIKeyAuth{KeyID: parts[0], Key: parts[1]}, nil
+		return &APIKeyAuth{KeyID: parts[0], Key: parts[1]}, nil
 	}
-	return nil, nil, errors.New("unsupported authorization scheme")
+	if strings.HasPrefix(header, "Bearer ") {
+		token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+		return &JWTAuth{Token: token}, nil
+	}
+	return nil, errors.New("unsupported authorization scheme")
 }
 
 func getRoles(ctx context.Context, username string) ([]string, error) {
@@ -194,46 +287,6 @@ func getBaseOwner(ctx context.Context, baseID string) (string, error) {
 	}
 	authCache.SetBaseOwner(baseID, BaseOwnerEntry{UserName: owner})
 	return owner, nil
-}
-
-func verifyBasicAuth(ctx context.Context, basic *BasicAuth) (bool, error) {
-	if basic.UserName == "" {
-		return false, errors.New("missing username")
-	}
-	hash, ok := authCache.GetBasicAuth(basic.UserName)
-	if !ok {
-		var err error
-		hash, err = authStore.GetBasicAuth(ctx, basic.UserName)
-		if err != nil {
-			return false, err
-		}
-		authCache.SetBasicAuth(basic.UserName, hash)
-	}
-	return verifyPassword(basic.UserName, basic.Password, hash)
-}
-
-func verifyAPIKey(ctx context.Context, apiKey *APIKeyAuth) (string, bool, error) {
-	entry, ok := authCache.GetAPIKey(apiKey.KeyID)
-	if !ok {
-		key, err := authStore.GetAPIKey(ctx, apiKey.KeyID)
-		if err != nil {
-			return "", false, err
-		}
-		entry = APIKeyEntry{
-			UserName:      key.UserName,
-			Key:           key.HashedKey,
-			KeyExpireTime: key.ExpireTime,
-		}
-		authCache.SetAPIKey(apiKey.KeyID, entry)
-	}
-	if entry.KeyExpireTime >= 0 && time.Now().Unix() > entry.KeyExpireTime {
-		return "", false, errors.New("api key is expired")
-	}
-	ok, err := verifyPassword(entry.UserName, apiKey.Key, entry.Key)
-	if err != nil {
-		return "", false, err
-	}
-	return entry.UserName, ok, nil
 }
 
 func verifyPassword(username, password, encoded string) (bool, error) {
