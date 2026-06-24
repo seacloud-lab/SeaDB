@@ -79,6 +79,9 @@ func TestMatchString(tt *testing.T) {
 		{name: "multiple wildcards suffix mismatch", pattern: "Table*Name*2026", input: "TableUserNameProd2025", want: false},
 		{name: "wildcard retries after partial suffix mismatch", pattern: "Table*Name", input: "TableNaXName", want: true},
 		{name: "wildcard backtracks before suffix", pattern: "Table*Name", input: "TableUserProdName", want: true},
+		{name: "unicode exact match", pattern: "表1", input: "表1", want: true},
+		{name: "unicode wildcard match", pattern: "表*名", input: "表用户名", want: true},
+		{name: "unicode wildcard mismatch", pattern: "表*名", input: "表用户", want: false},
 	}
 
 	for _, tc := range testCases {

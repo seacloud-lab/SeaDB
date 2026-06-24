@@ -70,11 +70,14 @@ func (user *UserInfo) matchTable(tableName string) bool {
 }
 
 // matchString matches a literal string with '*' wildcards, where '*' can
-// match any sequence of bytes, including an empty sequence.
+// match any sequence of runes, including an empty sequence.
 func matchString(pattern, s string) bool {
 	if pattern == "*" {
 		return true
 	}
+
+	patternRunes := []rune(pattern)
+	stringRunes := []rune(s)
 
 	var (
 		p int
@@ -89,12 +92,12 @@ func matchString(pattern, s string) bool {
 	// For example, the pattern "abc*def*ghi" is divided into "abc*def" and "*ghi". Each sub-pattern greedily matches against the shorted possible subsequence of s.
 	// For the * in each sub pattern, we start trying to consume 0 character.
 	// If the string after * in the sub-pattern (e.g. def, or ghi) fails to match the upcoming sub-sequence in s, we backtrack and try to consume 1 more character and so on.
-	for i < len(s) {
+	for i < len(stringRunes) {
 		switch {
-		case p < len(pattern) && pattern[p] == s[i]:
+		case p < len(patternRunes) && patternRunes[p] == stringRunes[i]:
 			p++
 			i++
-		case p < len(pattern) && pattern[p] == '*':
+		case p < len(patternRunes) && patternRunes[p] == '*':
 			// Only p is moved, so we consume 0 character in s.
 			star = p
 			matchI = i
@@ -109,9 +112,9 @@ func matchString(pattern, s string) bool {
 		}
 	}
 
-	for p < len(pattern) && pattern[p] == '*' {
+	for p < len(patternRunes) && patternRunes[p] == '*' {
 		p++
 	}
 
-	return p == len(pattern)
+	return p == len(patternRunes)
 }
