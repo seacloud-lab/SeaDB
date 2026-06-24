@@ -101,12 +101,39 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		uuid := mux.Vars(r)["dtable-uuid"]
 		token := r.Header.Get("Authorization")
 
-		// No need to check the base owner before creating a new base,
-		// since all users are allowed to create bases.
-		if fn.name == "CREATE BASE" {
-			user, err = auth.Verify(r.Context(), token, "")
-		} else {
-			user, err = auth.Verify(r.Context(), token, uuid)
+		switch fn.name {
+		case "CREATE BASE":
+			// No need to check the base owner before creating a new base,
+			// since all users are allowed to create bases.
+			user, err = auth.Verify(r.Context(), token, "", false)
+		case "QUERY MULTI BASE",
+			"BEGIN TXN",
+			"COMMIT TXN",
+			"ROLLBACK TXN",
+			"CREATE METABASE",
+			"GET TOTAL STATS",
+			"LIST BASE STATS",
+			"GET BASE INFO",
+			"GET BASE METADATA",
+			"DELETE BASE",
+			"UPDATE BASE ROW COUNT",
+			"REQUEST INFO",
+			"STOP REQUESTS",
+			"QUERY ADD INDEX TASK",
+			"LIST ALL INDEX TASKS",
+			"METRICS",
+			"ADD USER",
+			"UPDATE USER",
+			"DELETE USER",
+			"LIST USERS",
+			"GET BASE LIST",
+			"ADD API KEY",
+			"DELETE API KEY",
+			"GET API KEYS",
+			"GET JWT TOKEN":
+			user, err = auth.Verify(r.Context(), token, uuid, false)
+		default:
+			user, err = auth.Verify(r.Context(), token, uuid, true)
 		}
 		defer func() {
 			logAccessInfo(start, r, user, uuid, fn.name, requestStatus)
@@ -229,6 +256,9 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("POST").Path(`/api/v1/users/api_keys{stash:\/?}`).Handler(newAppHandler("ADD API KEY", addAPIKeyCB))
 	r.Methods("DELETE").Path(`/api/v1/users/api_keys{stash:\/?}`).Handler(newAppHandler("DELETE API KEY", deleteAPIKeyCB))
 	r.Methods("GET").Path(`/api/v1/users/api_keys{stash:\/?}`).Handler(newAppHandler("GET API KEYS", getAPIKeysCB))
+
+	// jwt token
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/jwt-token{stash:\/?}`).Handler(newAppHandler("GET JWT TOKEN", getJWTTokenCB))
 
 	r.Path(`/ping{stash:\/?}`).Handler(newAppHandler("PING", pingCB))
 

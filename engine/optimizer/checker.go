@@ -12,6 +12,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 var (
@@ -211,6 +212,16 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{
 	if err != nil {
 		return err
 	}
+
+	user, _ := qc.ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
+	if user != nil {
+		for _, ref := range qc.tblRefs {
+			if !user.CanReadTable(ref.Name) {
+				return ErrTablePermissionDenied
+			}
+		}
+	}
+
 	err = checkSQLSelectList(qc, stmt, flags.ConvertKeys, flags.ConvertLink, flags.ConvertDate)
 	if err != nil {
 		return err
@@ -1353,6 +1364,12 @@ func checkInsertStmt(qc *queryContext, stmt *ast.InsertStmt, params []interface{
 	}
 
 	name := stmt.Table.Name.Name
+
+	user, _ := qc.ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
+	if user != nil && !user.CanWriteTable(name) {
+		return ErrTablePermissionDenied
+	}
+
 	table, err := qc.kvBase.GetTableByName(name, false, qc.tx)
 	if err != nil {
 		return fmt.Errorf("table %s doesn't exist: %w", name, err)
@@ -1394,6 +1411,12 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 	}
 
 	name := stmt.Table.Name.Name
+
+	user, _ := qc.ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
+	if user != nil && !user.CanWriteTable(name) {
+		return ErrTablePermissionDenied
+	}
+
 	table, err := qc.kvBase.GetTableByName(name, false, qc.tx)
 	if err != nil {
 		return fmt.Errorf("table %s doesn't exist: %w", name, err)
@@ -1455,6 +1478,12 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 	}
 
 	name := stmt.Table.Name.Name
+
+	user, _ := qc.ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
+	if user != nil && !user.CanWriteTable(name) {
+		return ErrTablePermissionDenied
+	}
+
 	table, err := qc.kvBase.GetTableByName(name, false, qc.tx)
 	if err != nil {
 		return fmt.Errorf("table %s doesn't exist: %w", name, err)

@@ -47,9 +47,14 @@ func initMock() error {
 	return nil
 }
 
-func createTokenStr() string {
-	tokenStr := basicAuthHeader(adminUser, adminPass)
-	return tokenStr
+func createJWTTokenStr(baseID string, tables, permissions []string) (string, error) {
+	username := "test@auth.local"
+	tokenStr, err := authpkg.GenJWTToken(baseID, username, option.Auth.PrivateKey, tables, permissions)
+	if err != nil {
+		return "", err
+	}
+	tokenStr = "Bearer " + tokenStr
+	return tokenStr, nil
 }
 
 func TestAPI(t *testing.T) {
@@ -156,7 +161,12 @@ func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
-	tokenStr := createTokenStr()
+	tables := []string{"Table1", "Table2"}
+	permissions := []string{"all"}
+	tokenStr, err := createJWTTokenStr(apiTestUUID, tables, permissions)
+	if err != nil {
+		return err
+	}
 	for i, c := range testCases {
 		requestBody, err := sonic.Marshal(c)
 		if err != nil {
@@ -256,7 +266,12 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
-	tokenStr := createTokenStr()
+	tables := []string{"Table1", "Table3"}
+	permissions := []string{"all"}
+	tokenStr, err := createJWTTokenStr(apiTestUUID, tables, permissions)
+	if err != nil {
+		return err
+	}
 
 	wantPKs := []string{
 		"[4,5]",
@@ -374,7 +389,12 @@ func replaceRowsTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
-	tokenStr := createTokenStr()
+	tables := []string{"Table1"}
+	permissions := []string{"all"}
+	tokenStr, err := createJWTTokenStr(apiTestUUID, tables, permissions)
+	if err != nil {
+		return err
+	}
 
 	wantPKs := []string{
 		"[8,9]",
@@ -446,7 +466,12 @@ func queryTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
-	tokenStr := createTokenStr()
+	tables := []string{"Table1"}
+	permissions := []string{"all"}
+	tokenStr, err := createJWTTokenStr(apiTestUUID, tables, permissions)
+	if err != nil {
+		return err
+	}
 
 	for i, c := range testQueryWriteCase {
 		requestBody, err := sonic.Marshal(c)
@@ -548,6 +573,7 @@ func userManagerTest(t *testing.T, handler *mux.Router) {
 
 	testRequestByUser(t, handler)
 	testRequestByAPIKeys(t, handler)
+	testRequestByJWTToken(t, handler)
 
 	testDeleteAPIKeys(t, handler)
 	testDeleteUsers(t, handler)
@@ -801,6 +827,142 @@ func testRequestByAPIKeys(t *testing.T, handler *mux.Router) {
 			Status(200).
 			End()
 	}
+}
+
+func testRequestByJWTToken(t *testing.T, handler *mux.Router) {
+	uid, err := uuid.NewUUID()
+	if err != nil {
+		t.Fatalf("failed to generate base id: %v", err)
+	}
+	baseID := uid.String()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/base", baseURL, baseID)).
+		Header("Authorization", basicAuthHeader(testUser, testPass)).
+		Expect(t).
+		Status(200).
+		End()
+
+	var tokenRsp map[string]any
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/jwt-token", baseURL, baseID)).
+		Header("Authorization", basicAuthHeader(testUser, testPass)).
+		JSON(map[string]any{
+			"tables":      []string{"jwt_allowed"},
+			"permissions": []string{"all"},
+		}).
+		Expect(t).
+		Status(200).
+		Assert(func(res *http.Response, req *http.Request) error {
+			return json.NewDecoder(res.Body).Decode(&tokenRsp)
+		}).
+		End()
+
+	jwtToken, ok := tokenRsp["jwt_token"].(string)
+	if !ok || jwtToken == "" {
+		t.Fatal("jwt token not found")
+	}
+	jwtAuth := "Bearer " + jwtToken
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, baseID)).
+		Header("Authorization", jwtAuth).
+		JSON(map[string]any{
+			"table_name": "jwt_allowed",
+		}).
+		Expect(t).
+		Status(200).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/columns", baseURL, baseID)).
+		Header("Authorization", jwtAuth).
+		JSON(map[string]any{
+			"table_name":  "jwt_allowed",
+			"column_name": "name",
+			"column_type": "text",
+		}).
+		Expect(t).
+		Status(200).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/rows", baseURL, baseID)).
+		Header("Authorization", jwtAuth).
+		JSON(map[string]any{
+			"table_name": "jwt_allowed",
+			"rows": []map[string]any{{
+				"name": "jwt row",
+			}},
+		}).
+		Expect(t).
+		Status(200).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, baseID)).
+		Header("Authorization", jwtAuth).
+		JSON(map[string]any{
+			"table_name": "jwt_denied",
+		}).
+		Expect(t).
+		Status(403).
+		End()
+
+	otherUID, err := uuid.NewUUID()
+	if err != nil {
+		t.Fatalf("failed to generate second base id: %v", err)
+	}
+	otherBaseID := otherUID.String()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/base", baseURL, otherBaseID)).
+		Header("Authorization", basicAuthHeader(testUser, testPass)).
+		Expect(t).
+		Status(200).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, otherBaseID)).
+		Header("Authorization", jwtAuth).
+		JSON(map[string]any{
+			"table_name": "cross_base",
+		}).
+		Expect(t).
+		Status(403).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Get(fmt.Sprintf("%s/api/v1/%s/metadata", baseURL, baseID)).
+		Header("Authorization", jwtAuth).
+		Expect(t).
+		Status(403).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, otherBaseID)).
+		Header("Authorization", basicAuthHeader(testUser, testPass)).
+		Expect(t).
+		Status(200).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, baseID)).
+		Header("Authorization", basicAuthHeader(testUser, testPass)).
+		Expect(t).
+		Status(200).
+		End()
 }
 
 func testDeleteAPIKeys(t *testing.T, handler *mux.Router) {

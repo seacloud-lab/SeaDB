@@ -94,6 +94,12 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 	if appErr != nil {
 		return nil, 0, appErr
 	}
+
+	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
+	if !user.CanWriteTable(kvTable.Name) {
+		return nil, 0, &appError{Message: "permission denied", Code: http.StatusForbidden}
+	}
+
 	rows, err = checkInsertingRows(kvTable, rows, applyDefault)
 	if err != nil {
 		return nil, 0, &appError{
@@ -259,12 +265,14 @@ func updateRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
+
 	if len(req.Updates) > 1000 {
 		return &appError{
 			Message: "Exceed the operation limit on rows",
 			Code:    http.StatusRequestEntityTooLarge,
 		}
 	}
+
 	appErr := updateRows(r.Context(), uuid, req.TableId, req.TableName, req.Updates)
 	if appErr != nil {
 		return appErr
@@ -305,6 +313,11 @@ func updateRows(ctx context.Context, uuid, tableId, tableName string, updatedRow
 	bmTable, appErr := getTableByIdOrName(kvBase, tableId, tableName, true)
 	if appErr != nil {
 		return appErr
+	}
+
+	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
+	if !user.CanWriteTable(bmTable.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	bmUpdatedRows, err := checkBMUpdatedRows(bmTable, updatedRows)
@@ -429,6 +442,7 @@ func deleteRowsCB(w http.ResponseWriter, r *http.Request) *appError {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
+
 	if len(req.RowPKs) > 10000 {
 		return &appError{
 			Message: "Exceed the operation limit on rows",
@@ -474,6 +488,11 @@ func deleteRows(ctx context.Context, token, uuid, tableId, tableName string, row
 	bmTable, appErr := getTableByIdOrName(bmBase, tableId, tableName, true)
 	if appErr != nil {
 		return 0, appErr
+	}
+
+	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
+	if !user.CanWriteTable(bmTable.Name) {
+		return 0, &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	err = bmTable.Delete(ctx, rowPKs, nil)
