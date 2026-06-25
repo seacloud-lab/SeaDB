@@ -124,7 +124,7 @@ func (l *LogFormatter) formatAccessForDtableServer(entry *log.Entry) ([]byte, er
 }
 
 func LogToStdout() bool {
-	val := os.Getenv("SEATABLE_LOG_TO_STDOUT")
+	val := os.Getenv("LOG_TO_STDOUT")
 	if val == "" {
 		return false
 	}
