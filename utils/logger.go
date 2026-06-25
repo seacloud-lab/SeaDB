@@ -6,7 +6,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
-	"strconv"
 	"syscall"
 
 	"strings"
@@ -39,11 +38,11 @@ type LogFormatter struct {
 	logToStdout bool
 }
 
-func NewLogFormatter(componentName string, logType LoggerType) *LogFormatter {
+func NewLogFormatterWithStdout(componentName string, logType LoggerType, logToStdout bool) *LogFormatter {
 
 	return &LogFormatter{
 		Component:   componentName,
-		logToStdout: LogToStdout(),
+		logToStdout: logToStdout,
 		Type:        logType,
 	}
 }
@@ -123,22 +122,10 @@ func (l *LogFormatter) formatAccessForDtableServer(entry *log.Entry) ([]byte, er
 	return buf, nil
 }
 
-func LogToStdout() bool {
-	val := os.Getenv("SEATABLE_LOG_TO_STDOUT")
-	if val == "" {
-		return false
-	}
-	enable, err := strconv.ParseBool(val)
-	if err != nil {
-		return false
-	}
-	return enable
-}
-
 // SetupMainLogOutput
 // setup main log with env config, it will dup stdErr to file
-func SetupMainLogOutput(logger *log.Logger, logDir, name string) error {
-	if LogToStdout() {
+func SetupMainLogOutput(logger *log.Logger, logDir, name string, logToStdout bool) error {
+	if logToStdout {
 		logger.SetOutput(os.Stdout)
 		return nil
 	}
@@ -162,8 +149,8 @@ func SetupMainLogOutput(logger *log.Logger, logDir, name string) error {
 
 // SetupLogOutput
 // setup other log with env config.
-func SetupLogOutput(logger *log.Logger, logDir, name string) error {
-	if LogToStdout() {
+func SetupLogOutput(logger *log.Logger, logDir, name string, logToStdout bool) error {
+	if logToStdout {
 		logger.SetOutput(os.Stdout)
 		return nil
 	}

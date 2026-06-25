@@ -15,8 +15,8 @@ var (
 )
 
 func Init() {
-	AccessLog.SetFormatter(utils.NewLogFormatter("cluster-manager-access", utils.AccessLog))
-	log.SetFormatter(utils.NewLogFormatter("cluster-manager", utils.MainLog))
+	AccessLog.SetFormatter(utils.NewLogFormatterWithStdout("cluster-manager-access", utils.AccessLog, config.Env.LogToStdout))
+	log.SetFormatter(utils.NewLogFormatterWithStdout("cluster-manager", utils.MainLog, config.Env.LogToStdout))
 
 	level, err := log.ParseLevel(config.Env.LogLevel)
 	if err != nil {
@@ -35,11 +35,11 @@ func Open() error {
 	if err != nil {
 		return fmt.Errorf("failed to create log dir: %w", err)
 	}
-	err = utils.SetupMainLogOutput(log.StandardLogger(), config.Env.LogDir, "cluster-manager.log")
+	err = utils.SetupMainLogOutput(log.StandardLogger(), config.Env.LogDir, "cluster-manager.log", config.Env.LogToStdout)
 	if err != nil {
 		return fmt.Errorf("failed to setup log output: %w", err)
 	}
-	err = utils.SetupLogOutput(AccessLog, config.Env.LogDir, "cluster-manager-access.log")
+	err = utils.SetupLogOutput(AccessLog, config.Env.LogDir, "cluster-manager-access.log", config.Env.LogToStdout)
 	if err != nil {
 		return fmt.Errorf("failed to setup log output: %w", err)
 	}

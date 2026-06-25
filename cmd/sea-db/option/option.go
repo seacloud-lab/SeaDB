@@ -28,10 +28,11 @@ var (
 
 type Config struct {
 	General struct {
-		Host     string `envconfig:"SEADB_HOST" default:"0.0.0.0"`
-		Port     uint32 `envconfig:"SEADB_PORT" default:"8888"`
-		LogDir   string `envconfig:"SEADB_LOG_DIR"`
-		LogLevel string `envconfig:"SEADB_LOG_LEVEL" default:"info"`
+		Host        string `envconfig:"SEADB_HOST" default:"0.0.0.0"`
+		Port        uint32 `envconfig:"SEADB_PORT" default:"8888"`
+		LogDir      string `envconfig:"SEADB_LOG_DIR"`
+		LogLevel    string `envconfig:"SEADB_LOG_LEVEL" default:"info"`
+		LogToStdout bool   `envconfig:"LOG_TO_STDOUT"`
 
 		SlowQueryThreshold         int    // unit: millisecond
 		SlowQueryThresholdDuration string `envconfig:"SEADB_SLOW_QUERY_THRESHOLD" default:"1000ms"`
