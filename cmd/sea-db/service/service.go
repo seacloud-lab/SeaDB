@@ -28,9 +28,9 @@ var (
 func Init() error {
 	tokenVerifier = utils.NewTokenVerifier(option.General.PrivateKey)
 
-	AccessLog.SetFormatter(utils.NewLogFormatter("sea-db-access", utils.AccessLog))
-	SlowLog.SetFormatter(utils.NewLogFormatter("sea-db-access", utils.AccessLog))
-	enableStdLogOut = utils.LogToStdout()
+	AccessLog.SetFormatter(utils.NewLogFormatterWithStdout("sea-db-access", utils.AccessLog, option.General.LogToStdout))
+	SlowLog.SetFormatter(utils.NewLogFormatterWithStdout("sea-db-access", utils.AccessLog, option.General.LogToStdout))
+	enableStdLogOut = option.General.LogToStdout
 
 	server = newServer()
 	go serve()

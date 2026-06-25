@@ -21,7 +21,7 @@ import (
 )
 
 func Init() {
-	log.SetFormatter(utils.NewLogFormatter("sea-db", utils.MainLog))
+	log.SetFormatter(utils.NewLogFormatterWithStdout("sea-db", utils.MainLog, option.General.LogToStdout))
 
 	level, err := log.ParseLevel(option.General.LogLevel)
 	if err != nil {
@@ -36,15 +36,15 @@ func Open() error {
 	}
 
 	var err error
-	err = utils.SetupMainLogOutput(log.StandardLogger(), option.General.LogDir, "sea-db.log")
+	err = utils.SetupMainLogOutput(log.StandardLogger(), option.General.LogDir, "sea-db.log", option.General.LogToStdout)
 	if err != nil {
 		return fmt.Errorf("failed to setup log output: %w", err)
 	}
-	err = utils.SetupLogOutput(service.AccessLog, option.General.LogDir, "sea-db-access.log")
+	err = utils.SetupLogOutput(service.AccessLog, option.General.LogDir, "sea-db-access.log", option.General.LogToStdout)
 	if err != nil {
 		return fmt.Errorf("failed to setup log output: %w", err)
 	}
-	err = utils.SetupLogOutput(service.SlowLog, option.General.LogDir, "sea-db-slow.log")
+	err = utils.SetupLogOutput(service.SlowLog, option.General.LogDir, "sea-db-slow.log", option.General.LogToStdout)
 	if err != nil {
 		return fmt.Errorf("failed to setup log output: %w", err)
 	}
