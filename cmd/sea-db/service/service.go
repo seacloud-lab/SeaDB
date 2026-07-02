@@ -117,6 +117,7 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"GET BASE METADATA",
 			"DELETE BASE",
 			"UPDATE BASE ROW COUNT",
+			"UPDATE BASE OWNER",
 			"REQUEST INFO",
 			"STOP REQUESTS",
 			"QUERY ADD INDEX TASK",
@@ -222,6 +223,7 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/metadata{stash:\/?}`).Handler(newReadOnlyAppHandler("GET BASE METADATA", getMetadataCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base{stash:\/?}`).Handler(newAppHandler("DELETE BASE", deleteBaseCB))
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base/update-row-count{stash:\/?}`).Handler(newAppHandler("UPDATE BASE ROW COUNT", updateBaseRowCountCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base/update-base-owner{stash:\/?}`).Handler(newAppHandler("UPDATE BASE OWNER", updateBaseOwnerCB))
 
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/tables{stash:\/?}`).Handler(newAppHandler("CREATE TABLE", createTableCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/tables{stash:\/?}`).Handler(newAppHandler("DELETE TABLE", deleteTableCB))

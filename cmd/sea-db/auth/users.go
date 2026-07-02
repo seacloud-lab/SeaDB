@@ -199,3 +199,12 @@ func UnbindBase(ctx context.Context, baseID string) error {
 	authCache.DeleteBaseOwner(baseID)
 	return nil
 }
+
+func UpdateBaseOwner(ctx context.Context, baseID, username string) error {
+	if err := authStore.UpdateBaseOwner(ctx, baseID, username); err != nil {
+		return err
+	}
+
+	authCache.DeleteBaseOwner(baseID)
+	return nil
+}

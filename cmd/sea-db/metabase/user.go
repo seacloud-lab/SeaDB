@@ -63,9 +63,6 @@ func initUserTable(table *bm.Table, columns []*sqltypes.Column, indexes []metaba
 			return err
 		}
 	}
-	if err := table.SaveMetadata(false); err != nil {
-		return err
-	}
 
 	return nil
 }
