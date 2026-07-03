@@ -16,6 +16,10 @@ const (
 	dbTimeout = 60 * time.Second
 )
 
+var (
+	ErrUserNotExists = errors.New("user not exists")
+)
+
 type Store struct{}
 
 type BasicUserInfo struct {
@@ -285,6 +289,21 @@ func (s *Store) UnbindBase(ctx context.Context, baseID string) error {
 	defer cancel()
 
 	return metabase.Delete(ctx, `DELETE FROM user_bases WHERE base_id = ?`, baseID)
+}
+
+func (s *Store) UpdateBaseOwner(ctx context.Context, baseID, username string) error {
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	rows, err := metabase.Query(ctx, `SELECT username FROM seadb_users WHERE username = ?`, username)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return ErrUserNotExists
+	}
+
+	return metabase.Insert(ctx, `REPLACE INTO user_bases (base_id, username) VALUES (?, ?)`, baseID, username)
 }
 
 func (s *Store) ListUserBases(ctx context.Context, username string) ([]string, error) {

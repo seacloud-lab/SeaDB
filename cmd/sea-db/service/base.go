@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -303,6 +304,82 @@ func updateBaseRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	for _, table := range tables {
 		bm.RecalculateRowCountChannel <- &bm.UpdateRowCountTask{BaseId: uuid, TableId: table.Id}
+	}
+
+	res.Success = true
+	rsp.Write(encodeJSON(res))
+
+	return nil
+}
+
+type UpdateBaseOwnerRequest struct {
+	UserName string `json:"username"`
+}
+
+type UpdateBaseOwnerResponse struct {
+	Success bool `json:"success"`
+}
+
+func updateBaseOwnerCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+	if !user.IsDBAdmin {
+		return &appError{
+			Message: "permission denied",
+			Code:    http.StatusForbidden,
+		}
+	}
+
+	uuid := mux.Vars(r)["dtable-uuid"]
+
+	req := UpdateBaseOwnerRequest{}
+	res := UpdateBaseOwnerResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err := fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{
+			Error:   err,
+			Message: "invalid request: failed to parse json",
+			Code:    http.StatusBadRequest,
+		}
+	}
+	err = sonic.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	base, err := bm.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, bm.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	err = auth.UpdateBaseOwner(r.Context(), uuid, req.UserName)
+	if err != nil {
+		if errors.Is(err, auth.ErrUserNotExists) {
+			return &appError{
+				Error:   err,
+				Message: "invalid request: user not exists",
+				Code:    http.StatusBadRequest,
+			}
+		}
+		err := fmt.Errorf("failed to update base owner: %w", err)
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
 	}
 
 	res.Success = true
