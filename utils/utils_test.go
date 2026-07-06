@@ -2,11 +2,6 @@ package utils
 
 import (
 	"testing"
-	"time"
-
-	"github.com/golang-jwt/jwt/v5"
-	uuid2 "github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
 )
 
 func TestParseTime(tt *testing.T) {
@@ -58,23 +53,43 @@ func checkError(tt *testing.T, str string) {
 	}
 }
 
-func TestCreateToken(t *testing.T) {
-	now := time.Now()
-	uuid, _ := uuid2.NewUUID()
-	t.Logf("id: %s", uuid.String())
-	exp := now.Add(time.Hour * 24 * 10)
-	jwtToken := jwt.NewWithClaims(jwt.GetSigningMethod("HS256"), &Claims{
-		Exp:        exp.Unix(),
-		UserName:   "admin@seafile.com",
-		DtableUUID: uuid.String(),
-	})
+func TestMatchString(tt *testing.T) {
+	testCases := []struct {
+		name    string
+		pattern string
+		input   string
+		want    bool
+	}{
+		{name: "exact match", pattern: "Table1", input: "Table1", want: true},
+		{name: "exact mismatch", pattern: "Table1", input: "Table2", want: false},
+		{name: "single wildcard", pattern: "*", input: "Table1", want: true},
+		{name: "prefix wildcard", pattern: "Table*", input: "Table1", want: true},
+		{name: "suffix wildcard", pattern: "*Table", input: "UserTable", want: true},
+		{name: "middle wildcard", pattern: "T*1", input: "Table1", want: true},
+		{name: "multiple wildcards", pattern: "T*e*1", input: "Table1", want: true},
+		{name: "empty wildcard match", pattern: "Table*", input: "Table", want: true},
+		{name: "wildcard no match short suffix", pattern: "Table*1", input: "Table", want: false},
+		{name: "wildcard no match trailing digits", pattern: "Table*1", input: "Table123", want: false},
+		{name: "empty string exact", pattern: "", input: "", want: true},
+		{name: "empty string wildcard", pattern: "*", input: "", want: true},
+		{name: "wildcard matches middle segment", pattern: "Table*Name", input: "TableUserName", want: true},
+		{name: "wildcard matches suffix segment", pattern: "*Table", input: "UserTable", want: true},
+		{name: "wildcard matches trailing segment", pattern: "Table*", input: "TableUser", want: true},
+		{name: "multiple wildcards with suffix", pattern: "Table*Name*2026", input: "TableUserNameProd2026", want: true},
+		{name: "multiple wildcards suffix mismatch", pattern: "Table*Name*2026", input: "TableUserNameProd2025", want: false},
+		{name: "wildcard retries after partial suffix mismatch", pattern: "Table*Name", input: "TableNaXName", want: true},
+		{name: "wildcard backtracks before suffix", pattern: "Table*Name", input: "TableUserProdName", want: true},
+		{name: "unicode exact match", pattern: "表1", input: "表1", want: true},
+		{name: "unicode wildcard match", pattern: "表*名", input: "表用户名", want: true},
+		{name: "unicode wildcard mismatch", pattern: "表*名", input: "表用户", want: false},
+	}
 
-	token, _ := jwtToken.SignedString([]byte("M@O8VWUb81YvmtWLHGB2I_V7di5-@0p(MF*GrE!sIws23F"))
-
-	t.Logf("Token %s", token)
-}
-
-func TestParseUserId(t *testing.T) {
-	userId := GetUserIdFromJwt("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6ImFhYSIsInN1YiI6ImRlbW8iLCJpYXQiOjE3MzQ2ODg1NjMsIm5iZiI6MTczNDY4ODU2MywiZXhwIjoxNzM0Nzc0OTYzfQ.EoafQ9H41pR2xD-efKENyB4R-wdeZyDkdojbFukHpBM", "bbb")
-	assert.Equal(t, "aaa", userId)
+	for _, tc := range testCases {
+		tt.Run(tc.name, func(tt *testing.T) {
+			got := matchString(tc.pattern, tc.input)
+			if got != tc.want {
+				tt.Fatalf("matchString(%q, %q) = %v, want %v", tc.pattern, tc.input, got, tc.want)
+			}
+		})
+	}
 }

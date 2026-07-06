@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/cluster"
 	"github.com/seafileltd/sea-db/cmd/sea-db/logger"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
@@ -21,9 +23,42 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/haiwen/goutils/clusterkit"
 	log "github.com/sirupsen/logrus"
+	"github.com/spf13/cobra"
 )
 
+var (
+	rootCmd = &cobra.Command{
+		Use:   "sea-db",
+		Short: "Start sea-db server",
+		Run:   runRoot,
+	}
+
+	addAdminCmd = &cobra.Command{
+		Use:   "add-admin",
+		Short: "Add a new admin user",
+		Run:   addAdmin,
+	}
+	adminUser     string
+	adminPassword string
+)
+
+func init() {
+	cobra.EnableCommandSorting = false
+	rootCmd.CompletionOptions.DisableDefaultCmd = true
+
+	rootCmd.AddCommand(addAdminCmd)
+
+	addAdminCmd.Flags().StringVarP(&adminUser, "user", "u", "", "Admin username")
+	addAdminCmd.Flags().StringVarP(&adminPassword, "password", "p", "", "Admin password")
+}
+
 func main() {
+	if err := rootCmd.Execute(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func runRoot(cmd *cobra.Command, args []string) {
 	err := option.Load()
 
 	logger.Init()
@@ -90,6 +125,11 @@ func start() error {
 
 	StartCleanupData()
 
+	err = auth.Init()
+	if err != nil {
+		return fmt.Errorf("failed to initialize auth: %w", err)
+	}
+
 	worker.Init()
 	err = service.Init()
 	if err != nil {
@@ -123,4 +163,49 @@ func stop() {
 		cluster.Stop()
 		clusterkit.Close()
 	}
+}
+
+func addAdmin(cmd *cobra.Command, args []string) {
+	if adminUser == "" {
+		log.Fatalf("username is required")
+	}
+	if adminPassword == "" {
+		log.Fatalf("password is required")
+	}
+
+	err := option.Load()
+	if err != nil {
+		log.Fatalf("Failed to load options: %v", err)
+	}
+	optimizer.Init(*option.SQL)
+	err = execute.Init(option.Storage.DataDir)
+	if err != nil {
+		log.Fatalf("failed to initialize execute: %v", err)
+	}
+
+	err = fkv.Init()
+	if err != nil {
+		log.Fatalf("failed to initialize fdb: %v", err)
+	}
+
+	err = basemanager.Init(false)
+	if err != nil {
+		log.Fatalf("failed to initialize basemanager: %v", err)
+	}
+
+	err = metabase.Init()
+	if err != nil {
+		log.Fatalf("failed to initialize metabase: %v", err)
+	}
+
+	err = auth.Init()
+	if err != nil {
+		log.Fatalf("Failed to initialize auth: %v", err)
+	}
+
+	username, _, err := auth.AddAdminUser(context.Background(), adminUser, adminPassword)
+	if err != nil {
+		log.Fatalf("Failed to add admin user: %v", err)
+	}
+	log.Infof("Create admin user %s successful", username)
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/cmd/sea-db/service"
@@ -51,6 +52,7 @@ func testMain(m *testing.M) int {
 	utils.MetabaseUUID = "7ef06a73-d3e6-4564-9b53-759fb7aafa80"
 	defer clean()
 
+	auth.Init()
 	service.Init()
 	execute.Init(option.Storage.DataDir)
 	optimizer.Init(option.GetDefaultSQLOptions())

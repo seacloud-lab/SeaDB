@@ -1,11 +1,14 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
@@ -114,9 +117,8 @@ type metadataResponse struct {
 
 func getMetadataCB(rsp http.ResponseWriter, req *http.Request) *appError {
 	uuid := mux.Vars(req)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(req.Header)
 
-	metadataRes, err := getTablesMetadata(uuid, jwtToken)
+	metadataRes, err := getTablesMetadata(uuid, "")
 	if err != nil {
 		if errors.Is(err, bm.ErrBaseNotExist) {
 			return &appError{
@@ -170,14 +172,6 @@ func getTablesMetadata(uuid, token string) (*metadataResponse, error) {
 
 func deleteBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 	uuid := mux.Vars(req)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(req.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
 
 	base, err := bm.GetBase(uuid, false)
 	if err == nil {
@@ -188,11 +182,11 @@ func deleteBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 		return nil
 	}
 
-	return removeBaseLocal(rsp, uuid)
+	return removeBaseLocal(req.Context(), rsp, uuid)
 
 }
 
-func removeBaseLocal(rsp http.ResponseWriter, uuid string) *appError {
+func removeBaseLocal(ctx context.Context, rsp http.ResponseWriter, uuid string) *appError {
 	err := fkv.DropBase(uuid)
 	if err != nil {
 		err := fmt.Errorf("failed to delete base %s: %w", uuid, err)
@@ -203,6 +197,15 @@ func removeBaseLocal(rsp http.ResponseWriter, uuid string) *appError {
 	if err != nil {
 		err := fmt.Errorf("failed to delete record for base %s in metabase: %w", uuid, err)
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+
+	err = auth.UnbindBase(ctx, uuid)
+	if err != nil {
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
 	}
 
 	if option.Backup.DtableStorageServerUrl == "" {
@@ -224,18 +227,12 @@ func removeBaseLocal(rsp http.ResponseWriter, uuid string) *appError {
 
 func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 	uuid := mux.Vars(req)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(req.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
+
+	user := req.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	var kvBase *bm.Base
 
-	kvBase, err = bm.GetBase(uuid, false)
+	kvBase, err := bm.GetBase(uuid, false)
 	if err == nil {
 		defer kvBase.Close()
 		return nil
@@ -258,6 +255,15 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 	}
 	defer kvBase.Close()
 
+	err = auth.BindBase(req.Context(), uuid, user.UserName)
+	if err != nil {
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
 	return nil
 }
 
@@ -267,14 +273,6 @@ type UpdateBaseRowCountResponse struct {
 
 func updateBaseRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
 
 	res := UpdateBaseRowCountResponse{}
 
@@ -306,6 +304,82 @@ func updateBaseRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	for _, table := range tables {
 		bm.RecalculateRowCountChannel <- &bm.UpdateRowCountTask{BaseId: uuid, TableId: table.Id}
+	}
+
+	res.Success = true
+	rsp.Write(encodeJSON(res))
+
+	return nil
+}
+
+type UpdateBaseOwnerRequest struct {
+	UserName string `json:"username"`
+}
+
+type UpdateBaseOwnerResponse struct {
+	Success bool `json:"success"`
+}
+
+func updateBaseOwnerCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+	if !user.IsDBAdmin {
+		return &appError{
+			Message: "permission denied",
+			Code:    http.StatusForbidden,
+		}
+	}
+
+	uuid := mux.Vars(r)["dtable-uuid"]
+
+	req := UpdateBaseOwnerRequest{}
+	res := UpdateBaseOwnerResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err := fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{
+			Error:   err,
+			Message: "invalid request: failed to parse json",
+			Code:    http.StatusBadRequest,
+		}
+	}
+	err = sonic.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	base, err := bm.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, bm.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	err = auth.UpdateBaseOwner(r.Context(), uuid, req.UserName)
+	if err != nil {
+		if errors.Is(err, auth.ErrUserNotExists) {
+			return &appError{
+				Error:   err,
+				Message: "invalid request: user not exists",
+				Code:    http.StatusBadRequest,
+			}
+		}
+		err := fmt.Errorf("failed to update base owner: %w", err)
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
 	}
 
 	res.Success = true

@@ -2,6 +2,7 @@ package optimizer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -14,8 +15,11 @@ import (
 	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
-var SQLConfig option.SQLConfig
-var hjMemTracker *MemTracker
+var (
+	SQLConfig                option.SQLConfig
+	hjMemTracker             *MemTracker
+	ErrTablePermissionDenied = errors.New("no permission to access table")
+)
 
 func Init(config option.SQLConfig) {
 	SQLConfig = config

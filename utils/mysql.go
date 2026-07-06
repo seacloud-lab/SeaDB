@@ -5,16 +5,20 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+
+	_ "github.com/go-sql-driver/mysql"
 )
 
 func OpenMysql(user, pwd, host string, port int, dbName string) (*sql.DB, error) {
+	timeout := "?readTimeout=60s" + "&writeTimeout=60s"
 	dsn := fmt.Sprintf(
-		"%s:%s@tcp(%s:%d)/%s",
+		"%s:%s@tcp(%s:%d)/%s%s",
 		user,
 		pwd,
 		host,
 		port,
 		dbName,
+		timeout,
 	)
 
 	db, err := sql.Open("mysql", dsn)

@@ -34,6 +34,7 @@ var (
 	ErrUpdatePermissionDenied = errors.New("select only permission can not update")
 	ErrDeletePermissionDenied = errors.New("select only permission can not delete")
 	ErrInsertBaseNotExist     = errors.New("insert on non-existent base")
+	ErrTablePermissionDenied  = errors.New("no permission to access table")
 )
 
 type QueryRequest struct {
@@ -58,20 +59,9 @@ type queryResponse struct {
 
 func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	info, start, requestStatus := "SQL:", time.Now(), RequestStatusFailed
-	onlySelect := false
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	user, err := tokenVerifier.Verify(jwtToken, uuid)
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	defer func() { logAccessInfo(start, r, user, uuid, info, requestStatus) }()
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
-	if user.IsDBAdmin {
-		onlySelect = true
-	}
 
 	queryReq := QueryRequest{}
 	queryRes := queryResponse{
@@ -160,7 +150,7 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		meta *sqltypes.OutputMetadata
 		data []byte
 	)
-	meta, data, err = RunQuery(r.Context(), bases, jwtToken, user.UserName, &queryReq, onlySelect, nil)
+	meta, data, err = RunQuery(r.Context(), bases, "", user.UserName, &queryReq, false, nil)
 	if err != nil {
 		switch {
 		case
@@ -207,6 +197,11 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: "conflict with another transaction",
 				Code:    http.StatusConflict,
 			}
+		case errors.Is(err, optimizer.ErrTablePermissionDenied):
+			return &appError{
+				Message: "permission denied",
+				Code:    http.StatusForbidden,
+			}
 		default:
 			return &appError{
 				Error:   err,
@@ -225,19 +220,8 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 func queryMultiBasesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	info, start, requestStatus := "SQL:", time.Now(), RequestStatusFailed
-	onlySelect := false
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	user, err := tokenVerifier.Verify(jwtToken, "")
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	defer func() { logAccessInfo(start, r, user, "", info, requestStatus) }()
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
-	if user.IsDBAdmin {
-		onlySelect = true
-	}
 
 	queryReq := QueryRequest{}
 	queryRes := queryResponse{
@@ -322,7 +306,7 @@ func queryMultiBasesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	meta, data, err := RunQuery(r.Context(), bases, jwtToken, user.UserName, &queryReq, onlySelect, nil)
+	meta, data, err := RunQuery(r.Context(), bases, "", user.UserName, &queryReq, false, nil)
 	if err != nil {
 		switch {
 		case
@@ -634,7 +618,7 @@ func requestInfoCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.IsDBAdmin {
 		return &appError{
-			Message: "invalid token",
+			Message: "permission denied",
 			Code:    http.StatusForbidden,
 		}
 	}
@@ -665,7 +649,7 @@ func stopRequestsCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.IsDBAdmin {
 		return &appError{
-			Message: "invalid token",
+			Message: "permission denied",
 			Code:    http.StatusForbidden,
 		}
 	}
@@ -747,7 +731,6 @@ type AddIndexResponse struct {
 
 func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
 
 	req := AddIndexRequest{}
 	rsp := AddIndexResponse{}
@@ -780,7 +763,7 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 		cols[col] = struct{}{}
 	}
 
-	taskID, err := addIndex(r.Context(), uuid, jwtToken, req.TableID, req.Columns, req.Sync, req.Unique)
+	taskID, err := addIndex(r.Context(), uuid, "", req.TableID, req.Columns, req.Sync, req.Unique)
 	if err != nil {
 		switch {
 		case errors.Is(err, basemanager.ErrBaseNotExist):
@@ -803,6 +786,11 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 			return &appError{
 				Code:    http.StatusBadRequest,
 				Message: err.Error(),
+			}
+		case errors.Is(err, ErrTablePermissionDenied):
+			return &appError{
+				Code:    http.StatusForbidden,
+				Message: "permission denied",
 			}
 		default:
 			return &appError{
@@ -831,6 +819,11 @@ func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []st
 		return "", fmt.Errorf("the table id %q is not exist: %w", tableID, err)
 	} else if err != nil {
 		return "", fmt.Errorf("failed to get table %s from kv base %s: %w", tableID, uuid, err)
+	}
+
+	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
+	if !user.CanWriteTable(table.Name) {
+		return "", ErrTablePermissionDenied
 	}
 
 	if isSync {
@@ -882,7 +875,7 @@ func deleteIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	err = deleteIndex(uuid, req.TableID, req.IndexID)
+	err = deleteIndex(r.Context(), uuid, req.TableID, req.IndexID)
 	if err != nil {
 		switch {
 		case errors.Is(err, basemanager.ErrBaseNotExist):
@@ -895,6 +888,12 @@ func deleteIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 			return &appError{
 				Message: "table not found in big data storage",
 				Code:    http.StatusBadRequest,
+			}
+
+		case errors.Is(err, ErrTablePermissionDenied):
+			return &appError{
+				Message: "permission denied",
+				Code:    http.StatusForbidden,
 			}
 
 		default:
@@ -911,7 +910,7 @@ func deleteIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-func deleteIndex(uuid, tableID string, indexID string) error {
+func deleteIndex(ctx context.Context, uuid, tableID string, indexID string) error {
 	base, err := basemanager.GetBase(uuid, false)
 	if err != nil {
 		return fmt.Errorf("failed to get base %s in basemanager: %w", uuid, err)
@@ -921,6 +920,11 @@ func deleteIndex(uuid, tableID string, indexID string) error {
 	table, err := base.GetTableByID(tableID, false, nil)
 	if err != nil {
 		return fmt.Errorf("failed to get table %s from bm base %s: %w", tableID, uuid, err)
+	}
+
+	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
+	if !user.CanWriteTable(table.Name) {
+		return ErrTablePermissionDenied
 	}
 
 	err = table.DeleteIndex(indexID)
@@ -941,7 +945,7 @@ func metricsCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.IsDBAdmin {
 		return &appError{
-			Message: "invalid token",
+			Message: "permission denied",
 			Code:    http.StatusForbidden,
 		}
 	}

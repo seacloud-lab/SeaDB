@@ -1,27 +1,44 @@
 package test
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"testing"
-	"time"
 
+	"github.com/bytedance/sonic"
+	"github.com/google/uuid"
+	"github.com/gorilla/mux"
+	"github.com/steinfletcher/apitest"
+
+	authpkg "github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/cmd/sea-db/service"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/utils"
-
-	"github.com/bytedance/sonic"
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/gorilla/mux"
-	"github.com/steinfletcher/apitest"
 )
 
 var (
 	apiTestUUID string
+	baseURL     string
+	basicAuths  = map[string]string{
+		adminUser: basicAuthHeader(adminUser, adminPass),
+		testUser:  basicAuthHeader(testUser, testPass),
+	}
+	apiKeyByUser = make(map[string]*apiKeyInfo)
+)
+
+const (
+	adminUser = "admin"
+	adminPass = "admin_password"
+
+	testUser = "test"
+	oldPass  = "old_password"
+	testPass = "test_password"
 )
 
 func initMock() error {
@@ -30,24 +47,18 @@ func initMock() error {
 	return nil
 }
 
-func createTokenStr(UUID string, isAdmin bool) (string, error) {
-	key := []byte(option.General.PrivateKey)
-	claims := utils.Claims{
-		Exp:        time.Now().Add(5 * time.Minute).Unix(),
-		DtableUUID: UUID,
-		UserName:   "test@auth.local",
-		IsDBAdmin:  isAdmin,
-	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, &claims)
-	tokenStr, err := token.SignedString(key)
+func createJWTTokenStr(baseID string, tables, permissions []string) (string, error) {
+	username := "test@auth.local"
+	tokenStr, err := authpkg.GenJWTToken(baseID, username, option.Auth.PrivateKey, tables, permissions)
 	if err != nil {
-		return tokenStr, err
+		return "", err
 	}
-	tokenStr = "Token " + tokenStr
+	tokenStr = "Bearer " + tokenStr
 	return tokenStr, nil
 }
 
 func TestAPI(t *testing.T) {
+	option.Testing.DisableAuthorization = true
 	originAccessWriter := service.AccessLog.Writer()
 	service.AccessLog.SetOutput(os.Stdout)
 	defer func() {
@@ -74,6 +85,8 @@ func TestAPI(t *testing.T) {
 	if err := queryTest(t, handler); err != nil {
 		t.Errorf("query test error: %v", err)
 	}
+
+	userManagerTest(t, handler)
 }
 
 func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
@@ -148,7 +161,9 @@ func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
-	tokenStr, err := createTokenStr(apiTestUUID, false)
+	tables := []string{"Table1", "Table2"}
+	permissions := []string{"all"}
+	tokenStr, err := createJWTTokenStr(apiTestUUID, tables, permissions)
 	if err != nil {
 		return err
 	}
@@ -251,7 +266,9 @@ func insertAndDeleteRowsTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
-	tokenStr, err := createTokenStr(apiTestUUID, false)
+	tables := []string{"Table1", "Table3"}
+	permissions := []string{"all"}
+	tokenStr, err := createJWTTokenStr(apiTestUUID, tables, permissions)
 	if err != nil {
 		return err
 	}
@@ -372,7 +389,9 @@ func replaceRowsTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
-	tokenStr, err := createTokenStr(apiTestUUID, false)
+	tables := []string{"Table1"}
+	permissions := []string{"all"}
+	tokenStr, err := createJWTTokenStr(apiTestUUID, tables, permissions)
 	if err != nil {
 		return err
 	}
@@ -447,7 +466,9 @@ func queryTest(t *testing.T, handler *mux.Router) error {
 		},
 	}
 
-	tokenStr, err := createTokenStr(apiTestUUID, false)
+	tables := []string{"Table1"}
+	permissions := []string{"all"}
+	tokenStr, err := createJWTTokenStr(apiTestUUID, tables, permissions)
 	if err != nil {
 		return err
 	}
@@ -511,4 +532,475 @@ func queryTest(t *testing.T, handler *mux.Router) error {
 	}
 
 	return nil
+}
+
+type apiKeyInfo struct {
+	keyID   string
+	encoded string
+}
+
+func basicAuthHeader(user, pass string) string {
+	return "Basic " + basicAuth(user, pass)
+}
+
+func basicAuth(user, pass string) string {
+	return encodeBase64(user + ":" + pass)
+}
+
+func encodeBase64(v string) string {
+	return base64.StdEncoding.EncodeToString([]byte(v))
+}
+
+func apiKeyAuth(key string) string {
+	return "ApiKey " + key
+}
+
+func userManagerTest(t *testing.T, handler *mux.Router) {
+	option.Testing.DisableAuthorization = false
+	baseURL = fmt.Sprintf("http://127.0.0.1:%d", option.General.Port)
+
+	_, _, err := authpkg.AddAdminUser(context.Background(), adminUser, adminPass)
+	if err != nil {
+		t.Fatal("failed to add admin user")
+	}
+
+	testAddUser(t, handler)
+	testUpdateUser(t, handler)
+	testAddAPIKeys(t, handler)
+
+	testListUsers(t, handler)
+	testListAPIKeys(t, handler)
+
+	testRequestByUser(t, handler)
+	testRequestByAPIKeys(t, handler)
+	testRequestByJWTToken(t, handler)
+
+	testDeleteAPIKeys(t, handler)
+	testDeleteUsers(t, handler)
+
+}
+
+func testAddUser(t *testing.T, handler *mux.Router) {
+	apitest.New().
+		Handler(handler).
+		Post(baseURL+"/api/v1/users").
+		Header("Authorization", basicAuthHeader(adminUser, adminPass)).
+		JSON(map[string]any{
+			"username": testUser,
+			"password": oldPass,
+		}).
+		Expect(t).
+		Status(200).
+		End()
+}
+
+func testUpdateUser(t *testing.T, handler *mux.Router) {
+	// update user password
+	apitest.New().
+		Handler(handler).
+		Put(baseURL+"/api/v1/users").
+		Header("Authorization", basicAuthHeader(adminUser, adminPass)).
+		JSON(map[string]any{
+			"username": testUser,
+			"password": testPass,
+		}).
+		Expect(t).
+		Status(200).
+		End()
+
+		// update user roles
+	apitest.New().
+		Handler(handler).
+		Put(baseURL+"/api/v1/users").
+		Header("Authorization", basicAuthHeader(adminUser, adminPass)).
+		JSON(map[string]any{
+			"username": testUser,
+			"roles":    []string{"default_role"},
+		}).
+		Expect(t).
+		Status(200).
+		End()
+}
+
+func testAddAPIKeys(t *testing.T, handler *mux.Router) {
+	for user, auth := range basicAuths {
+		var rsp map[string]any
+		apitest.New().
+			Handler(handler).
+			Post(baseURL+"/api/v1/users/api_keys").
+			Header("Authorization", auth).
+			JSON(map[string]any{
+				"key_name":    "test_key",
+				"expire_time": -1,
+			}).
+			Expect(t).
+			Status(200).
+			Assert(func(res *http.Response, req *http.Request) error {
+
+				return json.NewDecoder(res.Body).Decode(&rsp)
+			}).
+			End()
+		keyID := rsp["key_id"].(string)
+		encoded := rsp["encoded"].(string)
+		apiKeyByUser[user] = &apiKeyInfo{
+			keyID:   keyID,
+			encoded: encoded,
+		}
+	}
+}
+
+func testListUsers(t *testing.T, handler *mux.Router) {
+	for user, auth := range basicAuths {
+		if user == testUser {
+			apitest.New().
+				Handler(handler).
+				Get(baseURL+"/api/v1/users").
+				Header("Authorization", auth).
+				JSON(map[string]any{
+					"limit": 100,
+				}).
+				Expect(t).
+				Status(403).
+				End()
+		} else {
+			apitest.New().
+				Handler(handler).
+				Get(baseURL+"/api/v1/users").
+				Header("Authorization", auth).
+				JSON(map[string]any{
+					"limit": 100,
+				}).
+				Expect(t).
+				Status(200).
+				End()
+
+		}
+	}
+}
+
+func testListAPIKeys(t *testing.T, handler *mux.Router) {
+	for user, auth := range basicAuths {
+		var keys []map[string]any
+		apitest.New().
+			Handler(handler).
+			Get(baseURL+"/api/v1/users/api_keys").
+			Header("Authorization", auth).
+			Expect(t).
+			Status(200).
+			Assert(func(res *http.Response, req *http.Request) error {
+
+				return json.NewDecoder(res.Body).Decode(&keys)
+			}).
+			End()
+
+		keyID := apiKeyByUser[user].keyID
+		found := false
+		for _, k := range keys {
+			if k["key_id"] == keyID {
+				found = true
+				break
+			}
+		}
+
+		if !found {
+			t.Fatal("api key not found")
+		}
+	}
+}
+
+func testRequestByUser(t *testing.T, handler *mux.Router) {
+	for user, auth := range basicAuths {
+		uid, err := uuid.NewUUID()
+		if err != nil {
+			t.Fatalf("failed to generate base id: %v", err)
+		}
+		baseID := uid.String()
+
+		apitest.New().
+			Handler(handler).
+			Post(fmt.Sprintf("%s/api/v1/%s/base", baseURL, baseID)).
+			Header("Authorization", auth).
+			Expect(t).
+			Status(200).
+			End()
+
+		var baseIDs []string
+		apitest.New().
+			Handler(handler).
+			Get(baseURL+"/api/v1/users/bases").
+			Header("Authorization", auth).
+			Expect(t).
+			Status(200).
+			Assert(func(res *http.Response, req *http.Request) error {
+
+				return json.NewDecoder(res.Body).Decode(&baseIDs)
+			}).
+			End()
+
+		found := false
+		for _, id := range baseIDs {
+			if baseID == id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatal("base not found")
+		}
+
+		if user == adminUser {
+			apitest.New().
+				Handler(handler).
+				Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, baseID)).
+				Header("Authorization", basicAuthHeader(testUser, testPass)).
+				Expect(t).
+				Status(403).
+				End()
+		}
+
+		apitest.New().
+			Handler(handler).
+			Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, baseID)).
+			Header("Authorization", auth).
+			Expect(t).
+			Status(200).
+			End()
+	}
+}
+
+func testRequestByAPIKeys(t *testing.T, handler *mux.Router) {
+	for user, keyInfo := range apiKeyByUser {
+		uid, err := uuid.NewUUID()
+		if err != nil {
+			t.Fatalf("failed to generate base id: %v", err)
+		}
+		baseID := uid.String()
+
+		authKey := apiKeyAuth(keyInfo.encoded)
+		apitest.New().
+			Handler(handler).
+			Post(fmt.Sprintf("%s/api/v1/%s/base", baseURL, baseID)).
+			Header("Authorization", authKey).
+			Expect(t).
+			Status(200).
+			End()
+
+		var baseIDs []string
+		apitest.New().
+			Handler(handler).
+			Get(baseURL+"/api/v1/users/bases").
+			Header("Authorization", authKey).
+			Expect(t).
+			Status(200).
+			Assert(func(res *http.Response, req *http.Request) error {
+
+				return json.NewDecoder(res.Body).Decode(&baseIDs)
+			}).
+			End()
+
+		found := false
+		for _, id := range baseIDs {
+			if baseID == id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatal("base not found")
+		}
+
+		if user == adminUser {
+			apitest.New().
+				Handler(handler).
+				Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, baseID)).
+				Header("Authorization", apiKeyAuth(apiKeyByUser[testUser].encoded)).
+				Expect(t).
+				Status(403).
+				End()
+		}
+
+		apitest.New().
+			Handler(handler).
+			Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, baseID)).
+			Header("Authorization", authKey).
+			Expect(t).
+			Status(200).
+			End()
+	}
+}
+
+func testRequestByJWTToken(t *testing.T, handler *mux.Router) {
+	uid, err := uuid.NewUUID()
+	if err != nil {
+		t.Fatalf("failed to generate base id: %v", err)
+	}
+	baseID := uid.String()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/base", baseURL, baseID)).
+		Header("Authorization", basicAuthHeader(testUser, testPass)).
+		Expect(t).
+		Status(200).
+		End()
+
+	var tokenRsp map[string]any
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/jwt-token", baseURL, baseID)).
+		Header("Authorization", basicAuthHeader(testUser, testPass)).
+		JSON(map[string]any{
+			"tables":      []string{"jwt_allowed"},
+			"permissions": []string{"all"},
+		}).
+		Expect(t).
+		Status(200).
+		Assert(func(res *http.Response, req *http.Request) error {
+			return json.NewDecoder(res.Body).Decode(&tokenRsp)
+		}).
+		End()
+
+	jwtToken, ok := tokenRsp["jwt_token"].(string)
+	if !ok || jwtToken == "" {
+		t.Fatal("jwt token not found")
+	}
+	jwtAuth := "Bearer " + jwtToken
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, baseID)).
+		Header("Authorization", jwtAuth).
+		JSON(map[string]any{
+			"table_name": "jwt_allowed",
+		}).
+		Expect(t).
+		Status(200).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/columns", baseURL, baseID)).
+		Header("Authorization", jwtAuth).
+		JSON(map[string]any{
+			"table_name":  "jwt_allowed",
+			"column_name": "name",
+			"column_type": "text",
+		}).
+		Expect(t).
+		Status(200).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/rows", baseURL, baseID)).
+		Header("Authorization", jwtAuth).
+		JSON(map[string]any{
+			"table_name": "jwt_allowed",
+			"rows": []map[string]any{{
+				"name": "jwt row",
+			}},
+		}).
+		Expect(t).
+		Status(200).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, baseID)).
+		Header("Authorization", jwtAuth).
+		JSON(map[string]any{
+			"table_name": "jwt_denied",
+		}).
+		Expect(t).
+		Status(403).
+		End()
+
+	otherUID, err := uuid.NewUUID()
+	if err != nil {
+		t.Fatalf("failed to generate second base id: %v", err)
+	}
+	otherBaseID := otherUID.String()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/base", baseURL, otherBaseID)).
+		Header("Authorization", basicAuthHeader(testUser, testPass)).
+		Expect(t).
+		Status(200).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, otherBaseID)).
+		Header("Authorization", jwtAuth).
+		JSON(map[string]any{
+			"table_name": "cross_base",
+		}).
+		Expect(t).
+		Status(403).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Get(fmt.Sprintf("%s/api/v1/%s/metadata", baseURL, baseID)).
+		Header("Authorization", jwtAuth).
+		Expect(t).
+		Status(403).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, otherBaseID)).
+		Header("Authorization", basicAuthHeader(testUser, testPass)).
+		Expect(t).
+		Status(200).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, baseID)).
+		Header("Authorization", basicAuthHeader(testUser, testPass)).
+		Expect(t).
+		Status(200).
+		End()
+}
+
+func testDeleteAPIKeys(t *testing.T, handler *mux.Router) {
+	for user, auth := range basicAuths {
+		keyInfo := apiKeyByUser[user]
+		apitest.New().
+			Handler(handler).
+			Delete(baseURL+"/api/v1/users/api_keys").
+			Header("Authorization", auth).
+			JSON(map[string]any{
+				"ids": []string{keyInfo.keyID},
+			}).
+			Expect(t).
+			Status(200).
+			End()
+	}
+}
+
+func testDeleteUsers(t *testing.T, handler *mux.Router) {
+	apitest.New().
+		Handler(handler).
+		Delete(baseURL+"/api/v1/users").
+		Header("Authorization", basicAuthHeader(adminUser, adminPass)).
+		JSON(map[string]any{
+			"username": testUser,
+		}).
+		Expect(t).
+		Status(200).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Delete(baseURL+"/api/v1/users").
+		Header("Authorization", basicAuthHeader(adminUser, adminPass)).
+		JSON(map[string]any{
+			"username": adminUser,
+		}).
+		Expect(t).
+		Status(200).
+		End()
 }

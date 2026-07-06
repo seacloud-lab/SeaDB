@@ -27,14 +27,7 @@ type CreateColumnResponse struct {
 
 func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := CreateColumnRequest{}
 	res := CreateColumnResponse{}
@@ -69,6 +62,10 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
 	if appErr != nil {
 		return appErr
+	}
+
+	if !user.CanWriteTable(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	columnKey, err := table.CreateColumn(req.ColumnName, req.ColumnType, req.ColumnData)
@@ -112,14 +109,7 @@ type DelColumnResponse struct {
 
 func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := DelColumnRequest{}
 	res := DelColumnResponse{}
@@ -155,6 +145,9 @@ func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	if appErr != nil {
 		return appErr
 	}
+	if !user.CanWriteTable(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
+	}
 
 	err = table.DeleteColumn(req.ColumnKey, req.ColumnName)
 	if err != nil {
@@ -186,14 +179,7 @@ type UpdateColumnResponse struct {
 
 func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := UpdateColumnRequest{}
 	res := UpdateColumnResponse{}
@@ -228,6 +214,10 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
 	if appErr != nil {
 		return appErr
+	}
+
+	if !user.CanWriteTable(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	err = table.UpdateColumn(req.ColumnKey, req.ColumnName, req.NewColumnName, req.ColumnData)
@@ -273,14 +263,7 @@ type CreateColumnOptionResponse struct {
 
 func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := CreateColumnOptionRequest{}
 	res := CreateColumnOptionResponse{}
@@ -315,6 +298,10 @@ func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
 	if appErr != nil {
 		return appErr
+	}
+
+	if !user.CanWriteTable(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	optionId, err := table.CreateColumnOption(req.ColumnKey, req.ColumnName, req.OptionName, req.OptionData)
@@ -356,14 +343,7 @@ type DelColumnOptionResponse struct {
 
 func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := DelColumnOptionRequest{}
 	res := DelColumnOptionResponse{}
@@ -398,6 +378,10 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
 	if appErr != nil {
 		return appErr
+	}
+
+	if !user.CanWriteTable(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	optionIds := make(map[string]struct{})
@@ -459,14 +443,7 @@ type UpdateColumnOptionResponse struct {
 
 func updateColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := UpdateColumnOptionRequest{}
 	res := UpdateColumnOptionResponse{}
@@ -501,6 +478,10 @@ func updateColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
 	if appErr != nil {
 		return appErr
+	}
+
+	if !user.CanWriteTable(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	err = table.UpdateColumnOption(req.ColumnKey, req.ColumnName, req.OptionId, req.OptionName, req.NewOptionName, req.OptionData)
@@ -550,14 +531,7 @@ type CopyColumnResponse struct {
 
 func copyColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := CopyColumnRequest{}
 	res := CopyColumnResponse{}
@@ -592,6 +566,10 @@ func copyColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
 	if appErr != nil {
 		return appErr
+	}
+
+	if !user.CanWriteTable(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	columnKey, err := table.CopyColumn(req.SrcColumnName, req.DstColumnName)

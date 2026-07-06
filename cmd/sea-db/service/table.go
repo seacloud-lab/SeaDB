@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
@@ -23,14 +24,7 @@ type CreateTableResponse struct {
 
 func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := CreateTableRequest{}
 	res := CreateTableResponse{}
@@ -43,6 +37,14 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	if strings.Contains(req.TableName, "*") {
+		return &appError{Message: "table names must not contain *", Code: http.StatusBadRequest}
+	}
+
+	if !user.CanWriteTable(req.TableName) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	tableId, err := basemanager.CreateTable(uuid, req.TableName)
@@ -78,14 +80,7 @@ type DelTableResponse struct {
 
 func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := DelTableRequest{}
 	res := DelTableResponse{}
@@ -98,6 +93,32 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	base, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, true)
+	if appErr != nil {
+		return appErr
+	}
+
+	if !user.CanWriteTable(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	err = basemanager.DeleteTable(uuid, req.TableId, req.TableName)
@@ -127,14 +148,7 @@ type UpdateTableResponse struct {
 
 func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := UpdateTableRequest{}
 	res := UpdateTableResponse{}
@@ -147,6 +161,32 @@ func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	base, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, true)
+	if appErr != nil {
+		return appErr
+	}
+
+	if !user.CanWriteTable(table.Name) || !user.CanWriteTable(req.NewTableName) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	err = basemanager.UpdateTable(uuid, req.TableId, req.TableName, req.NewTableName)
@@ -182,14 +222,7 @@ type UpdateRowCountResponse struct {
 
 func updateRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
-	jwtToken := utils.GetAuthorizationToken(r.Header)
-	_, err := tokenVerifier.Verify(jwtToken, uuid)
-	if err != nil {
-		return &appError{
-			Message: "invalid token",
-			Code:    http.StatusForbidden,
-		}
-	}
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	req := UpdateRowCountRequest{}
 	res := UpdateRowCountResponse{}
@@ -224,6 +257,10 @@ func updateRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, true)
 	if appErr != nil {
 		return appErr
+	}
+
+	if !user.CanWriteTable(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	basemanager.RecalculateRowCountChannel <- &basemanager.UpdateRowCountTask{BaseId: uuid, TableId: table.Id}
