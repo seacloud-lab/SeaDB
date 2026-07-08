@@ -202,51 +202,68 @@ var formulaMap = map[string]int{
 }
 
 var tokenMap = map[string]int{
-	"EXPLAIN":  explainKwd,
-	"SELECT":   selectKwd,
-	"INSERT":   insertKwd,
-	"REPLACE":  replace,
-	"UPDATE":   updateKwd,
-	"DELETE":   deleteKwd,
-	"BEGIN":    begin,
-	"COMMIT":   commit,
-	"DISTINCT": distinct,
-	"INTO":     into,
-	"VALUES":   values,
-	"SET":      set,
-	"AS":       as,
-	"FROM":     from,
-	"WHERE":    where,
-	"GROUP":    group,
-	"ORDER":    order,
-	"BY":       by,
-	"ASC":      asc,
-	"DESC":     desc,
-	"LIMIT":    limit,
-	"OFFSET":   offset,
-	"NOT":      not,
-	"IS":       is,
-	"AND":      and,
-	"OR":       or,
-	"LIKE":     like,
-	"ILIKE":    ilike,
-	"BETWEEN":  between,
-	"IN":       in,
-	"HAVING":   having,
-	"ESCAPE":   escape,
-	"NULL":     null,
-	"TRUE":     trueKwd,
-	"FALSE":    falseKwd,
-	"HAS":      has,
-	"ANY":      anyKwd,
-	"ALL":      all,
-	"NONE":     none,
-	"OF":       of,
-	"EXACTLY":  exactly,
-	"LEFT":     left,
-	"INNER":    inner,
-	"JOIN":     join,
-	"ON":       on,
+	"EXPLAIN":   explainKwd,
+	"SELECT":    selectKwd,
+	"INSERT":    insertKwd,
+	"REPLACE":   replace,
+	"UPDATE":    updateKwd,
+	"DELETE":    deleteKwd,
+	"BEGIN":     begin,
+	"COMMIT":    commit,
+	"DISTINCT":  distinct,
+	"INTO":      into,
+	"VALUES":    values,
+	"SET":       set,
+	"AS":        as,
+	"FROM":      from,
+	"WHERE":     where,
+	"GROUP":     group,
+	"ORDER":     order,
+	"BY":        by,
+	"ASC":       asc,
+	"DESC":      desc,
+	"LIMIT":     limit,
+	"OFFSET":    offset,
+	"NOT":       not,
+	"IS":        is,
+	"AND":       and,
+	"OR":        or,
+	"LIKE":      like,
+	"ILIKE":     ilike,
+	"BETWEEN":   between,
+	"IN":        in,
+	"HAVING":    having,
+	"ESCAPE":    escape,
+	"NULL":      null,
+	"TRUE":      trueKwd,
+	"FALSE":     falseKwd,
+	"HAS":       has,
+	"ANY":       anyKwd,
+	"ALL":       all,
+	"NONE":      none,
+	"OF":        of,
+	"EXACTLY":   exactly,
+	"LEFT":      left,
+	"INNER":     inner,
+	"JOIN":      join,
+	"ON":        on,
+	"CREATE":    createKwd,
+	"TABLE":     tableKwd,
+	"DROP":      dropKwd,
+	"ALTER":     alterKwd,
+	"COLUMN":    columnKwd,
+	"RENAME":    renameKwd,
+	"TO":        toKwd,
+	"IF":        ifKwd,
+	"EXISTS":    existsKwd,
+	"INDEX":     indexKwd,
+	"UNIQUE":    uniqueKwd,
+	"ADD":       add,
+	"PRIMARY":   primaryKwd,
+	"KEY":       keyKwd,
+	"DEFAULT":   defaultKwd,
+	"DOUBLE":    doubleKwd,
+	"PRECISION": precisionKwd,
 }
 
 var aggFuncTokenMap = map[string]int{
@@ -294,8 +311,38 @@ func isTokenKeyword(l *SQLLexer, tok *lexer.Token) int {
 		}
 	}
 
-	kw := tokenMap[string(data)]
+	key := string(data)
+	if key == "IF" && !isDDLIfClause(l, tok.Offset) {
+		return 0
+	}
+	kw := tokenMap[key]
 	return kw
+}
+
+func isDDLIfClause(l *SQLLexer, offset int) bool {
+	for offset < l.Len() {
+		ch := l.ReadByteByOffset(offset)
+		if ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' {
+			break
+		}
+		offset++
+	}
+
+	buf := &l.buf
+	buf.Reset()
+	for offset < l.Len() {
+		ch := l.ReadByteByOffset(offset)
+		if ch >= 'a' && ch <= 'z' {
+			ch -= 'a' - 'A'
+		}
+		if ch < 'A' || ch > 'Z' {
+			break
+		}
+		buf.WriteByte(ch)
+		offset++
+	}
+	next := buf.String()
+	return next == "NOT" || next == "EXISTS"
 }
 
 // Parse is the entry point for parsing a statement string.

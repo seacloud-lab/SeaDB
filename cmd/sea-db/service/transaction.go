@@ -129,6 +129,16 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: err.Error(),
 				Code:    http.StatusBadRequest,
 			}
+		case errors.Is(err, ErrTablePermissionDenied):
+			return &appError{
+				Message: "permission denied",
+				Code:    http.StatusForbidden,
+			}
+		case isDDLBadRequestError(err):
+			return &appError{
+				Message: err.Error(),
+				Code:    http.StatusBadRequest,
+			}
 
 		case errors.Is(err, optimizer.ErrExecCostExceeded):
 

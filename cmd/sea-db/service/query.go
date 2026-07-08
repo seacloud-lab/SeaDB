@@ -161,10 +161,20 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: err.Error(),
 				Code:    http.StatusForbidden,
 			}
+		case errors.Is(err, ErrTablePermissionDenied):
+			return &appError{
+				Message: "permission denied",
+				Code:    http.StatusForbidden,
+			}
 		case
 			errors.Is(err, ErrInsertBaseNotExist),
 			errors.Is(err, optimizer.ErrCheckFailure):
 
+			return &appError{
+				Message: err.Error(),
+				Code:    http.StatusBadRequest,
+			}
+		case isDDLBadRequestError(err):
 			return &appError{
 				Message: err.Error(),
 				Code:    http.StatusBadRequest,
@@ -281,6 +291,13 @@ func queryMultiBasesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	queryReq.Node = node
 
+	if isDDLStatement(node) {
+		return &appError{
+			Message: "DDL statements are not supported in multi-base query",
+			Code:    http.StatusBadRequest,
+		}
+	}
+
 	baseIDMap, err := optimizer.CheckRefBaseList(node, user.BaseIDs)
 	if err != nil {
 		return &appError{
@@ -316,6 +333,16 @@ func queryMultiBasesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			errors.Is(err, ErrInsertBaseNotExist),
 			errors.Is(err, optimizer.ErrCheckFailure):
 
+			return &appError{
+				Message: err.Error(),
+				Code:    http.StatusBadRequest,
+			}
+		case errors.Is(err, ErrTablePermissionDenied):
+			return &appError{
+				Message: "permission denied",
+				Code:    http.StatusForbidden,
+			}
+		case isDDLBadRequestError(err):
 			return &appError{
 				Message: err.Error(),
 				Code:    http.StatusBadRequest,
@@ -496,6 +523,28 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 			}
 			return new(sqltypes.OutputMetadata), nil, nil
 		}
+	}
+
+	if isDDLStatement(node) {
+		if tx != nil {
+			return nil, nil, newDDLValidationError("DDL statements are not allowed in a transaction")
+		}
+		if onlySelect {
+			return nil, nil, newDDLValidationError("DDL statements are not allowed in a read-only query")
+		}
+		var kvBase *basemanager.Base
+		for _, base := range bases.KV {
+			kvBase = base
+			break
+		}
+		if kvBase == nil {
+			return nil, nil, fmt.Errorf("no base resolved for DDL statement: %w", ErrInsertBaseNotExist)
+		}
+		data, dErr := handleDDL(ctx, kvBase, node, token, uid)
+		if dErr != nil {
+			return nil, nil, dErr
+		}
+		return new(sqltypes.OutputMetadata), data, nil
 	}
 
 	var (
@@ -834,7 +883,7 @@ func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []st
 		return "", nil
 	}
 
-	task := worker.NewIndexTask(token, uuid, tableID, columnNames, unique)
+	task := worker.NewIndexTask(token, uuid, tableID, columnNames, unique, "")
 	err = worker.IndexBuilderPool.Enqueue(task)
 	if err != nil {
 		return "", err

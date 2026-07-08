@@ -123,6 +123,9 @@ type BaseMeta struct {
 	dmlLogByTableId map[string]*DMLLog
 	dmlLogMutex     sync.Mutex
 
+	indexNameAdding map[string]struct{}
+	indexNameMutex  sync.Mutex
+
 	ccCache      map[string]*ConcurrencyController
 	ccCacheMutex sync.Mutex
 }
@@ -222,6 +225,7 @@ func getBase(uuid string, create bool) (*Base, error) {
 		meta = new(BaseMeta)
 		meta.pkCacheById = make(map[string]*PKCache)
 		meta.dmlLogByTableId = make(map[string]*DMLLog)
+		meta.indexNameAdding = make(map[string]struct{})
 		meta.ccCache = make(map[string]*ConcurrencyController)
 		baseMetaMgr[uuid] = meta
 	}

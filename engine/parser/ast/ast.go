@@ -3411,3 +3411,87 @@ func (expr *FormulaExpr) ImplicitSortKey() (string, bool) {
 	}
 	return "", false
 }
+
+// ColumnDef describes a single column definition in CREATE TABLE / ADD COLUMN.
+type ColumnDef struct {
+	node
+	Name     string
+	DataType string
+}
+
+// CreateTableStmt represents a CREATE TABLE statement.
+type CreateTableStmt struct {
+	node
+	IfNotExists bool
+	Table       *TableName
+	Columns     []*ColumnDef
+}
+
+// DropTableStmt represents a DROP TABLE statement.
+type DropTableStmt struct {
+	node
+	IfExists bool
+	Table    *TableName
+}
+
+// AlterTableAction is a marker interface for ALTER TABLE sub-actions.
+type AlterTableAction interface {
+	Node
+	alterTableAction()
+}
+
+// AlterTableStmt represents an ALTER TABLE statement.
+type AlterTableStmt struct {
+	node
+	Table  *TableName
+	Action AlterTableAction
+}
+
+type RenameTableAction struct {
+	node
+	NewName *TableName
+}
+
+func (*RenameTableAction) alterTableAction() {}
+
+type AddColumnAction struct {
+	node
+	IfNotExists bool
+	Column      *ColumnDef
+}
+
+func (*AddColumnAction) alterTableAction() {}
+
+type DropColumnAction struct {
+	node
+	IfExists   bool
+	ColumnName string
+}
+
+func (*DropColumnAction) alterTableAction() {}
+
+type RenameColumnAction struct {
+	node
+	OldName string
+	NewName string
+}
+
+func (*RenameColumnAction) alterTableAction() {}
+
+// CreateIndexStmt represents a CREATE [UNIQUE] INDEX statement.
+type CreateIndexStmt struct {
+	node
+	Unique      bool
+	IfNotExists bool
+	IndexName   string
+	Table       *TableName
+	Columns     []string
+}
+
+// DropIndexStmt represents a DROP INDEX statement.
+// IndexName holds the user-written index name or the system id (string literal).
+type DropIndexStmt struct {
+	node
+	IfExists  bool
+	IndexName string
+}
