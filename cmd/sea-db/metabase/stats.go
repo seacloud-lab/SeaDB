@@ -26,10 +26,6 @@ func StatsInit() error {
 			if err != nil {
 				return err
 			}
-			err = table.NewRowSchema()
-			if err != nil {
-				return err
-			}
 			err = initArchivedBasesStats(table)
 			if err != nil {
 				return err
@@ -50,10 +46,6 @@ func StatsInit() error {
 		if errors.Is(err, bm.ErrTableNotExist) {
 			needInitStats = true
 			table, err := kvMetaBase.NewTable("0001", "tables_stats", 0)
-			if err != nil {
-				return err
-			}
-			err = table.NewRowSchema()
 			if err != nil {
 				return err
 			}

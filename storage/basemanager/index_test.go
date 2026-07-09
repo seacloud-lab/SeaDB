@@ -437,7 +437,7 @@ func testReplaceRows(table *Table) ([]sqltypes.Row, []uint64, error) {
 }
 
 func prepareTable(base *Base, tableName string) (string, error) {
-	tableId, err := CreateTable(base.ID, tableName)
+	tableId, err := base.CreateTable(tableName)
 	if err != nil {
 		return "", fmt.Errorf("failed to create table: %w", err)
 	}

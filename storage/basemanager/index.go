@@ -76,6 +76,20 @@ func (table *Table) CreateIndex(ctx context.Context, unique bool, columnNames []
 // CreateIndexWithName creates an index on the given columns with an optional
 // user-defined name. When name is empty the index is unnamed.
 func (table *Table) CreateIndexWithName(ctx context.Context, unique bool, columnNames []string, name string) error {
+	if err := table.Base.EnsureMetadataWritable(); err != nil {
+		return err
+	}
+
+	return table.createIndexInternal(ctx, unique, columnNames, name)
+}
+
+// CreateIndexForUpgrade creates an index without checking metadata writability.
+// It is used during template upgrade where the base is managed by a template.
+func (table *Table) CreateIndexForUpgrade(ctx context.Context, unique bool, columnNames []string) error {
+	return table.createIndexInternal(ctx, unique, columnNames, "")
+}
+
+func (table *Table) createIndexInternal(ctx context.Context, unique bool, columnNames []string, name string) error {
 	columns := make([]*sqltypes.Column, len(columnNames))
 	for i, columnName := range columnNames {
 		var ok bool
@@ -134,6 +148,18 @@ func (table *Table) CreateIndexWithName(ctx context.Context, unique bool, column
 }
 
 func (table *Table) DeleteIndex(indexID string) error {
+	if err := table.Base.EnsureMetadataWritable(); err != nil {
+		return err
+	}
+	return table.deleteIndexInternal(indexID)
+}
+
+// DeleteIndexForUpgrade deletes an index without checking metadata writability.
+func (table *Table) DeleteIndexForUpgrade(indexID string) error {
+	return table.deleteIndexInternal(indexID)
+}
+
+func (table *Table) deleteIndexInternal(indexID string) error {
 	if indexID == "_pk" {
 		return fmt.Errorf("can't delete index for _pk")
 	}
@@ -142,7 +168,7 @@ func (table *Table) DeleteIndex(indexID string) error {
 	meta.Lock()
 	defer meta.Unlock()
 
-	t, err := table.Base.getTableByID(table.Id, true, nil)
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
@@ -406,7 +432,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 	meta.Lock()
 	defer meta.Unlock()
 
-	t, err := table.Base.getTableByID(table.Id, true, nil)
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}

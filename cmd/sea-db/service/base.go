@@ -94,6 +94,7 @@ func statsBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 func statsOneBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
+
 	info, err := metabase.StatsOneBase(uuid)
 	if err != nil {
 		err := fmt.Errorf("failed to stats base %s: %v", uuid, err)
@@ -182,6 +183,13 @@ func deleteBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 		return nil
 	}
 
+	if base.IsTemplate() {
+		return &appError{
+			Message: "deleting template base is not supported",
+			Code:    http.StatusBadRequest,
+		}
+	}
+
 	return removeBaseLocal(req.Context(), rsp, uuid)
 
 }
@@ -225,12 +233,28 @@ func removeBaseLocal(ctx context.Context, rsp http.ResponseWriter, uuid string) 
 	return nil
 }
 
+type createBaseRequest struct {
+	TemplateName string `json:"template_name"`
+}
+
 func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 	uuid := mux.Vars(req)["dtable-uuid"]
 
 	user := req.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
-	var kvBase *bm.Base
+	createReq := createBaseRequest{}
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	if len(body) > 0 {
+		err = sonic.Unmarshal(body, &createReq)
+		if err != nil {
+			err = fmt.Errorf("failed to unmarshal json: %w", err)
+			return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+		}
+	}
 
 	kvBase, err := bm.GetBase(uuid, false)
 	if err == nil {
@@ -245,6 +269,24 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 		}
 	}
 
+	var info *metabase.TemplateInfo
+	if createReq.TemplateName != "" {
+		info, err = metabase.GetTemplateByName(req.Context(), createReq.TemplateName)
+		if err != nil {
+			if errors.Is(err, metabase.ErrTemplateNotFound) {
+				return &appError{
+					Message: "template not found",
+					Code:    http.StatusBadRequest,
+				}
+			}
+			return &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
+		}
+	}
+
 	kvBase, err = bm.GetBase(uuid, true)
 	if err != nil {
 		return &appError{
@@ -254,6 +296,40 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 		}
 	}
 	defer kvBase.Close()
+
+	if createReq.TemplateName != "" {
+		baseTemplate := &bm.BaseTemplate{
+			TemplateBaseID:  info.ID,
+			TemplateName:    info.Name,
+			TemplateVersion: info.Version,
+		}
+		err := kvBase.ApplyTemplate(req.Context(), baseTemplate)
+		if err != nil {
+			fkv.DropBase(uuid)
+			return &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
+		}
+
+		err = metabase.BindBaseToTemplate(req.Context(), uuid, info)
+		if err != nil {
+			fkv.DropBase(uuid)
+			if errors.Is(err, metabase.ErrTemplateNotFound) {
+				return &appError{
+					Error:   err,
+					Message: "template not found",
+					Code:    http.StatusBadRequest,
+				}
+			}
+			return &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
+		}
+	}
 
 	err = auth.BindBase(req.Context(), uuid, user.UserName)
 	if err != nil {
@@ -335,12 +411,8 @@ func updateBaseOwnerCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	res := UpdateBaseOwnerResponse{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = sonic.Unmarshal(body, &req)
 	if err != nil {

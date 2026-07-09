@@ -37,12 +37,8 @@ func addUserCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	res := AddUserResponse{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {
@@ -93,12 +89,8 @@ func updateUserCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	req := UpdateUserRequest{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {
@@ -151,12 +143,8 @@ func deleteUserCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	req := DeleteUserRequest{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {
@@ -194,12 +182,8 @@ func listUsersCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	req := UserListRequest{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {
@@ -250,12 +234,8 @@ func addAPIKeyCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	req := AddAPIKeyRequest{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {
@@ -301,12 +281,8 @@ func deleteAPIKeyCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	res := DeleteAPIKeyResponse{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {
@@ -373,12 +349,8 @@ func getJWTTokenCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	res := JWTTokenResponse{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {

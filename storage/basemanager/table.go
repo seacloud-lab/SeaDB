@@ -173,19 +173,18 @@ func (pkCache *PKCache) getPrimaryKey() (uint64, error) {
 }
 
 // CreateTable creates a new table named tableName in base.
-func CreateTable(baseID, tableName string) (string, error) {
-	base, err := GetBase(baseID, false)
-	if err != nil {
+func (base *Base) CreateTable(tableName string) (string, error) {
+	if err := base.EnsureMetadataWritable(); err != nil {
 		return "", err
 	}
-	defer base.Close()
 	return base.CreateTableWithColumns(tableName, nil)
 }
 
 // CreateTableWithColumns creates a table and its initial columns atomically.
 // Empty columns create a table with only built-in columns.
 func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.Column) (string, error) {
-	_, err := base.GetTableByName(tableName, false, nil)
+	metaBase := base.metadataBase()
+	_, err := metaBase.GetTableByName(tableName, false, nil)
 	if err == nil {
 		return "", ErrTableExist
 	} else if err != ErrTableNotExist {
@@ -201,14 +200,14 @@ func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.C
 		}
 	}
 
-	tableIds, err := getExistTableIds(base)
+	tableIds, err := getExistTableIds(metaBase)
 	if err != nil {
 		return "", err
 	}
 
 	tableId := utils.Generator4LengthIdWithMap(tableIds)
 
-	table, err := base.NewTable(tableId, tableName, 0)
+	table, err := metaBase.NewTable(tableId, tableName, 0)
 	if err != nil {
 		return "", err
 	}
@@ -232,8 +231,8 @@ func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.C
 		columnIds[col.Key] = struct{}{}
 	}
 
-	base.meta.Lock()
-	defer base.meta.Unlock()
+	metaBase.meta.Lock()
+	defer metaBase.meta.Unlock()
 
 	if err := table.NewRowSchema(); err != nil {
 		return "", err
@@ -268,19 +267,15 @@ func getExistTableIds(base *Base) (map[string]struct{}, error) {
 	return tableIds, nil
 }
 
-// DeleteTable deletes an existing table in base.
-func DeleteTable(baseID, tableId, tableName string) error {
-	base, err := GetBase(baseID, false)
-	if err != nil {
-		return err
-	}
-	defer base.Close()
-	return base.DeleteTable(tableId, tableName)
-}
-
 // DeleteTable deletes an existing table in the already-open base.
 func (base *Base) DeleteTable(tableId, tableName string) error {
-	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
+	if err := base.EnsureMetadataWritable(); err != nil {
+		return err
+	}
+
+	metaBase := base.metadataBase()
+
+	table, err := metaBase.getTableByIdOrName(tableId, tableName, true, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return nil
@@ -288,8 +283,8 @@ func (base *Base) DeleteTable(tableId, tableName string) error {
 		return err
 	}
 
-	base.meta.Lock()
-	defer base.meta.Unlock()
+	metaBase.meta.Lock()
+	defer metaBase.meta.Unlock()
 
 	table.IsDeleted = true
 	table.DeletedTime = time.Now()
@@ -302,32 +297,28 @@ func (base *Base) DeleteTable(tableId, tableName string) error {
 	return nil
 }
 
-// UpdateTable updates an existing table's name in base.
-func UpdateTable(baseID, tableId, tableName, newTableName string) error {
-	base, err := GetBase(baseID, false)
-	if err != nil {
-		return err
-	}
-	defer base.Close()
-	return base.UpdateTable(tableId, tableName, newTableName)
-}
-
 // UpdateTable renames an existing table in the already-open base.
 func (base *Base) UpdateTable(tableId, tableName, newTableName string) error {
-	_, err := base.GetTableByName(newTableName, true, nil)
+	if err := base.EnsureMetadataWritable(); err != nil {
+		return err
+	}
+
+	metaBase := base.metadataBase()
+
+	_, err := metaBase.GetTableByName(newTableName, true, nil)
 	if err == nil {
 		return ErrTableExist
 	} else if err != ErrTableNotExist {
 		return err
 	}
 
-	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
+	table, err := metaBase.getTableByIdOrName(tableId, tableName, true, nil)
 	if err != nil {
 		return err
 	}
 
-	base.meta.Lock()
-	defer base.meta.Unlock()
+	metaBase.meta.Lock()
+	defer metaBase.meta.Unlock()
 
 	table.Name = newTableName
 
@@ -350,11 +341,25 @@ func (base *Base) NewTable(tableID, tableName string, dtableFormatVersion int) (
 		Indexes:             make(map[string]*Index),
 		Base:                base,
 	}
-	err := table.initializeColumns()
-	return &table, err
+	if err := table.initializeColumns(); err != nil {
+		return nil, err
+	}
+	if err := table.NewRowSchema(); err != nil {
+		return nil, err
+	}
+	return &table, nil
 }
 
 func (table *Table) SaveMetadata(saveRowSchema bool) error {
+	if table.Base.template != nil && !table.Base.template.IsTemplate {
+		err := table.Base.saveBaseTemplate(table)
+		if err != nil {
+			return fmt.Errorf("failed to save base template: %w", err)
+		}
+
+		return nil
+	}
+
 	bw := table.Base.NewBatchWriter()
 
 	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
@@ -394,6 +399,13 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
 
+	if table.Base.template != nil {
+		err := table.Base.saveBaseTemplate(table)
+		if err != nil {
+			return fmt.Errorf("failed to save base template: %w", err)
+		}
+	}
+
 	return nil
 }
 
@@ -410,13 +422,41 @@ func (base *Base) getTableByIdOrName(tableId, tableName string, skipCache bool, 
 // The skipCache parameter should be true if the table is going to be modified.
 // If a table is not found, ErrTableNotExist is returned.
 func (base *Base) GetTableByName(name string, skipCache bool, tx fkv.Txn) (*Table, error) {
-	table, err := base.getTableByName(name, skipCache, nil)
-	if err != nil {
-		return nil, err
-	} else if table.IsDeleted {
-		return nil, ErrTableNotExist
+	metaBase := base.metadataBase()
+	if metaBase == base {
+		table, err := base.getTableByName(name, skipCache, tx)
+		if err != nil {
+			return nil, err
+		} else if table.IsDeleted {
+			return nil, ErrTableNotExist
+		}
+		return table, nil
+	} else {
+		if !skipCache {
+			if table, ok := base.tableCacheByName[name]; ok {
+				return table, nil
+			}
+		}
+
+		metaTable, err := metaBase.getTableByName(name, skipCache, nil)
+		if err != nil {
+			return nil, err
+		} else if metaTable.IsDeleted {
+			return nil, ErrTableNotExist
+		}
+
+		tableIndex, err := base.loadTableIndex(metaTable.Id, tx)
+		if err != nil {
+			return nil, err
+		}
+		table, err := base.attachMetadataAndIndex(metaTable, tableIndex)
+		if err != nil {
+			return nil, err
+		}
+
+		return table, nil
+
 	}
-	return table, nil
 }
 
 // getTableByName is the internal function for GetTableByName.
@@ -498,13 +538,41 @@ func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
 // The skipCache parameter should be true if the table is going to be modified.
 // If a table is not found, ErrTableNotExist is returned.
 func (base *Base) GetTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, error) {
-	table, err := base.getTableByID(id, skipCache, tx)
-	if err != nil {
-		return nil, err
-	} else if table.IsDeleted {
-		return nil, ErrTableNotExist
+	metaBase := base.metadataBase()
+	if metaBase == base {
+		table, err := base.getTableByID(id, skipCache, tx)
+		if err != nil {
+			return nil, err
+		} else if table.IsDeleted {
+			return nil, ErrTableNotExist
+		}
+		return table, nil
+	} else {
+		if !skipCache {
+			if table, ok := base.tableCacheByID[id]; ok {
+				return table, nil
+			}
+		}
+
+		metaTable, err := metaBase.getTableByID(id, skipCache, nil)
+		if err != nil {
+			return nil, err
+		} else if metaTable.IsDeleted {
+			return nil, ErrTableNotExist
+		}
+
+		tableIndex, err := base.loadTableIndex(id, tx)
+		if err != nil {
+			return nil, err
+		}
+
+		table, err := base.attachMetadataAndIndex(metaTable, tableIndex)
+		if err != nil {
+			return nil, err
+		}
+
+		return table, nil
 	}
-	return table, nil
 }
 
 // getTableByID is the internal function for GetTableByID.
@@ -992,9 +1060,38 @@ func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx fkv.Txn) utils.Iter[
 	})
 }
 
-// GetTables gets a table by its name
+// GetTables gets all tables of the base.
 // If tx is nil, a new transaction will be created.
 func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
+	metaBase := base.metadataBase()
+	if metaBase != base {
+		metaTables, err := metaBase.GetTables(nil)
+		if err != nil {
+			return nil, err
+		}
+
+		tableIndexes, err := base.loadAllTableIndexes(tx)
+		if err != nil {
+			return nil, err
+		}
+
+		var tables []*Table
+		for _, metaTable := range metaTables {
+			tableIndex := tableIndexes[metaTable.Id]
+			if tableIndex == nil {
+				tableIndex = &TableIndex{Indexes: make(map[string]*Index)}
+			}
+
+			table, err := base.attachMetadataAndIndex(metaTable, tableIndex)
+			if err != nil {
+				return nil, err
+			}
+			tables = append(tables, table)
+		}
+
+		return tables, nil
+	}
+
 	if tx == nil {
 		var err error
 		tx, err = base.NewReadTx()
@@ -1024,6 +1121,46 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 	}
 
 	return tables, nil
+}
+
+// attachMetadataAndIndex materializes a bound-base table view from shared metadata plus local index state.
+// metaTable comes from the template base, and tableIndex is the current base's persisted index definition set.
+func (base *Base) attachMetadataAndIndex(metaTable *Table, tableIndex *TableIndex) (*Table, error) {
+	table := *metaTable
+
+	table.Base = base
+	table.Indexes = tableIndex.Indexes
+	table.DeletedIndexes = tableIndex.DeletedIndexes
+	table.initialzePrimaryKeyIndex()
+
+	for _, index := range table.Indexes {
+		index.columns = nil
+		for _, key := range index.ColumnKeys {
+			if col, ok := table.ColumnsByKey[key]; ok {
+				index.columns = append(index.columns, col)
+			} else {
+				return nil, fmt.Errorf("failed to find column: %v", key)
+			}
+		}
+	}
+
+	id := table.Id
+	table.CC = base.meta.GetCC(id)
+
+	base.meta.pkCacheMutex.Lock()
+	pkCache := base.meta.pkCacheById[id]
+	if pkCache == nil {
+		pkCache = newPKCache(id, true)
+		base.meta.pkCacheById[id] = pkCache
+		go base.genPrimaryKey(pkCache)
+	}
+	base.meta.pkCacheMutex.Unlock()
+	table.pkCache = pkCache
+
+	base.tableCacheByName[table.Name] = &table
+	base.tableCacheByID[id] = &table
+
+	return &table, nil
 }
 
 // Insert inserts a row in table with an operation log.

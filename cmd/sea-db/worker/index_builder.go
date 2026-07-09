@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 
@@ -204,6 +205,12 @@ func (builder *IndexBuilder) buildIndex(ctx context.Context, task *IndexTask) er
 	err = table.CreateIndexWithName(ctx, task.Unique, task.ColumnNames, task.Name)
 	if err != nil {
 		return fmt.Errorf("failed to create index: %w", err)
+	}
+	if kvBase.IsTemplate() {
+		if err := metabase.UpdateTemplateVersion(ctx, kvBase.ID, kvBase.TemplateVersion()); err != nil {
+			return fmt.Errorf("failed to update template version metadata: %w", err)
+		}
+		go ScheduleTemplateUpgradeWithVersion(kvBase.ID, kvBase.TemplateVersion())
 	}
 
 	return nil

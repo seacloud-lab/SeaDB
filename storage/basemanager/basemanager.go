@@ -39,6 +39,7 @@ const (
 	tableLockKeyFlag byte = '\x07'
 	statsKeyFlag     byte = '\x08'
 	chunkKeyFlag     byte = '\x09'
+	templateKeyFlag  byte = '\x0a'
 )
 
 var (
@@ -163,6 +164,9 @@ type Base struct {
 
 	ID string
 
+	MetadataBase *Base
+	template     *BaseTemplate
+
 	// tableCahe caches table metadata in memory.
 	// As table metadata is rarely changed, this cache can effectively reduce the access time to table metadata from key-value storage.
 	// Return value types for link-formula columns are also calculated and cached in the table struct, to avoid duplicated calculation for return types.
@@ -192,6 +196,10 @@ func GetBase(dtable_uuid string, create bool) (*Base, error) {
 	if errors.Is(err, fkv.ErrBaseNotFound) {
 		return nil, ErrBaseNotExist
 	} else if err != nil {
+		return nil, err
+	}
+	if err := base.loadBaseTemplate(); err != nil {
+		base.Close()
 		return nil, err
 	}
 	return base, nil
@@ -239,11 +247,19 @@ func getBase(uuid string, create bool) (*Base, error) {
 func (base *Base) Close() {
 	log.Debugf("[%v] closing bm base %v", utils.GoID(), base.ID)
 
+	if base.MetadataBase != nil && base.MetadataBase != base {
+		base.MetadataBase.Close()
+	}
+
 	base.kv.Close()
 
 	atomic.AddInt64(&openedBaseCount, -1)
 
 	log.Debugf("[%v] closed bm base %v", utils.GoID(), base.ID)
+}
+
+func (base *Base) metadataBase() *Base {
+	return base.MetadataBase
 }
 
 func (base *Base) Size() (int64, error) {
@@ -710,7 +726,7 @@ func SetBase(uuid string, jsonData []byte) error {
 
 	for i := range db.Tables {
 		dt := db.Tables[i]
-		tableId, err := CreateTable(uuid, dt.Name)
+		tableId, err := base.CreateTable(dt.Name)
 		if err != nil {
 			return fmt.Errorf("failed to create table %s: %w", dt.Name, err)
 		}
