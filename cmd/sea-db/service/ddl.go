@@ -33,10 +33,7 @@ func isDDLBadRequestError(err error) bool {
 		errors.Is(err, worker.ErrTaskAlreadyRunning)
 }
 
-// mapSQLTypeToSeaTable maps a user-written SQL type name to the SeaDB native
-// column type. PostgreSQL-compatible aliases are accepted alongside the native
-// names. Types without a SeaDB counterpart return an error instead of being
-// silently coerced.
+// mapSQLTypeToSeaTable maps SQL type aliases to SeaDB column types.
 func mapSQLTypeToSeaTable(sqlType string) (string, error) {
 	normalized := strings.ToLower(sqlType)
 	switch normalized {
@@ -66,11 +63,7 @@ func isDDLStatement(node ast.Node) bool {
 	return false
 }
 
-// handleDDL converts a DDL AST node into basemanager metadata operations on the
-// already-open base. It only does object resolution, IF [NOT] EXISTS handling,
-// type mapping, permission checks and error wrapping; metadata writes are done
-// by basemanager. The returned bytes carry the CREATE INDEX task_id response
-// and are nil for every other DDL.
+// handleDDL routes DDL AST nodes to basemanager metadata operations.
 func handleDDL(ctx context.Context, kvBase *basemanager.Base, node ast.Node, token, uid string) ([]byte, error) {
 	user, ok := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !ok || user == nil {
@@ -106,11 +99,8 @@ func validateTableName(table *ast.TableName) error {
 	return nil
 }
 
-// validateNewTableName validates a table name that is about to be created or
-// renamed to. A backtick-quoted identifier can carry a '*', which would make
-// the permission wildcard match every table, so reject it here. Existing-table
-// references stay on validateTableName so an already-created abnormal table can
-// still be dropped.
+// validateNewTableName rejects new or renamed table names that would match
+// permission wildcards.
 func validateNewTableName(table *ast.TableName) error {
 	if err := validateTableName(table); err != nil {
 		return err

@@ -12,9 +12,7 @@ import (
 	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
-// init lets the basemanager tests run against a configurable FoundationDB
-// cluster without changing the existing TestMain: when SEADB_FDB_CLUSTER_FILE
-// is set, fkv.Init() (called by TestMain) picks it up.
+// init makes basemanager tests honor SEADB_FDB_CLUSTER_FILE.
 func init() {
 	if v := os.Getenv("SEADB_FDB_CLUSTER_FILE"); v != "" {
 		option.Storage.FDBClusterFile = v
@@ -82,12 +80,11 @@ func TestCreateTableWithColumns(t *testing.T) {
 		}
 	}
 
-	// duplicate table name
 	if _, err := base.CreateTableWithColumns("DDLTable", cols); !errors.Is(err, ErrTableExist) {
 		t.Errorf("duplicate table: expected ErrTableExist, got %v", err)
 	}
 
-	// duplicate column name rejected, no partial table created
+	// Validation failures must not persist partial tables.
 	dupCols := []*sqltypes.Column{
 		{Name: "a", Type: "text"},
 		{Name: "a", Type: "int64"},

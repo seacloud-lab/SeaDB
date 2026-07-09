@@ -182,8 +182,7 @@ func CreateTable(baseID, tableName string) (string, error) {
 	return base.CreateTable(tableName)
 }
 
-// CreateTable creates a new empty table in the already-open base. DDL uses this
-// base method directly to avoid reopening the base.
+// CreateTable creates a new empty table in the already-open base.
 func (base *Base) CreateTable(tableName string) (string, error) {
 	_, err := base.GetTableByName(tableName, false, nil)
 	if err == nil {
@@ -224,9 +223,8 @@ func (base *Base) CreateTable(tableName string) (string, error) {
 	return tableId, nil
 }
 
-// CreateTableWithColumns atomically creates a table together with its initial
-// columns. If any validation or persistence step fails, no partial table or
-// schema is committed. columns may be empty, in which case an empty table is created just like CreateTable.
+// CreateTableWithColumns creates a table and its initial columns atomically.
+// Empty columns create a table with only built-in columns.
 func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.Column) (string, error) {
 	_, err := base.GetTableByName(tableName, false, nil)
 	if err == nil {
@@ -695,10 +693,8 @@ func (table *Table) AddColumns(added []*sqltypes.Column) error {
 	return table.addColumns(added, false)
 }
 
-// addColumns appends columns and registers them in the row schema. When strict
-// is true a row-schema failure aborts and is returned so the caller can keep
-// table creation atomic; otherwise the column is still added even when its kind
-// is not schema-indexable and the row-schema error is skipped.
+// addColumns appends columns and registers schema-indexable columns in the row
+// schema. Strict mode keeps table creation atomic.
 func (table *Table) addColumns(added []*sqltypes.Column, strict bool) error {
 	for _, column := range added {
 		column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
