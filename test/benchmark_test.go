@@ -98,7 +98,7 @@ func benchmark_2(tb *testing.B) {
 func benchmark_3(tb *testing.B) {
 	// for index scan query
 	req := &service.QueryRequest{
-		Sql: "SELECT * FROM bench_table WHERE date > '2021-12-01';",
+		Sql: "SELECT * FROM bench_table WHERE `date` > '2021-12-01';",
 	}
 	uuid := benchdata["benchmark"]
 

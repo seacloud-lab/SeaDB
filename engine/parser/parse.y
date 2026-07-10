@@ -69,13 +69,30 @@ node ast.Node
     existsKwd "EXISTS"
     indexKwd "INDEX"
     uniqueKwd "UNIQUE"
-    ddlIfKwd
-    ddlAddKwd
     primaryKwd "PRIMARY"
     keyKwd "KEY"
     defaultKwd "DEFAULT"
     doubleKwd "DOUBLE"
     precisionKwd "PRECISION"
+    varcharKwd "VARCHAR"
+    charKwd "CHAR"
+    integerKwd "INTEGER"
+    bigintKwd "BIGINT"
+    smallintKwd "SMALLINT"
+    int2Kwd "INT2"
+    int4Kwd "INT4"
+    int8Kwd "INT8"
+    int64Kwd "INT64"
+    realKwd "REAL"
+    float4Kwd "FLOAT4"
+    float8Kwd "FLOAT8"
+    float32Kwd "FLOAT32"
+    float64Kwd "FLOAT64"
+    booleanKwd "BOOLEAN"
+    boolKwd "BOOL"
+    timestampKwd "TIMESTAMP"
+    timestamptzKwd "TIMESTAMPTZ"
+    datetimeKwd "DATETIME"
 
     abs "ABS"
     add "ADD"
@@ -203,6 +220,7 @@ node ast.Node
     Identifier
     LikeEscapeOpt
     DataType
+    SQLDataType
     DDLIndexNameOrID
 
 %type <literal>
@@ -1691,23 +1709,6 @@ StringLiteral:
 
 Identifier:
     identifier
-|   "CREATE"
-|   "TABLE"
-|   "DROP"
-|   "ALTER"
-|   "COLUMN"
-|   "RENAME"
-|   "TO"
-|   "EXISTS"
-|   "INDEX"
-|   "UNIQUE"
-|   ddlIfKwd
-|   ddlAddKwd
-|   "PRIMARY"
-|   "KEY"
-|   "DEFAULT"
-|   "DOUBLE"
-|   "PRECISION"
 
 CompareOp:
     ">="
@@ -1817,10 +1818,10 @@ CreateTableStmt:
     }
 
 DDLIfNotExists:
-    ddlIfKwd "NOT" "EXISTS"
+    "IF" "NOT" "EXISTS"
 
 DDLIfExists:
-    ddlIfKwd "EXISTS"
+    "IF" "EXISTS"
 
 ColumnDefListOpt:
     /* empty */
@@ -1883,10 +1884,47 @@ DataType:
     {
         $$ = $1
     }
+|   SQLDataType
+    {
+        $$ = $1
+    }
+|   "VARCHAR" '(' intLit ')'
+    {
+        $$ = $1
+    }
+|   "CHAR" '(' intLit ')'
+    {
+        $$ = $1
+    }
 |   "DOUBLE" "PRECISION"
     {
         $$ = "double precision"
     }
+
+SQLDataType:
+    "TEXT"
+|   "VARCHAR"
+|   "CHAR"
+|   "INTEGER"
+|   "INT"
+|   "BIGINT"
+|   "SMALLINT"
+|   "INT2"
+|   "INT4"
+|   "INT8"
+|   "INT64"
+|   "REAL"
+|   "FLOAT4"
+|   "FLOAT8"
+|   "FLOAT32"
+|   "FLOAT64"
+|   "DOUBLE"
+|   "BOOLEAN"
+|   "BOOL"
+|   "DATE"
+|   "TIMESTAMP"
+|   "TIMESTAMPTZ"
+|   "DATETIME"
 
 DropTableStmt:
     "DROP" "TABLE" TableName
@@ -1923,13 +1961,13 @@ RenameTableAction:
     }
 
 AddColumnAction:
-    ddlAddKwd "COLUMN" Identifier DataType
+    "ADD" "COLUMN" Identifier DataType
     {
         $$ = &ast.AddColumnAction{
             Column: &ast.ColumnDef{Name: $3, DataType: $4},
         }
     }
-|   ddlAddKwd "COLUMN" DDLIfNotExists Identifier DataType
+|   "ADD" "COLUMN" DDLIfNotExists Identifier DataType
     {
         $$ = &ast.AddColumnAction{
             IfNotExists: true,

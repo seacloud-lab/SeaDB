@@ -116,10 +116,6 @@ func (table *Table) CreateIndexWithName(ctx context.Context, unique bool, column
 
 	dmlLog.Lock()
 	for _, task := range dmlLog.taskById {
-		if name != "" && task.index.Name == name {
-			dmlLog.Unlock()
-			return ErrIndexNameDuplicated
-		}
 		if slices.Compare(task.index.ColumnKeys, toColumnKeys(columns)) == 0 {
 			dmlLog.Unlock()
 			return ErrIndexDuplicated
@@ -202,6 +198,7 @@ func (base *Base) IndexNameExists(name string) (bool, error) {
 	return false, nil
 }
 
+// reserveIndexName serializes named index builds from all entry points in a base.
 func (base *Base) reserveIndexName(name string) error {
 	base.meta.indexNameMutex.Lock()
 	defer base.meta.indexNameMutex.Unlock()

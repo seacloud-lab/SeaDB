@@ -161,20 +161,10 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: err.Error(),
 				Code:    http.StatusForbidden,
 			}
-		case errors.Is(err, ErrTablePermissionDenied):
-			return &appError{
-				Message: "permission denied",
-				Code:    http.StatusForbidden,
-			}
 		case
 			errors.Is(err, ErrInsertBaseNotExist),
 			errors.Is(err, optimizer.ErrCheckFailure):
 
-			return &appError{
-				Message: err.Error(),
-				Code:    http.StatusBadRequest,
-			}
-		case isDDLBadRequestError(err):
 			return &appError{
 				Message: err.Error(),
 				Code:    http.StatusBadRequest,
@@ -337,16 +327,6 @@ func queryMultiBasesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: err.Error(),
 				Code:    http.StatusBadRequest,
 			}
-		case errors.Is(err, ErrTablePermissionDenied):
-			return &appError{
-				Message: "permission denied",
-				Code:    http.StatusForbidden,
-			}
-		case isDDLBadRequestError(err):
-			return &appError{
-				Message: err.Error(),
-				Code:    http.StatusBadRequest,
-			}
 
 		case errors.Is(err, optimizer.ErrExecCostExceeded):
 
@@ -451,114 +431,105 @@ func writeResponse(writer http.ResponseWriter, success bool, meta *sqltypes.Outp
 // If the given tx is not nil, all changes won't commit immediately.
 // This is only the case when this method is called in a SQL transaction.
 func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, req *QueryRequest, onlySelect bool, tx fkv.Txn) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
-	node := req.Node
-
-	// Checking for partition lock is skipped for SELECT queries, even if
-	// the base may be updated by tryUpdateBaseMetadata() function in
-	// basemanager.GetBase(). This is because those metadata will be
-	// updated again after partition migration, and we anticipate no
-	// observable data loss in this case.
-
-	insertStmt, _ := node.(*ast.InsertStmt)
-	updateStmt, _ := node.(*ast.UpdateStmt)
-	deleteStmt, _ := node.(*ast.DeleteStmt)
-	if insertStmt != nil || updateStmt != nil || deleteStmt != nil {
-		var uuid string
-		for _, base := range bases.KV {
-			uuid = base.ID
-			break
-		}
-
-		kvBase := bases.KV[uuid]
-
-		if insertStmt != nil {
-			if insertStmt.Replace {
-				inFlightRequestNum.WithLabelValues("sql replace", "POST").Inc()
-				defer func() {
-					inFlightRequestNum.WithLabelValues("sql replace", "POST").Dec()
-				}()
-			} else {
-				inFlightRequestNum.WithLabelValues("sql insert", "POST").Inc()
-				defer func() {
-					inFlightRequestNum.WithLabelValues("sql insert", "POST").Dec()
-				}()
-			}
-			if onlySelect {
-				return nil, nil, ErrInsertPermissionDenied
-			}
-			if kvBase == nil {
-				err := fmt.Errorf("base %s not found: %w", uuid, ErrInsertBaseNotExist)
-				return nil, nil, err
-			}
-			err = runInsert(ctx, kvBase, insertStmt, req.Params, token, uid, tx)
-			if err != nil {
-				return nil, nil, err
-			}
-			return new(sqltypes.OutputMetadata), nil, nil
-		} else if updateStmt != nil {
-			inFlightRequestNum.WithLabelValues("sql update", "POST").Inc()
-			defer func() {
-				inFlightRequestNum.WithLabelValues("sql update", "POST").Dec()
-			}()
-
-			if onlySelect {
-				return nil, nil, ErrUpdatePermissionDenied
-			}
-			err = runUpdate(ctx, kvBase, updateStmt, req.Params, token, uid, tx)
-			if err != nil {
-				return nil, nil, err
-			}
-			return new(sqltypes.OutputMetadata), nil, nil
-		} else if deleteStmt != nil {
-			inFlightRequestNum.WithLabelValues("sql delete", "POST").Inc()
-			defer func() {
-				inFlightRequestNum.WithLabelValues("sql delete", "POST").Dec()
-			}()
-			if onlySelect {
-				return nil, nil, ErrDeletePermissionDenied
-			}
-			err = runDelete(ctx, kvBase, deleteStmt, req.Params, token, tx)
-			if err != nil {
-				return nil, nil, err
-			}
-			return new(sqltypes.OutputMetadata), nil, nil
-		}
+	if isDDLStatement(req.Node) {
+		return runDDL(ctx, bases, token, req.Node, onlySelect, tx)
 	}
+	switch req.Node.(type) {
+	case *ast.InsertStmt, *ast.UpdateStmt, *ast.DeleteStmt:
+		return runDML(ctx, bases, token, uid, req, onlySelect, tx)
+	default:
+		return runSelect(ctx, bases, req, tx)
+	}
+}
 
-	if isDDLStatement(node) {
-		if tx != nil {
-			return nil, nil, newDDLValidationError("DDL statements are not allowed in a transaction")
+func runDML(ctx context.Context, bases *optimizer.Bases, token, uid string, req *QueryRequest, onlySelect bool, tx fkv.Txn) (*sqltypes.OutputMetadata, []byte, error) {
+	var uuid string
+	for _, base := range bases.KV {
+		uuid = base.ID
+		break
+	}
+	kvBase := bases.KV[uuid]
+
+	switch stmt := req.Node.(type) {
+	case *ast.InsertStmt:
+		sqlType := "sql insert"
+		if stmt.Replace {
+			sqlType = "sql replace"
 		}
+		inFlightRequestNum.WithLabelValues(sqlType, "POST").Inc()
+		defer inFlightRequestNum.WithLabelValues(sqlType, "POST").Dec()
+
 		if onlySelect {
-			return nil, nil, newDDLValidationError("DDL statements are not allowed in a read-only query")
-		}
-		var kvBase *basemanager.Base
-		for _, base := range bases.KV {
-			kvBase = base
-			break
+			return nil, nil, ErrInsertPermissionDenied
 		}
 		if kvBase == nil {
-			return nil, nil, fmt.Errorf("no base resolved for DDL statement: %w", ErrInsertBaseNotExist)
+			return nil, nil, fmt.Errorf("base %s not found: %w", uuid, ErrInsertBaseNotExist)
 		}
-		data, dErr := handleDDL(ctx, kvBase, node, token)
-		if dErr != nil {
-			return nil, nil, dErr
+		if err := runInsert(ctx, kvBase, stmt, req.Params, token, uid, tx); err != nil {
+			return nil, nil, err
 		}
-		return new(sqltypes.OutputMetadata), data, nil
+	case *ast.UpdateStmt:
+		inFlightRequestNum.WithLabelValues("sql update", "POST").Inc()
+		defer inFlightRequestNum.WithLabelValues("sql update", "POST").Dec()
+
+		if onlySelect {
+			return nil, nil, ErrUpdatePermissionDenied
+		}
+		if err := runUpdate(ctx, kvBase, stmt, req.Params, token, uid, tx); err != nil {
+			return nil, nil, err
+		}
+	case *ast.DeleteStmt:
+		inFlightRequestNum.WithLabelValues("sql delete", "POST").Inc()
+		defer inFlightRequestNum.WithLabelValues("sql delete", "POST").Dec()
+
+		if onlySelect {
+			return nil, nil, ErrDeletePermissionDenied
+		}
+		if err := runDelete(ctx, kvBase, stmt, req.Params, token, tx); err != nil {
+			return nil, nil, err
+		}
+	default:
+		return nil, nil, fmt.Errorf("unsupported DML statement %T", req.Node)
+	}
+	return new(sqltypes.OutputMetadata), nil, nil
+}
+
+func runDDL(ctx context.Context, bases *optimizer.Bases, token string, node ast.Node, onlySelect bool, tx fkv.Txn) (*sqltypes.OutputMetadata, []byte, error) {
+	if tx != nil {
+		return nil, nil, newDDLCheckError("DDL statements are not allowed in a transaction")
+	}
+	if onlySelect {
+		return nil, nil, newDDLCheckError("DDL statements are not allowed in a read-only query")
 	}
 
+	var kvBase *basemanager.Base
+	for _, base := range bases.KV {
+		kvBase = base
+		break
+	}
+	if kvBase == nil {
+		return nil, nil, fmt.Errorf("no base resolved for DDL statement: %w", ErrInsertBaseNotExist)
+	}
+	data, err := handleDDL(ctx, kvBase, node, token)
+	if err != nil {
+		return nil, nil, err
+	}
+	return new(sqltypes.OutputMetadata), data, nil
+}
+
+func runSelect(ctx context.Context, bases *optimizer.Bases, req *QueryRequest, tx fkv.Txn) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
 	var (
 		plan    *execute.ExecPlanNode
 		flags   = optimizer.Flags{ConvertKeys: req.ConvertKeys, ConvertLink: req.convertLink, ConvertDate: req.convertDateColumn}
 		sqlType = "sql select"
 	)
-	switch x := node.(type) {
+	switch x := req.Node.(type) {
 	case *ast.SelectStmt:
 		meta, plan, err = optimizer.OptimizeSelectStmt(ctx, x, req.Params, bases, flags, tx)
 	case *ast.ExplainStmt:
 		meta, plan, err = optimizer.OptimizeExplainStmt(ctx, x, req.Params, bases, flags)
 	default:
-		err = fmt.Errorf("unsupported statement %T", node)
+		err = fmt.Errorf("unsupported statement %T", req.Node)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -768,6 +739,7 @@ type IndexTask struct {
 
 type AddIndexRequest struct {
 	TableID string   `json:"table_id"`
+	Name    string   `json:"name"`
 	Columns []string `json:"columns"`
 	Sync    bool     `json:"sync"`
 	Unique  bool     `json:"unique"`
@@ -800,6 +772,12 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 			Message: "the \"columns\" parameter should not be empty",
 		}
 	}
+	if req.Name == "_pk" {
+		return &appError{
+			Code:    http.StatusBadRequest,
+			Message: "can't create index named _pk",
+		}
+	}
 	// Duplicate column names are not allowed.
 	cols := make(map[string]struct{})
 	for _, col := range req.Columns {
@@ -812,7 +790,7 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 		cols[col] = struct{}{}
 	}
 
-	taskID, err := addIndex(r.Context(), uuid, "", req.TableID, req.Columns, req.Sync, req.Unique)
+	taskID, err := addIndex(r.Context(), uuid, "", req.TableID, req.Columns, req.Sync, req.Unique, req.Name)
 	if err != nil {
 		switch {
 		case errors.Is(err, basemanager.ErrBaseNotExist):
@@ -831,7 +809,8 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 				Message: err.Error(),
 			}
-		case errors.Is(err, basemanager.ErrIndexDuplicated):
+		case errors.Is(err, basemanager.ErrIndexDuplicated),
+			errors.Is(err, basemanager.ErrIndexNameDuplicated):
 			return &appError{
 				Code:    http.StatusBadRequest,
 				Message: err.Error(),
@@ -856,7 +835,7 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []string, isSync, unique bool) (string, error) {
+func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []string, isSync, unique bool, name string) (string, error) {
 	kvBase, err := basemanager.GetBase(uuid, false)
 	if err != nil {
 		return "", fmt.Errorf("failed to get kv base %s: %w", uuid, err)
@@ -876,14 +855,14 @@ func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []st
 	}
 
 	if isSync {
-		err := table.CreateIndex(ctx, unique, columnNames)
+		err := table.CreateIndexWithName(ctx, unique, columnNames, name)
 		if err != nil {
 			return "", fmt.Errorf("failed to create index: %w", err)
 		}
 		return "", nil
 	}
 
-	task := worker.NewIndexTask(token, uuid, tableID, columnNames, unique, "")
+	task := worker.NewIndexTask(token, uuid, tableID, columnNames, unique, name)
 	err = worker.IndexBuilderPool.Enqueue(task)
 	if err != nil {
 		return "", err

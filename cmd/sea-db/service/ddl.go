@@ -9,28 +9,15 @@ import (
 	"github.com/bytedance/sonic"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
+	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
 )
 
-var ErrDDLValidation = errors.New("invalid DDL statement")
-
-func newDDLValidationError(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrDDLValidation, fmt.Sprintf(format, args...))
-}
-
-func isDDLBadRequestError(err error) bool {
-	return errors.Is(err, ErrDDLValidation) ||
-		errors.Is(err, basemanager.ErrTableExist) ||
-		errors.Is(err, basemanager.ErrTableNotExist) ||
-		errors.Is(err, basemanager.ErrColumnExist) ||
-		errors.Is(err, basemanager.ErrColumnNotExist) ||
-		errors.Is(err, basemanager.ErrIndexDuplicated) ||
-		errors.Is(err, basemanager.ErrIndexNameDuplicated) ||
-		errors.Is(err, basemanager.ErrIndexNotExist) ||
-		errors.Is(err, worker.ErrTaskAlreadyRunning)
+func newDDLCheckError(format string, args ...any) error {
+	return optimizer.NewCheckError(fmt.Errorf(format, args...))
 }
 
 // mapSQLTypeToSeaTable maps SQL type aliases to SeaDB column types.
@@ -50,7 +37,7 @@ func mapSQLTypeToSeaTable(sqlType string) (string, error) {
 	case "date", "timestamp", "timestamptz", "datetime":
 		return "datetime", nil
 	default:
-		return "", newDDLValidationError("unsupported column type %q", sqlType)
+		return "", newDDLCheckError("unsupported column type %q", sqlType)
 	}
 }
 
@@ -88,13 +75,13 @@ func handleDDL(ctx context.Context, kvBase *basemanager.Base, node ast.Node, tok
 
 func validateTableName(table *ast.TableName) error {
 	if table == nil {
-		return newDDLValidationError("missing table name")
+		return newDDLCheckError("missing table name")
 	}
 	if table.Schema != "" {
-		return newDDLValidationError("schema-qualified table name %q is not supported, use the base from the URL", table.Schema)
+		return newDDLCheckError("schema-qualified table name %q is not supported, use the base from the URL", table.Schema)
 	}
 	if table.Name == "" {
-		return newDDLValidationError("table name is empty")
+		return newDDLCheckError("table name is empty")
 	}
 	return nil
 }
@@ -106,7 +93,7 @@ func validateNewTableName(table *ast.TableName) error {
 		return err
 	}
 	if strings.Contains(table.Name, "*") {
-		return newDDLValidationError("table name must not contain *")
+		return newDDLCheckError("table name must not contain *")
 	}
 	return nil
 }
@@ -116,7 +103,7 @@ func handleCreateTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast
 		return err
 	}
 	if !user.CanWriteTable(stmt.Table.Name) {
-		return ErrTablePermissionDenied
+		return optimizer.ErrTablePermissionDenied
 	}
 
 	_, err := kvBase.GetTableByName(stmt.Table.Name, false, nil)
@@ -124,7 +111,7 @@ func handleCreateTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast
 		if stmt.IfNotExists {
 			return nil
 		}
-		return basemanager.ErrTableExist
+		return optimizer.NewCheckError(basemanager.ErrTableExist)
 	} else if err != basemanager.ErrTableNotExist {
 		return err
 	}
@@ -137,7 +124,7 @@ func handleCreateTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast
 			return err
 		}
 		if _, dup := seen[def.Name]; dup {
-			return newDDLValidationError("duplicate column name %q", def.Name)
+			return newDDLCheckError("duplicate column name %q", def.Name)
 		}
 		seen[def.Name] = struct{}{}
 		columns = append(columns, &sqltypes.Column{Name: def.Name, Type: seaType})
@@ -147,6 +134,9 @@ func handleCreateTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast
 	if stmt.IfNotExists && errors.Is(err, basemanager.ErrTableExist) {
 		return nil
 	}
+	if errors.Is(err, basemanager.ErrTableExist) {
+		return optimizer.NewCheckError(err)
+	}
 	return err
 }
 
@@ -155,7 +145,7 @@ func handleDropTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.D
 		return err
 	}
 	if !user.CanWriteTable(stmt.Table.Name) {
-		return ErrTablePermissionDenied
+		return optimizer.ErrTablePermissionDenied
 	}
 
 	table, err := kvBase.GetTableByName(stmt.Table.Name, false, nil)
@@ -164,7 +154,7 @@ func handleDropTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.D
 			if stmt.IfExists {
 				return nil
 			}
-			return basemanager.ErrTableNotExist
+			return optimizer.NewCheckError(err)
 		}
 		return err
 	}
@@ -176,7 +166,7 @@ func handleAlterTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.
 		return err
 	}
 	if !user.CanWriteTable(stmt.Table.Name) {
-		return ErrTablePermissionDenied
+		return optimizer.ErrTablePermissionDenied
 	}
 
 	switch action := stmt.Action.(type) {
@@ -185,17 +175,27 @@ func handleAlterTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.
 			return err
 		}
 		if !user.CanWriteTable(action.NewName.Name) {
-			return ErrTablePermissionDenied
+			return optimizer.ErrTablePermissionDenied
 		}
 		table, err := kvBase.GetTableByName(stmt.Table.Name, false, nil)
 		if err != nil {
+			if errors.Is(err, basemanager.ErrTableNotExist) {
+				return optimizer.NewCheckError(err)
+			}
 			return err
 		}
-		return kvBase.UpdateTable(table.Id, table.Name, action.NewName.Name)
+		err = kvBase.UpdateTable(table.Id, table.Name, action.NewName.Name)
+		if errors.Is(err, basemanager.ErrTableExist) {
+			return optimizer.NewCheckError(err)
+		}
+		return err
 
 	case *ast.AddColumnAction:
 		table, err := kvBase.GetTableByName(stmt.Table.Name, false, nil)
 		if err != nil {
+			if errors.Is(err, basemanager.ErrTableNotExist) {
+				return optimizer.NewCheckError(err)
+			}
 			return err
 		}
 		seaType, err := mapSQLTypeToSeaTable(action.Column.DataType)
@@ -206,33 +206,50 @@ func handleAlterTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.
 		if action.IfNotExists && errors.Is(err, basemanager.ErrColumnExist) {
 			return nil
 		}
+		if errors.Is(err, basemanager.ErrColumnExist) {
+			return optimizer.NewCheckError(err)
+		}
 		return err
 
 	case *ast.DropColumnAction:
 		if action.ColumnName == "_pk" {
-			return newDDLValidationError("can't drop column _pk")
+			return newDDLCheckError("can't drop column _pk")
 		}
 		table, err := kvBase.GetTableByName(stmt.Table.Name, false, nil)
 		if err != nil {
+			if errors.Is(err, basemanager.ErrTableNotExist) {
+				return optimizer.NewCheckError(err)
+			}
 			return err
 		}
 		if _, ok := table.ColumnsByName[action.ColumnName]; !ok {
 			if action.IfExists {
 				return nil
 			}
-			return basemanager.ErrColumnNotExist
+			return optimizer.NewCheckError(basemanager.ErrColumnNotExist)
 		}
-		return table.DeleteColumn("", action.ColumnName)
+		err = table.DeleteColumn("", action.ColumnName)
+		if errors.Is(err, basemanager.ErrColumnNotExist) {
+			return optimizer.NewCheckError(err)
+		}
+		return err
 
 	case *ast.RenameColumnAction:
 		if action.OldName == "_pk" {
-			return newDDLValidationError("can't rename column _pk")
+			return newDDLCheckError("can't rename column _pk")
 		}
 		table, err := kvBase.GetTableByName(stmt.Table.Name, false, nil)
 		if err != nil {
+			if errors.Is(err, basemanager.ErrTableNotExist) {
+				return optimizer.NewCheckError(err)
+			}
 			return err
 		}
-		return table.UpdateColumn("", action.OldName, action.NewName, nil)
+		err = table.UpdateColumn("", action.OldName, action.NewName, nil)
+		if errors.Is(err, basemanager.ErrColumnNotExist) || errors.Is(err, basemanager.ErrColumnExist) {
+			return optimizer.NewCheckError(err)
+		}
+		return err
 
 	default:
 		return fmt.Errorf("unsupported ALTER TABLE action %T", stmt.Action)
@@ -244,26 +261,29 @@ func handleCreateIndex(ctx context.Context, kvBase *basemanager.Base, user *util
 		return nil, err
 	}
 	if stmt.IndexName == "_pk" {
-		return nil, newDDLValidationError("can't create index named _pk")
+		return nil, newDDLCheckError("can't create index named _pk")
 	}
 	seen := map[string]struct{}{}
 	for _, c := range stmt.Columns {
 		if _, dup := seen[c]; dup {
-			return nil, newDDLValidationError("duplicate index column %q", c)
+			return nil, newDDLCheckError("duplicate index column %q", c)
 		}
 		seen[c] = struct{}{}
 	}
 
 	table, err := kvBase.GetTableByName(stmt.Table.Name, false, nil)
 	if err != nil {
+		if errors.Is(err, basemanager.ErrTableNotExist) {
+			return nil, optimizer.NewCheckError(err)
+		}
 		return nil, err
 	}
 	if !user.CanWriteTable(table.Name) {
-		return nil, ErrTablePermissionDenied
+		return nil, optimizer.ErrTablePermissionDenied
 	}
 	for _, c := range stmt.Columns {
 		if _, ok := table.ColumnsByName[c]; !ok {
-			return nil, newDDLValidationError("undefined column %q for index %q", c, stmt.IndexName)
+			return nil, newDDLCheckError("undefined column %q for index %q", c, stmt.IndexName)
 		}
 	}
 
@@ -275,10 +295,10 @@ func handleCreateIndex(ctx context.Context, kvBase *basemanager.Base, user *util
 		if stmt.IfNotExists {
 			return nil, nil
 		}
-		return nil, basemanager.ErrIndexNameDuplicated
+		return nil, optimizer.NewCheckError(basemanager.ErrIndexNameDuplicated)
 	}
 	if len(table.GetIndexes(basemanager.IndexMatchExact, columnIndexKeys(table, stmt.Columns)...)) > 0 {
-		return nil, basemanager.ErrIndexDuplicated
+		return nil, optimizer.NewCheckError(basemanager.ErrIndexDuplicated)
 	}
 
 	task := worker.NewIndexTask(token, kvBase.ID, table.Id, stmt.Columns, stmt.Unique, stmt.IndexName)
@@ -286,6 +306,9 @@ func handleCreateIndex(ctx context.Context, kvBase *basemanager.Base, user *util
 		// The queue check catches same-name builds that are not persisted yet.
 		if stmt.IfNotExists && errors.Is(err, basemanager.ErrIndexNameDuplicated) {
 			return nil, nil
+		}
+		if errors.Is(err, basemanager.ErrIndexNameDuplicated) || errors.Is(err, worker.ErrTaskAlreadyRunning) {
+			return nil, optimizer.NewCheckError(err)
 		}
 		return nil, err
 	}
@@ -299,10 +322,10 @@ func handleCreateIndex(ctx context.Context, kvBase *basemanager.Base, user *util
 
 func handleDropIndex(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.DropIndexStmt) error {
 	if stmt.IndexName == "" {
-		return newDDLValidationError("index name or id is empty")
+		return newDDLCheckError("index name or id is empty")
 	}
 	if stmt.IndexName == "_pk" {
-		return newDDLValidationError("can't delete index for _pk")
+		return newDDLCheckError("can't delete index for _pk")
 	}
 
 	owner, indexID, matches, err := kvBase.FindIndexByNameOrID(stmt.IndexName)
@@ -313,13 +336,13 @@ func handleDropIndex(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.D
 		if stmt.IfExists {
 			return nil
 		}
-		return basemanager.ErrIndexNotExist
+		return optimizer.NewCheckError(basemanager.ErrIndexNotExist)
 	}
 	if matches > 1 {
-		return newDDLValidationError("ambiguous index name or id %q", stmt.IndexName)
+		return newDDLCheckError("ambiguous index name or id %q", stmt.IndexName)
 	}
 	if !user.CanWriteTable(owner.Name) {
-		return ErrTablePermissionDenied
+		return optimizer.ErrTablePermissionDenied
 	}
 	return owner.DeleteIndex(indexID)
 }

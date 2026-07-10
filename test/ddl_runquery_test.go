@@ -74,8 +74,8 @@ func TestRunQueryDDLTableColumn(t *testing.T) {
 		t.Errorf("create if not exists failed: %v", err)
 	}
 	// without IF NOT EXISTS, duplicate is an error
-	if _, err := runDDL(t, kvBase, "CREATE TABLE ddl_t (name text)"); !errors.Is(err, bm.ErrTableExist) {
-		t.Errorf("duplicate create: expected ErrTableExist, got %v", err)
+	if _, err := runDDL(t, kvBase, "CREATE TABLE ddl_t (name text)"); !errors.Is(err, optimizer.ErrCheckFailure) {
+		t.Errorf("duplicate create: expected ErrCheckFailure, got %v", err)
 	}
 	// schema-qualified name is rejected
 	if _, err := runDDL(t, kvBase, "CREATE TABLE other.ddl_s (a int)"); err == nil {
@@ -89,14 +89,14 @@ func TestRunQueryDDLTableColumn(t *testing.T) {
 		t.Errorf("expected no partial table ddl_bad, got err=%v", err)
 	}
 	// a backtick-quoted '*' name would poison permission wildcard matching and is rejected
-	if _, err := runDDL(t, kvBase, "CREATE TABLE `*` (a int)"); !errors.Is(err, service.ErrDDLValidation) {
-		t.Errorf("create table `*`: expected ErrDDLValidation, got %v", err)
+	if _, err := runDDL(t, kvBase, "CREATE TABLE `*` (a int)"); !errors.Is(err, optimizer.ErrCheckFailure) {
+		t.Errorf("create table `*`: expected ErrCheckFailure, got %v", err)
 	}
 	if _, err := kvBase.GetTableByName("*", true, nil); !errors.Is(err, bm.ErrTableNotExist) {
 		t.Errorf("expected no table named *, got err=%v", err)
 	}
-	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t RENAME TO `*`"); !errors.Is(err, service.ErrDDLValidation) {
-		t.Errorf("rename to `*`: expected ErrDDLValidation, got %v", err)
+	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t RENAME TO `*`"); !errors.Is(err, optimizer.ErrCheckFailure) {
+		t.Errorf("rename to `*`: expected ErrCheckFailure, got %v", err)
 	}
 
 	// ADD COLUMN
@@ -112,8 +112,8 @@ func TestRunQueryDDLTableColumn(t *testing.T) {
 		t.Errorf("add column if not exists failed: %v", err)
 	}
 	// ADD COLUMN without IF NOT EXISTS on existing column is an error
-	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t ADD COLUMN note text"); !errors.Is(err, bm.ErrColumnExist) {
-		t.Errorf("duplicate add column: expected ErrColumnExist, got %v", err)
+	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t ADD COLUMN note text"); !errors.Is(err, optimizer.ErrCheckFailure) {
+		t.Errorf("duplicate add column: expected ErrCheckFailure, got %v", err)
 	}
 
 	// RENAME COLUMN
@@ -133,8 +133,8 @@ func TestRunQueryDDLTableColumn(t *testing.T) {
 		t.Errorf("drop column if exists failed: %v", err)
 	}
 	// DROP COLUMN without IF EXISTS on missing column is an error
-	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t DROP COLUMN missing"); !errors.Is(err, bm.ErrColumnNotExist) {
-		t.Errorf("drop missing column: expected ErrColumnNotExist, got %v", err)
+	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t DROP COLUMN missing"); !errors.Is(err, optimizer.ErrCheckFailure) {
+		t.Errorf("drop missing column: expected ErrCheckFailure, got %v", err)
 	}
 	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t DROP COLUMN remark"); err != nil {
 		t.Errorf("drop column failed: %v", err)
@@ -143,18 +143,18 @@ func TestRunQueryDDLTableColumn(t *testing.T) {
 	if _, ok := table.ColumnsByName["remark"]; ok {
 		t.Errorf("column remark should be gone after drop")
 	}
-	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t DROP COLUMN _pk"); !errors.Is(err, service.ErrDDLValidation) {
-		t.Errorf("drop _pk column: expected ErrDDLValidation, got %v", err)
+	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t DROP COLUMN _pk"); !errors.Is(err, optimizer.ErrCheckFailure) {
+		t.Errorf("drop _pk column: expected ErrCheckFailure, got %v", err)
 	}
-	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t RENAME COLUMN _pk TO row_id"); !errors.Is(err, service.ErrDDLValidation) {
-		t.Errorf("rename _pk column: expected ErrDDLValidation, got %v", err)
+	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t RENAME COLUMN _pk TO row_id"); !errors.Is(err, optimizer.ErrCheckFailure) {
+		t.Errorf("rename _pk column: expected ErrCheckFailure, got %v", err)
 	}
 	// RENAME COLUMN delegates existence checks to UpdateColumn
-	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t RENAME COLUMN missing TO whatever"); !errors.Is(err, bm.ErrColumnNotExist) {
-		t.Errorf("rename missing column: expected ErrColumnNotExist, got %v", err)
+	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t RENAME COLUMN missing TO whatever"); !errors.Is(err, optimizer.ErrCheckFailure) {
+		t.Errorf("rename missing column: expected ErrCheckFailure, got %v", err)
 	}
-	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t RENAME COLUMN name TO count"); !errors.Is(err, bm.ErrColumnExist) {
-		t.Errorf("rename to existing column: expected ErrColumnExist, got %v", err)
+	if _, err := runDDL(t, kvBase, "ALTER TABLE ddl_t RENAME COLUMN name TO count"); !errors.Is(err, optimizer.ErrCheckFailure) {
+		t.Errorf("rename to existing column: expected ErrCheckFailure, got %v", err)
 	}
 
 	// RENAME TABLE
@@ -170,8 +170,8 @@ func TestRunQueryDDLTableColumn(t *testing.T) {
 		t.Errorf("drop table if exists failed: %v", err)
 	}
 	// DROP TABLE without IF EXISTS on missing table is an error
-	if _, err := runDDL(t, kvBase, "DROP TABLE no_such_table"); !errors.Is(err, bm.ErrTableNotExist) {
-		t.Errorf("drop missing table: expected ErrTableNotExist, got %v", err)
+	if _, err := runDDL(t, kvBase, "DROP TABLE no_such_table"); !errors.Is(err, optimizer.ErrCheckFailure) {
+		t.Errorf("drop missing table: expected ErrCheckFailure, got %v", err)
 	}
 	if _, err := runDDL(t, kvBase, "DROP TABLE ddl_t2"); err != nil {
 		t.Errorf("drop table failed: %v", err)
@@ -248,8 +248,8 @@ func TestRunQueryDDLIndex(t *testing.T) {
 	} else if len(data) != 0 {
 		t.Errorf("IF NOT EXISTS with existing name should return empty data, got %s", string(data))
 	}
-	if _, err := runDDL(t, kvBase, "CREATE INDEX IF NOT EXISTS ddl_a_idx2 ON ddl_idx (a)"); !errors.Is(err, bm.ErrIndexDuplicated) {
-		t.Errorf("same-column create index if not exists: expected ErrIndexDuplicated, got %v", err)
+	if _, err := runDDL(t, kvBase, "CREATE INDEX IF NOT EXISTS ddl_a_idx2 ON ddl_idx (a)"); !errors.Is(err, optimizer.ErrCheckFailure) {
+		t.Errorf("same-column create index if not exists: expected ErrCheckFailure, got %v", err)
 	}
 	if _, err := runDDL(t, kvBase, "CREATE INDEX _pk ON ddl_idx (b)"); err == nil {
 		t.Errorf("expected error for _pk index name, got nil")
@@ -264,8 +264,8 @@ func TestRunQueryDDLIndex(t *testing.T) {
 		t.Errorf("drop index if exists failed: %v", err)
 	}
 	// DROP INDEX without IF EXISTS on missing index is an error
-	if _, err := runDDL(t, kvBase, "DROP INDEX ddl_a_idx"); !errors.Is(err, bm.ErrIndexNotExist) {
-		t.Errorf("drop missing index: expected ErrIndexNotExist, got %v", err)
+	if _, err := runDDL(t, kvBase, "DROP INDEX ddl_a_idx"); !errors.Is(err, optimizer.ErrCheckFailure) {
+		t.Errorf("drop missing index: expected ErrCheckFailure, got %v", err)
 	}
 
 	// Simulate legacy metadata that predates base-wide index-name uniqueness.
@@ -299,9 +299,9 @@ func TestRunQueryDDLIndex(t *testing.T) {
 			t.Fatalf("save duplicate index name on %s failed: %v", tableName, err)
 		}
 	}
-	if _, err := runDDL(t, kvBase, "DROP INDEX legacy_duplicate"); !errors.Is(err, service.ErrDDLValidation) ||
+	if _, err := runDDL(t, kvBase, "DROP INDEX legacy_duplicate"); !errors.Is(err, optimizer.ErrCheckFailure) ||
 		!strings.Contains(err.Error(), "ambiguous") {
-		t.Errorf("ambiguous drop: expected ErrDDLValidation, got %v", err)
+		t.Errorf("ambiguous drop: expected ErrCheckFailure, got %v", err)
 	}
 	if _, _, matches, err := kvBase.FindIndexByNameOrID("legacy_duplicate"); err != nil {
 		t.Fatalf("find ambiguous indexes failed: %v", err)
@@ -336,12 +336,12 @@ func TestRunQueryDDLRejectedByExecutionMode(t *testing.T) {
 	defer tx.Close()
 
 	_, _, err = service.RunQuery(ddlContext(), bases, "", "", req, false, tx)
-	if err == nil || !strings.Contains(err.Error(), "transaction") || !errors.Is(err, service.ErrDDLValidation) {
+	if err == nil || !strings.Contains(err.Error(), "transaction") || !errors.Is(err, optimizer.ErrCheckFailure) {
 		t.Errorf("expected transaction rejection error, got %v", err)
 	}
 
 	_, _, err = service.RunQuery(ddlContext(), bases, "", "", req, true, nil)
-	if err == nil || !strings.Contains(err.Error(), "read-only") || !errors.Is(err, service.ErrDDLValidation) {
+	if err == nil || !strings.Contains(err.Error(), "read-only") || !errors.Is(err, optimizer.ErrCheckFailure) {
 		t.Errorf("expected read-only rejection error, got %v", err)
 	}
 }
@@ -366,7 +366,7 @@ func TestRunQueryDDLPermissionDenied(t *testing.T) {
 	bases.KV[kvBase.ID] = kvBase
 
 	_, _, err = service.RunQuery(ddlReadOnlyContext(), bases, "", "", req, false, nil)
-	if !errors.Is(err, service.ErrTablePermissionDenied) {
-		t.Errorf("expected ErrTablePermissionDenied, got %v", err)
+	if !errors.Is(err, optimizer.ErrTablePermissionDenied) {
+		t.Errorf("expected optimizer.ErrTablePermissionDenied, got %v", err)
 	}
 }
