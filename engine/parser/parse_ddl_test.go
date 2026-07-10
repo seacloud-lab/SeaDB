@@ -126,6 +126,7 @@ func TestParseDDL(t *testing.T) {
 	negative := []string{
 		"ALTER TABLE t ALTER COLUMN a TYPE int",
 		"CREATE INDEX idx ON t ()",
+		"CREATE TABLE `` (a int)",
 	}
 	for _, sql := range negative {
 		if _, err := Parse(sql); err == nil {
@@ -148,9 +149,8 @@ func TestParseDDL(t *testing.T) {
 	}
 }
 
-// TestParseDDLReservedAsIdentifier guards backward compatibility: the newly
-// introduced DDL keywords must remain usable as table or column names in DML,
-// since SeaDB never reserved them before.
+// TestParseDDLReservedAsIdentifier guards backward compatibility for DDL
+// keywords used outside their clause positions.
 func TestParseDDLReservedAsIdentifier(t *testing.T) {
 	for _, sql := range []string{
 		"insert into table values ('aaa', 100)",
@@ -161,6 +161,12 @@ func TestParseDDLReservedAsIdentifier(t *testing.T) {
 		"select * from table",
 		"insert into if values ('aaa', 100)",
 		"insert into t (exists, rename, add, to, unique, primary, default, double, precision) values (1, 2, 3, 4, 5, 6, 7, 8, 9)",
+		"select add from t",
+		"select * from t where if NOT IN (1)",
+		"select ADD(1, 2) from t",
+		"select IF(a > 1, 1, 0) from t",
+		"create table if (if int)",
+		"alter table t add column if int",
 	} {
 		if _, err := Parse(sql); err != nil {
 			t.Errorf("expected %q to still parse (keyword must stay usable as identifier): %v", sql, err)

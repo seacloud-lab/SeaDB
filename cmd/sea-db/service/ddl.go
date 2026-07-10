@@ -64,7 +64,7 @@ func isDDLStatement(node ast.Node) bool {
 }
 
 // handleDDL routes DDL AST nodes to basemanager metadata operations.
-func handleDDL(ctx context.Context, kvBase *basemanager.Base, node ast.Node, token, uid string) ([]byte, error) {
+func handleDDL(ctx context.Context, kvBase *basemanager.Base, node ast.Node, token string) ([]byte, error) {
 	user, ok := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !ok || user == nil {
 		return nil, errors.New("missing user info in context")
@@ -143,11 +143,10 @@ func handleCreateTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast
 		columns = append(columns, &sqltypes.Column{Name: def.Name, Type: seaType})
 	}
 
-	if len(columns) == 0 {
-		_, err = kvBase.CreateTable(stmt.Table.Name)
-		return err
-	}
 	_, err = kvBase.CreateTableWithColumns(stmt.Table.Name, columns)
+	if stmt.IfNotExists && errors.Is(err, basemanager.ErrTableExist) {
+		return nil
+	}
 	return err
 }
 
@@ -203,13 +202,10 @@ func handleAlterTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.
 		if err != nil {
 			return err
 		}
-		if _, ok := table.ColumnsByName[action.Column.Name]; ok {
-			if action.IfNotExists {
-				return nil
-			}
-			return basemanager.ErrColumnExist
-		}
 		_, err = table.CreateColumn(action.Column.Name, seaType, nil)
+		if action.IfNotExists && errors.Is(err, basemanager.ErrColumnExist) {
+			return nil
+		}
 		return err
 
 	case *ast.DropColumnAction:
@@ -236,8 +232,6 @@ func handleAlterTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.
 		if err != nil {
 			return err
 		}
-		// RENAME COLUMN has no IF clause; UpdateColumn already returns
-		// ErrColumnNotExist / ErrColumnExist, so no pre-check is needed.
 		return table.UpdateColumn("", action.OldName, action.NewName, nil)
 
 	default:
@@ -273,7 +267,11 @@ func handleCreateIndex(ctx context.Context, kvBase *basemanager.Base, user *util
 		}
 	}
 
-	if indexNameExists(kvBase, stmt.IndexName) {
+	exists, err := kvBase.IndexNameExists(stmt.IndexName)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
 		if stmt.IfNotExists {
 			return nil, nil
 		}
@@ -285,8 +283,7 @@ func handleCreateIndex(ctx context.Context, kvBase *basemanager.Base, user *util
 
 	task := worker.NewIndexTask(token, kvBase.ID, table.Id, stmt.Columns, stmt.Unique, stmt.IndexName)
 	if err := worker.IndexBuilderPool.Enqueue(task); err != nil {
-		// indexNameExists only sees persisted indexes; a same-name index that is
-		// enqueued but not yet built is caught here, so keep IF NOT EXISTS a no-op.
+		// The queue check catches same-name builds that are not persisted yet.
 		if stmt.IfNotExists && errors.Is(err, basemanager.ErrIndexNameDuplicated) {
 			return nil, nil
 		}
@@ -325,17 +322,6 @@ func handleDropIndex(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.D
 		return ErrTablePermissionDenied
 	}
 	return owner.DeleteIndex(indexID)
-}
-
-// indexNameExists reports whether any non-deleted table in the base already has
-// a non-obsolete index with the given name.
-func indexNameExists(kvBase *basemanager.Base, name string) bool {
-	for _, existing := range kvBase.GetTableIndexNames() {
-		if existing == name {
-			return true
-		}
-	}
-	return false
 }
 
 func columnIndexKeys(table *basemanager.Table, names []string) []string {

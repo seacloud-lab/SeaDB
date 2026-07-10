@@ -540,7 +540,7 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 		if kvBase == nil {
 			return nil, nil, fmt.Errorf("no base resolved for DDL statement: %w", ErrInsertBaseNotExist)
 		}
-		data, dErr := handleDDL(ctx, kvBase, node, token, uid)
+		data, dErr := handleDDL(ctx, kvBase, node, token)
 		if dErr != nil {
 			return nil, nil, dErr
 		}

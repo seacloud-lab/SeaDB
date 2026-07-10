@@ -69,6 +69,8 @@ node ast.Node
     existsKwd "EXISTS"
     indexKwd "INDEX"
     uniqueKwd "UNIQUE"
+    ddlIfKwd
+    ddlAddKwd
     primaryKwd "PRIMARY"
     keyKwd "KEY"
     defaultKwd "DEFAULT"
@@ -219,8 +221,6 @@ node ast.Node
     StringList
     NumberList
     BoolList
-    DDLIfNotExists
-    DDLIfExists
     DDLUniqueOpt
     ColumnDefList
     ColumnDefListOpt
@@ -1701,7 +1701,8 @@ Identifier:
 |   "EXISTS"
 |   "INDEX"
 |   "UNIQUE"
-|   "ADD"
+|   ddlIfKwd
+|   ddlAddKwd
 |   "PRIMARY"
 |   "KEY"
 |   "DEFAULT"
@@ -1799,34 +1800,27 @@ InOrNot:
     }
 
 CreateTableStmt:
-    "CREATE" "TABLE" DDLIfNotExists TableName ColumnDefListOpt
+    "CREATE" "TABLE" TableName ColumnDefListOpt
     {
         $$ = &ast.CreateTableStmt{
-            IfNotExists: $3.(bool),
+            Table:   $3.(*ast.TableName),
+            Columns: $4.([]*ast.ColumnDef),
+        }
+    }
+|   "CREATE" "TABLE" DDLIfNotExists TableName ColumnDefListOpt
+    {
+        $$ = &ast.CreateTableStmt{
+            IfNotExists: true,
             Table:       $4.(*ast.TableName),
             Columns:     $5.([]*ast.ColumnDef),
         }
     }
 
 DDLIfNotExists:
-    /* empty */
-    {
-        $$ = false
-    }
-|   "IF" "NOT" "EXISTS"
-    {
-        $$ = true
-    }
+    ddlIfKwd "NOT" "EXISTS"
 
 DDLIfExists:
-    /* empty */
-    {
-        $$ = false
-    }
-|   "IF" "EXISTS"
-    {
-        $$ = true
-    }
+    ddlIfKwd "EXISTS"
 
 ColumnDefListOpt:
     /* empty */
@@ -1895,9 +1889,13 @@ DataType:
     }
 
 DropTableStmt:
-    "DROP" "TABLE" DDLIfExists TableName
+    "DROP" "TABLE" TableName
     {
-        $$ = &ast.DropTableStmt{IfExists: $3.(bool), Table: $4.(*ast.TableName)}
+        $$ = &ast.DropTableStmt{Table: $3.(*ast.TableName)}
+    }
+|   "DROP" "TABLE" DDLIfExists TableName
+    {
+        $$ = &ast.DropTableStmt{IfExists: true, Table: $4.(*ast.TableName)}
     }
 
 AlterTableStmt:
@@ -1925,18 +1923,28 @@ RenameTableAction:
     }
 
 AddColumnAction:
-    "ADD" "COLUMN" DDLIfNotExists Identifier DataType
+    ddlAddKwd "COLUMN" Identifier DataType
     {
         $$ = &ast.AddColumnAction{
-            IfNotExists: $3.(bool),
+            Column: &ast.ColumnDef{Name: $3, DataType: $4},
+        }
+    }
+|   ddlAddKwd "COLUMN" DDLIfNotExists Identifier DataType
+    {
+        $$ = &ast.AddColumnAction{
+            IfNotExists: true,
             Column:      &ast.ColumnDef{Name: $4, DataType: $5},
         }
     }
 
 DropColumnAction:
-    "DROP" "COLUMN" DDLIfExists Identifier
+    "DROP" "COLUMN" Identifier
     {
-        $$ = &ast.DropColumnAction{IfExists: $3.(bool), ColumnName: $4}
+        $$ = &ast.DropColumnAction{ColumnName: $3}
+    }
+|   "DROP" "COLUMN" DDLIfExists Identifier
+    {
+        $$ = &ast.DropColumnAction{IfExists: true, ColumnName: $4}
     }
 
 RenameColumnAction:
@@ -1946,11 +1954,20 @@ RenameColumnAction:
     }
 
 CreateIndexStmt:
-    "CREATE" DDLUniqueOpt "INDEX" DDLIfNotExists Identifier "ON" TableName '(' ColumnList ')'
+    "CREATE" DDLUniqueOpt "INDEX" Identifier "ON" TableName '(' ColumnList ')'
     {
         $$ = &ast.CreateIndexStmt{
             Unique:      $2.(bool),
-            IfNotExists: $4.(bool),
+            IndexName:   $4,
+            Table:       $6.(*ast.TableName),
+            Columns:     $8.([]string),
+        }
+    }
+|   "CREATE" DDLUniqueOpt "INDEX" DDLIfNotExists Identifier "ON" TableName '(' ColumnList ')'
+    {
+        $$ = &ast.CreateIndexStmt{
+            Unique:      $2.(bool),
+            IfNotExists: true,
             IndexName:   $5,
             Table:       $7.(*ast.TableName),
             Columns:     $9.([]string),
@@ -1968,9 +1985,13 @@ DDLUniqueOpt:
     }
 
 DropIndexStmt:
-    "DROP" "INDEX" DDLIfExists DDLIndexNameOrID
+    "DROP" "INDEX" DDLIndexNameOrID
     {
-        $$ = &ast.DropIndexStmt{IfExists: $3.(bool), IndexName: $4}
+        $$ = &ast.DropIndexStmt{IndexName: $3}
+    }
+|   "DROP" "INDEX" DDLIfExists DDLIndexNameOrID
+    {
+        $$ = &ast.DropIndexStmt{IfExists: true, IndexName: $4}
     }
 
 DDLIndexNameOrID:

@@ -254,11 +254,11 @@ var tokenMap = map[string]int{
 	"COLUMN":    columnKwd,
 	"RENAME":    renameKwd,
 	"TO":        toKwd,
-	"IF":        ifKwd,
 	"EXISTS":    existsKwd,
 	"INDEX":     indexKwd,
 	"UNIQUE":    uniqueKwd,
-	"ADD":       add,
+	"IF":        ddlIfKwd,
+	"ADD":       ddlAddKwd,
 	"PRIMARY":   primaryKwd,
 	"KEY":       keyKwd,
 	"DEFAULT":   defaultKwd,
@@ -311,38 +311,8 @@ func isTokenKeyword(l *SQLLexer, tok *lexer.Token) int {
 		}
 	}
 
-	key := string(data)
-	if key == "IF" && !isDDLIfClause(l, tok.Offset) {
-		return 0
-	}
-	kw := tokenMap[key]
+	kw := tokenMap[string(data)]
 	return kw
-}
-
-func isDDLIfClause(l *SQLLexer, offset int) bool {
-	for offset < l.Len() {
-		ch := l.ReadByteByOffset(offset)
-		if ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' {
-			break
-		}
-		offset++
-	}
-
-	buf := &l.buf
-	buf.Reset()
-	for offset < l.Len() {
-		ch := l.ReadByteByOffset(offset)
-		if ch >= 'a' && ch <= 'z' {
-			ch -= 'a' - 'A'
-		}
-		if ch < 'A' || ch > 'Z' {
-			break
-		}
-		buf.WriteByte(ch)
-		offset++
-	}
-	next := buf.String()
-	return next == "NOT" || next == "EXISTS"
 }
 
 // Parse is the entry point for parsing a statement string.
@@ -761,6 +731,11 @@ func scanQuotedIdent(l *lexer.L) int {
 			if l.Peek() != '`' {
 				// 'quoted identifier'
 				l.Rewind()
+				if l.Current() == "" {
+					l.Next()
+					l.Emit(invalid)
+					return invalid
+				}
 				l.Emit(quotedIdentifier)
 				l.Next()
 				l.Ignore()

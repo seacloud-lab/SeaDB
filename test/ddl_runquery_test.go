@@ -267,9 +267,50 @@ func TestRunQueryDDLIndex(t *testing.T) {
 	if _, err := runDDL(t, kvBase, "DROP INDEX ddl_a_idx"); !errors.Is(err, bm.ErrIndexNotExist) {
 		t.Errorf("drop missing index: expected ErrIndexNotExist, got %v", err)
 	}
+
+	// Simulate legacy metadata that predates base-wide index-name uniqueness.
+	for _, tableName := range []string{"legacy_idx_1", "legacy_idx_2"} {
+		if _, err := runDDL(t, kvBase, "CREATE TABLE "+tableName+" (a text)"); err != nil {
+			t.Fatalf("create %s failed: %v", tableName, err)
+		}
+		legacyTable, err := kvBase.GetTableByName(tableName, true, nil)
+		if err != nil {
+			t.Fatalf("get %s failed: %v", tableName, err)
+		}
+		if err := legacyTable.CreateIndex(context.Background(), false, []string{"a"}); err != nil {
+			t.Fatalf("create unnamed index on %s failed: %v", tableName, err)
+		}
+		legacyTable, err = kvBase.GetTableByName(tableName, true, nil)
+		if err != nil {
+			t.Fatalf("reload %s failed: %v", tableName, err)
+		}
+		renamed := false
+		for _, index := range legacyTable.Indexes {
+			if index.Id == "_pk" {
+				continue
+			}
+			index.Name = "legacy_duplicate"
+			renamed = true
+		}
+		if !renamed {
+			t.Fatalf("unnamed index on %s not found", tableName)
+		}
+		if err := legacyTable.SaveMetadata(false); err != nil {
+			t.Fatalf("save duplicate index name on %s failed: %v", tableName, err)
+		}
+	}
+	if _, err := runDDL(t, kvBase, "DROP INDEX legacy_duplicate"); !errors.Is(err, service.ErrDDLValidation) ||
+		!strings.Contains(err.Error(), "ambiguous") {
+		t.Errorf("ambiguous drop: expected ErrDDLValidation, got %v", err)
+	}
+	if _, _, matches, err := kvBase.FindIndexByNameOrID("legacy_duplicate"); err != nil {
+		t.Fatalf("find ambiguous indexes failed: %v", err)
+	} else if matches != 2 {
+		t.Errorf("ambiguous drop left %d matches, want 2", matches)
+	}
 }
 
-func TestRunQueryDDLRejectedInTransaction(t *testing.T) {
+func TestRunQueryDDLRejectedByExecutionMode(t *testing.T) {
 	baseID := uuid.NewString()
 	defer fkv.DropBase(baseID)
 
@@ -297,6 +338,11 @@ func TestRunQueryDDLRejectedInTransaction(t *testing.T) {
 	_, _, err = service.RunQuery(ddlContext(), bases, "", "", req, false, tx)
 	if err == nil || !strings.Contains(err.Error(), "transaction") || !errors.Is(err, service.ErrDDLValidation) {
 		t.Errorf("expected transaction rejection error, got %v", err)
+	}
+
+	_, _, err = service.RunQuery(ddlContext(), bases, "", "", req, true, nil)
+	if err == nil || !strings.Contains(err.Error(), "read-only") || !errors.Is(err, service.ErrDDLValidation) {
+		t.Errorf("expected read-only rejection error, got %v", err)
 	}
 }
 

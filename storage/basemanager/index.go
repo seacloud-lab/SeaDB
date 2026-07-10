@@ -180,14 +180,12 @@ func (table *Table) DeleteIndex(indexID string) error {
 	return nil
 }
 
-// GetTableIndexNames returns all non-obsolete index names across every table in
-// the base.
-func (base *Base) GetTableIndexNames() []string {
+// IndexNameExists reports whether a non-obsolete index has the given name.
+func (base *Base) IndexNameExists(name string) (bool, error) {
 	tables, err := base.GetTables(nil)
 	if err != nil {
-		return nil
+		return false, fmt.Errorf("failed to load tables: %w", err)
 	}
-	var names []string
 	for _, table := range tables {
 		if table.IsDeleted {
 			continue
@@ -196,12 +194,12 @@ func (base *Base) GetTableIndexNames() []string {
 			if index.isObsoletePKIndex() {
 				continue
 			}
-			if index.Name != "" {
-				names = append(names, index.Name)
+			if index.Name != "" && index.Name == name {
+				return true, nil
 			}
 		}
 	}
-	return names
+	return false, nil
 }
 
 func (base *Base) reserveIndexName(name string) error {
@@ -211,13 +209,12 @@ func (base *Base) reserveIndexName(name string) error {
 	if _, ok := base.meta.indexNameAdding[name]; ok {
 		return ErrIndexNameDuplicated
 	}
-	for _, existing := range base.GetTableIndexNames() {
-		if existing == name {
-			return ErrIndexNameDuplicated
-		}
+	exists, err := base.IndexNameExists(name)
+	if err != nil {
+		return err
 	}
-	if base.meta.indexNameAdding == nil {
-		base.meta.indexNameAdding = make(map[string]struct{})
+	if exists {
+		return ErrIndexNameDuplicated
 	}
 	base.meta.indexNameAdding[name] = struct{}{}
 	return nil

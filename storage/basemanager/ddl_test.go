@@ -130,12 +130,12 @@ func TestBaseCreateUpdateDeleteTable(t *testing.T) {
 	}
 	defer base.Close()
 
-	id, err := base.CreateTable("BaseT")
+	id, err := base.CreateTableWithColumns("BaseT", nil)
 	if err != nil {
-		t.Fatalf("CreateTable failed: %v", err)
+		t.Fatalf("CreateTableWithColumns failed: %v", err)
 	}
-	if _, err := base.CreateTable("BaseT"); !errors.Is(err, ErrTableExist) {
-		t.Errorf("duplicate CreateTable: expected ErrTableExist, got %v", err)
+	if _, err := base.CreateTableWithColumns("BaseT", nil); !errors.Is(err, ErrTableExist) {
+		t.Errorf("duplicate CreateTableWithColumns: expected ErrTableExist, got %v", err)
 	}
 
 	if err := base.UpdateTable(id, "BaseT", "BaseTRenamed"); err != nil {
@@ -157,6 +157,78 @@ func TestBaseCreateUpdateDeleteTable(t *testing.T) {
 	}
 	if _, err := base.GetTableByName("BaseTRenamed", true, nil); err == nil {
 		t.Errorf("deleted table should not be reachable by name")
+	}
+}
+
+func TestConcurrentCreateTable(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		withColumns bool
+	}{
+		{name: "empty"},
+		{name: "with columns", withColumns: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseID := uuid.NewString()
+			defer fkv.DropBase(baseID)
+
+			base1, err := GetBase(baseID, true)
+			if err != nil {
+				t.Fatalf("failed to create base: %v", err)
+			}
+			defer base1.Close()
+			base2, err := GetBase(baseID, false)
+			if err != nil {
+				t.Fatalf("failed to reopen base: %v", err)
+			}
+			defer base2.Close()
+
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			create := func(base *Base) {
+				<-start
+				var createErr error
+				if tc.withColumns {
+					_, createErr = base.CreateTableWithColumns("ConcurrentT", []*sqltypes.Column{{Name: "value", Type: "text"}})
+				} else {
+					_, createErr = base.CreateTableWithColumns("ConcurrentT", nil)
+				}
+				results <- createErr
+			}
+			go create(base1)
+			go create(base2)
+			close(start)
+
+			successes := 0
+			duplicates := 0
+			for i := 0; i < 2; i++ {
+				switch err := <-results; {
+				case err == nil:
+					successes++
+				case errors.Is(err, ErrTableExist):
+					duplicates++
+				default:
+					t.Fatalf("concurrent create failed: %v", err)
+				}
+			}
+			if successes != 1 || duplicates != 1 {
+				t.Fatalf("successes = %d, duplicates = %d; want 1 and 1", successes, duplicates)
+			}
+
+			tables, err := base1.GetTables(nil)
+			if err != nil {
+				t.Fatalf("GetTables failed: %v", err)
+			}
+			matches := 0
+			for _, table := range tables {
+				if !table.IsDeleted && table.Name == "ConcurrentT" {
+					matches++
+				}
+			}
+			if matches != 1 {
+				t.Fatalf("found %d tables named ConcurrentT, want 1", matches)
+			}
+		})
 	}
 }
 
@@ -200,21 +272,34 @@ func TestCreateIndexWithName(t *testing.T) {
 	if idx.Name != "named_idx" {
 		t.Errorf("index name = %q, want named_idx", idx.Name)
 	}
+	exists, err := base.IndexNameExists("named_idx")
+	if err != nil {
+		t.Fatalf("IndexNameExists failed: %v", err)
+	}
+	if !exists {
+		t.Errorf("IndexNameExists did not find named_idx")
+	}
+	exists, err = base.IndexNameExists("missing_idx")
+	if err != nil {
+		t.Fatalf("IndexNameExists for missing name failed: %v", err)
+	}
+	if exists {
+		t.Errorf("IndexNameExists found missing_idx")
+	}
 
-	// duplicate index name across the base is rejected
-	if err := table.CreateIndexWithName(ctx, false, []string{"text"}, "named_idx"); !errors.Is(err, ErrIndexNameDuplicated) {
+	table2 := mustCreateTableWithColumns(t, base, "IdxTable2", []*sqltypes.Column{
+		{Name: "text", Type: "text"},
+	})
+	if err := table2.CreateIndexWithName(ctx, false, []string{"text"}, "named_idx"); !errors.Is(err, ErrIndexNameDuplicated) {
 		t.Errorf("duplicate index name: expected ErrIndexNameDuplicated, got %v", err)
 	}
 	if err := table.CreateIndexWithName(ctx, false, []string{"text"}, "_pk"); err == nil {
 		t.Errorf("expected error for reserved index name _pk, got nil")
 	}
 
-	// legacy unnamed path still works (different column set to avoid ErrIndexDuplicated)
-	table2 := mustCreateTableWithColumns(t, base, "IdxTable2", []*sqltypes.Column{
-		{Name: "text", Type: "text"},
-	})
+	// Unnamed indexes remain compatible with the REST index path.
 	if err := table2.CreateIndex(ctx, false, []string{"text"}); err != nil {
-		t.Errorf("legacy CreateIndex failed: %v", err)
+		t.Errorf("CreateIndex failed: %v", err)
 	}
 }
 

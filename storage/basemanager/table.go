@@ -179,53 +179,15 @@ func CreateTable(baseID, tableName string) (string, error) {
 		return "", err
 	}
 	defer base.Close()
-	return base.CreateTable(tableName)
-}
-
-// CreateTable creates a new empty table in the already-open base.
-func (base *Base) CreateTable(tableName string) (string, error) {
-	_, err := base.GetTableByName(tableName, false, nil)
-	if err == nil {
-		return "", ErrTableExist
-	} else if err != ErrTableNotExist {
-		return "", err
-	}
-
-	tableIds, err := getExistTableIds(base)
-	if err != nil {
-		return "", err
-	}
-
-	tableId := utils.Generator4LengthIdWithMap(tableIds)
-
-	table, err := base.NewTable(tableId, tableName, 0)
-	if err != nil {
-		return "", err
-	}
-
-	base.meta.Lock()
-
-	err = table.NewRowSchema()
-	if err != nil {
-		base.meta.Unlock()
-		return "", err
-	}
-
-	err = table.SaveMetadata(true)
-	if err != nil {
-		base.meta.Unlock()
-		return "", err
-	}
-	table.UpdateStats(true)
-
-	base.meta.Unlock()
-
-	return tableId, nil
+	return base.CreateTableWithColumns(tableName, nil)
 }
 
 // CreateTableWithColumns creates a table and its initial columns atomically.
 // Empty columns create a table with only built-in columns.
 func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.Column) (string, error) {
+	base.meta.Lock()
+	defer base.meta.Unlock()
+
 	_, err := base.GetTableByName(tableName, false, nil)
 	if err == nil {
 		return "", ErrTableExist
@@ -272,9 +234,6 @@ func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.C
 		col.Key = utils.Generator4LengthIdWithMap(columnIds)
 		columnIds[col.Key] = struct{}{}
 	}
-
-	base.meta.Lock()
-	defer base.meta.Unlock()
 
 	if err := table.NewRowSchema(); err != nil {
 		return "", err
@@ -355,6 +314,9 @@ func UpdateTable(baseID, tableId, tableName, newTableName string) error {
 
 // UpdateTable renames an existing table in the already-open base.
 func (base *Base) UpdateTable(tableId, tableName, newTableName string) error {
+	base.meta.Lock()
+	defer base.meta.Unlock()
+
 	_, err := base.GetTableByName(newTableName, true, nil)
 	if err == nil {
 		return ErrTableExist
@@ -366,9 +328,6 @@ func (base *Base) UpdateTable(tableId, tableName, newTableName string) error {
 	if err != nil {
 		return err
 	}
-
-	base.meta.Lock()
-	defer base.meta.Unlock()
 
 	table.Name = newTableName
 
