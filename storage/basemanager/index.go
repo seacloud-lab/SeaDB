@@ -91,14 +91,8 @@ func (table *Table) CreateIndexWithName(ctx context.Context, unique bool, column
 		return fmt.Errorf("don't need to create index for _pk")
 	}
 
-	if name != "" {
-		if name == "_pk" {
-			return fmt.Errorf("can't create index named _pk")
-		}
-		if err := table.Base.reserveIndexName(name); err != nil {
-			return err
-		}
-		defer table.Base.releaseIndexName(name)
+	if name == "_pk" {
+		return fmt.Errorf("can't create index named _pk")
 	}
 
 	// In order not to create duplicated indexe when the kind of columns changes, there is no need to check kinds when creating an index.
@@ -114,19 +108,11 @@ func (table *Table) CreateIndexWithName(ctx context.Context, unique bool, column
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
 
-	dmlLog.Lock()
-	for _, task := range dmlLog.taskById {
-		if slices.Compare(task.index.ColumnKeys, toColumnKeys(columns)) == 0 {
-			dmlLog.Unlock()
-			return ErrIndexDuplicated
-		}
-	}
-	dmlLog.Unlock()
-
 	index, rtx, err := table.prepareBuildIndex(dmlLog, unique, name, columns...)
 	if err != nil {
 		return fmt.Errorf("failed to prepare index: %w", err)
 	}
+	defer table.Base.releaseIndex(name, index.Id)
 	defer rtx.Close()
 
 	err = table.buildIndex(ctx, index, rtx)
@@ -198,29 +184,43 @@ func (base *Base) IndexNameExists(name string) (bool, error) {
 	return false, nil
 }
 
-// reserveIndexName serializes named index builds from all entry points in a base.
-func (base *Base) reserveIndexName(name string) error {
-	base.meta.indexNameMutex.Lock()
-	defer base.meta.indexNameMutex.Unlock()
+func (base *Base) reserveIndex(tx fkv.Txn, name string) (string, error) {
+	meta := base.meta
+	meta.indexAddingMutex.Lock()
+	defer meta.indexAddingMutex.Unlock()
 
-	if _, ok := base.meta.indexNameAdding[name]; ok {
-		return ErrIndexNameDuplicated
+	if name != "" {
+		if _, ok := meta.indexNameAdding[name]; ok {
+			return "", ErrIndexNameDuplicated
+		}
+		exists, err := base.IndexNameExists(name)
+		if err != nil {
+			return "", err
+		}
+		if exists {
+			return "", ErrIndexNameDuplicated
+		}
 	}
-	exists, err := base.IndexNameExists(name)
+
+	id, err := generateIndexId(tx, meta.indexIDAdding)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if exists {
-		return ErrIndexNameDuplicated
+	if name != "" {
+		meta.indexNameAdding[name] = struct{}{}
 	}
-	base.meta.indexNameAdding[name] = struct{}{}
-	return nil
+	meta.indexIDAdding[id] = struct{}{}
+	return id, nil
 }
 
-func (base *Base) releaseIndexName(name string) {
-	base.meta.indexNameMutex.Lock()
-	delete(base.meta.indexNameAdding, name)
-	base.meta.indexNameMutex.Unlock()
+func (base *Base) releaseIndex(name, id string) {
+	meta := base.meta
+	meta.indexAddingMutex.Lock()
+	if name != "" {
+		delete(meta.indexNameAdding, name)
+	}
+	delete(meta.indexIDAdding, id)
+	meta.indexAddingMutex.Unlock()
 }
 
 // FindIndexByNameOrID searches every non-deleted table in the base for an index
@@ -273,15 +273,21 @@ func (table *Table) prepareBuildIndex(dmlLog *DMLLog, unique bool, name string, 
 	dmlLog.Lock()
 	defer dmlLog.Unlock()
 
+	for _, task := range dmlLog.taskById {
+		if slices.Compare(task.index.ColumnKeys, toColumnKeys(columns)) == 0 {
+			return nil, nil, ErrIndexDuplicated
+		}
+	}
+
 	rtx, err := table.Base.NewReadTx()
 	if err != nil {
 		return nil, nil, err
 	}
 
-	id, err := generateIndexId(rtx, dmlLog.taskById)
+	id, err := table.Base.reserveIndex(rtx, name)
 	if err != nil {
 		rtx.Close()
-		return nil, nil, fmt.Errorf("failed to generate index id: %w", err)
+		return nil, nil, err
 	}
 
 	index := Index{Id: id, Name: name, columns: columns}
@@ -429,15 +435,15 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 	return nil
 }
 
-// generateIndexId additionally checks whether there is a record in taskById to avoid conflicts with other index IDs that are currently being created.
-func generateIndexId(tx fkv.Txn, taskById map[string]*IndexTask) (string, error) {
+// generateIndexId excludes IDs reserved by in-progress builds before checking stored index keys.
+func generateIndexId(tx fkv.Txn, indexIDAdding map[string]struct{}) (string, error) {
 	for i := 0; i < 20; i++ {
 		num, err := rand.Int(rand.Reader, big.NewInt(14776336)) // 62 ** 4
 		if err != nil {
 			return "", fmt.Errorf("failed to get randoms: %w", err)
 		}
 		indexId := fmt.Sprintf("%04s", num.Text(62))
-		if _, ok := taskById[indexId]; ok {
+		if _, ok := indexIDAdding[indexId]; ok {
 			continue
 		}
 

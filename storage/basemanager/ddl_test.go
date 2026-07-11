@@ -393,7 +393,7 @@ func TestDropIndexByNameOrID(t *testing.T) {
 	}
 }
 
-func TestReserveIndexName(t *testing.T) {
+func TestReserveIndex(t *testing.T) {
 	baseID := uuid.NewString()
 	defer fkv.DropBase(baseID)
 
@@ -403,15 +403,40 @@ func TestReserveIndexName(t *testing.T) {
 	}
 	defer base.Close()
 
-	if err := base.reserveIndexName("reserved_idx"); err != nil {
-		t.Fatalf("reserve index name failed: %v", err)
+	rtx, err := base.NewReadTx()
+	if err != nil {
+		t.Fatalf("create read transaction failed: %v", err)
 	}
-	if err := base.reserveIndexName("reserved_idx"); !errors.Is(err, ErrIndexNameDuplicated) {
+	defer rtx.Close()
+
+	id, err := base.reserveIndex(rtx, "reserved_idx")
+	if err != nil {
+		t.Fatalf("reserve index failed: %v", err)
+	}
+	if _, err := base.reserveIndex(rtx, "reserved_idx"); !errors.Is(err, ErrIndexNameDuplicated) {
 		t.Fatalf("duplicate reserve: expected ErrIndexNameDuplicated, got %v", err)
 	}
-	base.releaseIndexName("reserved_idx")
-	if err := base.reserveIndexName("reserved_idx"); err != nil {
+
+	base.meta.indexAddingMutex.Lock()
+	_, nameReserved := base.meta.indexNameAdding["reserved_idx"]
+	_, idReserved := base.meta.indexIDAdding[id]
+	base.meta.indexAddingMutex.Unlock()
+	if !nameReserved || !idReserved {
+		t.Fatalf("reservation missing: name=%t id=%t", nameReserved, idReserved)
+	}
+
+	base.releaseIndex("reserved_idx", id)
+	base.meta.indexAddingMutex.Lock()
+	_, nameReserved = base.meta.indexNameAdding["reserved_idx"]
+	_, idReserved = base.meta.indexIDAdding[id]
+	base.meta.indexAddingMutex.Unlock()
+	if nameReserved || idReserved {
+		t.Fatalf("reservation not released: name=%t id=%t", nameReserved, idReserved)
+	}
+
+	id, err = base.reserveIndex(rtx, "reserved_idx")
+	if err != nil {
 		t.Fatalf("reserve after release failed: %v", err)
 	}
-	base.releaseIndexName("reserved_idx")
+	base.releaseIndex("reserved_idx", id)
 }
