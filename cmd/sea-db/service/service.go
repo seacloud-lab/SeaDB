@@ -94,6 +94,8 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err  error
 	)
 
+	outputAccessLog := true
+
 	if fn.name != "PING" {
 		inFlightRequestNum.WithLabelValues(fn.name, r.Method).Inc()
 		defer inFlightRequestNum.WithLabelValues(fn.name, r.Method).Dec()
@@ -137,7 +139,9 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			user, err = auth.Verify(r.Context(), token, uuid, true)
 		}
 		defer func() {
-			logAccessInfo(start, r, user, uuid, fn.name, requestStatus)
+			if outputAccessLog {
+				logAccessInfo(start, r, user, uuid, fn.name, requestStatus)
+			}
 		}()
 		if err != nil {
 			w.WriteHeader(http.StatusForbidden)
@@ -168,6 +172,11 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(option.General.RequestTimeout)*time.Second)
 		defer cancel()
 		r = r.WithContext(ctx)
+	}
+
+	// The access log is printed when the SQL is executed, so there's no need to print it again here.
+	if fn.name == "EXEC SQL" {
+		outputAccessLog = false
 	}
 
 	appErr := fn.fn(w, r)
