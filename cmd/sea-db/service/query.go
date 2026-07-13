@@ -432,7 +432,7 @@ func writeResponse(writer http.ResponseWriter, success bool, meta *sqltypes.Outp
 // This is only the case when this method is called in a SQL transaction.
 func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, req *QueryRequest, onlySelect bool, tx fkv.Txn) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
 	if isDDLStatement(req.Node) {
-		return runDDL(ctx, bases, token, req.Node, onlySelect, tx)
+		return runDDL(ctx, bases, req.Node, onlySelect, tx)
 	}
 	switch req.Node.(type) {
 	case *ast.InsertStmt, *ast.UpdateStmt, *ast.DeleteStmt:
@@ -494,7 +494,7 @@ func runDML(ctx context.Context, bases *optimizer.Bases, token, uid string, req 
 	return new(sqltypes.OutputMetadata), nil, nil
 }
 
-func runDDL(ctx context.Context, bases *optimizer.Bases, token string, node ast.Node, onlySelect bool, tx fkv.Txn) (*sqltypes.OutputMetadata, []byte, error) {
+func runDDL(ctx context.Context, bases *optimizer.Bases, node ast.Node, onlySelect bool, tx fkv.Txn) (*sqltypes.OutputMetadata, []byte, error) {
 	if tx != nil {
 		return nil, nil, newDDLCheckError("DDL statements are not allowed in a transaction")
 	}
@@ -510,7 +510,7 @@ func runDDL(ctx context.Context, bases *optimizer.Bases, token string, node ast.
 	if kvBase == nil {
 		return nil, nil, fmt.Errorf("no base resolved for DDL statement: %w", ErrInsertBaseNotExist)
 	}
-	data, err := handleDDL(ctx, kvBase, node, token)
+	data, err := handleDDL(ctx, kvBase, node)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -790,7 +790,7 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 		cols[col] = struct{}{}
 	}
 
-	taskID, err := addIndex(r.Context(), uuid, "", req.TableID, req.Columns, req.Sync, req.Unique, req.Name)
+	taskID, err := addIndex(r.Context(), uuid, req.TableID, req.Columns, req.Sync, req.Unique, req.Name)
 	if err != nil {
 		switch {
 		case errors.Is(err, basemanager.ErrBaseNotExist):
@@ -835,7 +835,7 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []string, isSync, unique bool, name string) (string, error) {
+func addIndex(ctx context.Context, uuid, tableID string, columnNames []string, isSync, unique bool, name string) (string, error) {
 	kvBase, err := basemanager.GetBase(uuid, false)
 	if err != nil {
 		return "", fmt.Errorf("failed to get kv base %s: %w", uuid, err)
@@ -862,7 +862,7 @@ func addIndex(ctx context.Context, uuid, token, tableID string, columnNames []st
 		return "", nil
 	}
 
-	task := worker.NewIndexTask(token, uuid, tableID, columnNames, unique, name)
+	task := worker.NewIndexTask(uuid, tableID, columnNames, unique, name)
 	err = worker.IndexBuilderPool.Enqueue(task)
 	if err != nil {
 		return "", err

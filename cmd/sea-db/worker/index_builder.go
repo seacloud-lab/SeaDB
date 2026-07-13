@@ -28,7 +28,6 @@ var (
 // It should be read-only after created.
 type IndexTask struct {
 	ID          string
-	Token       string
 	BaseID      string
 	TableID     string
 	ColumnNames []string
@@ -40,10 +39,9 @@ type IndexTask struct {
 
 type IndexTaskStatus string
 
-func NewIndexTask(token, baseID, tableID string, columnNames []string, unique bool, name string) *IndexTask {
+func NewIndexTask(baseID, tableID string, columnNames []string, unique bool, name string) *IndexTask {
 	task := new(IndexTask)
 	task.ID = uuid.NewString()
-	task.Token = token
 	task.BaseID = baseID
 	task.TableID = tableID
 	task.ColumnNames = columnNames

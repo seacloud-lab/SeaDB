@@ -163,8 +163,8 @@ func (table *Table) DeleteIndex(indexID string) error {
 }
 
 // IndexNameExists reports whether a non-obsolete index has the given name.
-func (base *Base) IndexNameExists(name string) (bool, error) {
-	tables, err := base.GetTables(nil)
+func (base *Base) IndexNameExists(name string, tx fkv.Txn) (bool, error) {
+	tables, err := base.GetTables(tx)
 	if err != nil {
 		return false, fmt.Errorf("failed to load tables: %w", err)
 	}
@@ -193,7 +193,7 @@ func (base *Base) reserveIndex(tx fkv.Txn, name string) (string, error) {
 		if _, ok := meta.indexNameAdding[name]; ok {
 			return "", ErrIndexNameDuplicated
 		}
-		exists, err := base.IndexNameExists(name)
+		exists, err := base.IndexNameExists(name, tx)
 		if err != nil {
 			return "", err
 		}

@@ -51,7 +51,7 @@ func isDDLStatement(node ast.Node) bool {
 }
 
 // handleDDL routes DDL AST nodes to basemanager metadata operations.
-func handleDDL(ctx context.Context, kvBase *basemanager.Base, node ast.Node, token string) ([]byte, error) {
+func handleDDL(ctx context.Context, kvBase *basemanager.Base, node ast.Node) ([]byte, error) {
 	user, ok := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !ok || user == nil {
 		return nil, errors.New("missing user info in context")
@@ -65,7 +65,7 @@ func handleDDL(ctx context.Context, kvBase *basemanager.Base, node ast.Node, tok
 	case *ast.AlterTableStmt:
 		return nil, handleAlterTable(kvBase, user, stmt)
 	case *ast.CreateIndexStmt:
-		return handleCreateIndex(ctx, kvBase, user, stmt, token)
+		return handleCreateIndex(kvBase, user, stmt)
 	case *ast.DropIndexStmt:
 		return nil, handleDropIndex(kvBase, user, stmt)
 	default:
@@ -256,7 +256,7 @@ func handleAlterTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.
 	}
 }
 
-func handleCreateIndex(ctx context.Context, kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.CreateIndexStmt, token string) ([]byte, error) {
+func handleCreateIndex(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.CreateIndexStmt) ([]byte, error) {
 	if err := validateTableName(stmt.Table); err != nil {
 		return nil, err
 	}
@@ -287,7 +287,7 @@ func handleCreateIndex(ctx context.Context, kvBase *basemanager.Base, user *util
 		}
 	}
 
-	exists, err := kvBase.IndexNameExists(stmt.IndexName)
+	exists, err := kvBase.IndexNameExists(stmt.IndexName, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +301,7 @@ func handleCreateIndex(ctx context.Context, kvBase *basemanager.Base, user *util
 		return nil, optimizer.NewCheckError(basemanager.ErrIndexDuplicated)
 	}
 
-	task := worker.NewIndexTask(token, kvBase.ID, table.Id, stmt.Columns, stmt.Unique, stmt.IndexName)
+	task := worker.NewIndexTask(kvBase.ID, table.Id, stmt.Columns, stmt.Unique, stmt.IndexName)
 	if err := worker.IndexBuilderPool.Enqueue(task); err != nil {
 		// The queue check catches same-name builds that are not persisted yet.
 		if stmt.IfNotExists && errors.Is(err, basemanager.ErrIndexNameDuplicated) {

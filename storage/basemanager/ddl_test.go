@@ -272,14 +272,14 @@ func TestCreateIndexWithName(t *testing.T) {
 	if idx.Name != "named_idx" {
 		t.Errorf("index name = %q, want named_idx", idx.Name)
 	}
-	exists, err := base.IndexNameExists("named_idx")
+	exists, err := base.IndexNameExists("named_idx", nil)
 	if err != nil {
 		t.Fatalf("IndexNameExists failed: %v", err)
 	}
 	if !exists {
 		t.Errorf("IndexNameExists did not find named_idx")
 	}
-	exists, err = base.IndexNameExists("missing_idx")
+	exists, err = base.IndexNameExists("missing_idx", nil)
 	if err != nil {
 		t.Fatalf("IndexNameExists for missing name failed: %v", err)
 	}
