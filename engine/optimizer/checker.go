@@ -110,6 +110,11 @@ type CheckError struct {
 	err error
 }
 
+// NewCheckError marks an input validation error.
+func NewCheckError(err error) CheckError {
+	return CheckError{err: err}
+}
+
 func (err CheckError) Error() string {
 	return err.err.Error()
 }

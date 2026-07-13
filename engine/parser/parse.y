@@ -59,6 +59,41 @@ node ast.Node
     on "ON"
     inner "INNER"
 
+    createKwd "CREATE"
+    tableKwd "TABLE"
+    dropKwd "DROP"
+    alterKwd "ALTER"
+    columnKwd "COLUMN"
+    renameKwd "RENAME"
+    toKwd "TO"
+    existsKwd "EXISTS"
+    indexKwd "INDEX"
+    uniqueKwd "UNIQUE"
+    primaryKwd "PRIMARY"
+    keyKwd "KEY"
+    defaultKwd "DEFAULT"
+    doubleKwd "DOUBLE"
+    precisionKwd "PRECISION"
+    varcharKwd "VARCHAR"
+    charKwd "CHAR"
+    integerKwd "INTEGER"
+    bigintKwd "BIGINT"
+    smallintKwd "SMALLINT"
+    int2Kwd "INT2"
+    int4Kwd "INT4"
+    int8Kwd "INT8"
+    int64Kwd "INT64"
+    realKwd "REAL"
+    float4Kwd "FLOAT4"
+    float8Kwd "FLOAT8"
+    float32Kwd "FLOAT32"
+    float64Kwd "FLOAT64"
+    booleanKwd "BOOLEAN"
+    boolKwd "BOOL"
+    timestampKwd "TIMESTAMP"
+    timestamptzKwd "TIMESTAMPTZ"
+    datetimeKwd "DATETIME"
+
     abs "ABS"
     add "ADD"
     ceiling "CEILING"
@@ -184,6 +219,9 @@ node ast.Node
     FieldAsName
     Identifier
     LikeEscapeOpt
+    DataType
+    SQLDataType
+    DDLIndexNameOrID
 
 %type <literal>
     Order
@@ -201,6 +239,9 @@ node ast.Node
     StringList
     NumberList
     BoolList
+    DDLUniqueOpt
+    ColumnDefList
+    ColumnDefListOpt
 
 %type <node>
     StatementList
@@ -248,6 +289,17 @@ node ast.Node
     StatFuncExpr
     LogicFuncExpr
     FinancialExpr
+
+    CreateTableStmt
+    DropTableStmt
+    AlterTableStmt
+    CreateIndexStmt
+    DropIndexStmt
+    RenameTableAction
+    AddColumnAction
+    DropColumnAction
+    RenameColumnAction
+    ColumnDef
 
 %precedence empty
 %left pipes
@@ -306,6 +358,11 @@ Statement:
 |   DeleteStmt
 |   BEGINStmt
 |   COMMITStmt
+|   CreateTableStmt
+|   DropTableStmt
+|   AlterTableStmt
+|   CreateIndexStmt
+|   DropIndexStmt
 
 BEGINStmt:
     "BEGIN"
@@ -1741,6 +1798,248 @@ InOrNot:
 |   "NOT" "IN"
     {
         $$ = false
+    }
+
+CreateTableStmt:
+    "CREATE" "TABLE" TableName ColumnDefListOpt
+    {
+        $$ = &ast.CreateTableStmt{
+            Table:   $3.(*ast.TableName),
+            Columns: $4.([]*ast.ColumnDef),
+        }
+    }
+|   "CREATE" "TABLE" DDLIfNotExists TableName ColumnDefListOpt
+    {
+        $$ = &ast.CreateTableStmt{
+            IfNotExists: true,
+            Table:       $4.(*ast.TableName),
+            Columns:     $5.([]*ast.ColumnDef),
+        }
+    }
+
+DDLIfNotExists:
+    "IF" "NOT" "EXISTS"
+
+DDLIfExists:
+    "IF" "EXISTS"
+
+ColumnDefListOpt:
+    /* empty */
+    {
+        $$ = []*ast.ColumnDef{}
+    }
+|   '(' ColumnDefList ')'
+    {
+        $$ = $2.([]*ast.ColumnDef)
+    }
+
+ColumnDefList:
+    ColumnDef
+    {
+        $$ = []*ast.ColumnDef{$1.(*ast.ColumnDef)}
+    }
+|   ColumnDefList ',' ColumnDef
+    {
+        $$ = append($1.([]*ast.ColumnDef), $3.(*ast.ColumnDef))
+    }
+
+ColumnDef:
+    Identifier DataType ColumnConstraintList
+    {
+        $$ = &ast.ColumnDef{Name: $1, DataType: $2}
+    }
+
+ColumnConstraintList:
+    /* empty */
+|   ColumnConstraintList ColumnConstraint
+
+ColumnConstraint:
+    "NOT" "NULL"
+    {
+        yylex.Error("NOT NULL constraint is not supported")
+        return -1
+    }
+|   "PRIMARY" "KEY"
+    {
+        yylex.Error("PRIMARY KEY constraint is not supported")
+        return -1
+    }
+|   "DEFAULT" Literal
+    {
+        yylex.Error("DEFAULT constraint is not supported")
+        return -1
+    }
+|   "DEFAULT" Identifier
+    {
+        yylex.Error("DEFAULT constraint is not supported")
+        return -1
+    }
+
+DataType:
+    Identifier
+    {
+        $$ = $1
+    }
+|   Identifier '(' intLit ')'
+    {
+        $$ = $1
+    }
+|   SQLDataType
+    {
+        $$ = $1
+    }
+|   "VARCHAR" '(' intLit ')'
+    {
+        $$ = $1
+    }
+|   "CHAR" '(' intLit ')'
+    {
+        $$ = $1
+    }
+|   "DOUBLE" "PRECISION"
+    {
+        $$ = "double precision"
+    }
+
+SQLDataType:
+    "TEXT"
+|   "VARCHAR"
+|   "CHAR"
+|   "INTEGER"
+|   "INT"
+|   "BIGINT"
+|   "SMALLINT"
+|   "INT2"
+|   "INT4"
+|   "INT8"
+|   "INT64"
+|   "REAL"
+|   "FLOAT4"
+|   "FLOAT8"
+|   "FLOAT32"
+|   "FLOAT64"
+|   "DOUBLE"
+|   "BOOLEAN"
+|   "BOOL"
+|   "DATE"
+|   "TIMESTAMP"
+|   "TIMESTAMPTZ"
+|   "DATETIME"
+
+DropTableStmt:
+    "DROP" "TABLE" TableName
+    {
+        $$ = &ast.DropTableStmt{Table: $3.(*ast.TableName)}
+    }
+|   "DROP" "TABLE" DDLIfExists TableName
+    {
+        $$ = &ast.DropTableStmt{IfExists: true, Table: $4.(*ast.TableName)}
+    }
+
+AlterTableStmt:
+    "ALTER" "TABLE" TableName RenameTableAction
+    {
+        $$ = &ast.AlterTableStmt{Table: $3.(*ast.TableName), Action: $4.(ast.AlterTableAction)}
+    }
+|   "ALTER" "TABLE" TableName AddColumnAction
+    {
+        $$ = &ast.AlterTableStmt{Table: $3.(*ast.TableName), Action: $4.(ast.AlterTableAction)}
+    }
+|   "ALTER" "TABLE" TableName DropColumnAction
+    {
+        $$ = &ast.AlterTableStmt{Table: $3.(*ast.TableName), Action: $4.(ast.AlterTableAction)}
+    }
+|   "ALTER" "TABLE" TableName RenameColumnAction
+    {
+        $$ = &ast.AlterTableStmt{Table: $3.(*ast.TableName), Action: $4.(ast.AlterTableAction)}
+    }
+
+RenameTableAction:
+    "RENAME" "TO" TableName
+    {
+        $$ = &ast.RenameTableAction{NewName: $3.(*ast.TableName)}
+    }
+
+AddColumnAction:
+    "ADD" "COLUMN" Identifier DataType
+    {
+        $$ = &ast.AddColumnAction{
+            Column: &ast.ColumnDef{Name: $3, DataType: $4},
+        }
+    }
+|   "ADD" "COLUMN" DDLIfNotExists Identifier DataType
+    {
+        $$ = &ast.AddColumnAction{
+            IfNotExists: true,
+            Column:      &ast.ColumnDef{Name: $4, DataType: $5},
+        }
+    }
+
+DropColumnAction:
+    "DROP" "COLUMN" Identifier
+    {
+        $$ = &ast.DropColumnAction{ColumnName: $3}
+    }
+|   "DROP" "COLUMN" DDLIfExists Identifier
+    {
+        $$ = &ast.DropColumnAction{IfExists: true, ColumnName: $4}
+    }
+
+RenameColumnAction:
+    "RENAME" "COLUMN" Identifier "TO" Identifier
+    {
+        $$ = &ast.RenameColumnAction{OldName: $3, NewName: $5}
+    }
+
+CreateIndexStmt:
+    "CREATE" DDLUniqueOpt "INDEX" Identifier "ON" TableName '(' ColumnList ')'
+    {
+        $$ = &ast.CreateIndexStmt{
+            Unique:      $2.(bool),
+            IndexName:   $4,
+            Table:       $6.(*ast.TableName),
+            Columns:     $8.([]string),
+        }
+    }
+|   "CREATE" DDLUniqueOpt "INDEX" DDLIfNotExists Identifier "ON" TableName '(' ColumnList ')'
+    {
+        $$ = &ast.CreateIndexStmt{
+            Unique:      $2.(bool),
+            IfNotExists: true,
+            IndexName:   $5,
+            Table:       $7.(*ast.TableName),
+            Columns:     $9.([]string),
+        }
+    }
+
+DDLUniqueOpt:
+    /* empty */
+    {
+        $$ = false
+    }
+|   "UNIQUE"
+    {
+        $$ = true
+    }
+
+DropIndexStmt:
+    "DROP" "INDEX" DDLIndexNameOrID
+    {
+        $$ = &ast.DropIndexStmt{IndexName: $3}
+    }
+|   "DROP" "INDEX" DDLIfExists DDLIndexNameOrID
+    {
+        $$ = &ast.DropIndexStmt{IfExists: true, IndexName: $4}
+    }
+
+DDLIndexNameOrID:
+    Identifier
+    {
+        $$ = $1
+    }
+|   StringLiteral
+    {
+        $$ = $1.(*ast.ValueExpr).V.(string)
     }
 
 %%

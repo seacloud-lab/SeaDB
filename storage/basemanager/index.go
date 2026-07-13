@@ -28,11 +28,14 @@ const (
 var (
 	ErrIndexDuplicated      = fmt.Errorf("duplicated index")
 	ErrIndexEntryDuplicated = fmt.Errorf("duplicated index entry")
+	ErrIndexNotExist        = fmt.Errorf("index does not exist")
+	ErrIndexNameDuplicated  = fmt.Errorf("duplicated index name")
 )
 
 // Index contains metadata for a index
 type Index struct {
-	Id string `json:"id"`
+	Id   string `json:"id"`
+	Name string `json:"name"`
 	// ColumnKeys are indexed columns in indexed order
 	ColumnKeys []string `json:"columns"`
 	// ColumnKinds is Kind slice of ColumnKeys
@@ -67,11 +70,17 @@ func (table *Table) GetIndexes(mode IndexMatchMode, columnKeys ...string) []*Ind
 // CreateIndex creates an index on the given columns.
 // If the index already exists, it returns an error.
 func (table *Table) CreateIndex(ctx context.Context, unique bool, columnNames []string) error {
+	return table.CreateIndexWithName(ctx, unique, columnNames, "")
+}
+
+// CreateIndexWithName creates an index on the given columns with an optional
+// user-defined name. When name is empty the index is unnamed.
+func (table *Table) CreateIndexWithName(ctx context.Context, unique bool, columnNames []string, name string) error {
 	columns := make([]*sqltypes.Column, len(columnNames))
-	for i, name := range columnNames {
+	for i, columnName := range columnNames {
 		var ok bool
-		if columns[i], ok = table.ColumnsByName[name]; !ok {
-			return fmt.Errorf("failed to create index: undefined column: %q", name)
+		if columns[i], ok = table.ColumnsByName[columnName]; !ok {
+			return fmt.Errorf("failed to create index: undefined column: %q", columnName)
 		}
 		if columns[i].Kind == sqltypes.KindSlice && unique {
 			return fmt.Errorf("cannot create unique index for list types")
@@ -80,6 +89,10 @@ func (table *Table) CreateIndex(ctx context.Context, unique bool, columnNames []
 
 	if len(columnNames) == 1 && columnNames[0] == "_pk" {
 		return fmt.Errorf("don't need to create index for _pk")
+	}
+
+	if name == "_pk" {
+		return fmt.Errorf("can't create index named _pk")
 	}
 
 	// In order not to create duplicated indexe when the kind of columns changes, there is no need to check kinds when creating an index.
@@ -95,19 +108,11 @@ func (table *Table) CreateIndex(ctx context.Context, unique bool, columnNames []
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
 
-	dmlLog.Lock()
-	for _, task := range dmlLog.taskById {
-		if slices.Compare(task.index.ColumnKeys, toColumnKeys(columns)) == 0 {
-			dmlLog.Unlock()
-			return ErrIndexDuplicated
-		}
-	}
-	dmlLog.Unlock()
-
-	index, rtx, err := table.prepareBuildIndex(dmlLog, unique, columns...)
+	index, rtx, err := table.prepareBuildIndex(dmlLog, unique, name, columns...)
 	if err != nil {
 		return fmt.Errorf("failed to prepare index: %w", err)
 	}
+	defer table.Base.releaseIndex(name, index.Id)
 	defer rtx.Close()
 
 	err = table.buildIndex(ctx, index, rtx)
@@ -157,23 +162,135 @@ func (table *Table) DeleteIndex(indexID string) error {
 	return nil
 }
 
-func (table *Table) prepareBuildIndex(dmlLog *DMLLog, unique bool, columns ...*sqltypes.Column) (*Index, fkv.Txn, error) {
+// IndexNameExists reports whether a non-obsolete index has the given name.
+func (base *Base) IndexNameExists(name string, tx fkv.Txn) (bool, error) {
+	tables, err := base.GetTables(tx)
+	if err != nil {
+		return false, fmt.Errorf("failed to load tables: %w", err)
+	}
+	for _, table := range tables {
+		if table.IsDeleted {
+			continue
+		}
+		for _, index := range table.Indexes {
+			if index.isObsoletePKIndex() {
+				continue
+			}
+			if index.Name != "" && index.Name == name {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func (base *Base) reserveIndex(tx fkv.Txn, name string) (string, error) {
+	meta := base.meta
+	meta.indexAddingMutex.Lock()
+	defer meta.indexAddingMutex.Unlock()
+
+	if name != "" {
+		if _, ok := meta.indexNameAdding[name]; ok {
+			return "", ErrIndexNameDuplicated
+		}
+		exists, err := base.IndexNameExists(name, tx)
+		if err != nil {
+			return "", err
+		}
+		if exists {
+			return "", ErrIndexNameDuplicated
+		}
+	}
+
+	id, err := generateIndexId(tx, meta.indexIDAdding)
+	if err != nil {
+		return "", err
+	}
+	if name != "" {
+		meta.indexNameAdding[name] = struct{}{}
+	}
+	meta.indexIDAdding[id] = struct{}{}
+	return id, nil
+}
+
+func (base *Base) releaseIndex(name, id string) {
+	meta := base.meta
+	meta.indexAddingMutex.Lock()
+	if name != "" {
+		delete(meta.indexNameAdding, name)
+	}
+	delete(meta.indexIDAdding, id)
+	meta.indexAddingMutex.Unlock()
+}
+
+// FindIndexByNameOrID searches every non-deleted table in the base for an index
+// matching nameOrID by Name first, then by Id when no name matches.
+func (base *Base) FindIndexByNameOrID(nameOrID string) (owner *Table, indexID string, matches int, err error) {
+	tables, err := base.GetTables(nil)
+	if err != nil {
+		return nil, "", 0, fmt.Errorf("failed to load tables: %w", err)
+	}
+
+	for _, table := range tables {
+		if table.IsDeleted {
+			continue
+		}
+		for _, index := range table.Indexes {
+			if index.isObsoletePKIndex() {
+				continue
+			}
+			if index.Name != "" && index.Name == nameOrID {
+				matches++
+				owner = table
+				indexID = index.Id
+			}
+		}
+	}
+	if matches > 0 {
+		return owner, indexID, matches, nil
+	}
+
+	for _, table := range tables {
+		if table.IsDeleted {
+			continue
+		}
+		for _, index := range table.Indexes {
+			if index.isObsoletePKIndex() {
+				continue
+			}
+			if index.Id == nameOrID {
+				matches++
+				owner = table
+				indexID = index.Id
+			}
+		}
+	}
+	return owner, indexID, matches, nil
+}
+
+func (table *Table) prepareBuildIndex(dmlLog *DMLLog, unique bool, name string, columns ...*sqltypes.Column) (*Index, fkv.Txn, error) {
 	// Acquire the write lock of the DMLLog, this operation will block until no DML operations are being executed.
 	dmlLog.Lock()
 	defer dmlLog.Unlock()
+
+	for _, task := range dmlLog.taskById {
+		if slices.Compare(task.index.ColumnKeys, toColumnKeys(columns)) == 0 {
+			return nil, nil, ErrIndexDuplicated
+		}
+	}
 
 	rtx, err := table.Base.NewReadTx()
 	if err != nil {
 		return nil, nil, err
 	}
 
-	id, err := generateIndexId(rtx, dmlLog.taskById)
+	id, err := table.Base.reserveIndex(rtx, name)
 	if err != nil {
 		rtx.Close()
-		return nil, nil, fmt.Errorf("failed to generate index id: %w", err)
+		return nil, nil, err
 	}
 
-	index := Index{Id: id, columns: columns}
+	index := Index{Id: id, Name: name, columns: columns}
 	index.ColumnKeys = make([]string, len(columns))
 	index.ColumnKinds = make([]sqltypes.Kind, len(columns))
 	index.Unique = unique
@@ -318,15 +435,15 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 	return nil
 }
 
-// generateIndexId additionally checks whether there is a record in taskById to avoid conflicts with other index IDs that are currently being created.
-func generateIndexId(tx fkv.Txn, taskById map[string]*IndexTask) (string, error) {
+// generateIndexId excludes IDs reserved by in-progress builds before checking stored index keys.
+func generateIndexId(tx fkv.Txn, indexIDAdding map[string]struct{}) (string, error) {
 	for i := 0; i < 20; i++ {
 		num, err := rand.Int(rand.Reader, big.NewInt(14776336)) // 62 ** 4
 		if err != nil {
 			return "", fmt.Errorf("failed to get randoms: %w", err)
 		}
 		indexId := fmt.Sprintf("%04s", num.Text(62))
-		if _, ok := taskById[indexId]; ok {
+		if _, ok := indexIDAdding[indexId]; ok {
 			continue
 		}
 

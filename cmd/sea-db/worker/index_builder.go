@@ -28,25 +28,25 @@ var (
 // It should be read-only after created.
 type IndexTask struct {
 	ID          string
-	Token       string
 	BaseID      string
 	TableID     string
 	ColumnNames []string
 	Unique      bool
+	Name        string
 	UpdatedAt   int64
 	Status      IndexTaskStatus
 }
 
 type IndexTaskStatus string
 
-func NewIndexTask(token, baseID, tableID string, columnNames []string, unique bool) *IndexTask {
+func NewIndexTask(baseID, tableID string, columnNames []string, unique bool, name string) *IndexTask {
 	task := new(IndexTask)
 	task.ID = uuid.NewString()
-	task.Token = token
 	task.BaseID = baseID
 	task.TableID = tableID
 	task.ColumnNames = columnNames
 	task.Unique = unique
+	task.Name = name
 	task.UpdatedAt = time.Now().Unix()
 	task.Status = IndexTaskWaiting
 	return task
@@ -145,10 +145,13 @@ func (builder *IndexBuilder) Check(obj worker_pool.Task) error {
 	defer builder.mutex.Unlock()
 
 	for _, t := range builder.tasks {
-		if t.compare(task) != 0 {
+		if t.Status == IndexTaskSuccess || t.Status == IndexTaskFailure {
 			continue
 		}
-		if t.Status == IndexTaskSuccess || t.Status == IndexTaskFailure {
+		if task.Name != "" && t.BaseID == task.BaseID && t.Name == task.Name {
+			return bm.ErrIndexNameDuplicated
+		}
+		if t.compare(task) != 0 {
 			continue
 		}
 		return ErrTaskAlreadyRunning
@@ -198,7 +201,7 @@ func (builder *IndexBuilder) buildIndex(ctx context.Context, task *IndexTask) er
 	if err != nil {
 		return fmt.Errorf("failed to get table %s from kv base %s: %w", task.TableID, task.BaseID, err)
 	}
-	err = table.CreateIndex(ctx, task.Unique, task.ColumnNames)
+	err = table.CreateIndexWithName(ctx, task.Unique, task.ColumnNames, task.Name)
 	if err != nil {
 		return fmt.Errorf("failed to create index: %w", err)
 	}

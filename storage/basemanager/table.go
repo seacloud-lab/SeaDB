@@ -179,12 +179,26 @@ func CreateTable(baseID, tableName string) (string, error) {
 		return "", err
 	}
 	defer base.Close()
+	return base.CreateTableWithColumns(tableName, nil)
+}
 
-	_, err = base.GetTableByName(tableName, false, nil)
+// CreateTableWithColumns creates a table and its initial columns atomically.
+// Empty columns create a table with only built-in columns.
+func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.Column) (string, error) {
+	_, err := base.GetTableByName(tableName, false, nil)
 	if err == nil {
 		return "", ErrTableExist
 	} else if err != ErrTableNotExist {
 		return "", err
+	}
+
+	for _, col := range columns {
+		if col.Name == "" {
+			return "", fmt.Errorf("column name is empty")
+		}
+		if !verifyColumnType(col.Type) {
+			return "", fmt.Errorf("column %s has unsupported type %s", col.Name, col.Type)
+		}
 	}
 
 	tableIds, err := getExistTableIds(base)
@@ -199,22 +213,42 @@ func CreateTable(baseID, tableName string) (string, error) {
 		return "", err
 	}
 
-	base.meta.Lock()
+	// Assign a unique key to each column and reject duplicate names before
+	// anything is persisted.
+	columnIds := map[string]struct{}{}
+	for _, col := range table.Columns {
+		columnIds[col.Key] = struct{}{}
+	}
+	seen := map[string]struct{}{}
+	for _, col := range columns {
+		if _, ok := table.ColumnsByName[col.Name]; ok {
+			return "", fmt.Errorf("column %s already exist in table %s", col.Name, tableName)
+		}
+		if _, dup := seen[col.Name]; dup {
+			return "", fmt.Errorf("column %s already exist in table %s", col.Name, tableName)
+		}
+		seen[col.Name] = struct{}{}
+		col.Key = utils.Generator4LengthIdWithMap(columnIds)
+		columnIds[col.Key] = struct{}{}
+	}
 
-	err = table.NewRowSchema()
-	if err != nil {
-		base.meta.Unlock()
+	base.meta.Lock()
+	defer base.meta.Unlock()
+
+	if err := table.NewRowSchema(); err != nil {
 		return "", err
 	}
 
-	err = table.SaveMetadata(true)
-	if err != nil {
-		base.meta.Unlock()
+	if len(columns) > 0 {
+		if err := table.addColumns(columns, true); err != nil {
+			return "", err
+		}
+	}
+
+	if err := table.SaveMetadata(true); err != nil {
 		return "", err
 	}
 	table.UpdateStats(true)
-
-	base.meta.Unlock()
 
 	return tableId, nil
 }
@@ -241,7 +275,11 @@ func DeleteTable(baseID, tableId, tableName string) error {
 		return err
 	}
 	defer base.Close()
+	return base.DeleteTable(tableId, tableName)
+}
 
+// DeleteTable deletes an existing table in the already-open base.
+func (base *Base) DeleteTable(tableId, tableName string) error {
 	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
@@ -271,8 +309,12 @@ func UpdateTable(baseID, tableId, tableName, newTableName string) error {
 		return err
 	}
 	defer base.Close()
+	return base.UpdateTable(tableId, tableName, newTableName)
+}
 
-	_, err = base.GetTableByName(newTableName, true, nil)
+// UpdateTable renames an existing table in the already-open base.
+func (base *Base) UpdateTable(tableId, tableName, newTableName string) error {
+	_, err := base.GetTableByName(newTableName, true, nil)
 	if err == nil {
 		return ErrTableExist
 	} else if err != ErrTableNotExist {
@@ -607,6 +649,12 @@ func initializeTable(base *Base, table *Table, data []byte, tx fkv.Txn) error {
 // AddColumns adds new columns to a table. If some columns already exist, it returns an error.
 // Callers must set the skipCache parameter to true when getting the table by GetTable or GetTableById, ....
 func (table *Table) AddColumns(added []*sqltypes.Column) error {
+	return table.addColumns(added, false)
+}
+
+// addColumns appends columns and registers schema-indexable columns in the row
+// schema. Strict mode keeps table creation atomic.
+func (table *Table) addColumns(added []*sqltypes.Column, strict bool) error {
 	for _, column := range added {
 		column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
 		column.FillColumnKind()
@@ -620,9 +668,10 @@ func (table *Table) AddColumns(added []*sqltypes.Column) error {
 		if column.Key == "_pk" {
 			continue
 		}
-		// AddColumns is only used for adding columns internally. If the column kind is not supported, the schema addition will be skipped.
-		err := table.rowSchema.addColumn(column)
-		if err != nil {
+		if err := table.rowSchema.addColumn(column); err != nil {
+			if strict {
+				return err
+			}
 			continue
 		}
 	}

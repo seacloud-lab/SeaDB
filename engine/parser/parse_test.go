@@ -13,7 +13,7 @@ func TestParse(t *testing.T) {
 		{"SELECT * FROM tb_name WHERE sum > 100;select 1", nil},
 		{"SELECT * FROM tb_name WHERE sum>100", nil},
 		{"SELECT * FROM tb_name WHERE sname = '小王'", nil},
-		{"SELECT * FROM tb_name WHERE date = '2011-04-08'", nil},
+		{"SELECT * FROM tb_name WHERE `date` = '2011-04-08'", nil},
 		{"SELECT * FROM tb_name WHERE type = TRUE", nil},
 		{"SELECT * FROM tb_name WHERE address <>'' order by addtime desc", nil},
 		{"SELECT * FROM tb_name WHERE id = \"text\"", nil},
@@ -80,36 +80,36 @@ func TestParse(t *testing.T) {
 		{"SELECT abs(abs(111)) from tb1", nil},
 		{"SELECT today() from tb1", nil},
 		{"SELECT now() from tb1", nil},
-		{"delete from table", nil},
-		{"delete from table where a = b", nil},
-		{"insert into table values ('aaa', 100)", nil},
-		{"insert into table (col1, col2) values ('aaa', 100)", nil},
+		{"delete from t", nil},
+		{"delete from t where a = b", nil},
+		{"insert into t values ('aaa', 100)", nil},
+		{"insert into t (col1, col2) values ('aaa', 100)", nil},
 		{"insert into customer (c_since, c_credit, c_credit_lim, c_discount) values  ('2023-12-07 17:46:34','GC',-10.000000)", nil},
-		{"insert into table (col1, col2) values ('aaa', 100),('bbb',200)", nil},
-		{"insert into table (col1, col2) values ('aaa', ('111', '222'))", nil},
-		{"insert into table (col1, col2) values (1.0, (111.1, 222.2))", nil},
-		{"insert into table (col1, col2) values (1, (111, 222))", nil},
-		{"insert into table (col1, col2) values (true, (true, false))", nil},
-		{"insert into table (col1, col2) values (1, [111, 222])", nil},
-		{"update table set col1='aaa'", nil},
-		{"update table set col1='aaa', col2=100 where a = b", nil},
-		{"update table set col1=('aaa','bbb'), col2=1 where a = b", nil},
-		{"update table set col1 = 1", nil},
-		{"update table set col1 = -1", nil},
-		{"update table set col1=(1.0,2.0), col2=1 where a = b", nil},
-		{"update table set col1=(1,2), col2=1 where a = b", nil},
-		{"update table set col1=(true,false), col2=1 where a = b", nil},
-		{"update table set col1=[1,2] where a = b", nil},
-		{"replace into table values ('aaa', 100)", nil},
-		{"replace into table (col1, col2) values ('aaa', 100)", nil},
+		{"insert into t (col1, col2) values ('aaa', 100),('bbb',200)", nil},
+		{"insert into t (col1, col2) values ('aaa', ('111', '222'))", nil},
+		{"insert into t (col1, col2) values (1.0, (111.1, 222.2))", nil},
+		{"insert into t (col1, col2) values (1, (111, 222))", nil},
+		{"insert into t (col1, col2) values (true, (true, false))", nil},
+		{"insert into t (col1, col2) values (1, [111, 222])", nil},
+		{"update t set col1='aaa'", nil},
+		{"update t set col1='aaa', col2=100 where a = b", nil},
+		{"update t set col1=('aaa','bbb'), col2=1 where a = b", nil},
+		{"update t set col1 = 1", nil},
+		{"update t set col1 = -1", nil},
+		{"update t set col1=(1.0,2.0), col2=1 where a = b", nil},
+		{"update t set col1=(1,2), col2=1 where a = b", nil},
+		{"update t set col1=(true,false), col2=1 where a = b", nil},
+		{"update t set col1=[1,2] where a = b", nil},
+		{"replace into t values ('aaa', 100)", nil},
+		{"replace into t (col1, col2) values ('aaa', 100)", nil},
 		{"replace into customer (c_since, c_credit, c_credit_lim, c_discount) values  ('2023-12-07 17:46:34','GC',-10.000000)", nil},
-		{"replace into table (col1, col2) values ('aaa', 100),('bbb',200)", nil},
-		{"replace into table(col1, col2) values('aaa', 100),('bbb',200)", nil},
-		{"replace into table (col1, col2) values ('aaa', ('111', '222'))", nil},
-		{"replace into table (col1, col2) values (1.0, (111.1, 222.2))", nil},
-		{"replace into table (col1, col2) values (1, (111, 222))", nil},
-		{"replace into table (col1, col2) values (true, (true, false))", nil},
-		{"replace into table (col1, col2) values (1, [111, 222])", nil},
+		{"replace into t (col1, col2) values ('aaa', 100),('bbb',200)", nil},
+		{"replace into tb(col1, col2) values('aaa', 100),('bbb',200)", nil},
+		{"replace into t (col1, col2) values ('aaa', ('111', '222'))", nil},
+		{"replace into t (col1, col2) values (1.0, (111.1, 222.2))", nil},
+		{"replace into t (col1, col2) values (1, (111, 222))", nil},
+		{"replace into t (col1, col2) values (true, (true, false))", nil},
+		{"replace into t (col1, col2) values (1, [111, 222])", nil},
 	}
 
 	for _, v := range table {
@@ -134,13 +134,13 @@ func TestParseMulti(t *testing.T) {
 	table := []TestCase{
 		{`
 BEGIN;
-insert into table values ('aaa', 100);
-update table set col1='aaa', col2=100 where a = b;
+insert into t values ('aaa', 100);
+update t set col1='aaa', col2=100 where a = b;
 COMMIT;
 `, nil},
 		{`
-insert into table values ('aaa', 100);
-update table set col1='aaa', col2=100 where a = b;
+insert into t values ('aaa', 100);
+update t set col1='aaa', col2=100 where a = b;
 `, nil},
 	}
 

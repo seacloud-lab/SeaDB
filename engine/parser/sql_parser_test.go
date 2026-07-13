@@ -98,6 +98,7 @@ func TestFilter(t *testing.T) {
 		{".1C23", floatLit},    // `.1`, `C23`
 		{".1\u0081", floatLit}, // `.1`, `\u0081`
 		{".1\uff34", floatLit}, // `.1`, `\uff34`
+		{"``", invalid},
 		{`b''`, floatLit},
 		{`b'0101'`, floatLit},
 		{`0b0101`, floatLit},

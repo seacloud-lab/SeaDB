@@ -1085,7 +1085,7 @@ func Example_where_52() {
 }
 
 func Example_where_53() {
-	run("SELECT date, count(date) FROM tb_name group by date;")
+	run("SELECT `date`, count(`date`) FROM tb_name group by `date`;")
 	// Unordered output:
 	// "2021-04-28T00:00:00Z" | 1
 	// "2021-05-04T00:00:00Z" | 1
@@ -1108,7 +1108,7 @@ func Example_where_55() {
 }
 
 func Example_where_62() {
-	run("SELECT date FROM tb_name where date = '2021-05-05T00:00:00Z';")
+	run("SELECT `date` FROM tb_name where `date` = '2021-05-05T00:00:00Z';")
 	// Unordered output:
 	// "2021-05-05T00:00:00Z"
 }
@@ -1960,7 +1960,7 @@ func Example_group_by_15() {
 }
 
 func Example_group_by_16() {
-	run("SELECT startofweek(`date`), count(date) FROM tb_name group by startofweek(`date`);")
+	run("SELECT startofweek(`date`), count(`date`) FROM tb_name group by startofweek(`date`);")
 	// Unordered output:
 	// null | 0
 	// "2021-04-25T00:00:00Z" | 1
@@ -1969,7 +1969,7 @@ func Example_group_by_16() {
 }
 
 func Example_group_by_17() {
-	run("SELECT concatenate(year(`date`), '-', month(`date`)), count(date) FROM tb_name group by concatenate(year(`date`), '-', month(`date`));")
+	run("SELECT concatenate(year(`date`), '-', month(`date`)), count(`date`) FROM tb_name group by concatenate(year(`date`), '-', month(`date`));")
 	// Unordered output:
 	// null | 0
 	// "2021-4" | 1
@@ -1977,21 +1977,21 @@ func Example_group_by_17() {
 }
 
 func Example_group_by_18() {
-	run("SELECT concatenate(year(`date`), '-Q', quarter(`date`)), count(date) FROM tb_name group by concatenate(year(`date`), '-Q', quarter(`date`));")
+	run("SELECT concatenate(year(`date`), '-Q', quarter(`date`)), count(`date`) FROM tb_name group by concatenate(year(`date`), '-Q', quarter(`date`));")
 	// Unordered output:
 	// null | 0
 	// "2021-Q2" | 5
 }
 
 func Example_group_by_19() {
-	run("SELECT year(`date`), count(date) FROM tb_name group by year(`date`);")
+	run("SELECT year(`date`), count(`date`) FROM tb_name group by year(`date`);")
 	// Unordered output:
 	// null | 0
 	// 2021 | 5
 }
 
 func Example_group_by_20() {
-	run("SELECT startofweek(`date`,'monday'), count(date) FROM tb_name group by startofweek(`date`,'monday');")
+	run("SELECT startofweek(`date`,'monday'), count(`date`) FROM tb_name group by startofweek(`date`,'monday');")
 	// Unordered output:
 	// null | 0
 	// "2021-04-26T00:00:00Z" | 1
@@ -2000,7 +2000,7 @@ func Example_group_by_20() {
 }
 
 func Example_group_by_21() {
-	run("SELECT ISODATE(`date`), count(date) FROM tb_name group by ISODATE(`date`);")
+	run("SELECT ISODATE(`date`), count(`date`) FROM tb_name group by ISODATE(`date`);")
 	// Unordered output:
 	// null | 0
 	// "2021-04-28" | 1
@@ -2011,7 +2011,7 @@ func Example_group_by_21() {
 }
 
 func Example_group_by_22() {
-	run("SELECT ISOMONTH(`date`), count(date) FROM tb_name group by ISOMONTH(`date`);")
+	run("SELECT ISOMONTH(`date`), count(`date`) FROM tb_name group by ISOMONTH(`date`);")
 	// Unordered output:
 	// null | 0
 	// "2021-04" | 1
@@ -3502,7 +3502,7 @@ func TestSQLError(t *testing.T) {
 		{"SELECT NOT 'aaa';", "invalid type for NOT expression"},
 		{"SELECT 1 AND 2;", "logic operations don't support non-bool types"},
 		{"SELECT 1 OR 2;", "logic operations don't support non-bool types"},
-		{"SELECT * FROM table;", "no such table"},
+		{"SELECT * FROM missing_table;", "no such table"},
 		{"SELECT a.* FROM tb_name;", "unknown table"},
 		{"SELECT *;", "no tables used"},
 		{"SELECT sum, name FROM tb_name GROUP BY sum;", "columns in group by should match columns in select"},
@@ -3520,10 +3520,10 @@ func TestSQLError(t *testing.T) {
 		{"SELECT * FROM tb_name WHERE sum LIKE '%11%';", "only support strings for like clause"},
 		{"SELECT * FROM tb_name WHERE name LIKE 111;", "only support string pattern for like clause"},
 		{"SELECT * FROM tb_name WHERE checkbox BETWEEN false AND true;", "only support number or time for between clause"},
-		{"SELECT * FROM tb_name WHERE date BETWEEN 2013 AND 2014;", "failed to parse time string"},
+		{"SELECT * FROM tb_name WHERE `date` BETWEEN 2013 AND 2014;", "failed to parse time string"},
 		{"SELECT * FROM tb_name WHERE + name;", "unary operation don't support non-integer numbers"},
 		{"SELECT * FROM tb_name WHERE + true;", "unary operation don't support non-integer numbers"},
-		{"SELECT * FROM tb_name WHERE date > '2013';", "failed to parse time string"},
+		{"SELECT * FROM tb_name WHERE `date` > '2013';", "failed to parse time string"},
 		{"SELECT sum FROM tb_name GROUP BY sum HAVING name = 'a';", "column \"cc9466ee-6286-4244-a01d-ea76851577b4.tb_name.name\" must appear in the GROUP BY clause or be used in an aggregate function"},
 		{"SELECT count(*) FROM tb_name HAVING name = 'a';", "column \"cc9466ee-6286-4244-a01d-ea76851577b4.tb_name.name\" must appear in the GROUP BY clause or be used in an aggregate function"},
 		{"SELECT len(id) AS sum FROM tb_name GROUP BY sum;", "column sum is ambiguous"},
