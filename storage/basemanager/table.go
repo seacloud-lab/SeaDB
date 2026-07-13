@@ -185,9 +185,6 @@ func CreateTable(baseID, tableName string) (string, error) {
 // CreateTableWithColumns creates a table and its initial columns atomically.
 // Empty columns create a table with only built-in columns.
 func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.Column) (string, error) {
-	base.meta.Lock()
-	defer base.meta.Unlock()
-
 	_, err := base.GetTableByName(tableName, false, nil)
 	if err == nil {
 		return "", ErrTableExist
@@ -234,6 +231,9 @@ func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.C
 		col.Key = utils.Generator4LengthIdWithMap(columnIds)
 		columnIds[col.Key] = struct{}{}
 	}
+
+	base.meta.Lock()
+	defer base.meta.Unlock()
 
 	if err := table.NewRowSchema(); err != nil {
 		return "", err
@@ -314,9 +314,6 @@ func UpdateTable(baseID, tableId, tableName, newTableName string) error {
 
 // UpdateTable renames an existing table in the already-open base.
 func (base *Base) UpdateTable(tableId, tableName, newTableName string) error {
-	base.meta.Lock()
-	defer base.meta.Unlock()
-
 	_, err := base.GetTableByName(newTableName, true, nil)
 	if err == nil {
 		return ErrTableExist
@@ -328,6 +325,9 @@ func (base *Base) UpdateTable(tableId, tableName, newTableName string) error {
 	if err != nil {
 		return err
 	}
+
+	base.meta.Lock()
+	defer base.meta.Unlock()
 
 	table.Name = newTableName
 
