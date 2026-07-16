@@ -14,7 +14,6 @@ import (
 	"github.com/bytedance/sonic"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/bsoncodec"
-	"go.mongodb.org/mongo-driver/bson/bsontype"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
@@ -251,11 +250,11 @@ func (cp *CompiledPattern) Match(value interface{}, matchCase bool) bool {
 var DefaultBSONRegistry = buildBSONRegistry()
 
 func buildBSONRegistry() *bsoncodec.Registry {
-	rb := bson.NewRegistryBuilder()
-	rb = rb.RegisterTypeMapEntry(bsontype.EmbeddedDocument, reflect.TypeOf(map[string]interface{}{}))
-	rb = rb.RegisterTypeMapEntry(bsontype.Array, reflect.TypeOf([]interface{}{}))
-	rb = rb.RegisterTypeMapEntry(bsontype.DateTime, reflect.TypeOf(time.Time{}))
-	return rb.Build()
+	reg := bson.NewRegistry()
+	reg.RegisterTypeMapEntry(bson.TypeEmbeddedDocument, reflect.TypeOf(map[string]any{}))
+	reg.RegisterTypeMapEntry(bson.TypeArray, reflect.TypeOf([]any{}))
+	reg.RegisterTypeMapEntry(bson.TypeDateTime, reflect.TypeOf(time.Time{}))
+	return reg
 }
 
 // Compare is deprecated, use CompareAscNF/CompareAscNL or

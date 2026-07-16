@@ -1,10 +1,12 @@
 package sqltypes
 
 import (
+	"bytes"
 	"fmt"
 	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/bsonrw"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -35,7 +37,7 @@ func (doc *document) UnmarshalBSON(data []byte) error {
 		return nil
 	}
 	var item map[string]any
-	err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, data, &item)
+	err := unmarshalBSONWithRegistry(data, &item)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal document: %w", err)
 	}
@@ -76,7 +78,7 @@ func (v *KVValue) UnmarshalBSON(data []byte) error {
 	}
 	type alias KVValue
 	var item alias
-	err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, data, &item)
+	err := unmarshalBSONWithRegistry(data, &item)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal KVValue: %w", err)
 	}
@@ -605,13 +607,13 @@ func MarshalSQLRow(buf []byte, row SQLRow) ([]byte, error) {
 	if literalRow, ok := row.(Row); ok {
 		buf = protowire.AppendVarint(buf, typeKVRow)
 		docRow := NewDocRow(literalRow)
-		return bson.MarshalAppendWithRegistry(DefaultBSONRegistry, buf, docRow)
+		return marshalAppendBSONWithRegistry(buf, docRow)
 	}
 
 	jointRow, ok := row.(*JointRow)
 	if !ok {
 		buf = protowire.AppendVarint(buf, typeKVRow)
-		return bson.MarshalAppendWithRegistry(DefaultBSONRegistry, buf, row)
+		return marshalAppendBSONWithRegistry(buf, row)
 	}
 
 	buf = protowire.AppendVarint(buf, typeJointRow)
@@ -621,7 +623,7 @@ func MarshalSQLRow(buf []byte, row SQLRow) ([]byte, error) {
 		if literalRow, ok := child.(Row); ok {
 			child = NewDocRow(literalRow)
 		}
-		chunk, err := bson.MarshalWithRegistry(DefaultBSONRegistry, child)
+		chunk, err := marshalBSONWithRegistry(child)
 		if err != nil {
 			return nil, err
 		}
@@ -630,7 +632,7 @@ func MarshalSQLRow(buf []byte, row SQLRow) ([]byte, error) {
 		buf = protowire.AppendBytes(buf, chunk)
 	}
 
-	chunk, err := bson.MarshalWithRegistry(DefaultBSONRegistry, jointRow.Cache)
+	chunk, err := marshalBSONWithRegistry(jointRow.Cache)
 	if err != nil {
 		return nil, err
 	}
@@ -644,7 +646,7 @@ func UnmarshalSQLRow(metas map[int]*KVRowMeta, data []byte) (SQLRow, error) {
 		return nil, fmt.Errorf("empty data")
 	} else if data[0] == typeKVRow {
 		row := new(KVRow)
-		err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, data[1:], row)
+		err := unmarshalBSONWithRegistry(data[1:], row)
 		row.meta = metas[-1]
 		if row.meta != nil {
 			row.Values = make([]KVValue, len(row.meta.ReusedColumnIndex))
@@ -676,7 +678,7 @@ func UnmarshalSQLRow(metas map[int]*KVRowMeta, data []byte) (SQLRow, error) {
 		data = data[offset:]
 
 		child := new(KVRow)
-		err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, chunk, child)
+		err := unmarshalBSONWithRegistry(chunk, child)
 		if err != nil {
 			return nil, err
 		}
@@ -692,12 +694,62 @@ func UnmarshalSQLRow(metas map[int]*KVRowMeta, data []byte) (SQLRow, error) {
 		return nil, fmt.Errorf("failed to consume bytes")
 	}
 
-	err := bson.UnmarshalWithRegistry(DefaultBSONRegistry, chunk, &row.Cache)
+	err := unmarshalBSONWithRegistry(chunk, &row.Cache)
 	if err != nil {
 		return nil, err
 	}
 
 	return row, nil
+}
+
+func marshalAppendBSONWithRegistry(dst []byte, val any) ([]byte, error) {
+	buf := bytes.NewBuffer(dst)
+	enc, err := newBSONEncoder(buf)
+	if err != nil {
+		return nil, err
+	}
+	if err := enc.Encode(val); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func marshalBSONWithRegistry(val any) ([]byte, error) {
+	return marshalAppendBSONWithRegistry(nil, val)
+}
+
+func unmarshalBSONWithRegistry(data []byte, val any) error {
+	dec, err := newBSONDecoder(data)
+	if err != nil {
+		return err
+	}
+	return dec.Decode(val)
+}
+
+func newBSONEncoder(buf *bytes.Buffer) (*bson.Encoder, error) {
+	vw, err := bsonrw.NewBSONValueWriter(buf)
+	if err != nil {
+		return nil, err
+	}
+	enc, err := bson.NewEncoder(vw)
+	if err != nil {
+		return nil, err
+	}
+	if err := enc.SetRegistry(DefaultBSONRegistry); err != nil {
+		return nil, err
+	}
+	return enc, nil
+}
+
+func newBSONDecoder(data []byte) (*bson.Decoder, error) {
+	dec, err := bson.NewDecoder(bsonrw.NewBSONDocumentReader(data))
+	if err != nil {
+		return nil, err
+	}
+	if err := dec.SetRegistry(DefaultBSONRegistry); err != nil {
+		return nil, err
+	}
+	return dec, nil
 }
 
 func fixUnmarshalledValue(val any) any {
