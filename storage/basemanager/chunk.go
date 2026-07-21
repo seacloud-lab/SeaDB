@@ -561,7 +561,7 @@ func (table *Table) ReadRowsColumnChunks(wg *sync.WaitGroup, desc protoreflect.M
 	}
 	defer tx.Close()
 
-	valsList, err := tx.GetRangeValues(prefixKeys)
+	valsList, err := tx.GetPrefixes(prefixKeys)
 	if err != nil {
 		errCh <- err
 		return

@@ -25,6 +25,10 @@ var (
 	// When the table is small, FoundationDB may estimate the table size randomly(tableSize = 0 or tableSize != 0), which can lead to different execution plans being chosen in the ci environment.
 	// Therefore, in the ci environment, EstimateRowSize is set to true so that the row size is estimated only based on columns.
 	EstimateRowSize = false
+
+	// ParallelScanThreshold is the threshold for the number of rows in a table
+	// to consider using parallel scan.
+	ParallelScanThreshold int64 = 10000
 )
 
 type SelectPlanner struct {
@@ -667,6 +671,7 @@ func (planner *SelectPlanner) searchPrimitivePlans() {
 			planner.buildLeftJoinScanPlans(ts)
 		} else {
 			planner.buildTableScanPlans(ts)
+			planner.buildParallelTableScanPlans(ts)
 			planner.buildIndexScanPlans(ts)
 		}
 	}
@@ -685,6 +690,33 @@ func (planner *SelectPlanner) buildTableScanPlans(ts *TableSet) {
 	plan := plans.NewTableScanPlan(joinIndex, baseID, tableID, stats.Name, predicates)
 	plan.Cost.StartUpCost = 0
 	plan.Cost.OverallCost = costTableScan(stats)
+	plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
+	plan.Cost.SizePerRow = ts.sizePerRow
+
+	ts.plans.SetSPlan("", plan)
+	ts.plans.SetOPlan("", plan)
+}
+
+func (planner *SelectPlanner) buildParallelTableScanPlans(ts *TableSet) {
+	var (
+		baseID     = ts.tableElems[0].baseID
+		tableID    = ts.tableElems[0].tableID
+		tableKey   = MakeTableKey(baseID, tableID)
+		stats      = planner.tableStats[tableKey]
+		joinIndex  = planner.qc.tableJoinIndex[tableKey]
+		predicates = mixPredicates(ts.predicates)
+	)
+
+	if stats.RowCount < ParallelScanThreshold {
+		return
+	}
+
+	// The planner prefers a parallel table scan when more than half the rows
+	// are expected to be scanned, and keeps the overall cost high enough to
+	// avoid distorting comparisons with other plans.
+	plan := plans.NewParallelTableScanPlan(joinIndex, baseID, tableID, stats.Name, predicates)
+	plan.Cost.StartUpCost = 1.0 / 4 * costTableScan(stats)
+	plan.Cost.OverallCost = 3.0 / 4 * costTableScan(stats)
 	plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
 	plan.Cost.SizePerRow = ts.sizePerRow
 
@@ -1640,6 +1672,8 @@ func (planner *SelectPlanner) searchAggregationPlans() (*plans.PlanNode, error) 
 		switch x := plan.Op.(type) {
 		case *plans.TableScanOp:
 			x.SelectList = planner.qc.selectList
+		case *plans.ParallelTableScanOp:
+			x.SelectList = planner.qc.selectList
 		case *plans.IndexScanOp:
 			x.SelectList = planner.qc.selectList
 		case *plans.LoopJoinOp:
@@ -1888,6 +1922,8 @@ func (planner *SelectPlanner) setDescendings(node *plans.PlanNode) {
 		case *plans.LikeQual:
 			x.Descending = true
 		}
+		return
+	case *plans.ParallelTableScanOp:
 		return
 	case *plans.TableScanOp:
 		return

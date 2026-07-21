@@ -182,6 +182,11 @@ func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx fkv.Txn) *exec
 		key := MakeTableKey(x.BaseID, x.TableName)
 		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key])
 		execNode.Op = execute.NewTableScanOp(x, qc.ctx, kvBase, queryColumns, tx)
+	case *plans.ParallelTableScanOp:
+		kvBase := qc.bases.KV[x.BaseID]
+		key := MakeTableKey(x.BaseID, x.TableName)
+		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key])
+		execNode.Op = execute.NewParallelTableScanOp(x, qc.ctx, kvBase, queryColumns, tx)
 	case *plans.IndexScanOp:
 		kvBase := qc.bases.KV[x.BaseID]
 		key := MakeTableKey(x.BaseID, x.TableName)
