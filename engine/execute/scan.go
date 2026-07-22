@@ -130,12 +130,11 @@ func NewParallelTableScanOp(plan *plan.ParallelTableScanOp, ctx context.Context,
 }
 
 func (op *ParallelTableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
-	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+	return utils.Interrupt(utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
 		it := utils.Chain(
 			op.emitRange(),
 			utils.StableParallel(op.scanRange(), 4),
 		)
-		it = utils.Interrupt(it, op.ctx)
 		for rows := range it.Range() {
 			for _, row := range rows {
 				if !yield(row) {
@@ -147,7 +146,7 @@ func (op *ParallelTableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
 			return fmt.Errorf("parallel table scan operator: %w", it.Error())
 		}
 		return nil
-	})
+	}), op.ctx)
 }
 
 func (op *ParallelTableScanOp) emitRange() utils.Iter[ParallelRange] {
