@@ -850,7 +850,7 @@ func addIndex(ctx context.Context, uuid, tableID string, columnNames []string, i
 	}
 
 	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return "", ErrTablePermissionDenied
 	}
 
@@ -951,7 +951,7 @@ func deleteIndex(ctx context.Context, uuid, tableID string, indexID string) erro
 	}
 
 	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return ErrTablePermissionDenied
 	}
 

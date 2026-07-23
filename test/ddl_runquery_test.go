@@ -26,7 +26,7 @@ func ddlReadOnlyContext() context.Context {
 	return context.WithValue(context.Background(), utils.UserInfoKey, &utils.UserInfo{
 		IsJWTAuth:   true,
 		Tables:      []string{"ddl_t"},
-		Permissions: []string{utils.PermRead},
+		Permissions: []string{utils.PermR},
 	})
 }
 

@@ -64,7 +64,7 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -145,7 +145,7 @@ func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	if appErr != nil {
 		return appErr
 	}
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -216,7 +216,7 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -300,7 +300,7 @@ func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -380,7 +380,7 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -480,7 +480,7 @@ func updateColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -568,7 +568,7 @@ func copyColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
