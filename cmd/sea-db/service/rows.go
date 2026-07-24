@@ -96,7 +96,7 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 	}
 
 	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
-	if !user.CanWriteTable(kvTable.Name) {
+	if !user.CanWriteTableData(kvTable.Name) {
 		return nil, 0, &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -316,7 +316,7 @@ func updateRows(ctx context.Context, uuid, tableId, tableName string, updatedRow
 	}
 
 	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
-	if !user.CanWriteTable(bmTable.Name) {
+	if !user.CanWriteTableData(bmTable.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -491,7 +491,7 @@ func deleteRows(ctx context.Context, token, uuid, tableId, tableName string, row
 	}
 
 	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
-	if !user.CanWriteTable(bmTable.Name) {
+	if !user.CanWriteTableData(bmTable.Name) {
 		return 0, &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 

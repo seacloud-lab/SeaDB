@@ -395,7 +395,7 @@ func getJWTTokenCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 
 	for _, perm := range req.Permissions {
-		if perm != utils.PermRead && perm != utils.PermWrite && perm != utils.PermAll {
+		if perm != utils.PermR && perm != utils.PermRW && perm != utils.PermAll {
 			return &appError{Message: "invalid request: invalid permission", Code: http.StatusBadRequest}
 		}
 	}

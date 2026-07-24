@@ -43,7 +43,7 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Message: "table names must not contain *", Code: http.StatusBadRequest}
 	}
 
-	if !user.CanWriteTable(req.TableName) {
+	if !user.CanManageTableSchema(req.TableName) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -117,7 +117,7 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -185,7 +185,7 @@ func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) || !user.CanWriteTable(req.NewTableName) {
+	if !user.CanManageTableSchema(table.Name) || !user.CanManageTableSchema(req.NewTableName) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -259,7 +259,7 @@ func updateRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 

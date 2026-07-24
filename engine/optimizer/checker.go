@@ -221,7 +221,7 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{
 	user, _ := qc.ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	if user != nil {
 		for _, ref := range qc.tblRefs {
-			if !user.CanReadTable(ref.Name) {
+			if !user.CanReadTableData(ref.Name) {
 				return ErrTablePermissionDenied
 			}
 		}
@@ -1371,7 +1371,7 @@ func checkInsertStmt(qc *queryContext, stmt *ast.InsertStmt, params []interface{
 	name := stmt.Table.Name.Name
 
 	user, _ := qc.ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
-	if user != nil && !user.CanWriteTable(name) {
+	if user != nil && !user.CanWriteTableData(name) {
 		return ErrTablePermissionDenied
 	}
 
@@ -1418,7 +1418,7 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 	name := stmt.Table.Name.Name
 
 	user, _ := qc.ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
-	if user != nil && !user.CanWriteTable(name) {
+	if user != nil && !user.CanWriteTableData(name) {
 		return ErrTablePermissionDenied
 	}
 
@@ -1485,7 +1485,7 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 	name := stmt.Table.Name.Name
 
 	user, _ := qc.ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
-	if user != nil && !user.CanWriteTable(name) {
+	if user != nil && !user.CanWriteTableData(name) {
 		return ErrTablePermissionDenied
 	}
 
