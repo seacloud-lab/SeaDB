@@ -720,8 +720,12 @@ func (planner *SelectPlanner) buildParallelTableScanPlans(ts *TableSet) {
 	plan.Cost.OutputRows = ts.tableRows * ts.predicateSelectivity
 	plan.Cost.SizePerRow = ts.sizePerRow
 
-	ts.plans.SetSPlan("", plan)
-	ts.plans.SetOPlan("", plan)
+	if ts.plans.GetSPlan("") == nil || plan.Cost.StartUpCost < ts.plans.GetSPlan("").Cost.StartUpCost {
+		ts.plans.SetSPlan("", plan)
+	}
+	if ts.plans.GetOPlan("") == nil || plan.Cost.OverallCost < ts.plans.GetOPlan("").Cost.OverallCost {
+		ts.plans.SetOPlan("", plan)
+	}
 }
 
 func (planner *SelectPlanner) buildIndexScanPlans(ts *TableSet) {
