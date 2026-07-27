@@ -992,6 +992,52 @@ func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx fkv.Txn) utils.Iter[
 	})
 }
 
+func (table *Table) SplitRowRanges(tx fkv.Txn) ([][]byte, error) {
+	const size int64 = 100 << 10 // 100 KB
+
+	prefix := append([]byte{rowKeyFlag}, table.Id...)
+	keys, err := tx.SplitRanges(prefix, size)
+	if err != nil {
+		return nil, err
+	}
+	return keys, nil
+}
+
+func (table *Table) ReadRowRange(begin, end []byte, meta *sqltypes.KVRowMeta, tx fkv.Txn) ([]*sqltypes.KVRow, error) {
+	keys, vals, err := tx.GetRange(begin, end)
+	if err != nil {
+		return nil, err
+	}
+
+	var rows []*sqltypes.KVRow
+	for i, key := range keys {
+		pkey := binary.BigEndian.Uint64(key[5:])
+		row := sqltypes.NewKVRow(pkey, vals[i], meta)
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		return rows, nil
+	}
+
+	startPK := rows[0].PKey
+	iters, err := table.CreateChunkIters(meta.ChunkedColumnIndex, startPK, false)
+	if err != nil {
+		return nil, fmt.Errorf("failed to scan column chunks: %w", err)
+	}
+	defer func() {
+		for _, iter := range iters {
+			iter.Close()
+		}
+	}()
+	valueDesc := table.rowSchema.Messages().ByName("Value")
+	err = table.ScanRowsColumnChunks(valueDesc, rows, iters)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load chunks: %w", err)
+	}
+
+	return rows, nil
+}
+
 // GetTables gets a table by its name
 // If tx is nil, a new transaction will be created.
 func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {

@@ -39,10 +39,24 @@ type Txn interface {
 	// In practice, keys should be less than 100, as transaction may time out.
 	// Also, an error for single key will cause the whole operation to fail.
 	GetValues(keys [][]byte) ([][]byte, error)
-	// GetRangeValues retrieves multiple range values for the given prefix keys.
-	GetRangeValues(keys [][]byte) ([][][]byte, error)
+	// GetPrefixes retrieves multiple values for the given prefixes.
+	GetPrefixes(prefixes [][]byte) ([][][]byte, error)
+
 	// Please refer to the fkv.Scan method for details.
 	Scan(prefix []byte, begin []byte, reverse bool) utils.Iter2[[]byte, []byte]
+
+	// GetRange retrieves all key-value pairs within the specified range.
+	// It is caller's responsibility to ensure that the range is not too large,
+	// as it may cause transaction timeout. The SplitRanges method will help to
+	// split a prefix into equal-sized ranges.
+	//
+	// SplitRanges returns a list of split points.
+	SplitRanges(prefix []byte, size int64) ([][]byte, error)
+	// GetRange returns a list of keys and a list of values within the
+	// specified range. The begin key is inclusive, while the end key is
+	// exclusive.
+	GetRange(begin, end []byte) ([][]byte, [][]byte, error)
+
 	EstimateSize(prefix []byte) (int64, error)
 
 	// Following methods are used internally, which require fully encoded keys.
@@ -161,7 +175,7 @@ retry:
 	return values, nil
 }
 
-func (rtx *RTX) GetRangeValues(keys [][]byte) ([][][]byte, error) {
+func (rtx *RTX) GetPrefixes(keys [][]byte) ([][][]byte, error) {
 	var rawKeys []fdb.KeyRange
 	for _, key := range keys {
 		r, err := fdb.PrefixRange(rtx.fkv.makeDataKey(key))
@@ -171,14 +185,14 @@ func (rtx *RTX) GetRangeValues(keys [][]byte) ([][][]byte, error) {
 		rawKeys = append(rawKeys, fdb.KeyRange{Begin: r.Begin, End: r.End})
 	}
 
-	values, err := rtx.getRangeValues(rawKeys)
+	values, err := rtx.getPrefixes(rawKeys)
 	if err != nil {
 		return nil, err
 	}
 	return values, nil
 }
 
-func (rtx *RTX) getRangeValues(keys []fdb.KeyRange) ([][][]byte, error) {
+func (rtx *RTX) getPrefixes(keys []fdb.KeyRange) ([][][]byte, error) {
 	rtx.renew(false)
 	var retries int
 
@@ -235,6 +249,21 @@ retry:
 	return size, nil
 }
 
+func (rtx *RTX) GetRange(begin, end []byte) ([][]byte, [][]byte, error) {
+	rawBegin := fdb.Key(rtx.fkv.makeDataKey(begin))
+	rawEnd := fdb.Key(rtx.fkv.makeDataKey(end))
+	items, err := rtx.getRange(rawBegin, rawEnd, false, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	var keys, vals [][]byte
+	for _, item := range items {
+		keys = append(keys, rtx.fkv.trimDataKey(item.Key))
+		vals = append(vals, item.Value)
+	}
+	return keys, vals, nil
+}
+
 func (rtx *RTX) getRange(begin, end fdb.KeyConvertible, reverse bool, limit int) ([]fdb.KeyValue, error) {
 	rtx.renew(false)
 	var retries int
@@ -252,6 +281,23 @@ retry:
 	}
 
 	return items, nil
+}
+
+func (rtx *RTX) SplitRanges(prefix []byte, size int64) ([][]byte, error) {
+	rawPrefix := fdb.Key(rtx.fkv.makeDataKey(prefix))
+	r, err := fdb.PrefixRange(rawPrefix)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create prefix range: %w", err)
+	}
+	keys, err := rtx.getRangeSplitPoints(r.Begin, r.End, size)
+	if err != nil {
+		return nil, err
+	}
+	var splitPoints [][]byte
+	for _, key := range keys {
+		splitPoints = append(splitPoints, rtx.fkv.trimDataKey(key))
+	}
+	return splitPoints, nil
 }
 
 func (rtx *RTX) getRangeSplitPoints(begin, end fdb.KeyConvertible, size int64) ([]fdb.Key, error) {
@@ -388,7 +434,7 @@ func (wtx *WTX) getValues(keys []fdb.KeyConvertible) ([][]byte, error) {
 	return values, nil
 }
 
-func (wtx *WTX) GetRangeValues(keys [][]byte) ([][][]byte, error) {
+func (wtx *WTX) GetPrefixes(keys [][]byte) ([][][]byte, error) {
 	var rawKeys []fdb.KeyRange
 	for _, key := range keys {
 		wtx.txnSize += len(key)
@@ -399,14 +445,14 @@ func (wtx *WTX) GetRangeValues(keys [][]byte) ([][][]byte, error) {
 		rawKeys = append(rawKeys, fdb.KeyRange{Begin: r.Begin, End: r.End})
 	}
 
-	values, err := wtx.getRangeValues(rawKeys)
+	values, err := wtx.getPrefixes(rawKeys)
 	if err != nil {
 		return nil, err
 	}
 	return values, nil
 }
 
-func (wtx *WTX) getRangeValues(keys []fdb.KeyRange) ([][][]byte, error) {
+func (wtx *WTX) getPrefixes(keys []fdb.KeyRange) ([][][]byte, error) {
 	var results []fdb.RangeResult
 	for _, key := range keys {
 		result := wtx.rawTx.GetRange(key, fdb.RangeOptions{})
@@ -446,6 +492,21 @@ func (wtx *WTX) EstimateSize(prefix []byte) (int64, error) {
 	return size, nil
 }
 
+func (wtx *WTX) GetRange(begin, end []byte) ([][]byte, [][]byte, error) {
+	rawBegin := fdb.Key(wtx.fkv.makeDataKey(begin))
+	rawEnd := fdb.Key(wtx.fkv.makeDataKey(end))
+	items, err := wtx.getRange(rawBegin, rawEnd, false, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	var keys, vals [][]byte
+	for _, item := range items {
+		keys = append(keys, wtx.fkv.trimDataKey(item.Key))
+		vals = append(vals, item.Value)
+	}
+	return keys, vals, nil
+}
+
 func (wtx *WTX) getRange(begin, end fdb.KeyConvertible, reverse bool, limit int) ([]fdb.KeyValue, error) {
 	r := fdb.KeyRange{Begin: begin, End: end}
 	o := fdb.RangeOptions{Reverse: reverse, Limit: limit}
@@ -454,6 +515,23 @@ func (wtx *WTX) getRange(begin, end fdb.KeyConvertible, reverse bool, limit int)
 		return nil, fmt.Errorf("failed to get fdb range: %w", err)
 	}
 	return items, nil
+}
+
+func (wtx *WTX) SplitRanges(prefix []byte, size int64) ([][]byte, error) {
+	rawPrefix := fdb.Key(wtx.fkv.makeDataKey(prefix))
+	r, err := fdb.PrefixRange(rawPrefix)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create prefix range: %w", err)
+	}
+	keys, err := wtx.getRangeSplitPoints(r.Begin, r.End, size)
+	if err != nil {
+		return nil, err
+	}
+	var splitPoints [][]byte
+	for _, key := range keys {
+		splitPoints = append(splitPoints, wtx.fkv.trimDataKey(key))
+	}
+	return splitPoints, nil
 }
 
 func (wtx *WTX) getRangeSplitPoints(begin, end fdb.KeyConvertible, size int64) ([]fdb.Key, error) {

@@ -2,8 +2,8 @@ package execute
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"iter"
 	"strings"
 
 	"github.com/seafileltd/sea-db/engine/formula"
@@ -58,9 +58,7 @@ func (op *TableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
 		defer cal.Close()
 
 		kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
-		if errors.Is(err, bm.ErrTableNotExist) {
-			return nil
-		} else if err != nil {
+		if err != nil {
 			return fmt.Errorf("table scan operator: %w", err)
 		}
 
@@ -101,18 +99,136 @@ func (op *TableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
 	})
 }
 
-func buildChunkedColumnIndex(table *bm.Table, refColumns []string) map[string]int {
-	chunkedColumnIndex := make(map[string]int)
-	i := 0
-	for _, key := range refColumns {
-		column, ok := table.ColumnsByKey[key]
-		if ok && column.NeedChunk() {
-			chunkedColumnIndex[key] = i
-			i++
-		}
-	}
+type ParallelTableScanOp struct {
+	basicOperator
+	plan *plan.ParallelTableScanOp
 
-	return chunkedColumnIndex
+	kvBase       *bm.Base
+	queryColumns *sqltypes.QueryColumns
+	tx           fkv.Txn
+	user         *utils.UserInfo
+}
+
+type ParallelRange struct {
+	begin []byte
+	end   []byte
+}
+
+func NewParallelTableScanOp(plan *plan.ParallelTableScanOp, ctx context.Context, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *ParallelTableScanOp {
+	op := new(ParallelTableScanOp)
+	op.initBasicOperator(ctx)
+
+	op.plan = plan
+	op.kvBase = kvBase
+	op.queryColumns = queryColumns
+	op.tx = tx
+	op.user, _ = ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
+	return op
+}
+
+func (op *ParallelTableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
+	return utils.Interrupt(utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		it := utils.Chain(
+			op.emitRange(),
+			utils.StableParallel(op.scanRange(), 4),
+		)
+		for rows := range it.Range() {
+			for _, row := range rows {
+				if !yield(row) {
+					return nil
+				}
+			}
+		}
+		if it.Error() != nil {
+			return fmt.Errorf("parallel table scan operator: %w", it.Error())
+		}
+		return nil
+	}), op.ctx)
+}
+
+func (op *ParallelTableScanOp) emitRange() utils.Iter[ParallelRange] {
+	return utils.NewIter(func(yield func(ParallelRange) bool) error {
+		if op.tx == nil {
+			var err error
+			op.tx, err = op.kvBase.NewReadTx()
+			if err != nil {
+				return fmt.Errorf("failed to start read tx: %w", err)
+			}
+			defer op.tx.Close()
+		}
+
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
+		if err != nil {
+			return fmt.Errorf("table scan operator: %w", err)
+		}
+		keys, err := table.SplitRowRanges(op.tx)
+		if err != nil {
+			return fmt.Errorf("failed to split row ranges: %w", err)
+		}
+		for i := 0; i < len(keys)-1; i++ {
+			r := ParallelRange{
+				begin: keys[i],
+				end:   keys[i+1],
+			}
+			if !yield(r) {
+				return nil
+			}
+		}
+
+		return nil
+	})
+}
+
+func (op *ParallelTableScanOp) scanRange() utils.ConcurrentPipe[ParallelRange, []sqltypes.SQLRow] {
+	return utils.NewPipe(func(it iter.Seq[ParallelRange], yield func([]sqltypes.SQLRow) bool) error {
+		// The code in this function runs in parallel.
+
+		tx, err := op.kvBase.NewReadTx()
+		if err != nil {
+			return fmt.Errorf("failed to start read tx: %w", err)
+		}
+		defer tx.Close()
+
+		cal, _ := formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
+		defer cal.Close()
+
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, tx)
+		if err != nil {
+			return fmt.Errorf("table scan operator: %w", err)
+		}
+
+		chunkedColumnIndex := buildChunkedColumnIndex(table, op.queryColumns.RefColumns)
+		rowMeta := table.NewKVRowMeta(op.queryColumns.ReusedColumnIndex, chunkedColumnIndex)
+		for r := range it {
+			kvRows, err := table.ReadRowRange(r.begin, r.end, rowMeta, tx)
+			if err != nil {
+				return fmt.Errorf("failed to read row range: %w", err)
+			}
+			var rows []sqltypes.SQLRow
+			for _, kvRow := range kvRows {
+				row := sqltypes.SQLRow(kvRow)
+
+				if cal != nil {
+					cal.Calc(row, nil, formula.FilterMode)
+				}
+				if !op.satisfy(op.plan.Filter, row) {
+					continue
+				}
+				if cal != nil {
+					cal.Calc(row, nil, formula.CalculateMode)
+				}
+
+				evalExprs(row, op.plan.SelectList)
+
+				rows = append(rows, row)
+			}
+			if !yield(rows) {
+				return nil
+			}
+		}
+
+		return nil
+	})
 }
 
 // IndexScanOp has the same function as TableScanOp, and it can take the
@@ -482,4 +598,18 @@ func evalExprs(row sqltypes.SQLRow, fields []*ast.SelectField) {
 			row.Set(key, val)
 		}
 	}
+}
+
+func buildChunkedColumnIndex(table *bm.Table, refColumns []string) map[string]int {
+	chunkedColumnIndex := make(map[string]int)
+	i := 0
+	for _, key := range refColumns {
+		column, ok := table.ColumnsByKey[key]
+		if ok && column.NeedChunk() {
+			chunkedColumnIndex[key] = i
+			i++
+		}
+	}
+
+	return chunkedColumnIndex
 }

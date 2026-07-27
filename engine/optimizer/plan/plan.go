@@ -131,6 +131,32 @@ func (op *TableScanOp) explain(buf *bytes.Buffer) {
 	fmt.Fprintf(buf, "Table Scan on %s", op.TableName)
 }
 
+type ParallelTableScanOp struct {
+	BaseID    string
+	TableID   string
+	TableName string
+	JoinIndex int
+	Filter    ast.ExprNode
+
+	// SelectList is empty unless current operator is the root operator of a
+	// JOIN tree.
+	SelectList []*ast.SelectField
+}
+
+func NewParallelTableScanPlan(joinIndex int, baseID, tableID, name string, filter ast.ExprNode) *PlanNode {
+	op := new(ParallelTableScanOp)
+	op.BaseID = baseID
+	op.TableID = tableID
+	op.TableName = name
+	op.JoinIndex = joinIndex
+	op.Filter = filter
+	return newPlanNode(op)
+}
+
+func (op *ParallelTableScanOp) explain(buf *bytes.Buffer) {
+	fmt.Fprintf(buf, "Parallel Table Scan on %s", op.TableName)
+}
+
 type IndexScanOp struct {
 	BaseID      string
 	TableID     string
