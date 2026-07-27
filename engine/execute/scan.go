@@ -2,7 +2,6 @@ package execute
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"iter"
 	"strings"
@@ -59,9 +58,7 @@ func (op *TableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
 		defer cal.Close()
 
 		kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
-		if errors.Is(err, bm.ErrTableNotExist) {
-			return nil
-		} else if err != nil {
+		if err != nil {
 			return fmt.Errorf("table scan operator: %w", err)
 		}
 
