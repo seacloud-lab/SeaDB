@@ -338,7 +338,7 @@ func translateKeyringError(err error) error {
 			strings.Contains(message, "secret service"),
 			strings.Contains(message, "org.freedesktop.secrets"),
 			strings.Contains(message, "session bus"):
-			return fmt.Errorf("Linux Secret Service is unavailable; start a user D-Bus session and a Secret Service provider such as GNOME Keyring, then retry: %w", err)
+			return fmt.Errorf("the Linux Secret Service is unavailable; start a user D-Bus session and a Secret Service provider such as GNOME Keyring, then retry: %w", err)
 		}
 	}
 	return err
