@@ -351,10 +351,11 @@ func (base *Base) NewTable(tableID, tableName string, dtableFormatVersion int) (
 }
 
 func (table *Table) SaveMetadata(saveRowSchema bool) error {
-	if table.Base.template != nil && !table.Base.template.IsTemplate {
-		err := table.Base.saveBaseTemplate(table)
-		if err != nil {
-			return fmt.Errorf("failed to save base template: %w", err)
+	tplInfo := table.Base.kv.GetTemplateInfo()
+
+	if tplInfo != nil && !tplInfo.IsTemplate {
+		if err := table.Base.saveTableIndex(table); err != nil {
+			return err
 		}
 
 		return nil
@@ -399,10 +400,10 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
 
-	if table.Base.template != nil {
-		err := table.Base.saveBaseTemplate(table)
+	if tplInfo != nil {
+		err := table.Base.kv.BumpTemplateVersion()
 		if err != nil {
-			return fmt.Errorf("failed to save base template: %w", err)
+			return fmt.Errorf("failed to bump template version: %w", err)
 		}
 	}
 
@@ -422,8 +423,9 @@ func (base *Base) getTableByIdOrName(tableId, tableName string, skipCache bool, 
 // The skipCache parameter should be true if the table is going to be modified.
 // If a table is not found, ErrTableNotExist is returned.
 func (base *Base) GetTableByName(name string, skipCache bool, tx fkv.Txn) (*Table, error) {
-	metaBase := base.metadataBase()
-	if metaBase == base {
+	templateBase := base.TemplateBase
+	// For bases that do not use a template, as well as template bases, table is read from the current base.
+	if templateBase == nil {
 		table, err := base.getTableByName(name, skipCache, tx)
 		if err != nil {
 			return nil, err
@@ -438,7 +440,7 @@ func (base *Base) GetTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 			}
 		}
 
-		metaTable, err := metaBase.getTableByName(name, skipCache, nil)
+		metaTable, err := templateBase.getTableByName(name, skipCache, nil)
 		if err != nil {
 			return nil, err
 		} else if metaTable.IsDeleted {
@@ -538,8 +540,9 @@ func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
 // The skipCache parameter should be true if the table is going to be modified.
 // If a table is not found, ErrTableNotExist is returned.
 func (base *Base) GetTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, error) {
-	metaBase := base.metadataBase()
-	if metaBase == base {
+	templateBase := base.TemplateBase
+	// For bases that do not use a template, as well as template bases, table is read from the current base.
+	if templateBase == nil {
 		table, err := base.getTableByID(id, skipCache, tx)
 		if err != nil {
 			return nil, err
@@ -554,7 +557,7 @@ func (base *Base) GetTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 			}
 		}
 
-		metaTable, err := metaBase.getTableByID(id, skipCache, nil)
+		metaTable, err := templateBase.getTableByID(id, skipCache, nil)
 		if err != nil {
 			return nil, err
 		} else if metaTable.IsDeleted {
@@ -1063,9 +1066,9 @@ func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx fkv.Txn) utils.Iter[
 // GetTables gets all tables of the base.
 // If tx is nil, a new transaction will be created.
 func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
-	metaBase := base.metadataBase()
-	if metaBase != base {
-		metaTables, err := metaBase.GetTables(nil)
+	templateBase := base.TemplateBase
+	if templateBase != nil {
+		templateTables, err := templateBase.GetTables(nil)
 		if err != nil {
 			return nil, err
 		}
@@ -1076,13 +1079,13 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 		}
 
 		var tables []*Table
-		for _, metaTable := range metaTables {
-			tableIndex := tableIndexes[metaTable.Id]
+		for _, templateTable := range templateTables {
+			tableIndex := tableIndexes[templateTable.Id]
 			if tableIndex == nil {
 				tableIndex = &TableIndex{Indexes: make(map[string]*Index)}
 			}
 
-			table, err := base.attachMetadataAndIndex(metaTable, tableIndex)
+			table, err := base.attachMetadataAndIndex(templateTable, tableIndex)
 			if err != nil {
 				return nil, err
 			}

@@ -58,7 +58,7 @@ func syncTemplateVersionAndScheduleUpgrade(ctx context.Context, base *basemanage
 	}
 
 	if err := metabase.UpdateTemplateVersion(context.Background(), base.ID, base.TemplateVersion()); err != nil {
-		log.Errorf("failed to update template version for base %s: %v", base.ID, err.Error())
+		log.Errorf("%v", err.Error())
 		return
 	}
 

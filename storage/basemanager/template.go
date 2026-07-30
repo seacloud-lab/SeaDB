@@ -16,13 +16,6 @@ var (
 	ErrMetadataManagedByTemplate = fmt.Errorf("base metadata is managed by template")
 )
 
-type BaseTemplate struct {
-	TemplateBaseID  string `json:"template_base_id"`
-	TemplateName    string `json:"template_name"`
-	TemplateVersion int    `json:"template_version"`
-	IsTemplate      bool   `json:"is_template"`
-}
-
 type TableIndex struct {
 	// table id
 	Id string `json:"id"`
@@ -32,11 +25,16 @@ type TableIndex struct {
 	DeletedIndexes []string `json:"deleted_indexes"`
 }
 
-func makeBaseTemplateKey() []byte {
-	return []byte{templateKeyFlag}
-}
+const tableIdRecordSubFlag byte = '\x00'
+const tableIndexSubFlag byte = '\x01'
 
-const tableIndexSubFlag byte = '\x00'
+func makeTableIdRecordKey(tableId string) []byte {
+	key := new(bytes.Buffer)
+	key.WriteByte(templateKeyFlag)
+	key.WriteByte(tableIdRecordSubFlag)
+	key.WriteString(tableId)
+	return key.Bytes()
+}
 
 func makeTableIndexKey(tableId string) []byte {
 	key := new(bytes.Buffer)
@@ -46,94 +44,22 @@ func makeTableIndexKey(tableId string) []byte {
 	return key.Bytes()
 }
 
-// loadBaseTemplate loads template binding metadata for the current base.
-// For bound bases it also opens the referenced template base so metadata reads can be redirected there.
-func (base *Base) loadBaseTemplate() error {
-	data, err := base.kv.Get(makeBaseTemplateKey())
-	if err != nil {
-		if errors.Is(err, fkv.ErrKeyNotFound) {
-			base.MetadataBase = base
-			return nil
-		}
-		return err
-	}
-
-	baseTemplate := new(BaseTemplate)
-	if err := sonic.Unmarshal(data, baseTemplate); err != nil {
-		return fmt.Errorf("failed to unmarshal base template: %w", err)
-	}
-
-	base.template = baseTemplate
-
-	if baseTemplate.IsTemplate {
-		base.MetadataBase = base
+// loadBaseTemplate opens the referenced template base so metadata reads can be redirected there.
+func (base *Base) loadTemplateBase() error {
+	tplInfo := base.kv.GetTemplateInfo()
+	if tplInfo == nil {
 		return nil
 	}
 
-	metaBase, err := GetBase(baseTemplate.TemplateBaseID, false)
-	if err != nil {
-		return fmt.Errorf("failed to open template base %s for base %s: %w", baseTemplate.TemplateBaseID, base.ID, err)
-	}
-	metaBase.MetadataBase = metaBase
-	base.MetadataBase = metaBase
-
-	return nil
-}
-
-// saveBaseTemplate persists template bookkeeping after metadata changes.
-// Template bases bump and save their version, while bound bases only persist per-table index state.
-func (base *Base) saveBaseTemplate(table *Table) error {
-	baseTemplate := base.template
-
-	if baseTemplate.IsTemplate {
-		baseTemplate.TemplateVersion++
-		data, err := sonic.Marshal(baseTemplate)
-		if err != nil {
-			return fmt.Errorf("failed to marshal base template: %w", err)
-		}
-
-		if err := base.kv.Set(makeBaseTemplateKey(), data); err != nil {
-			return fmt.Errorf("failed to save base template: %w", err)
-		}
-	} else {
-		if err := base.saveTableIndex(table); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// ApplyTemplate records template binding metadata on a base and initializes the metadata view.
-// baseTemplate carries the referenced template identity/version.
-func (base *Base) ApplyTemplate(ctx context.Context, baseTemplate *BaseTemplate) error {
-	base.template = baseTemplate
-
-	data, err := sonic.Marshal(baseTemplate)
-	if err != nil {
-		return fmt.Errorf("failed to marshal base template: %w", err)
-	}
-
-	if err := base.kv.Set(makeBaseTemplateKey(), data); err != nil {
-		return fmt.Errorf("failed to save base template: %w", err)
-	}
-
-	if baseTemplate.IsTemplate {
-		base.MetadataBase = base
+	if tplInfo.IsTemplate {
 		return nil
 	}
 
-	metaBase, err := GetBase(baseTemplate.TemplateBaseID, false)
+	templateBase, err := GetBase(tplInfo.TemplateBaseID, false)
 	if err != nil {
-		return fmt.Errorf("failed to open template base %s for base %s: %w", baseTemplate.TemplateBaseID, base.ID, err)
+		return fmt.Errorf("failed to open template base %s for base %s: %w", tplInfo.TemplateBaseID, base.ID, err)
 	}
-	metaBase.MetadataBase = metaBase
-	base.MetadataBase = metaBase
-
-	_, err = base.UpgradeBaseFromTemplate(ctx)
-	if err != nil {
-		return err
-	}
+	base.TemplateBase = templateBase
 
 	return nil
 }
@@ -169,6 +95,31 @@ func (base *Base) loadTableIndex(tableId string, tx fkv.Txn) (*TableIndex, error
 	}
 
 	return tableIndex, nil
+}
+
+func (base *Base) loadAllTableIdRecords(tx fkv.Txn) (map[string]struct{}, error) {
+	if tx == nil {
+		var err error
+		tx, err = base.NewReadTx()
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Close()
+	}
+
+	prefix := []byte{templateKeyFlag, tableIdRecordSubFlag}
+	it := tx.Scan(prefix, nil, false)
+
+	tableIds := make(map[string]struct{})
+	for key := range it.Range() {
+		tableId := string(key[2:])
+		tableIds[tableId] = struct{}{}
+	}
+	if it.Error() != nil {
+		return nil, fmt.Errorf("failed to scan table indexes: %w", it.Error())
+	}
+
+	return tableIds, nil
 }
 
 func (base *Base) loadAllTableIndexes(tx fkv.Txn) (map[string]*TableIndex, error) {
@@ -229,56 +180,89 @@ func (base *Base) saveTableIndex(table *Table) error {
 // EnsureMetadataWritable rejects metadata mutations on bases managed by a template.
 // Bound bases must modify shared schema through the template base instead of local metadata.
 func (base *Base) EnsureMetadataWritable() error {
-	if base.template != nil && !base.template.IsTemplate {
+	tplInfo := base.kv.GetTemplateInfo()
+
+	if tplInfo != nil && !tplInfo.IsTemplate {
 		return ErrMetadataManagedByTemplate
 	}
+
 	return nil
 }
 
 func (base *Base) IsTemplate() bool {
-	return base.template != nil && base.template.IsTemplate
+	tplInfo := base.kv.GetTemplateInfo()
+
+	return tplInfo != nil && tplInfo.IsTemplate
 }
 
 func (base *Base) TemplateBaseID() string {
-	if base.template != nil {
-		return base.template.TemplateBaseID
+	tplInfo := base.kv.GetTemplateInfo()
+
+	if tplInfo != nil {
+		return tplInfo.TemplateBaseID
 	}
+
 	return ""
 }
 
-func (base *Base) TemplateVersion() int {
-	if base.template != nil {
-		return base.template.TemplateVersion
+func (base *Base) TemplateVersion() int64 {
+	tplInfo := base.kv.GetTemplateInfo()
+
+	if tplInfo != nil {
+		return tplInfo.TemplateVersion
 	}
+
 	return 0
 }
 
-func (base *Base) setTemplateVersion(version int) error {
-	base.template.TemplateVersion = version
-	data, err := sonic.Marshal(base.template)
-	if err != nil {
-		return fmt.Errorf("failed to marshal base template: %w", err)
+func (base *Base) initBaseFromTemplate(ctx context.Context) error {
+	templateBase := base.TemplateBase
+	if templateBase == nil {
+		return nil
 	}
 
-	if err := base.kv.Set(makeBaseTemplateKey(), data); err != nil {
-		return fmt.Errorf("failed to save base template: %w", err)
+	templateTables, err := templateBase.GetTables(nil)
+	if err != nil {
+		return fmt.Errorf("failed to get template tables: %w", err)
+	}
+
+	bw := base.NewBatchWriter()
+
+	// Record all template table ids. When a table is deleted from the template, delete the corresponding data from the current table based on these records.
+	for _, templateTable := range templateTables {
+		key := makeTableIdRecordKey(templateTable.Id)
+		bw.Set(key, nil)
+	}
+
+	if err := bw.Flush(); err != nil {
+		return err
+	}
+
+	_, err = base.UpgradeBaseFromTemplate(ctx)
+	if err != nil {
+		return err
 	}
 
 	return nil
 }
 
 // UpgradeBaseFromTemplate reconciles one bound base's local indexes with its template metadata.
-func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int, error) {
-	if base.template == nil || base.template.IsTemplate {
+func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int64, error) {
+	templateBase := base.TemplateBase
+	if templateBase == nil {
 		return 0, fmt.Errorf("base is not a template-managed base")
 	}
 
-	metaBase := base.MetadataBase
-	targetVersion := metaBase.TemplateVersion()
+	targetVersion := templateBase.TemplateVersion()
 
-	metaTables, err := metaBase.GetTables(nil)
+	templateTables, err := templateBase.GetTables(nil)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get template tables: %w", err)
+	}
+
+	tableIds, err := base.loadAllTableIdRecords(nil)
+	if err != nil {
+		return 0, fmt.Errorf("failed to load table id records: %w", err)
 	}
 
 	tableIndexes, err := base.loadAllTableIndexes(nil)
@@ -286,23 +270,23 @@ func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("failed to load table indexes: %w", err)
 	}
 
-	for _, metaTable := range metaTables {
-		if metaTable.IsDeleted {
+	for _, templateTable := range templateTables {
+		if templateTable.IsDeleted {
 			continue
 		}
 
-		tableIndex := tableIndexes[metaTable.Id]
+		tableIndex := tableIndexes[templateTable.Id]
 		if tableIndex == nil {
 			tableIndex = &TableIndex{Indexes: make(map[string]*Index)}
 		}
 
-		baseTable, err := base.attachMetadataAndIndex(metaTable, tableIndex)
+		baseTable, err := base.attachMetadataAndIndex(templateTable, tableIndex)
 		if err != nil {
-			return 0, fmt.Errorf("failed to attach metadata for table %v: %w", metaTable.Id, err)
+			return 0, fmt.Errorf("failed to attach metadata for table %v: %w", templateTable.Id, err)
 		}
 
 		templateIndexByKey := make(map[string]*Index)
-		for _, idx := range metaTable.Indexes {
+		for _, idx := range templateTable.Indexes {
 			if idx.IsPrimaryKey() {
 				continue
 			}
@@ -322,7 +306,7 @@ func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int, error) {
 				continue
 			}
 
-			columnNames := indexColumnNames(idx, metaTable)
+			columnNames := indexColumnNames(idx, templateTable)
 			err := baseTable.CreateIndexForUpgrade(ctx, idx.Unique, columnNames)
 			if err != nil {
 				if errors.Is(err, ErrIndexDuplicated) {
@@ -350,11 +334,88 @@ func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int, error) {
 		}
 	}
 
-	if err := base.setTemplateVersion(targetVersion); err != nil {
+	if err := base.cleanupTemplateTables(templateTables, tableIds, tableIndexes); err != nil {
+		return 0, fmt.Errorf("failed to update base template version: %w", err)
+	}
+
+	if err := base.kv.SetTemplateVersion(targetVersion); err != nil {
 		return 0, fmt.Errorf("failed to update base template version: %w", err)
 	}
 
 	return targetVersion, nil
+}
+
+func (base *Base) cleanupTemplateTables(templateTables []*Table, tableIds map[string]struct{}, tableIndexes map[string]*TableIndex) error {
+	var (
+		newTableIds     []string
+		deletedTableIds []string
+	)
+
+	existTableIds := make(map[string]struct{})
+	for _, templateTable := range templateTables {
+		existTableIds[templateTable.Id] = struct{}{}
+		if _, ok := tableIds[templateTable.Id]; !ok {
+			newTableIds = append(newTableIds, templateTable.Id)
+		}
+	}
+
+	for tableId := range tableIds {
+		if _, ok := existTableIds[tableId]; !ok {
+			deletedTableIds = append(deletedTableIds, tableId)
+		}
+	}
+
+	for _, tableId := range deletedTableIds {
+		prefix := append([]byte{rowKeyFlag}, tableId...)
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
+		prefix = append([]byte{colStatsKeyFlag}, tableId...)
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
+		prefix = append([]byte{rowCountKeyFlag}, tableId...)
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
+		prefix = append([]byte{statsKeyFlag, '\x01'}, tableId...)
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
+		prefix = append([]byte{statsKeyFlag, '\x02'}, tableId...)
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
+		tableIndex := tableIndexes[tableId]
+		if tableIndex != nil {
+			for _, index := range tableIndex.Indexes {
+				prefix := append([]byte{indexKeyFlag}, index.Id...)
+				if err := base.deleteByPrefix(prefix); err != nil {
+					return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+				}
+			}
+		}
+	}
+
+	bw := base.NewBatchWriter()
+
+	for _, tableId := range newTableIds {
+		key := makeTableIdRecordKey(tableId)
+		bw.Set(key, nil)
+	}
+
+	for _, tableId := range deletedTableIds {
+		key := makeTableIdRecordKey(tableId)
+		bw.Delete(key)
+		key = makeTableIndexKey(tableId)
+		bw.Delete(key)
+	}
+
+	if err := bw.Flush(); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 func indexColumnKey(index *Index) string {

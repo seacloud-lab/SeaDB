@@ -27,7 +27,7 @@ const (
 
 type TemplateUpgradeTask struct {
 	TemplateBaseID  string
-	TemplateVersion int
+	TemplateVersion int64
 }
 
 type TemplateUpgradeWorker struct {
@@ -119,7 +119,7 @@ func (w *TemplateUpgradeWorker) handle(ctx context.Context, task worker_pool.Tas
 	}
 }
 
-func (w *TemplateUpgradeWorker) getTargetVersion(templateBaseID string) (int, error) {
+func (w *TemplateUpgradeWorker) getTargetVersion(templateBaseID string) (int64, error) {
 	w.mutex.Lock()
 	task := w.tasks[templateBaseID]
 	w.mutex.Unlock()
@@ -154,7 +154,7 @@ func upgradeOneBase(ctx context.Context, baseID, templateBaseID string) error {
 	return nil
 }
 
-func enqueueTemplateUpgrade(templateBaseID string, templateVersion int) {
+func enqueueTemplateUpgrade(templateBaseID string, templateVersion int64) {
 	task := &TemplateUpgradeTask{
 		TemplateBaseID:  templateBaseID,
 		TemplateVersion: templateVersion,
@@ -177,7 +177,7 @@ func scheduleTemplateUpgrade(templateBaseID string) {
 
 // ScheduleTemplateUpgradeWithVersion enqueues an upgrade task for one template version snapshot.
 // templateBaseID identifies the template, and templateVersion is the version that bound bases should catch up to.
-func ScheduleTemplateUpgradeWithVersion(templateBaseID string, templateVersion int) {
+func ScheduleTemplateUpgradeWithVersion(templateBaseID string, templateVersion int64) {
 	enqueueTemplateUpgrade(templateBaseID, templateVersion)
 }
 

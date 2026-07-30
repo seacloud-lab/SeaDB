@@ -287,31 +287,32 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 		}
 	}
 
-	kvBase, err = bm.GetBase(uuid, true)
-	if err != nil {
-		return &appError{
-			Error:   err,
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
-	}
-	defer kvBase.Close()
-
-	if createReq.TemplateName != "" {
-		baseTemplate := &bm.BaseTemplate{
-			TemplateBaseID:  info.ID,
-			TemplateName:    info.Name,
-			TemplateVersion: info.Version,
-		}
-		err := kvBase.ApplyTemplate(req.Context(), baseTemplate)
+	if createReq.TemplateName == "" {
+		kvBase, err = bm.GetBase(uuid, true)
 		if err != nil {
-			fkv.DropBase(uuid)
 			return &appError{
 				Error:   err,
 				Message: "internal server error",
 				Code:    http.StatusInternalServerError,
 			}
 		}
+		defer kvBase.Close()
+	} else if createReq.TemplateName != "" {
+		tplInfo := &fkv.TemplateInfo{
+			TemplateBaseID:  info.ID,
+			TemplateName:    info.Name,
+			TemplateVersion: info.Version,
+		}
+
+		kvBase, err = bm.CreateBase(req.Context(), uuid, tplInfo)
+		if err != nil {
+			return &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
+		}
+		defer kvBase.Close()
 
 		err = metabase.BindBaseToTemplate(req.Context(), uuid, info)
 		if err != nil {

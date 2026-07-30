@@ -11,13 +11,15 @@ import (
 
 var (
 	ErrBaseNotFound = errors.New("base not found")
+	ErrBaseExists   = errors.New("base exists")
 )
 
 type BaseInfo struct {
-	PKey uint32 `json:"pkey,string"`
+	PKey    uint32        `json:"pkey,string"`
+	TplInfo *TemplateInfo `json:"template_info,omitempty"`
 }
 
-func (fkv *FKV) createBase() error {
+func (fkv *FKV) createBase(tplInfo *TemplateInfo) error {
 	wtx, err := fkv.NewWTX()
 	if err != nil {
 		return err
@@ -29,6 +31,9 @@ func (fkv *FKV) createBase() error {
 	if err != nil {
 		return err
 	} else if val != nil {
+		if tplInfo != nil {
+			return ErrBaseExists
+		}
 		return nil
 	}
 
@@ -44,7 +49,7 @@ func (fkv *FKV) createBase() error {
 			continue
 		}
 
-		err = fkv.initBaseInfo(pkey, wtx)
+		err = fkv.initBaseInfo(pkey, tplInfo, wtx)
 		if err != nil {
 			return err
 		}
@@ -55,9 +60,10 @@ func (fkv *FKV) createBase() error {
 	return fmt.Errorf("reached max attempts to create base")
 }
 
-func (fkv *FKV) initBaseInfo(pkey uint32, wtx *WTX) error {
+func (fkv *FKV) initBaseInfo(pkey uint32, tplInfo *TemplateInfo, wtx *WTX) error {
 	info := BaseInfo{
-		PKey: pkey,
+		PKey:    pkey,
+		TplInfo: tplInfo,
 	}
 	val, err := sonic.Marshal(info)
 	if err != nil {

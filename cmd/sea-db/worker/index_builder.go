@@ -208,7 +208,7 @@ func (builder *IndexBuilder) buildIndex(ctx context.Context, task *IndexTask) er
 	}
 	if kvBase.IsTemplate() {
 		if err := metabase.UpdateTemplateVersion(ctx, kvBase.ID, kvBase.TemplateVersion()); err != nil {
-			return fmt.Errorf("failed to update template version metadata: %w", err)
+			return err
 		}
 		go ScheduleTemplateUpgradeWithVersion(kvBase.ID, kvBase.TemplateVersion())
 	}

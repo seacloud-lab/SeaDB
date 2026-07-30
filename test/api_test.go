@@ -1091,7 +1091,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 
 	apitest.New().
 		Handler(handler).
-		Post(baseURL+"/api/v1/templates/info").
+		Get(baseURL+"/api/v1/templates/info").
 		Header("Authorization", basicAuths[adminUser]).
 		JSON(map[string]any{"name": "tpl-test-1"}).
 		Expect(t).
@@ -1100,7 +1100,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 
 	apitest.New().
 		Handler(handler).
-		Post(baseURL+"/api/v1/templates/info").
+		Get(baseURL+"/api/v1/templates/info").
 		Header("Authorization", basicAuths[adminUser]).
 		JSON(map[string]any{"name": "nonexistent"}).
 		Expect(t).

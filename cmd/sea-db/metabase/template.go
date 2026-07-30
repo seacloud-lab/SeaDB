@@ -19,7 +19,7 @@ var ErrTemplateNotFound = fmt.Errorf("template not found")
 type TemplateInfo struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
-	Version int    `json:"version"`
+	Version int64  `json:"version"`
 }
 
 func TemplateInit() error {
@@ -73,11 +73,11 @@ func templateTableSpecs() []metabaseTableSpec {
 	}
 }
 
-func CreateTemplateMeta(ctx context.Context, id, name string, version int) (*TemplateInfo, error) {
+func CreateTemplateMeta(ctx context.Context, id, name string, version int64) (*TemplateInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 
-	if err := Insert(ctx, `INSERT INTO templates (name, base_id, version) VALUES (?, ?, ?)`, name, id, int64(version)); err != nil {
+	if err := Insert(ctx, `INSERT INTO templates (name, base_id, version) VALUES (?, ?, ?)`, name, id, version); err != nil {
 		return nil, err
 	}
 
@@ -105,7 +105,7 @@ func GetTemplateByName(ctx context.Context, name string) (*TemplateInfo, error) 
 	return &TemplateInfo{
 		ID:      baseID,
 		Name:    name,
-		Version: int(version),
+		Version: version,
 	}, nil
 }
 
@@ -124,7 +124,7 @@ func GetTemplateByBaseID(ctx context.Context, baseID string) (*TemplateInfo, err
 	name, _ := rows[0]["name"].(string)
 	version, _ := sqltypes.ToInt64(rows[0]["version"])
 
-	return &TemplateInfo{ID: baseID, Name: name, Version: int(version)}, nil
+	return &TemplateInfo{ID: baseID, Name: name, Version: version}, nil
 }
 
 func ListTemplates(ctx context.Context, offset, limit int) ([]*TemplateInfo, error) {
@@ -142,7 +142,7 @@ func ListTemplates(ctx context.Context, offset, limit int) ([]*TemplateInfo, err
 		name, _ := row["name"].(string)
 		baseID, _ := row["base_id"].(string)
 		version, _ := sqltypes.ToInt64(row["version"])
-		items = append(items, &TemplateInfo{ID: baseID, Name: name, Version: int(version)})
+		items = append(items, &TemplateInfo{ID: baseID, Name: name, Version: version})
 	}
 
 	return items, nil
@@ -153,7 +153,7 @@ func BindBaseToTemplate(ctx context.Context, baseID string, info *TemplateInfo) 
 	defer cancel()
 
 	err := Insert(ctx, `REPLACE INTO template_base_bindings (base_id, template_base_id, template_version) VALUES (?, ?, ?)`,
-		baseID, info.ID, int64(info.Version))
+		baseID, info.ID, info.Version)
 	if err != nil {
 		return err
 	}
@@ -172,12 +172,12 @@ func RemoveBaseTemplateBinding(ctx context.Context, baseID string) error {
 	return nil
 }
 
-func GetTemplateBasesForUpgrade(ctx context.Context, templateBaseID string, currentVersion, offset, limit int) ([]string, error) {
+func GetTemplateBasesForUpgrade(ctx context.Context, templateBaseID string, currentVersion int64, offset, limit int) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 
 	query := fmt.Sprintf(`SELECT base_id FROM template_base_bindings WHERE template_base_id = ? AND template_version < ? ORDER BY _pk LIMIT %d OFFSET %d`, limit, offset)
-	rows, err := Query(ctx, query, templateBaseID, int64(currentVersion))
+	rows, err := Query(ctx, query, templateBaseID, currentVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -192,24 +192,24 @@ func GetTemplateBasesForUpgrade(ctx context.Context, templateBaseID string, curr
 	return baseIDs, nil
 }
 
-func UpdateBaseTemplateBindingVersion(ctx context.Context, baseID string, version int) error {
+func UpdateBaseTemplateBindingVersion(ctx context.Context, baseID string, version int64) error {
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 
-	err := Update(ctx, `UPDATE template_base_bindings SET template_version = ? WHERE base_id = ?`, int64(version), baseID)
+	err := Update(ctx, `UPDATE template_base_bindings SET template_version = ? WHERE base_id = ?`, version, baseID)
 	if err != nil {
 		return fmt.Errorf("failed to update template version for base %s: %w", baseID, err)
 	}
 	return nil
 }
 
-func UpdateTemplateVersion(ctx context.Context, templateBaseID string, version int) error {
+func UpdateTemplateVersion(ctx context.Context, templateBaseID string, version int64) error {
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 
-	err := Update(ctx, `UPDATE templates SET version = ? WHERE base_id = ?`, int64(version), templateBaseID)
+	err := Update(ctx, `UPDATE templates SET version = ? WHERE base_id = ?`, version, templateBaseID)
 	if err != nil {
-		return fmt.Errorf("failed to update template version for base %s: %w", templateBaseID, err)
+		return fmt.Errorf("failed to update version for template base %s: %w", templateBaseID, err)
 	}
 	return nil
 }

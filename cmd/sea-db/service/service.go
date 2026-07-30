@@ -277,7 +277,7 @@ func NewHTTPRouter() *mux.Router {
 	// template management
 	r.Methods("POST").Path(`/api/v1/templates{stash:\/?}`).Handler(newAppHandler("CREATE TEMPLATE", createTemplateCB))
 	r.Methods("GET").Path(`/api/v1/templates{stash:\/?}`).Handler(newReadOnlyAppHandler("LIST TEMPLATES", listTemplatesCB))
-	r.Methods("POST").Path(`/api/v1/templates/info{stash:\/?}`).Handler(newReadOnlyAppHandler("GET TEMPLATE INFO", getTemplateInfoCB))
+	r.Methods("GET").Path(`/api/v1/templates/info{stash:\/?}`).Handler(newReadOnlyAppHandler("GET TEMPLATE INFO", getTemplateInfoCB))
 
 	r.Path(`/ping{stash:\/?}`).Handler(newAppHandler("PING", pingCB))
 

@@ -164,8 +164,8 @@ type Base struct {
 
 	ID string
 
-	MetadataBase *Base
-	template     *BaseTemplate
+	// When a base uses a template, TemplateBase is set to the template's base.
+	TemplateBase *Base
 
 	// tableCahe caches table metadata in memory.
 	// As table metadata is rarely changed, this cache can effectively reduce the access time to table metadata from key-value storage.
@@ -198,7 +198,7 @@ func GetBase(dtable_uuid string, create bool) (*Base, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	if err := base.loadBaseTemplate(); err != nil {
+	if err := base.loadTemplateBase(); err != nil {
 		base.Close()
 		return nil, err
 	}
@@ -247,8 +247,8 @@ func getBase(uuid string, create bool) (*Base, error) {
 func (base *Base) Close() {
 	log.Debugf("[%v] closing bm base %v", utils.GoID(), base.ID)
 
-	if base.MetadataBase != nil && base.MetadataBase != base {
-		base.MetadataBase.Close()
+	if base.TemplateBase != nil {
+		base.TemplateBase.Close()
 	}
 
 	base.kv.Close()
@@ -259,11 +259,39 @@ func (base *Base) Close() {
 }
 
 func (base *Base) metadataBase() *Base {
-	return base.MetadataBase
+	if base.TemplateBase != nil {
+		return base.TemplateBase
+	}
+	return base
 }
 
 func (base *Base) Size() (int64, error) {
 	return base.kv.Size()
+}
+
+// CreateBase creates a base with template info.
+func CreateBase(ctx context.Context, baseID string, tplInfo *fkv.TemplateInfo) (*Base, error) {
+	if tplInfo == nil {
+		return GetBase(baseID, true)
+	}
+
+	kv, err := fkv.CreateBase(baseID, tplInfo)
+	if err != nil {
+		return nil, err
+	}
+	kv.Close()
+
+	base, err := GetBase(baseID, false)
+	if err != nil {
+		return nil, err
+	}
+
+	err = base.initBaseFromTemplate(ctx)
+	if err != nil {
+		log.Errorf("failed to init base %s from template: %v", baseID, err.Error())
+	}
+
+	return base, nil
 }
 
 // ConvertValue convert row values to fitting the format of basemanager.

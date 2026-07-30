@@ -125,7 +125,13 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 		continue
 	}
 
-	base, err := bm.GetBase(baseID, true)
+	tplInfo := &fkv.TemplateInfo{
+		IsTemplate:      true,
+		TemplateName:    name,
+		TemplateVersion: 1,
+	}
+
+	base, err := bm.CreateBase(ctx, baseID, tplInfo)
 	if err != nil {
 		return "", err
 	}
@@ -169,17 +175,6 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 		}
 	}
 
-	baseTemplate := &bm.BaseTemplate{
-		IsTemplate:      true,
-		TemplateBaseID:  baseID,
-		TemplateName:    name,
-		TemplateVersion: 1,
-	}
-	if err := base.ApplyTemplate(ctx, baseTemplate); err != nil {
-		fkv.DropBase(baseID)
-		return "", err
-	}
-
 	if _, err := metabase.CreateTemplateMeta(ctx, baseID, name, 1); err != nil {
 		fkv.DropBase(baseID)
 		return "", err
@@ -221,12 +216,6 @@ func listTemplatesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 type GetTemplateRequest struct {
 	Name string `json:"name"`
-}
-type GetTemplateResponse struct {
-	ID      string      `json:"id"`
-	Name    string      `json:"name"`
-	Version int         `json:"version,omitempty"`
-	Tables  []*bm.Table `json:"tables"`
 }
 
 func getTemplateInfoCB(rsp http.ResponseWriter, r *http.Request) *appError {
@@ -277,32 +266,23 @@ func getTemplateInfoCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	templateBase, err := bm.GetBase(info.ID, false)
+	metadataRes, err := getTablesMetadata(info.ID, "")
 	if err != nil {
+		if errors.Is(err, bm.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	defer templateBase.Close()
 
-	tables, err := templateBase.GetTables(nil)
-	if err != nil {
-		return &appError{
-			Error:   err,
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
-		}
-	}
-
-	res := GetTemplateResponse{
-		ID:      info.ID,
-		Name:    info.Name,
-		Version: info.Version,
-		Tables:  tables,
-	}
-
-	rsp.Write(encodeJSON(res))
+	data, _ := sonic.Marshal(metadataRes)
+	rsp.Write(data)
 	return nil
 }
