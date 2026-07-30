@@ -210,7 +210,7 @@ func (builder *IndexBuilder) buildIndex(ctx context.Context, task *IndexTask) er
 		if err := metabase.UpdateTemplateVersion(ctx, kvBase.ID, kvBase.TemplateVersion()); err != nil {
 			return err
 		}
-		go ScheduleTemplateUpgradeWithVersion(kvBase.ID, kvBase.TemplateVersion())
+		go ScheduleTemplateUpgrade(kvBase.ID)
 	}
 
 	return nil

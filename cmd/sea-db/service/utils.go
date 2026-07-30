@@ -62,5 +62,5 @@ func syncTemplateVersionAndScheduleUpgrade(ctx context.Context, base *basemanage
 		return
 	}
 
-	go worker.ScheduleTemplateUpgradeWithVersion(base.ID, base.TemplateVersion())
+	go worker.ScheduleTemplateUpgrade(base.ID)
 }

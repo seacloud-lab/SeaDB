@@ -26,8 +26,7 @@ const (
 )
 
 type TemplateUpgradeTask struct {
-	TemplateBaseID  string
-	TemplateVersion int64
+	TemplateBaseID string
 }
 
 type TemplateUpgradeWorker struct {
@@ -53,11 +52,9 @@ func (w *TemplateUpgradeWorker) check(task worker_pool.Task) error {
 	w.mutex.Lock()
 	defer w.mutex.Unlock()
 
-	existing, ok := w.tasks[upgradeTask.TemplateBaseID]
-	if ok {
-		if existing.TemplateVersion < upgradeTask.TemplateVersion {
-			existing.TemplateVersion = upgradeTask.TemplateVersion
-		}
+	// Serialize upgrades per template so concurrent workers do not reconcile the
+	// same bound bases at the same time.
+	if _, ok := w.tasks[upgradeTask.TemplateBaseID]; ok {
 		return ErrTaskAlreadyRunning
 	}
 	w.tasks[upgradeTask.TemplateBaseID] = upgradeTask
@@ -77,7 +74,7 @@ func (w *TemplateUpgradeWorker) handle(ctx context.Context, task worker_pool.Tas
 	}()
 
 	for {
-		targetVersion, err := w.getTargetVersion(upgradeTask.TemplateBaseID)
+		targetVersion, err := getTemplateVersion(upgradeTask.TemplateBaseID)
 		if err != nil {
 			return err
 		}
@@ -108,10 +105,10 @@ func (w *TemplateUpgradeWorker) handle(ctx context.Context, task worker_pool.Tas
 			offset += pageSize
 		}
 
-		w.mutex.Lock()
-		latestVersion := w.tasks[upgradeTask.TemplateBaseID].TemplateVersion
-		w.mutex.Unlock()
-
+		latestVersion, err := getTemplateVersion(upgradeTask.TemplateBaseID)
+		if err != nil {
+			return err
+		}
 		if latestVersion <= targetVersion {
 			log.Debugf("finished upgrading bases for template %s", upgradeTask.TemplateBaseID)
 			return nil
@@ -119,14 +116,19 @@ func (w *TemplateUpgradeWorker) handle(ctx context.Context, task worker_pool.Tas
 	}
 }
 
-func (w *TemplateUpgradeWorker) getTargetVersion(templateBaseID string) (int64, error) {
-	w.mutex.Lock()
-	task := w.tasks[templateBaseID]
-	w.mutex.Unlock()
-	if task == nil {
-		return 0, fmt.Errorf("template upgrade task %s not found", templateBaseID)
+// getTemplateVersion reads the source-of-truth version from the template base.
+// A running upgrade rechecks it after each pass to detect concurrent metadata changes.
+func getTemplateVersion(templateBaseID string) (int64, error) {
+	templateBase, err := bm.GetBase(templateBaseID, false)
+	if err != nil {
+		return 0, fmt.Errorf("failed to open template base %s: %w", templateBaseID, err)
 	}
-	return task.TemplateVersion, nil
+	defer templateBase.Close()
+
+	if !templateBase.IsTemplate() {
+		return 0, fmt.Errorf("base %s is not a template", templateBaseID)
+	}
+	return templateBase.TemplateVersion(), nil
 }
 
 func upgradeOneBase(ctx context.Context, baseID, templateBaseID string) error {
@@ -154,10 +156,9 @@ func upgradeOneBase(ctx context.Context, baseID, templateBaseID string) error {
 	return nil
 }
 
-func enqueueTemplateUpgrade(templateBaseID string, templateVersion int64) {
+func enqueueTemplateUpgrade(templateBaseID string) {
 	task := &TemplateUpgradeTask{
-		TemplateBaseID:  templateBaseID,
-		TemplateVersion: templateVersion,
+		TemplateBaseID: templateBaseID,
 	}
 	err := TemplateUpgradePool.Enqueue(task)
 	if err != nil && !errors.Is(err, ErrTaskAlreadyRunning) {
@@ -165,20 +166,8 @@ func enqueueTemplateUpgrade(templateBaseID string, templateVersion int64) {
 	}
 }
 
-func scheduleTemplateUpgrade(templateBaseID string) {
-	info, err := metabase.GetTemplateByBaseID(context.Background(), templateBaseID)
-	if err != nil {
-		log.Errorf("failed to get template base %s: %v", templateBaseID, err)
-		return
-	}
-
-	ScheduleTemplateUpgradeWithVersion(templateBaseID, info.Version)
-}
-
-// ScheduleTemplateUpgradeWithVersion enqueues an upgrade task for one template version snapshot.
-// templateBaseID identifies the template, and templateVersion is the version that bound bases should catch up to.
-func ScheduleTemplateUpgradeWithVersion(templateBaseID string, templateVersion int64) {
-	enqueueTemplateUpgrade(templateBaseID, templateVersion)
+func ScheduleTemplateUpgrade(templateBaseID string) {
+	enqueueTemplateUpgrade(templateBaseID)
 }
 
 func StartTemplateUpgradeRecovery() {
@@ -225,7 +214,7 @@ func runRecovery() {
 		}
 
 		for _, template := range templates {
-			scheduleTemplateUpgrade(template.ID)
+			enqueueTemplateUpgrade(template.ID)
 		}
 
 		if len(templates) < pageSize {

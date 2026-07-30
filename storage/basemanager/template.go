@@ -16,6 +16,11 @@ var (
 	ErrMetadataManagedByTemplate = fmt.Errorf("base metadata is managed by template")
 )
 
+// TableIndex stores only the index state owned by a template-bound base.
+// A bound table could otherwise need metadata from both the template base and
+// the current base. Persisting only indexes keeps all table metadata in the
+// template base, so creating, renaming, or deleting a table requires changing
+// only the template rather than synchronizing table metadata to every bound base.
 type TableIndex struct {
 	// table id
 	Id string `json:"id"`
@@ -345,42 +350,53 @@ func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int64, error) {
 	return targetVersion, nil
 }
 
-func (base *Base) cleanupTemplateTables(templateTables []*Table, tableIds map[string]struct{}, tableIndexes map[string]*TableIndex) error {
+func (base *Base) cleanupTemplateTables(templateTables []*Table, recordedTableIDs map[string]struct{}, tableIndexesByID map[string]*TableIndex) error {
 	var (
-		newTableIds     []string
-		deletedTableIds []string
+		addedTableIDs   []string
+		removedTableIDs []string
 	)
 
-	existTableIds := make(map[string]struct{})
+	// Determine the active template tables and identify tables newly introduced
+	// since the bound base last recorded the template's table IDs.
+	activeTableIDs := make(map[string]struct{})
 	for _, templateTable := range templateTables {
-		existTableIds[templateTable.Id] = struct{}{}
-		if _, ok := tableIds[templateTable.Id]; !ok {
-			newTableIds = append(newTableIds, templateTable.Id)
+		// A deleted template table is already inaccessible to bound bases, so
+		// remove its local data during this upgrade instead of waiting for the
+		// template metadata to be physically cleaned up.
+		if templateTable.IsDeleted {
+			continue
+		}
+		activeTableIDs[templateTable.Id] = struct{}{}
+		if _, ok := recordedTableIDs[templateTable.Id]; !ok {
+			addedTableIDs = append(addedTableIDs, templateTable.Id)
 		}
 	}
 
-	for tableId := range tableIds {
-		if _, ok := existTableIds[tableId]; !ok {
-			deletedTableIds = append(deletedTableIds, tableId)
+	// Any previously recorded table missing from the active template must have
+	// its bound-base data removed.
+	for tableID := range recordedTableIDs {
+		if _, ok := activeTableIDs[tableID]; !ok {
+			removedTableIDs = append(removedTableIDs, tableID)
 		}
 	}
 
-	for _, tableId := range deletedTableIds {
+	// Delete every data namespace owned by tables removed from the template.
+	for _, tableID := range removedTableIDs {
 		prefixes := [][]byte{
-			append([]byte{rowKeyFlag}, tableId...),
-			append([]byte{rowSeqKeyFlag}, tableId...),
-			append([]byte{colStatsKeyFlag}, tableId...),
-			append([]byte{rowCountKeyFlag}, tableId...),
-			append([]byte{statsKeyFlag, '\x01'}, tableId...),
-			append([]byte{statsKeyFlag, '\x02'}, tableId...),
-			append([]byte{chunkKeyFlag}, tableId...),
+			append([]byte{rowKeyFlag}, tableID...),
+			append([]byte{rowSeqKeyFlag}, tableID...),
+			append([]byte{colStatsKeyFlag}, tableID...),
+			append([]byte{rowCountKeyFlag}, tableID...),
+			append([]byte{statsKeyFlag, '\x01'}, tableID...),
+			append([]byte{statsKeyFlag, '\x02'}, tableID...),
+			append([]byte{chunkKeyFlag}, tableID...),
 		}
 		for _, prefix := range prefixes {
 			if err := base.deleteByPrefix(prefix); err != nil {
 				return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
 			}
 		}
-		tableIndex := tableIndexes[tableId]
+		tableIndex := tableIndexesByID[tableID]
 		if tableIndex != nil {
 			for _, index := range tableIndex.Indexes {
 				prefix := append([]byte{indexKeyFlag}, index.Id...)
@@ -399,15 +415,16 @@ func (base *Base) cleanupTemplateTables(templateTables []*Table, tableIds map[st
 
 	bw := base.NewBatchWriter()
 
-	for _, tableId := range newTableIds {
-		key := makeTableIdRecordKey(tableId)
+	// Persist tableId records after the associated data cleanup succeeds.
+	for _, tableID := range addedTableIDs {
+		key := makeTableIdRecordKey(tableID)
 		bw.Set(key, nil)
 	}
 
-	for _, tableId := range deletedTableIds {
-		key := makeTableIdRecordKey(tableId)
+	for _, tableID := range removedTableIDs {
+		key := makeTableIdRecordKey(tableID)
 		bw.Delete(key)
-		key = makeTableIndexKey(tableId)
+		key = makeTableIndexKey(tableID)
 		bw.Delete(key)
 	}
 
