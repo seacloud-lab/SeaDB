@@ -290,7 +290,7 @@ func readSQL(input io.Reader, statement string, statementChanged bool) (string, 
 
 	if descriptor, ok := input.(interface{ Fd() uintptr }); ok &&
 		term.IsTerminal(int(descriptor.Fd())) {
-		return "", errors.New("SQL statement is required via -e or stdin")
+		return "", errors.New("SQL statement is required via --execute/-e or stdin")
 	}
 	data, err := io.ReadAll(input)
 	if err != nil {
@@ -298,7 +298,7 @@ func readSQL(input io.Reader, statement string, statementChanged bool) (string, 
 	}
 	sql := strings.TrimSpace(string(data))
 	if sql == "" {
-		return "", errors.New("SQL statement is required via -e or stdin")
+		return "", errors.New("SQL statement is required via --execute/-e or stdin")
 	}
 	return sql, nil
 }
