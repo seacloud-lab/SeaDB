@@ -242,7 +242,7 @@ func newSQLCommand(options *ConnectionOptions, service CommandService, input io.
 			)
 		},
 	}
-	command.Flags().StringVar(&baseID, "base", "", "target base UUID")
+	command.Flags().StringVarP(&baseID, "base", "b", "", "target base UUID")
 	command.Flags().StringVarP(&statement, "execute", "e", "", "SQL statement to execute")
 	addTimeoutOption(command, options)
 	return command

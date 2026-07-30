@@ -485,6 +485,22 @@ func TestExecute(t *testing.T) {
 			t.Fatalf("unexpected query output:\n%s", stdout)
 		}
 
+		exitCode, stdout, stderr = runCLI(
+			t,
+			binary,
+			[]string{
+				"sql",
+				"-b", baseID,
+				"--execute", "SELECT title FROM Tasks;",
+			},
+		)
+		if exitCode != 0 {
+			t.Fatalf("unexpected exit code %d: %s", exitCode, stderr)
+		}
+		if output := strings.ToLower(stdout); !strings.Contains(output, "task a") {
+			t.Fatalf("unexpected query output:\n%s", stdout)
+		}
+
 		exitCode, stdout, stderr = runCLIWithInput(
 			t,
 			binary,
