@@ -366,30 +366,30 @@ func (base *Base) cleanupTemplateTables(templateTables []*Table, tableIds map[st
 	}
 
 	for _, tableId := range deletedTableIds {
-		prefix := append([]byte{rowKeyFlag}, tableId...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		prefixes := [][]byte{
+			append([]byte{rowKeyFlag}, tableId...),
+			append([]byte{rowSeqKeyFlag}, tableId...),
+			append([]byte{colStatsKeyFlag}, tableId...),
+			append([]byte{rowCountKeyFlag}, tableId...),
+			append([]byte{statsKeyFlag, '\x01'}, tableId...),
+			append([]byte{statsKeyFlag, '\x02'}, tableId...),
+			append([]byte{chunkKeyFlag}, tableId...),
 		}
-		prefix = append([]byte{colStatsKeyFlag}, tableId...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{rowCountKeyFlag}, tableId...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{statsKeyFlag, '\x01'}, tableId...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{statsKeyFlag, '\x02'}, tableId...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		for _, prefix := range prefixes {
+			if err := base.deleteByPrefix(prefix); err != nil {
+				return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+			}
 		}
 		tableIndex := tableIndexes[tableId]
 		if tableIndex != nil {
 			for _, index := range tableIndex.Indexes {
 				prefix := append([]byte{indexKeyFlag}, index.Id...)
+				if err := base.deleteByPrefix(prefix); err != nil {
+					return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+				}
+			}
+			for _, indexId := range tableIndex.DeletedIndexes {
+				prefix := append([]byte{indexKeyFlag}, indexId...)
 				if err := base.deleteByPrefix(prefix); err != nil {
 					return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
 				}

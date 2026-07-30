@@ -288,6 +288,8 @@ func CreateBase(ctx context.Context, baseID string, tplInfo *fkv.TemplateInfo) (
 
 	err = base.initBaseFromTemplate(ctx)
 	if err != nil {
+		// Template initialization is retryable. The regular template upgrade
+		// process will recreate table records and reconcile indexes later.
 		log.Errorf("failed to init base %s from template: %v", baseID, err.Error())
 	}
 
@@ -605,6 +607,10 @@ func CleanupBase(base *Base) error {
 			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
 		}
 		prefix = append([]byte{statsKeyFlag, '\x02'}, tableID...)
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
+		prefix = append([]byte{chunkKeyFlag}, tableID...)
 		if err := base.deleteByPrefix(prefix); err != nil {
 			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
 		}

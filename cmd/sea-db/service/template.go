@@ -175,7 +175,7 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 		}
 	}
 
-	if _, err := metabase.CreateTemplateMeta(ctx, baseID, name, 1); err != nil {
+	if _, err := metabase.CreateTemplateMeta(ctx, baseID, name, base.TemplateVersion()); err != nil {
 		fkv.DropBase(baseID)
 		return "", err
 	}
@@ -216,6 +216,13 @@ func listTemplatesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 type GetTemplateRequest struct {
 	Name string `json:"name"`
+}
+
+type GetTemplateResponse struct {
+	ID      string      `json:"id"`
+	Name    string      `json:"name"`
+	Version int64       `json:"version,omitempty"`
+	Tables  []*bm.Table `json:"tables"`
 }
 
 func getTemplateInfoCB(rsp http.ResponseWriter, r *http.Request) *appError {
@@ -282,7 +289,12 @@ func getTemplateInfoCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	data, _ := sonic.Marshal(metadataRes)
-	rsp.Write(data)
+	res := GetTemplateResponse{
+		ID:      info.ID,
+		Name:    info.Name,
+		Version: info.Version,
+		Tables:  metadataRes.Tables,
+	}
+	rsp.Write(encodeJSON(res))
 	return nil
 }

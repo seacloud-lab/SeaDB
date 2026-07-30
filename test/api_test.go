@@ -1096,6 +1096,21 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		JSON(map[string]any{"name": "tpl-test-1"}).
 		Expect(t).
 		Status(http.StatusOK).
+		Assert(func(res *http.Response, req *http.Request) error {
+			var info struct {
+				ID      string `json:"id"`
+				Name    string `json:"name"`
+				Version int64  `json:"version"`
+				Tables  []any  `json:"tables"`
+			}
+			if err := json.NewDecoder(res.Body).Decode(&info); err != nil {
+				return err
+			}
+			if info.ID != templateBaseID || info.Name != "tpl-test-1" || info.Version <= 1 || len(info.Tables) != 1 {
+				return fmt.Errorf("unexpected template info: %+v", info)
+			}
+			return nil
+		}).
 		End()
 
 	apitest.New().
