@@ -200,6 +200,36 @@ func TestExecute(t *testing.T) {
 			cfg.CredentialStore != login.StoreFile {
 			t.Fatalf("unexpected configuration: %+v", cfg)
 		}
+
+		shortPath := filepath.Join(t.TempDir(), "config.yaml")
+		t.Setenv("SEADB_CONFIG", shortPath)
+		exitCode, _, stderr = runCLI(
+			t,
+			binary,
+			[]string{
+				"set-config",
+				"-s", server.URL,
+				"-t", "10s",
+				"-c", "file",
+			},
+		)
+		if exitCode != 0 {
+			t.Fatalf("unexpected exit code %d: %s", exitCode, stderr)
+		}
+
+		shortStore, err := login.NewConfigStore(shortPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shortConfig, err := shortStore.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if shortConfig.Server != server.URL ||
+			shortConfig.Timeout.Duration() != 10*time.Second ||
+			shortConfig.CredentialStore != login.StoreFile {
+			t.Fatalf("unexpected configuration from short options: %+v", shortConfig)
+		}
 	})
 
 	t.Run("install and uninstall removes the default directory", func(t *testing.T) {
@@ -220,6 +250,12 @@ func TestExecute(t *testing.T) {
 		}
 		if _, err := os.Stat(installedPath); err != nil {
 			t.Fatal(err)
+		}
+		for _, forceOption := range []string{"--force", "-f"} {
+			exitCode, _, stderr = runCLI(t, binary, []string{"install", forceOption})
+			if exitCode != 0 {
+				t.Fatalf("install %s failed with exit code %d: %s", forceOption, exitCode, stderr)
+			}
 		}
 
 		store, err := login.NewConfigStore(configPath)

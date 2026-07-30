@@ -54,12 +54,12 @@ type CommandService interface {
 
 // addTimeoutOption binds the request timeout flag to the commands that send requests.
 func addTimeoutOption(command *cobra.Command, options *ConnectionOptions) {
-	command.Flags().DurationVar(&options.Timeout, "timeout", 0, "HTTP request timeout")
+	command.Flags().DurationVarP(&options.Timeout, "timeout", "t", 0, "HTTP request timeout")
 }
 
 // addServerOption binds the server flag to the commands allowed to change it.
 func addServerOption(command *cobra.Command, options *ConnectionOptions) {
-	command.Flags().StringVar(&options.Server, "server", "", "SeaDB server URL")
+	command.Flags().StringVarP(&options.Server, "server", "s", "", "SeaDB server URL")
 }
 
 // NewUsageError wraps err as a command-line validation failure.

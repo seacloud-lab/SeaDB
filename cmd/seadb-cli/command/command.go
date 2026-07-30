@@ -131,9 +131,10 @@ func newSetConfigCommand(options *ConnectionOptions, service CommandService) *co
 			)
 		},
 	}
-	command.Flags().StringVar(
+	command.Flags().StringVarP(
 		&credentialStore,
 		"credential-store",
+		"c",
 		"",
 		"credential storage mode: keyring or file",
 	)
@@ -194,7 +195,7 @@ func newInstallCommand(service CommandService) *cobra.Command {
 			return service.Install(force)
 		},
 	}
-	command.Flags().BoolVar(&force, "force", false, "replace an existing installed executable")
+	command.Flags().BoolVarP(&force, "force", "f", false, "replace an existing installed executable")
 	return command
 }
 
