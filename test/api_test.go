@@ -1231,6 +1231,31 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		t.Fatal(err)
 	}
 
+	// SQL DDL must also publish the template version and schedule bound-base upgrades.
+	infoBeforeDDL, err := metabase.GetTemplateByName(context.Background(), "tpl-test-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/query", baseURL, templateBaseID)).
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]any{"sql": "ALTER TABLE table1 ADD COLUMN field4 INTEGER"}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	infoAfterDDL, err := metabase.GetTemplateByName(context.Background(), "tpl-test-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if infoAfterDDL.Version <= infoBeforeDDL.Version {
+		t.Fatalf("SQL DDL did not publish template version: before=%d after=%d", infoBeforeDDL.Version, infoAfterDDL.Version)
+	}
+	if err := waitForTemplateVersion(boundBaseID, infoAfterDDL.Version); err != nil {
+		t.Fatal(err)
+	}
+
 	// test row CRUD on bound base
 	insertSQL := `INSERT INTO table1(field1, field2) VALUES ('row1',1.0),('row2',2.0)`
 	apitest.New().
@@ -1279,6 +1304,16 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Expect(t).
 		Status(http.StatusOK).
 		End()
+
+	basesForUpgrade, err := metabase.GetTemplateBasesForUpgrade(context.Background(), templateBaseID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, baseID := range basesForUpgrade {
+		if baseID == boundBaseID {
+			t.Fatalf("deleted base %s still has a template binding", boundBaseID)
+		}
+	}
 
 	apitest.New().
 		Handler(handler).
@@ -1331,20 +1366,7 @@ func waitForTemplateUpgrade(baseID, tableName string, columnKeys []string, uniqu
 			return fmt.Errorf("failed to get template info: %w", err)
 		}
 
-		basesForUpgrade, err := metabase.GetTemplateBasesForUpgrade(context.Background(), info.ID, info.Version, 0, 100)
-		if err != nil {
-			return fmt.Errorf("failed to query template upgrade state: %w", err)
-		}
-
-		stillPending := false
-		for _, pendingBaseID := range basesForUpgrade {
-			if pendingBaseID == baseID {
-				stillPending = true
-				break
-			}
-		}
-
-		if hasExpectedIndex && version == info.Version && !stillPending {
+		if hasExpectedIndex && version == info.Version {
 			return nil
 		}
 
@@ -1352,4 +1374,23 @@ func waitForTemplateUpgrade(baseID, tableName string, columnKeys []string, uniqu
 	}
 
 	return fmt.Errorf("timed out waiting for template upgrade for base %s", baseID)
+}
+
+func waitForTemplateVersion(baseID string, targetVersion int64) error {
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		base, err := basemanager.GetBase(baseID, false)
+		if err != nil {
+			return fmt.Errorf("failed to open bound base: %w", err)
+		}
+		version := base.TemplateVersion()
+		base.Close()
+
+		if version == targetVersion {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	return fmt.Errorf("timed out waiting for base %s to reach template version %d", baseID, targetVersion)
 }

@@ -163,7 +163,8 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			}
 		case
 			errors.Is(err, ErrInsertBaseNotExist),
-			errors.Is(err, optimizer.ErrCheckFailure):
+			errors.Is(err, optimizer.ErrCheckFailure),
+			errors.Is(err, basemanager.ErrMetadataManagedByTemplate):
 
 			return &appError{
 				Message: err.Error(),
@@ -514,6 +515,7 @@ func runDDL(ctx context.Context, bases *optimizer.Bases, node ast.Node, onlySele
 	if err != nil {
 		return nil, nil, err
 	}
+	syncTemplateVersionAndScheduleUpgrade(ctx, kvBase)
 	return new(sqltypes.OutputMetadata), data, nil
 }
 

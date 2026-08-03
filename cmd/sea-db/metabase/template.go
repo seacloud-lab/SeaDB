@@ -172,12 +172,15 @@ func RemoveBaseTemplateBinding(ctx context.Context, baseID string) error {
 	return nil
 }
 
-func GetTemplateBasesForUpgrade(ctx context.Context, templateBaseID string, currentVersion int64, offset, limit int) ([]string, error) {
+// GetTemplateBasesForUpgrade returns a stable _pk-ordered page of every base
+// bound to a template. Version checks happen after opening a locally assigned
+// base, so cluster workers can advance past bindings owned by other nodes.
+func GetTemplateBasesForUpgrade(ctx context.Context, templateBaseID string, offset, limit int) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 
-	query := fmt.Sprintf(`SELECT base_id FROM template_base_bindings WHERE template_base_id = ? AND template_version < ? ORDER BY _pk LIMIT %d OFFSET %d`, limit, offset)
-	rows, err := Query(ctx, query, templateBaseID, currentVersion)
+	query := fmt.Sprintf(`SELECT base_id FROM template_base_bindings WHERE template_base_id = ? ORDER BY _pk LIMIT %d OFFSET %d`, limit, offset)
+	rows, err := Query(ctx, query, templateBaseID)
 	if err != nil {
 		return nil, err
 	}

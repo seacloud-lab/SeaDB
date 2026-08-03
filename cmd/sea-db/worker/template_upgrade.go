@@ -83,17 +83,19 @@ func (w *TemplateUpgradeWorker) handle(ctx context.Context, task worker_pool.Tas
 
 		offset := 0
 		for {
-			bases, err := metabase.GetTemplateBasesForUpgrade(ctx, upgradeTask.TemplateBaseID, targetVersion, offset, pageSize)
+			// Do not filter bindings by version here. In a cluster, the first page
+			// may contain only bases assigned to other nodes; _pk pagination must
+			// still advance so this node can reach its own bases.
+			bases, err := metabase.GetTemplateBasesForUpgrade(ctx, upgradeTask.TemplateBaseID, offset, pageSize)
 			if err != nil {
 				return fmt.Errorf("failed to get bases for template upgrade %s: %v", upgradeTask.TemplateBaseID, err)
 			}
-
 			for _, baseID := range bases {
 				if !cluster.BaseAssigned(baseID) {
 					continue
 				}
 
-				err := upgradeOneBase(ctx, baseID, upgradeTask.TemplateBaseID)
+				err := upgradeOneBase(ctx, baseID, upgradeTask.TemplateBaseID, targetVersion)
 				if err != nil {
 					log.Errorf("failed to upgrade base %s: %v", baseID, err)
 				}
@@ -131,16 +133,25 @@ func getTemplateVersion(templateBaseID string) (int64, error) {
 	return templateBase.TemplateVersion(), nil
 }
 
-func upgradeOneBase(ctx context.Context, baseID, templateBaseID string) error {
+func upgradeOneBase(ctx context.Context, baseID, templateBaseID string, targetVersion int64) error {
 	base, err := bm.GetBase(baseID, false)
 	if err != nil {
 		if err == bm.ErrBaseNotExist {
-			log.Warnf("base %s not found, skipping upgrade", baseID)
+			if err := metabase.RemoveBaseTemplateBinding(ctx, baseID); err != nil {
+				return fmt.Errorf("failed to remove binding for missing base %s: %w", baseID, err)
+			}
+			log.Warnf("base %s not found, removed stale template binding", baseID)
 			return nil
 		}
 		return fmt.Errorf("failed to open base %s: %w", baseID, err)
 	}
 	defer base.Close()
+
+	if base.TemplateVersion() >= targetVersion {
+		// The binding table can lag behind BaseInfo after an interrupted upgrade.
+		// Repair it without rebuilding indexes that this base already applied.
+		return metabase.UpdateBaseTemplateBindingVersion(ctx, baseID, base.TemplateVersion())
+	}
 
 	version, err := base.UpgradeBaseFromTemplate(ctx)
 	if err != nil {

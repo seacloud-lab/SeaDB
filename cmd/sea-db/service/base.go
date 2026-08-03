@@ -201,6 +201,11 @@ func removeBaseLocal(ctx context.Context, rsp http.ResponseWriter, uuid string) 
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 
+	if err := metabase.RemoveBaseTemplateBinding(ctx, uuid); err != nil {
+		err = fmt.Errorf("failed to remove template binding for base %s: %w", uuid, err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+
 	err = metabase.RemoveBase(uuid)
 	if err != nil {
 		err := fmt.Errorf("failed to delete record for base %s in metabase: %w", uuid, err)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/bytedance/sonic"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
+	log "github.com/sirupsen/logrus"
 )
 
 type TemplateTableSpec struct {
@@ -135,30 +136,35 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 	if err != nil {
 		return "", err
 	}
-	defer base.Close()
+	success := false
+	defer func() {
+		base.Close()
+		if success {
+			return
+		}
+		if err := fkv.DropBase(baseID); err != nil {
+			log.Errorf("failed to remove template base %s after creation failure: %v", baseID, err)
+		}
+	}()
 
 	for _, tableSpec := range tables {
 		tableId, err := base.CreateTable(tableSpec.Name)
 		if err != nil {
-			fkv.DropBase(baseID)
 			return "", fmt.Errorf("failed to create table %s: %w", tableSpec.Name, err)
 		}
 
 		table, err := base.GetTableByID(tableId, false, nil)
 		if err != nil {
-			fkv.DropBase(baseID)
 			return "", fmt.Errorf("failed to get table %s: %w", tableId, err)
 		}
 
 		err = table.AddColumns(tableSpec.Columns)
 		if err != nil {
-			fkv.DropBase(baseID)
 			return "", fmt.Errorf("failed to add columns: %w", err)
 		}
 
 		err = table.SaveMetadata(true)
 		if err != nil {
-			fkv.DropBase(baseID)
 			return "", err
 		}
 	}
@@ -166,19 +172,18 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 	for _, indexSpec := range indexes {
 		table, err := base.GetTableByName(indexSpec.TableName, true, nil)
 		if err != nil {
-			fkv.DropBase(baseID)
 			return "", err
 		}
 		if err := table.CreateIndex(ctx, indexSpec.Unique, indexSpec.Columns); err != nil {
-			fkv.DropBase(baseID)
 			return "", err
 		}
 	}
 
 	if _, err := metabase.CreateTemplateMeta(ctx, baseID, name, base.TemplateVersion()); err != nil {
-		fkv.DropBase(baseID)
 		return "", err
 	}
+
+	success = true
 
 	return baseID, nil
 }
