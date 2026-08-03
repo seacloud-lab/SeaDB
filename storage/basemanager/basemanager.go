@@ -598,7 +598,7 @@ func CleanupBase(base *Base) error {
 		}
 	}
 
-	err = base.removeTrashObjects(objs)
+	err = base.removeTrashMetadata(objs)
 	if err != nil {
 		return fmt.Errorf("failed to remove trash objects: %w", err)
 	}
@@ -691,7 +691,7 @@ func (base *Base) cleanupTableData(tableID string) error {
 	return nil
 }
 
-func (base *Base) removeTrashObjects(objs *TrashObjects) error {
+func (base *Base) removeTrashMetadata(objs *TrashObjects) error {
 	tables, err := base.GetTables(nil)
 	if err != nil {
 		return fmt.Errorf("failed to get tables: %w", err)
