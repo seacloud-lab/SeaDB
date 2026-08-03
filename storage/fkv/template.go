@@ -8,10 +8,18 @@ import (
 )
 
 type TemplateInfo struct {
-	TemplateBaseID  string `json:"template_base_id"`
-	TemplateName    string `json:"template_name"`
-	TemplateVersion int64  `json:"template_version"`
-	IsTemplate      bool   `json:"is_template"`
+	// TemplateBaseID identifies the source template base for a bound base.
+	// It is empty on a template base itself.
+	TemplateBaseID string `json:"template_base_id"`
+	// TemplateName is the template name. It is stored on both template bases and
+	// bound bases for identification, but only the template base owns the name.
+	TemplateName string `json:"template_name"`
+	// TemplateVersion is incremented when template-base metadata changes. A
+	// bound base stores the version of metadata and indexes it has applied.
+	TemplateVersion int64 `json:"template_version"`
+	// IsTemplate is true only for a template base. Bound bases reference a
+	// template base through TemplateBaseID and leave this false.
+	IsTemplate bool `json:"is_template"`
 }
 
 func (fkv *FKV) GetTemplateInfo() *TemplateInfo {

@@ -30,6 +30,8 @@ type TableIndex struct {
 	DeletedIndexes []string `json:"deleted_indexes"`
 }
 
+// tableIdRecordSubFlag identifies records of template table IDs previously
+// applied to a bound base, so upgrades can detect added and removed tables.
 const tableIdRecordSubFlag byte = '\x00'
 const tableIndexSubFlag byte = '\x01'
 
@@ -382,19 +384,8 @@ func (base *Base) cleanupTemplateTables(templateTables []*Table, recordedTableID
 
 	// Delete every data namespace owned by tables removed from the template.
 	for _, tableID := range removedTableIDs {
-		prefixes := [][]byte{
-			append([]byte{rowKeyFlag}, tableID...),
-			append([]byte{rowSeqKeyFlag}, tableID...),
-			append([]byte{colStatsKeyFlag}, tableID...),
-			append([]byte{rowCountKeyFlag}, tableID...),
-			append([]byte{statsKeyFlag, '\x01'}, tableID...),
-			append([]byte{statsKeyFlag, '\x02'}, tableID...),
-			append([]byte{chunkKeyFlag}, tableID...),
-		}
-		for _, prefix := range prefixes {
-			if err := base.deleteByPrefix(prefix); err != nil {
-				return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-			}
+		if err := base.cleanupTableData(tableID); err != nil {
+			return err
 		}
 		tableIndex := tableIndexesByID[tableID]
 		if tableIndex != nil {

@@ -174,17 +174,17 @@ func (pkCache *PKCache) getPrimaryKey() (uint64, error) {
 
 // CreateTable creates a new table named tableName in base.
 func (base *Base) CreateTable(tableName string) (string, error) {
-	if err := base.EnsureMetadataWritable(); err != nil {
-		return "", err
-	}
 	return base.CreateTableWithColumns(tableName, nil)
 }
 
 // CreateTableWithColumns creates a table and its initial columns atomically.
 // Empty columns create a table with only built-in columns.
 func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.Column) (string, error) {
-	metaBase := base.metadataBase()
-	_, err := metaBase.GetTableByName(tableName, false, nil)
+	if err := base.EnsureMetadataWritable(); err != nil {
+		return "", err
+	}
+
+	_, err := base.GetTableByName(tableName, false, nil)
 	if err == nil {
 		return "", ErrTableExist
 	} else if err != ErrTableNotExist {
@@ -200,14 +200,14 @@ func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.C
 		}
 	}
 
-	tableIds, err := getExistTableIds(metaBase)
+	tableIds, err := getExistTableIds(base)
 	if err != nil {
 		return "", err
 	}
 
 	tableId := utils.Generator4LengthIdWithMap(tableIds)
 
-	table, err := metaBase.NewTable(tableId, tableName, 0)
+	table, err := base.NewTable(tableId, tableName, 0)
 	if err != nil {
 		return "", err
 	}
@@ -231,8 +231,8 @@ func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.C
 		columnIds[col.Key] = struct{}{}
 	}
 
-	metaBase.meta.Lock()
-	defer metaBase.meta.Unlock()
+	base.meta.Lock()
+	defer base.meta.Unlock()
 
 	if err := table.NewRowSchema(); err != nil {
 		return "", err
@@ -273,9 +273,7 @@ func (base *Base) DeleteTable(tableId, tableName string) error {
 		return err
 	}
 
-	metaBase := base.metadataBase()
-
-	table, err := metaBase.getTableByIdOrName(tableId, tableName, true, nil)
+	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return nil
@@ -283,8 +281,8 @@ func (base *Base) DeleteTable(tableId, tableName string) error {
 		return err
 	}
 
-	metaBase.meta.Lock()
-	defer metaBase.meta.Unlock()
+	base.meta.Lock()
+	defer base.meta.Unlock()
 
 	table.IsDeleted = true
 	table.DeletedTime = time.Now()
@@ -303,22 +301,20 @@ func (base *Base) UpdateTable(tableId, tableName, newTableName string) error {
 		return err
 	}
 
-	metaBase := base.metadataBase()
-
-	_, err := metaBase.GetTableByName(newTableName, true, nil)
+	_, err := base.GetTableByName(newTableName, true, nil)
 	if err == nil {
 		return ErrTableExist
 	} else if err != ErrTableNotExist {
 		return err
 	}
 
-	table, err := metaBase.getTableByIdOrName(tableId, tableName, true, nil)
+	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
 	if err != nil {
 		return err
 	}
 
-	metaBase.meta.Lock()
-	defer metaBase.meta.Unlock()
+	base.meta.Lock()
+	defer base.meta.Unlock()
 
 	table.Name = newTableName
 
@@ -353,6 +349,8 @@ func (base *Base) NewTable(tableID, tableName string, dtableFormatVersion int) (
 func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	tplInfo := table.Base.kv.GetTemplateInfo()
 
+	// For a template-bound base, index metadata is the only metadata updated locally.
+	// SaveMetadata is called only during template upgrades.
 	if tplInfo != nil && !tplInfo.IsTemplate {
 		if err := table.Base.saveTableIndex(table); err != nil {
 			return err
@@ -401,6 +399,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	}
 
 	if tplInfo != nil {
+		// Metadata changes on a template base must increment its version.
 		err := table.Base.kv.BumpTemplateVersion()
 		if err != nil {
 			return fmt.Errorf("failed to bump template version: %w", err)

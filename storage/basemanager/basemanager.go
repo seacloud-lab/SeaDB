@@ -164,7 +164,11 @@ type Base struct {
 
 	ID string
 
-	// When a base uses a template, TemplateBase is set to the template's base.
+	// TemplateBase is the source of table metadata for a template-bound base.
+	// Such bases persist only local index state and template table-ID records;
+	// table definitions, columns, and row schemas are read from TemplateBase.
+	// If TemplateBase is nil, this base can be either a template base or a base without template.
+	// Use base.IsTemplate() to tell between the two cases
 	TemplateBase *Base
 
 	// tableCahe caches table metadata in memory.
@@ -256,13 +260,6 @@ func (base *Base) Close() {
 	atomic.AddInt64(&openedBaseCount, -1)
 
 	log.Debugf("[%v] closed bm base %v", utils.GoID(), base.ID)
-}
-
-func (base *Base) metadataBase() *Base {
-	if base.TemplateBase != nil {
-		return base.TemplateBase
-	}
-	return base
 }
 
 func (base *Base) Size() (int64, error) {
@@ -590,29 +587,8 @@ func CleanupBase(base *Base) error {
 	}
 
 	for _, tableID := range objs.tableIDs {
-		prefix := append([]byte{rowKeyFlag}, tableID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{colStatsKeyFlag}, tableID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{rowCountKeyFlag}, tableID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{statsKeyFlag, '\x01'}, tableID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{statsKeyFlag, '\x02'}, tableID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{chunkKeyFlag}, tableID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		if err := base.cleanupTableData(tableID); err != nil {
+			return err
 		}
 	}
 	for _, indexID := range objs.indexIDs {
@@ -695,6 +671,26 @@ func (base *Base) deleteByPrefix(prefix []byte) error {
 	return nil
 }
 
+// cleanupTableData deletes the data namespaces shared by normal and template-bound tables.
+// Table metadata is cleaned up separately because template-bound bases do not persist it.
+func (base *Base) cleanupTableData(tableID string) error {
+	prefixes := [][]byte{
+		append([]byte{rowKeyFlag}, tableID...),
+		append([]byte{rowSeqKeyFlag}, tableID...),
+		append([]byte{colStatsKeyFlag}, tableID...),
+		append([]byte{rowCountKeyFlag}, tableID...),
+		append([]byte{statsKeyFlag, '\x01'}, tableID...),
+		append([]byte{statsKeyFlag, '\x02'}, tableID...),
+		append([]byte{chunkKeyFlag}, tableID...),
+	}
+	for _, prefix := range prefixes {
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
+	}
+	return nil
+}
+
 func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 	tables, err := base.GetTables(nil)
 	if err != nil {
@@ -705,8 +701,6 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 	for _, table := range tables {
 		if slices.Contains(objs.tableIDs, table.Id) {
 			prefix := append([]byte{tableKeyFlag}, table.Id...)
-			bw.Delete(prefix)
-			prefix = append([]byte{rowSeqKeyFlag}, table.Id...)
 			bw.Delete(prefix)
 
 			key := new(bytes.Buffer)
