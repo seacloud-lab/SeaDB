@@ -39,6 +39,7 @@ const (
 	tableLockKeyFlag byte = '\x07'
 	statsKeyFlag     byte = '\x08'
 	chunkKeyFlag     byte = '\x09'
+	templateKeyFlag  byte = '\x0a'
 )
 
 var (
@@ -163,6 +164,13 @@ type Base struct {
 
 	ID string
 
+	// TemplateBase is the source of table metadata for a template-bound base.
+	// Such bases persist only local index state and template table-ID records;
+	// table definitions, columns, and row schemas are read from TemplateBase.
+	// If TemplateBase is nil, this base can be either a template base or a base without template.
+	// Use base.IsTemplate() to tell between the two cases
+	TemplateBase *Base
+
 	// tableCahe caches table metadata in memory.
 	// As table metadata is rarely changed, this cache can effectively reduce the access time to table metadata from key-value storage.
 	// Return value types for link-formula columns are also calculated and cached in the table struct, to avoid duplicated calculation for return types.
@@ -192,6 +200,10 @@ func GetBase(dtable_uuid string, create bool) (*Base, error) {
 	if errors.Is(err, fkv.ErrBaseNotFound) {
 		return nil, ErrBaseNotExist
 	} else if err != nil {
+		return nil, err
+	}
+	if err := base.loadTemplateBase(); err != nil {
+		base.Close()
 		return nil, err
 	}
 	return base, nil
@@ -239,6 +251,10 @@ func getBase(uuid string, create bool) (*Base, error) {
 func (base *Base) Close() {
 	log.Debugf("[%v] closing bm base %v", utils.GoID(), base.ID)
 
+	if base.TemplateBase != nil {
+		base.TemplateBase.Close()
+	}
+
 	base.kv.Close()
 
 	atomic.AddInt64(&openedBaseCount, -1)
@@ -248,6 +264,33 @@ func (base *Base) Close() {
 
 func (base *Base) Size() (int64, error) {
 	return base.kv.Size()
+}
+
+// CreateBase creates a base with template info.
+func CreateBase(ctx context.Context, baseID string, tplInfo *fkv.TemplateInfo) (*Base, error) {
+	if tplInfo == nil {
+		return GetBase(baseID, true)
+	}
+
+	kv, err := fkv.CreateBase(baseID, tplInfo)
+	if err != nil {
+		return nil, err
+	}
+	kv.Close()
+
+	base, err := GetBase(baseID, false)
+	if err != nil {
+		return nil, err
+	}
+
+	err = base.initBaseFromTemplate(ctx)
+	if err != nil {
+		// Template initialization is retryable. The regular template upgrade
+		// process will recreate table records and reconcile indexes later.
+		log.Errorf("failed to init base %s from template: %v", baseID, err.Error())
+	}
+
+	return base, nil
 }
 
 // ConvertValue convert row values to fitting the format of basemanager.
@@ -544,25 +587,8 @@ func CleanupBase(base *Base) error {
 	}
 
 	for _, tableID := range objs.tableIDs {
-		prefix := append([]byte{rowKeyFlag}, tableID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{colStatsKeyFlag}, tableID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{rowCountKeyFlag}, tableID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{statsKeyFlag, '\x01'}, tableID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
-		}
-		prefix = append([]byte{statsKeyFlag, '\x02'}, tableID...)
-		if err := base.deleteByPrefix(prefix); err != nil {
-			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		if err := base.cleanupTableData(tableID); err != nil {
+			return err
 		}
 	}
 	for _, indexID := range objs.indexIDs {
@@ -572,7 +598,7 @@ func CleanupBase(base *Base) error {
 		}
 	}
 
-	err = base.removeTrashObjects(objs)
+	err = base.removeTrashMetadata(objs)
 	if err != nil {
 		return fmt.Errorf("failed to remove trash objects: %w", err)
 	}
@@ -645,7 +671,27 @@ func (base *Base) deleteByPrefix(prefix []byte) error {
 	return nil
 }
 
-func (base *Base) removeTrashObjects(objs *TrashObjects) error {
+// cleanupTableData deletes the data namespaces shared by normal and template-bound tables.
+// Table metadata is cleaned up separately because template-bound bases do not persist it.
+func (base *Base) cleanupTableData(tableID string) error {
+	prefixes := [][]byte{
+		append([]byte{rowKeyFlag}, tableID...),
+		append([]byte{rowSeqKeyFlag}, tableID...),
+		append([]byte{colStatsKeyFlag}, tableID...),
+		append([]byte{rowCountKeyFlag}, tableID...),
+		append([]byte{statsKeyFlag, '\x01'}, tableID...),
+		append([]byte{statsKeyFlag, '\x02'}, tableID...),
+		append([]byte{chunkKeyFlag}, tableID...),
+	}
+	for _, prefix := range prefixes {
+		if err := base.deleteByPrefix(prefix); err != nil {
+			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)
+		}
+	}
+	return nil
+}
+
+func (base *Base) removeTrashMetadata(objs *TrashObjects) error {
 	tables, err := base.GetTables(nil)
 	if err != nil {
 		return fmt.Errorf("failed to get tables: %w", err)
@@ -655,8 +701,6 @@ func (base *Base) removeTrashObjects(objs *TrashObjects) error {
 	for _, table := range tables {
 		if slices.Contains(objs.tableIDs, table.Id) {
 			prefix := append([]byte{tableKeyFlag}, table.Id...)
-			bw.Delete(prefix)
-			prefix = append([]byte{rowSeqKeyFlag}, table.Id...)
 			bw.Delete(prefix)
 
 			key := new(bytes.Buffer)
@@ -710,7 +754,7 @@ func SetBase(uuid string, jsonData []byte) error {
 
 	for i := range db.Tables {
 		dt := db.Tables[i]
-		tableId, err := CreateTable(uuid, dt.Name)
+		tableId, err := base.CreateTable(dt.Name)
 		if err != nil {
 			return fmt.Errorf("failed to create table %s: %w", dt.Name, err)
 		}

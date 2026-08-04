@@ -1,9 +1,9 @@
 package utils
 
 const (
-	PermRead  = "read"
-	PermWrite = "write"
-	PermAll   = "all"
+	PermR   = "read"
+	PermRW  = "read-write"
+	PermAll = "all"
 )
 
 type UserInfo struct {
@@ -23,7 +23,7 @@ type requestUser int
 
 const UserInfoKey = requestUser(1)
 
-func (user *UserInfo) CanWriteTable(tableName string) bool {
+func (user *UserInfo) CanWriteTableData(tableName string) bool {
 	if !user.IsJWTAuth {
 		return true
 	}
@@ -33,7 +33,7 @@ func (user *UserInfo) CanWriteTable(tableName string) bool {
 	}
 
 	for _, perm := range user.Permissions {
-		if perm == PermWrite || perm == PermAll {
+		if perm == PermRW || perm == PermAll {
 			return true
 		}
 	}
@@ -41,7 +41,7 @@ func (user *UserInfo) CanWriteTable(tableName string) bool {
 	return false
 }
 
-func (user *UserInfo) CanReadTable(tableName string) bool {
+func (user *UserInfo) CanManageTableSchema(tableName string) bool {
 	if !user.IsJWTAuth {
 		return true
 	}
@@ -51,7 +51,25 @@ func (user *UserInfo) CanReadTable(tableName string) bool {
 	}
 
 	for _, perm := range user.Permissions {
-		if perm == PermRead || perm == PermAll {
+		if perm == PermAll {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (user *UserInfo) CanReadTableData(tableName string) bool {
+	if !user.IsJWTAuth {
+		return true
+	}
+
+	if !user.matchTable(tableName) {
+		return false
+	}
+
+	for _, perm := range user.Permissions {
+		if perm == PermR || perm == PermRW || perm == PermAll {
 			return true
 		}
 	}

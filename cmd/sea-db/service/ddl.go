@@ -102,7 +102,7 @@ func handleCreateTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast
 	if err := validateNewTableName(stmt.Table); err != nil {
 		return err
 	}
-	if !user.CanWriteTable(stmt.Table.Name) {
+	if !user.CanManageTableSchema(stmt.Table.Name) {
 		return optimizer.ErrTablePermissionDenied
 	}
 
@@ -144,7 +144,7 @@ func handleDropTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.D
 	if err := validateTableName(stmt.Table); err != nil {
 		return err
 	}
-	if !user.CanWriteTable(stmt.Table.Name) {
+	if !user.CanManageTableSchema(stmt.Table.Name) {
 		return optimizer.ErrTablePermissionDenied
 	}
 
@@ -165,7 +165,7 @@ func handleAlterTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.
 	if err := validateTableName(stmt.Table); err != nil {
 		return err
 	}
-	if !user.CanWriteTable(stmt.Table.Name) {
+	if !user.CanManageTableSchema(stmt.Table.Name) {
 		return optimizer.ErrTablePermissionDenied
 	}
 
@@ -174,7 +174,7 @@ func handleAlterTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.
 		if err := validateNewTableName(action.NewName); err != nil {
 			return err
 		}
-		if !user.CanWriteTable(action.NewName.Name) {
+		if !user.CanManageTableSchema(action.NewName.Name) {
 			return optimizer.ErrTablePermissionDenied
 		}
 		table, err := kvBase.GetTableByName(stmt.Table.Name, false, nil)
@@ -278,7 +278,7 @@ func handleCreateIndex(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast
 		}
 		return nil, err
 	}
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return nil, optimizer.ErrTablePermissionDenied
 	}
 	for _, c := range stmt.Columns {
@@ -341,7 +341,7 @@ func handleDropIndex(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.D
 	if matches > 1 {
 		return newDDLCheckError("ambiguous index name or id %q", stmt.IndexName)
 	}
-	if !user.CanWriteTable(owner.Name) {
+	if !user.CanManageTableSchema(owner.Name) {
 		return optimizer.ErrTablePermissionDenied
 	}
 	return owner.DeleteIndex(indexID)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
@@ -37,12 +38,8 @@ func addUserCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	res := AddUserResponse{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {
@@ -93,12 +90,8 @@ func updateUserCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	req := UpdateUserRequest{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {
@@ -151,12 +144,8 @@ func deleteUserCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	req := DeleteUserRequest{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {
@@ -177,11 +166,6 @@ func deleteUserCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-type UserListRequest struct {
-	Offset int `json:"offset"`
-	Limit  int `json:"limit"`
-}
-
 func listUsersCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.IsDBAdmin {
@@ -191,22 +175,14 @@ func listUsersCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	req := UserListRequest{}
-	body, err := io.ReadAll(r.Body)
+	queries := r.URL.Query()
+	offset, _ := strconv.Atoi(queries.Get("offset"))
+	limit, err := strconv.Atoi(queries.Get("limit"))
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
-	}
-	err = json.Unmarshal(body, &req)
-	if err != nil {
-		req.Limit = 100
+		limit = 100
 	}
 
-	res, err := auth.ListUsers(r.Context(), req.Offset, req.Limit)
+	res, err := auth.ListUsers(r.Context(), offset, limit)
 	if err != nil {
 		err := fmt.Errorf("failed to get user list: %w", err)
 		return &appError{
@@ -250,12 +226,8 @@ func addAPIKeyCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	req := AddAPIKeyRequest{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {
@@ -301,12 +273,8 @@ func deleteAPIKeyCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	res := DeleteAPIKeyResponse{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {
@@ -373,12 +341,8 @@ func getJWTTokenCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	res := JWTTokenResponse{}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 	err = json.Unmarshal(body, &req)
 	if err != nil {
@@ -395,7 +359,7 @@ func getJWTTokenCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 
 	for _, perm := range req.Permissions {
-		if perm != utils.PermRead && perm != utils.PermWrite && perm != utils.PermAll {
+		if perm != utils.PermR && perm != utils.PermRW && perm != utils.PermAll {
 			return &appError{Message: "invalid request: invalid permission", Code: http.StatusBadRequest}
 		}
 	}

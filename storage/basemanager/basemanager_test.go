@@ -135,7 +135,7 @@ func prepareDatabase(t *testing.T, filename, baseID string) {
 
 	for i := range db.Tables {
 		dt := db.Tables[i]
-		tableId, err := CreateTable(baseID, dt.Name)
+		tableId, err := base.CreateTable(dt.Name)
 		if err != nil {
 			t.Fatalf("failed to create table %s: %v", dt.Name, err)
 		}

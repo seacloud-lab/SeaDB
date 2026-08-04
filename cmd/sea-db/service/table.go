@@ -43,16 +43,40 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Message: "table names must not contain *", Code: http.StatusBadRequest}
 	}
 
-	if !user.CanWriteTable(req.TableName) {
+	if !user.CanManageTableSchema(req.TableName) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
-	tableId, err := basemanager.CreateTable(uuid, req.TableName)
+	base, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	tableId, err := base.CreateTable(req.TableName)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrTableExist) {
 			return &appError{
 				Error:   err,
 				Message: "table already exists",
+				Code:    http.StatusBadRequest,
+			}
+		}
+		if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+			return &appError{
+				Error:   err,
+				Message: "base metadata is managed by template",
 				Code:    http.StatusBadRequest,
 			}
 		}
@@ -62,6 +86,8 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
+
+	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
 
 	res.TableId = tableId
 	rsp.Write(encodeJSON(res))
@@ -117,18 +143,27 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
-	err = basemanager.DeleteTable(uuid, req.TableId, req.TableName)
+	err = base.DeleteTable(req.TableId, req.TableName)
 	if err != nil {
+		if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+			return &appError{
+				Error:   err,
+				Message: "base metadata is managed by template",
+				Code:    http.StatusBadRequest,
+			}
+		}
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
 		}
 	}
+
+	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
 
 	res.Success = true
 	rsp.Write(encodeJSON(res))
@@ -185,16 +220,23 @@ func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) || !user.CanWriteTable(req.NewTableName) {
+	if !user.CanManageTableSchema(table.Name) || !user.CanManageTableSchema(req.NewTableName) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
-	err = basemanager.UpdateTable(uuid, req.TableId, req.TableName, req.NewTableName)
+	err = base.UpdateTable(req.TableId, req.TableName, req.NewTableName)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrTableExist) {
 			return &appError{
 				Error:   err,
 				Message: "table name already exists",
+				Code:    http.StatusBadRequest,
+			}
+		}
+		if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+			return &appError{
+				Error:   err,
+				Message: "base metadata is managed by template",
 				Code:    http.StatusBadRequest,
 			}
 		}
@@ -204,6 +246,8 @@ func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
+
+	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
 
 	res.Success = true
 	rsp.Write(encodeJSON(res))
@@ -259,7 +303,7 @@ func updateRowCountCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 

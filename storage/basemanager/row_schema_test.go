@@ -48,7 +48,7 @@ func testRowSchema(baseID string) error {
 	}
 	defer base.Close()
 
-	tableId, err := CreateTable(baseID, "Table1")
+	tableId, err := base.CreateTable("Table1")
 	if err != nil {
 		return fmt.Errorf("failed to create table: %w", err)
 	}
@@ -382,7 +382,7 @@ func testUpdateColumn(baseID string) error {
 	}
 	defer base.Close()
 
-	tableId, err := CreateTable(baseID, "Table1")
+	tableId, err := base.CreateTable("Table1")
 	if err != nil {
 		return fmt.Errorf("failed to create table: %w", err)
 	}

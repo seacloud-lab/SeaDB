@@ -59,6 +59,10 @@ func Init() error {
 		if err != nil {
 			return fmt.Errorf("failed to init user metabase tables: %w", err)
 		}
+		err = TemplateInit()
+		if err != nil {
+			return fmt.Errorf("failed to init template meta: %w", err)
+		}
 
 		updateStatsCloser.AddRunning(1)
 		go updateStatsWorker()
@@ -81,6 +85,10 @@ func SetupMetabase() error {
 	err = UserInit()
 	if err != nil {
 		return fmt.Errorf("failed to init user metabase tables: %w", err)
+	}
+	err = TemplateInit()
+	if err != nil {
+		return fmt.Errorf("failed to init template meta: %w", err)
 	}
 
 	return nil
@@ -108,6 +116,24 @@ func updateColumns(table *bm.Table, columns []*sqltypes.Column) error {
 		}
 		err = table.SaveMetadata(true)
 		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func initTable(table *bm.Table, columns []*sqltypes.Column, indexes []metabaseIndexSpec) error {
+	if err := table.AddColumns(columns); err != nil {
+		return err
+	}
+
+	if err := table.SaveMetadata(true); err != nil {
+		return err
+	}
+
+	for _, index := range indexes {
+		if err := table.CreateIndex(context.Background(), index.unique, index.columns); err != nil {
 			return err
 		}
 	}

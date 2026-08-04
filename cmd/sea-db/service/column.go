@@ -64,7 +64,7 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -82,6 +82,12 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: "column already exists",
 				Code:    http.StatusBadRequest,
 			}
+		} else if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+			return &appError{
+				Error:   err,
+				Message: "base metadata is managed by template",
+				Code:    http.StatusBadRequest,
+			}
 		}
 		return &appError{
 			Error:   err,
@@ -89,6 +95,8 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
+
+	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
 
 	res.ColumnKey = columnKey
 	rsp.Write(encodeJSON(res))
@@ -145,18 +153,27 @@ func deleteColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	if appErr != nil {
 		return appErr
 	}
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
 	err = table.DeleteColumn(req.ColumnKey, req.ColumnName)
 	if err != nil {
+		if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+			return &appError{
+				Error:   err,
+				Message: "base metadata is managed by template",
+				Code:    http.StatusBadRequest,
+			}
+		}
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
 		}
 	}
+
+	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
 
 	res.Success = true
 	rsp.Write(encodeJSON(res))
@@ -216,7 +233,7 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -234,6 +251,12 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: "no such column",
 				Code:    http.StatusBadRequest,
 			}
+		} else if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+			return &appError{
+				Error:   err,
+				Message: "base metadata is managed by template",
+				Code:    http.StatusBadRequest,
+			}
 		}
 		return &appError{
 			Error:   err,
@@ -241,6 +264,8 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
+
+	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
 
 	res.Success = true
 	rsp.Write(encodeJSON(res))
@@ -300,7 +325,7 @@ func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -312,6 +337,12 @@ func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: "no such column",
 				Code:    http.StatusBadRequest,
 			}
+		} else if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+			return &appError{
+				Error:   err,
+				Message: "base metadata is managed by template",
+				Code:    http.StatusBadRequest,
+			}
 		}
 		return &appError{
 			Error:   err,
@@ -319,6 +350,8 @@ func createColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
+
+	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
 
 	res.OptionId = optionId
 	rsp.Write(encodeJSON(res))
@@ -380,7 +413,7 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -413,12 +446,21 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	err = table.DeleteColumnOption(req.ColumnKey, req.ColumnName, optionIds, optionNames)
 	if err != nil {
+		if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+			return &appError{
+				Error:   err,
+				Message: "base metadata is managed by template",
+				Code:    http.StatusBadRequest,
+			}
+		}
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
 		}
 	}
+
+	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
 
 	res.Success = true
 	rsp.Write(encodeJSON(res))
@@ -480,7 +522,7 @@ func updateColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -504,6 +546,12 @@ func updateColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: "option name already exists",
 				Code:    http.StatusBadRequest,
 			}
+		} else if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+			return &appError{
+				Error:   err,
+				Message: "base metadata is managed by template",
+				Code:    http.StatusBadRequest,
+			}
 		}
 		return &appError{
 			Error:   err,
@@ -511,6 +559,8 @@ func updateColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
+
+	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
 
 	res.Success = true
 	rsp.Write(encodeJSON(res))
@@ -568,7 +618,7 @@ func copyColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	if !user.CanWriteTable(table.Name) {
+	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
@@ -592,6 +642,12 @@ func copyColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: "no such source column",
 				Code:    http.StatusBadRequest,
 			}
+		} else if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+			return &appError{
+				Error:   err,
+				Message: "base metadata is managed by template",
+				Code:    http.StatusBadRequest,
+			}
 		}
 		return &appError{
 			Error:   err,
@@ -599,6 +655,8 @@ func copyColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
+
+	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
 
 	res.ColumnKey = columnKey
 	rsp.Write(encodeJSON(res))
