@@ -659,22 +659,16 @@ func testListUsers(t *testing.T, handler *mux.Router) {
 		if user == testUser {
 			apitest.New().
 				Handler(handler).
-				Get(baseURL+"/api/v1/users").
+				Get(baseURL+"/api/v1/users?limit=100").
 				Header("Authorization", auth).
-				JSON(map[string]any{
-					"limit": 100,
-				}).
 				Expect(t).
 				Status(403).
 				End()
 		} else {
 			apitest.New().
 				Handler(handler).
-				Get(baseURL+"/api/v1/users").
+				Get(baseURL+"/api/v1/users?limit=100").
 				Header("Authorization", auth).
-				JSON(map[string]any{
-					"limit": 100,
-				}).
 				Expect(t).
 				Status(200).
 				End()
@@ -1082,18 +1076,16 @@ func templateTest(t *testing.T, handler *mux.Router) {
 
 	apitest.New().
 		Handler(handler).
-		Get(baseURL+"/api/v1/templates").
+		Get(baseURL+"/api/v1/templates?offset=0&limit=100").
 		Header("Authorization", basicAuths[adminUser]).
-		JSON(map[string]any{"offset": 0, "limit": 100}).
 		Expect(t).
 		Status(http.StatusOK).
 		End()
 
 	apitest.New().
 		Handler(handler).
-		Get(baseURL+"/api/v1/templates/info").
+		Get(baseURL+"/api/v1/templates/info?name=tpl-test-1").
 		Header("Authorization", basicAuths[adminUser]).
-		JSON(map[string]any{"name": "tpl-test-1"}).
 		Expect(t).
 		Status(http.StatusOK).
 		Assert(func(res *http.Response, req *http.Request) error {
@@ -1115,9 +1107,8 @@ func templateTest(t *testing.T, handler *mux.Router) {
 
 	apitest.New().
 		Handler(handler).
-		Get(baseURL+"/api/v1/templates/info").
+		Get(baseURL+"/api/v1/templates/info?name=nonexistent").
 		Header("Authorization", basicAuths[adminUser]).
-		JSON(map[string]any{"name": "nonexistent"}).
 		Expect(t).
 		Status(http.StatusBadRequest).
 		End()
