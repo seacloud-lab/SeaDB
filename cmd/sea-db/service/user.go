@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
@@ -165,11 +166,6 @@ func deleteUserCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-type UserListRequest struct {
-	Offset int `json:"offset"`
-	Limit  int `json:"limit"`
-}
-
 func listUsersCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.IsDBAdmin {
@@ -179,18 +175,14 @@ func listUsersCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	req := UserListRequest{}
-	body, err := io.ReadAll(r.Body)
+	queries := r.URL.Query()
+	offset, _ := strconv.Atoi(queries.Get("offset"))
+	limit, err := strconv.Atoi(queries.Get("limit"))
 	if err != nil {
-		err = fmt.Errorf("failed to read request body: %w", err)
-		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
-	}
-	err = json.Unmarshal(body, &req)
-	if err != nil {
-		req.Limit = 100
+		limit = 100
 	}
 
-	res, err := auth.ListUsers(r.Context(), req.Offset, req.Limit)
+	res, err := auth.ListUsers(r.Context(), offset, limit)
 	if err != nil {
 		err := fmt.Errorf("failed to get user list: %w", err)
 		return &appError{

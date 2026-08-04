@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
@@ -188,39 +189,26 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 	return baseID, nil
 }
 
-type TemplateListRequest struct {
-	Offset int `json:"offset"`
-	Limit  int `json:"limit"`
-}
-
 func listTemplatesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.IsDBAdmin {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
-	req := TemplateListRequest{}
-	body, err := io.ReadAll(r.Body)
+	queries := r.URL.Query()
+	offset, _ := strconv.Atoi(queries.Get("offset"))
+	limit, err := strconv.Atoi(queries.Get("limit"))
 	if err != nil {
-		err = fmt.Errorf("failed to read request body: %w", err)
-		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
-	}
-	err = sonic.Unmarshal(body, &req)
-	if err != nil {
-		req.Limit = 100
+		limit = 100
 	}
 
-	items, err := metabase.ListTemplates(r.Context(), req.Offset, req.Limit)
+	items, err := metabase.ListTemplates(r.Context(), offset, limit)
 	if err != nil {
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 
 	rsp.Write(encodeJSON(items))
 	return nil
-}
-
-type GetTemplateRequest struct {
-	Name string `json:"name"`
 }
 
 type GetTemplateResponse struct {
@@ -236,34 +224,15 @@ func getTemplateInfoCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
-	req := GetTemplateRequest{}
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		err := fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
-	}
-	err = sonic.Unmarshal(body, &req)
-	if err != nil {
-		err = fmt.Errorf("failed to unmarshal json: %w", err)
-		return &appError{
-			Error:   err,
-			Message: "invalid request: failed to parse json",
-			Code:    http.StatusBadRequest,
-		}
-	}
-
-	if req.Name == "" {
+	name := r.URL.Query().Get("name")
+	if name == "" {
 		return &appError{
 			Message: "invalid request: missing template name",
 			Code:    http.StatusBadRequest,
 		}
 	}
 
-	info, err := metabase.GetTemplateByName(r.Context(), req.Name)
+	info, err := metabase.GetTemplateByName(r.Context(), name)
 	if err != nil {
 		if errors.Is(err, metabase.ErrTemplateNotFound) {
 			return &appError{
