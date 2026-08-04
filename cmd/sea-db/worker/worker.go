@@ -11,6 +11,7 @@ var (
 	UpdateRowCountPool    *updateRowCountPool
 	UpdateStatisticsPool  *updateStatisticsPool
 	RestoreWorkerPool     *worker_pool.WorkerPool
+	TemplateUpgradePool   *worker_pool.WorkerPool
 	ErrTaskAlreadyRunning = errors.New("task is already running")
 )
 
@@ -20,11 +21,14 @@ func Init() {
 	UpdateRowCountPool = newUpdateRowCountPool()
 	UpdateStatisticsPool = newUpdateStatisticsPool()
 	RestoreWorkerPool = worker_pool.NewWorkerPool(1, restoreWorker.handle, restoreWorker.check)
+	TemplateUpgradePool = worker_pool.NewWorkerPool(3, templateUpgradeWorker.handle, templateUpgradeWorker.check)
 
 	IndexBuilderPool.AddRunning(1)
 	go indexBuilder.vacuum(IndexBuilderPool.Closer)
 	RestoreWorkerPool.AddRunning(1)
 	go restoreWorker.gc(RestoreWorkerPool.Closer)
+
+	StartTemplateUpgradeRecovery()
 }
 
 // Shutdown cancels remaiming tasks in the queue and waits for the workers to
@@ -34,4 +38,6 @@ func Shutdown() {
 	UpdateRowCountPool.Shutdown()
 	UpdateStatisticsPool.Shutdown()
 	RestoreWorkerPool.Shutdown()
+	TemplateUpgradePool.Shutdown()
+	StopTemplateUpgradeRecovery()
 }

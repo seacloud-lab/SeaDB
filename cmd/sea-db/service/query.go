@@ -163,7 +163,8 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			}
 		case
 			errors.Is(err, ErrInsertBaseNotExist),
-			errors.Is(err, optimizer.ErrCheckFailure):
+			errors.Is(err, optimizer.ErrCheckFailure),
+			errors.Is(err, basemanager.ErrMetadataManagedByTemplate):
 
 			return &appError{
 				Message: err.Error(),
@@ -514,6 +515,7 @@ func runDDL(ctx context.Context, bases *optimizer.Bases, node ast.Node, onlySele
 	if err != nil {
 		return nil, nil, err
 	}
+	syncTemplateVersionAndScheduleUpgrade(ctx, kvBase)
 	return new(sqltypes.OutputMetadata), data, nil
 }
 
@@ -820,6 +822,11 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusForbidden,
 				Message: "permission denied",
 			}
+		case errors.Is(err, basemanager.ErrMetadataManagedByTemplate):
+			return &appError{
+				Code:    http.StatusBadRequest,
+				Message: "base metadata is managed by template",
+			}
 		default:
 			return &appError{
 				Code:    http.StatusInternalServerError,
@@ -859,6 +866,7 @@ func addIndex(ctx context.Context, uuid, tableID string, columnNames []string, i
 		if err != nil {
 			return "", fmt.Errorf("failed to create index: %w", err)
 		}
+		syncTemplateVersionAndScheduleUpgrade(ctx, kvBase)
 		return "", nil
 	}
 
@@ -924,6 +932,12 @@ func deleteIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusForbidden,
 			}
 
+		case errors.Is(err, basemanager.ErrMetadataManagedByTemplate):
+			return &appError{
+				Message: "base metadata is managed by template",
+				Code:    http.StatusBadRequest,
+			}
+
 		default:
 			return &appError{
 				Error:   err,
@@ -959,6 +973,8 @@ func deleteIndex(ctx context.Context, uuid, tableID string, indexID string) erro
 	if err != nil {
 		return fmt.Errorf("failed to delete index: %w", err)
 	}
+
+	syncTemplateVersionAndScheduleUpgrade(ctx, base)
 
 	return nil
 }

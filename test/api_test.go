@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
@@ -15,6 +16,7 @@ import (
 	"github.com/steinfletcher/apitest"
 
 	authpkg "github.com/seafileltd/sea-db/cmd/sea-db/auth"
+	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/cmd/sea-db/service"
 	"github.com/seafileltd/sea-db/engine/optimizer"
@@ -33,8 +35,9 @@ var (
 )
 
 const (
-	adminUser = "admin"
-	adminPass = "admin_password"
+	adminUser    = "admin"
+	adminPass    = "admin_password"
+	adminNewPass = "admin_new_password"
 
 	testUser = "test"
 	oldPass  = "old_password"
@@ -87,6 +90,8 @@ func TestAPI(t *testing.T) {
 	}
 
 	userManagerTest(t, handler)
+
+	templateTest(t, handler)
 }
 
 func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
@@ -1003,4 +1008,389 @@ func testDeleteUsers(t *testing.T, handler *mux.Router) {
 		Expect(t).
 		Status(200).
 		End()
+}
+
+func templateTest(t *testing.T, handler *mux.Router) {
+	option.Testing.DisableAuthorization = false
+	baseURL = fmt.Sprintf("http://127.0.0.1:%d", option.General.Port)
+
+	basicAuths = map[string]string{
+		adminUser: basicAuthHeader(adminUser, adminNewPass),
+		testUser:  basicAuthHeader(testUser, oldPass),
+	}
+
+	_, _, err := authpkg.AddAdminUser(context.Background(), adminUser, adminNewPass)
+	if err != nil {
+		t.Fatal("failed to add admin user")
+	}
+
+	apitest.New().
+		Handler(handler).
+		Post(baseURL+"/api/v1/users").
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]any{
+			"username": testUser,
+			"password": oldPass,
+		}).
+		Expect(t).
+		Status(200).
+		End()
+
+	var createRsp map[string]any
+	tplReq := map[string]any{
+		"name": "tpl-test-1",
+		"tables": []map[string]any{
+			{
+				"name": "table1",
+				"columns": []map[string]any{
+					{"key": "0000", "name": "field1", "type": "text"},
+					{"key": "0001", "name": "field2", "type": "float64"},
+				},
+			},
+		},
+		"indexes": []map[string]any{
+			{
+				"table_name": "table1",
+				"columns":    []string{"field1"},
+				"unique":     false,
+			},
+		},
+	}
+
+	apitest.New().
+		Handler(handler).
+		Post(baseURL+"/api/v1/templates").
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(tplReq).
+		Expect(t).
+		Status(http.StatusOK).
+		Assert(func(res *http.Response, req *http.Request) error {
+			return json.NewDecoder(res.Body).Decode(&createRsp)
+		}).
+		End()
+
+	templateBaseID := createRsp["id"].(string)
+
+	apitest.New().
+		Handler(handler).
+		Post(baseURL+"/api/v1/templates").
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(tplReq).
+		Expect(t).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Get(baseURL+"/api/v1/templates").
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]any{"offset": 0, "limit": 100}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Get(baseURL+"/api/v1/templates/info").
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]any{"name": "tpl-test-1"}).
+		Expect(t).
+		Status(http.StatusOK).
+		Assert(func(res *http.Response, req *http.Request) error {
+			var info struct {
+				ID      string `json:"id"`
+				Name    string `json:"name"`
+				Version int64  `json:"version"`
+				Tables  []any  `json:"tables"`
+			}
+			if err := json.NewDecoder(res.Body).Decode(&info); err != nil {
+				return err
+			}
+			if info.ID != templateBaseID || info.Name != "tpl-test-1" || info.Version <= 1 || len(info.Tables) != 1 {
+				return fmt.Errorf("unexpected template info: %+v", info)
+			}
+			return nil
+		}).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Get(baseURL+"/api/v1/templates/info").
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]any{"name": "nonexistent"}).
+		Expect(t).
+		Status(http.StatusBadRequest).
+		End()
+
+	// create base bound to template
+	boundBaseID := uuid.Must(uuid.NewUUID()).String()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/base", baseURL, boundBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"template_name": "tpl-test-1"}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Get(fmt.Sprintf("%s/api/v1/%s/metadata", baseURL, boundBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, boundBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"table_name": "new_table"}).
+		Expect(t).
+		Status(http.StatusBadRequest).
+		End()
+
+	// add index to template, triggers upgrade
+	var tmplMetaRsp map[string]any
+	apitest.New().
+		Handler(handler).
+		Get(fmt.Sprintf("%s/api/v1/%s/metadata", baseURL, templateBaseID)).
+		Header("Authorization", basicAuths[adminUser]).
+		Expect(t).
+		Status(http.StatusOK).
+		Assert(func(res *http.Response, req *http.Request) error {
+			return json.NewDecoder(res.Body).Decode(&tmplMetaRsp)
+		}).
+		End()
+
+	tmplTables := tmplMetaRsp["tables"].([]any)
+	tableMap := tmplTables[0].(map[string]any)
+	tableID := tableMap["id"].(string)
+
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/index", baseURL, templateBaseID)).
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]any{
+			"table_id": tableID,
+			"columns":  []string{"field2"},
+			"unique":   true,
+			"sync":     false,
+		}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	//test metadata propagation: add column to template, verify bound base sees it
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/columns", baseURL, templateBaseID)).
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]any{
+			"table_name":  "table1",
+			"column_name": "field3",
+			"column_type": "int64",
+		}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	var boundMetaAfterCol map[string]any
+	apitest.New().
+		Handler(handler).
+		Get(fmt.Sprintf("%s/api/v1/%s/metadata", baseURL, boundBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
+		Assert(func(res *http.Response, req *http.Request) error {
+			return json.NewDecoder(res.Body).Decode(&boundMetaAfterCol)
+		}).
+		End()
+
+	metaTables, _ := boundMetaAfterCol["tables"].([]any)
+	found := false
+	for _, t := range metaTables {
+		tm := t.(map[string]any)
+		if tm["name"] == "table1" {
+			cols := tm["columns"].([]any)
+			for _, c := range cols {
+				cm := c.(map[string]any)
+				if cm["name"] == "field3" {
+					found = true
+					break
+				}
+			}
+		}
+	}
+	if !found {
+		t.Errorf("bound base metadata did not propagate new column field3 from template")
+	}
+
+	if err := waitForTemplateUpgrade(boundBaseID, "table1", []string{"0001"}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// SQL DDL must also publish the template version and schedule bound-base upgrades.
+	infoBeforeDDL, err := metabase.GetTemplateByName(context.Background(), "tpl-test-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/query", baseURL, templateBaseID)).
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]any{"sql": "ALTER TABLE table1 ADD COLUMN field4 INTEGER"}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	infoAfterDDL, err := metabase.GetTemplateByName(context.Background(), "tpl-test-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if infoAfterDDL.Version <= infoBeforeDDL.Version {
+		t.Fatalf("SQL DDL did not publish template version: before=%d after=%d", infoBeforeDDL.Version, infoAfterDDL.Version)
+	}
+	if err := waitForTemplateVersion(boundBaseID, infoAfterDDL.Version); err != nil {
+		t.Fatal(err)
+	}
+
+	// test row CRUD on bound base
+	insertSQL := `INSERT INTO table1(field1, field2) VALUES ('row1',1.0),('row2',2.0)`
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/query", baseURL, boundBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"sql": insertSQL}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	selectSQL := `SELECT field1 FROM table1 ORDER BY _pk`
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/query", baseURL, boundBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"sql": selectSQL}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	updateSQL := `UPDATE table1 SET field1 = 'row1_updated' WHERE field1 = 'row1'`
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/query", baseURL, boundBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"sql": updateSQL}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	deleteSQL := `DELETE FROM table1 WHERE field1 = 'row1_updated'`
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/query", baseURL, boundBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"sql": deleteSQL}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, boundBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	basesForUpgrade, err := metabase.GetTemplateBasesForUpgrade(context.Background(), templateBaseID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, baseID := range basesForUpgrade {
+		if baseID == boundBaseID {
+			t.Fatalf("deleted base %s still has a template binding", boundBaseID)
+		}
+	}
+
+	apitest.New().
+		Handler(handler).
+		Delete(baseURL+"/api/v1/users").
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]any{
+			"username": testUser,
+		}).
+		Expect(t).
+		Status(200).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Delete(baseURL+"/api/v1/users").
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]any{
+			"username": adminUser,
+		}).
+		Expect(t).
+		Status(200).
+		End()
+}
+
+func waitForTemplateUpgrade(baseID, tableName string, columnKeys []string, unique bool) error {
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		boundBase, err := basemanager.GetBase(baseID, false)
+		if err != nil {
+			return fmt.Errorf("failed to open bound base: %w", err)
+		}
+
+		table, err := boundBase.GetTableByName(tableName, true, nil)
+		if err != nil {
+			boundBase.Close()
+			return fmt.Errorf("failed to get table %s on bound base: %w", tableName, err)
+		}
+		version := boundBase.TemplateVersion()
+
+		hasExpectedIndex := false
+
+		indexes := table.GetIndexes(basemanager.IndexMatchExact, columnKeys...)
+		if len(indexes) > 0 && indexes[0].Unique {
+			hasExpectedIndex = true
+		}
+		boundBase.Close()
+
+		info, err := metabase.GetTemplateByName(context.Background(), "tpl-test-1")
+		if err != nil {
+			return fmt.Errorf("failed to get template info: %w", err)
+		}
+
+		if hasExpectedIndex && version == info.Version {
+			return nil
+		}
+
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	return fmt.Errorf("timed out waiting for template upgrade for base %s", baseID)
+}
+
+func waitForTemplateVersion(baseID string, targetVersion int64) error {
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		base, err := basemanager.GetBase(baseID, false)
+		if err != nil {
+			return fmt.Errorf("failed to open bound base: %w", err)
+		}
+		version := base.TemplateVersion()
+		base.Close()
+
+		if version == targetVersion {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	return fmt.Errorf("timed out waiting for base %s to reach template version %d", baseID, targetVersion)
 }

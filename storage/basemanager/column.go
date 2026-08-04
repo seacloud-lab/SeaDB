@@ -19,6 +19,9 @@ var (
 
 // CreateColumn creates a new column named columnname in table.
 func (table *Table) CreateColumn(columnName, columnType string, columnData map[string]any) (string, error) {
+	if err := table.Base.EnsureMetadataWritable(); err != nil {
+		return "", err
+	}
 	// check if column type is supproted.
 	ok := verifyColumnType(columnType)
 	if !ok {
@@ -29,7 +32,7 @@ func (table *Table) CreateColumn(columnName, columnType string, columnData map[s
 	meta.Lock()
 	defer meta.Unlock()
 
-	t, err := table.Base.getTableByID(table.Id, true, nil)
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
@@ -99,11 +102,14 @@ func (table *Table) getColumnByKeyOrName(columnKey, columnName string) (*sqltype
 
 // DeleteColumn deletes an existing column in table.
 func (table *Table) DeleteColumn(columnKey, columnName string) error {
+	if err := table.Base.EnsureMetadataWritable(); err != nil {
+		return err
+	}
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
 
-	t, err := table.Base.getTableByID(table.Id, true, nil)
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return nil
@@ -148,11 +154,14 @@ func (table *Table) DeleteColumn(columnKey, columnName string) error {
 
 // UpdateColumn updates an existing column's name in table.
 func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, updatedColumnData map[string]any) error {
+	if err := table.Base.EnsureMetadataWritable(); err != nil {
+		return err
+	}
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
 
-	t, err := table.Base.getTableByID(table.Id, true, nil)
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		return err
 	}
@@ -194,11 +203,14 @@ func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, up
 }
 
 func (table *Table) CreateColumnOption(columnKey, columnName, optionName string, optionData map[string]any) (string, error) {
+	if err := table.Base.EnsureMetadataWritable(); err != nil {
+		return "", err
+	}
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
 
-	t, err := table.Base.getTableByID(table.Id, true, nil)
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		return "", err
 	}
@@ -258,11 +270,14 @@ func (table *Table) CreateColumnOption(columnKey, columnName, optionName string,
 }
 
 func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, optionNames map[string]struct{}) error {
+	if err := table.Base.EnsureMetadataWritable(); err != nil {
+		return err
+	}
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
 
-	t, err := table.Base.getTableByID(table.Id, true, nil)
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		return err
 	}
@@ -314,11 +329,14 @@ func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, 
 }
 
 func (table *Table) UpdateColumnOption(columnKey, columnName, optionId, optionName, newOptionName string, optionData map[string]any) error {
+	if err := table.Base.EnsureMetadataWritable(); err != nil {
+		return err
+	}
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
 
-	t, err := table.Base.getTableByID(table.Id, true, nil)
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		return err
 	}
@@ -381,12 +399,15 @@ func (table *Table) UpdateColumnOption(columnKey, columnName, optionId, optionNa
 }
 
 func (table *Table) CopyColumn(srcColumnName, dstColumnName string) (string, error) {
+	if err := table.Base.EnsureMetadataWritable(); err != nil {
+		return "", err
+	}
 	srcColumnKey, dstColumnKey, err := table.copyColumn(srcColumnName, dstColumnName)
 	if err != nil {
 		return "", err
 	}
 
-	t, err := table.Base.getTableByID(table.Id, true, nil)
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
@@ -436,7 +457,7 @@ func (table *Table) copyColumn(srcColumnName, dstColumnName string) (string, str
 	meta.Lock()
 	defer meta.Unlock()
 
-	t, err := table.Base.getTableByID(table.Id, true, nil)
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}

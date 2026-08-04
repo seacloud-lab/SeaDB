@@ -54,13 +54,38 @@ func Open(baseID string, create bool) (*FKV, error) {
 	}
 
 	if create {
-		err := fkv.createBase()
+		err := fkv.createBase(nil)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	err := fkv.loadBaseInfo()
+	if err != nil {
+		return nil, err
+	}
+
+	if option.Storage.KeyPrefix != "" {
+		fkv.dataPrefix = []byte(option.Storage.KeyPrefix)
+	}
+	fkv.dataPrefix = append(fkv.dataPrefix, '\x02')
+	fkv.dataPrefix = binary.LittleEndian.AppendUint32(fkv.dataPrefix, fkv.info.PKey)
+
+	return fkv, nil
+}
+
+// CreateBase create a new base with template info.
+func CreateBase(baseID string, tplInfo *TemplateInfo) (*FKV, error) {
+	fkv := &FKV{
+		baseID: baseID,
+	}
+
+	err := fkv.createBase(tplInfo)
+	if err != nil {
+		return nil, err
+	}
+
+	err = fkv.loadBaseInfo()
 	if err != nil {
 		return nil, err
 	}

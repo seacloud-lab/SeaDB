@@ -1,7 +1,6 @@
 package metabase
 
 import (
-	"context"
 	"errors"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
@@ -19,10 +18,7 @@ func UserInit() error {
 			if err != nil {
 				return err
 			}
-			if err := table.NewRowSchema(); err != nil {
-				return err
-			}
-			if err := initUserTable(table, spec.columns, spec.indexes); err != nil {
+			if err := initTable(table, spec.columns, spec.indexes); err != nil {
 				return err
 			}
 			if _, err := kvMetaBase.GetTableByName(spec.name, true, nil); err != nil {
@@ -47,24 +43,6 @@ type metabaseTableSpec struct {
 type metabaseIndexSpec struct {
 	columns []string
 	unique  bool
-}
-
-func initUserTable(table *bm.Table, columns []*sqltypes.Column, indexes []metabaseIndexSpec) error {
-	if err := table.AddColumns(columns); err != nil {
-		return err
-	}
-
-	if err := table.SaveMetadata(true); err != nil {
-		return err
-	}
-
-	for _, index := range indexes {
-		if err := table.CreateIndex(context.Background(), index.unique, index.columns); err != nil {
-			return err
-		}
-	}
-
-	return nil
 }
 
 func userTableSpecs() []metabaseTableSpec {
