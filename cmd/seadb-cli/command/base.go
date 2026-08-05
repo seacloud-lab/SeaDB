@@ -23,7 +23,7 @@ const (
 	baseListScopeMine = "mine"
 	baseListScopeAll  = "all"
 
-	// Use an explicit page size because /api/v1/bases defaults to 10 rows.
+	// /api/v1/bases falls back to 10 bases per page when limit is omitted.
 	allBaseListPageSize = 100
 )
 
@@ -303,7 +303,6 @@ func listAllBases(ctx context.Context, session *login.Session) ([]api.BaseStat, 
 			return bases, nil
 		}
 		bases = append(bases, page...)
-		// Advance by the returned count because the server may cap the requested limit.
 		offset += len(page)
 	}
 }
@@ -354,7 +353,7 @@ func parseBaseID(raw string) (string, error) {
 	return baseID.String(), nil
 }
 
-// confirmBaseDelete requires explicit terminal confirmation unless --yes was set.
+// confirmBaseDelete requires an interactive terminal and an explicit y/yes answer.
 func confirmBaseDelete(input io.Reader, output io.Writer, baseID string) (bool, error) {
 	descriptor, ok := input.(interface{ Fd() uintptr })
 	if !ok || !term.IsTerminal(int(descriptor.Fd())) {
