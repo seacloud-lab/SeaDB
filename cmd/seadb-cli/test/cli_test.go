@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,14 +13,20 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/login"
 )
 
 type cliQueryRequest struct {
 	SQL string `json:"sql"`
+}
+
+type cliSetBaseOwnerRequest struct {
+	Username string `json:"username"`
 }
 
 func TestConfigStore(t *testing.T) {
@@ -551,6 +559,219 @@ func TestExecute(t *testing.T) {
 		}
 	})
 
+	t.Run("base management commands", func(t *testing.T) {
+		const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
+
+		// The handler runs on server goroutines, so guard the state it shares with the test.
+		var recorded sync.Mutex
+		var createdBaseID string
+		var allListOffsets []string
+		requestedBaseID := func() string {
+			recorded.Lock()
+			defer recorded.Unlock()
+			return createdBaseID
+		}
+		resetListOffsets := func() {
+			recorded.Lock()
+			defer recorded.Unlock()
+			allListOffsets = nil
+		}
+		listOffsets := func() []string {
+			recorded.Lock()
+			defer recorded.Unlock()
+			return append([]string(nil), allListOffsets...)
+		}
+
+		server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			if request.Header.Get("Authorization") != "ApiKey encoded-key" {
+				t.Fatalf("unexpected authorization header %q", request.Header.Get("Authorization"))
+			}
+
+			switch {
+			case request.Method == http.MethodPost &&
+				strings.HasPrefix(request.URL.Path, "/api/v1/") &&
+				strings.HasSuffix(request.URL.Path, "/base"):
+				body, err := io.ReadAll(request.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(body) != 0 {
+					t.Fatalf("unexpected create body %q", body)
+				}
+				recorded.Lock()
+				createdBaseID = strings.TrimSuffix(strings.TrimPrefix(request.URL.Path, "/api/v1/"), "/base")
+				recorded.Unlock()
+			case request.Method == http.MethodGet && request.URL.Path == "/api/v1/users/bases":
+				response.Write([]byte(`["` + baseID + `"]`))
+			case request.Method == http.MethodGet && request.URL.Path == "/api/v1/bases":
+				if request.URL.Query().Get("limit") != "100" {
+					t.Fatalf("unexpected all-list limit %q", request.URL.RawQuery)
+				}
+				offset := request.URL.Query().Get("offset")
+				recorded.Lock()
+				allListOffsets = append(allListOffsets, offset)
+				recorded.Unlock()
+				switch offset {
+				case "0":
+					writeBaseListPage(t, response, 0, 2)
+				case "2":
+					writeBaseListPage(t, response, 2, 1)
+				default:
+					response.Write([]byte(`{"bases":[]}`))
+				}
+			case request.Method == http.MethodGet && request.URL.Path == "/api/v1/"+baseID+"/base-info":
+				response.Write([]byte(`{"id":"` + baseID + `","storage":12.5,"rows":3}`))
+			case request.Method == http.MethodGet && request.URL.Path == "/api/v1/"+baseID+"/metadata":
+				response.Write([]byte(`{"tables":[],"storage":"12"}`))
+			case request.Method == http.MethodDelete && request.URL.Path == "/api/v1/"+baseID+"/base":
+			case request.Method == http.MethodPost && request.URL.Path == "/api/v1/"+baseID+"/base/update-base-owner":
+				body := cliSetBaseOwnerRequest{}
+				if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				if body.Username == "denied" {
+					response.WriteHeader(http.StatusForbidden)
+					response.Write([]byte(`{"error_message":"permission denied"}`))
+					return
+				}
+				if body.Username != "bob" {
+					t.Fatalf("unexpected owner request: %+v", body)
+				}
+				response.Write([]byte(`{"success":true}`))
+			default:
+				http.NotFound(response, request)
+			}
+		}))
+		defer server.Close()
+
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		t.Setenv("SEADB_CONFIG", path)
+		store, _ := saveTestLogin(t, path, server.URL, "encoded-key")
+
+		exitCode, stdout, stderr := runCLI(t, binary, []string{"base", "create"})
+		if exitCode != 0 {
+			t.Fatalf("unexpected create exit code %d: %s", exitCode, stderr)
+		}
+		baseIDFromOutput := strings.TrimSpace(stdout)
+		if _, err := uuid.Parse(baseIDFromOutput); err != nil {
+			t.Fatalf("create did not output a UUID: %q", stdout)
+		}
+		if requested := requestedBaseID(); requested != baseIDFromOutput {
+			t.Fatalf("create requested %q but printed %q", requested, baseIDFromOutput)
+		}
+
+		exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "list"})
+		if exitCode != 0 {
+			t.Fatalf("unexpected list exit code %d: %s", exitCode, stderr)
+		}
+		assertContainsAll(t, stdout, []string{"BASE ID", baseID})
+
+		var listAllOutput string
+		for _, scopeOption := range [][]string{
+			{"--scope", "all"},
+			{"-s", "all"},
+		} {
+			resetListOffsets()
+			args := append([]string{"base", "list"}, scopeOption...)
+			exitCode, stdout, stderr = runCLI(t, binary, args)
+			if exitCode != 0 {
+				t.Fatalf("unexpected list-all exit code %d for %v: %s", exitCode, scopeOption, stderr)
+			}
+			assertContainsAll(t, stdout, []string{"BASE ID", "STORAGE", "ROWS", "base-000", "base-002"})
+			// The final empty page at offset 3 is what terminates pagination.
+			if offsets := listOffsets(); len(offsets) != 3 ||
+				offsets[0] != "0" ||
+				offsets[1] != "2" ||
+				offsets[2] != "3" {
+				t.Fatalf("unexpected list-all offsets for %v: %v", scopeOption, offsets)
+			}
+			if listAllOutput != "" && stdout != listAllOutput {
+				t.Fatalf("scope options produced different output:\nlong:\n%s\nshort:\n%s", listAllOutput, stdout)
+			}
+			listAllOutput = stdout
+		}
+
+		exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "stats", baseID})
+		if exitCode != 0 {
+			t.Fatalf("unexpected stats exit code %d: %s", exitCode, stderr)
+		}
+		if stdout != `{"id":"`+baseID+`","storage":12.5,"rows":3}`+"\n" {
+			t.Fatalf("unexpected stats output %q", stdout)
+		}
+
+		exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "metadata", baseID})
+		if exitCode != 0 {
+			t.Fatalf("unexpected metadata exit code %d: %s", exitCode, stderr)
+		}
+		if stdout != `{"tables":[],"storage":"12"}`+"\n" {
+			t.Fatalf("unexpected metadata output %q", stdout)
+		}
+
+		exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "set-owner", baseID, "bob"})
+		if exitCode != 0 {
+			t.Fatalf("unexpected set-owner exit code %d: %s", exitCode, stderr)
+		}
+		if stdout != "OK: base owner updated\n" {
+			t.Fatalf("unexpected set-owner output %q", stdout)
+		}
+
+		exitCode, _, stderr = runCLI(t, binary, []string{"base", "set-owner", baseID, "denied"})
+		if exitCode != 1 || !strings.Contains(stderr, "permission denied") {
+			t.Fatalf("unexpected permission failure: exit=%d stderr=%s", exitCode, stderr)
+		}
+		cfg, err := store.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.LoggedIn() {
+			t.Fatalf("permission error cleared the login state: %+v", cfg)
+		}
+
+		exitCode, _, stderr = runCLI(t, binary, []string{"base", "delete", baseID})
+		if exitCode != 2 || !strings.Contains(stderr, "requires --yes") {
+			t.Fatalf("unexpected delete confirmation failure: exit=%d stderr=%s", exitCode, stderr)
+		}
+
+		for _, yesOption := range []string{"--yes", "-y"} {
+			exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "delete", baseID, yesOption})
+			if exitCode != 0 {
+				t.Fatalf("unexpected delete exit code %d for %s: %s", exitCode, yesOption, stderr)
+			}
+			if stdout != "OK: base deleted\n" {
+				t.Fatalf("unexpected delete output for %s: %q", yesOption, stdout)
+			}
+		}
+	})
+
+	t.Run("base discards a rejected API key", func(t *testing.T) {
+		const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+			response.WriteHeader(http.StatusForbidden)
+			response.Write([]byte(`{"error_message":"invalid api key"}`))
+		}))
+		defer server.Close()
+
+		t.Setenv("SEADB_CONFIG", path)
+		store, _ := saveTestLogin(t, path, server.URL, "encoded-key")
+
+		exitCode, _, stderr := runCLI(t, binary, []string{"base", "metadata", baseID})
+		if exitCode != 1 {
+			t.Fatalf("unexpected exit code %d", exitCode)
+		}
+		assertContainsAll(t, stderr, []string{
+			"login API key api_1 is invalid",
+			"run seadb-cli login",
+		})
+		cfg, err := store.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.LoggedIn() {
+			t.Fatalf("rejected API key kept the login state: %+v", cfg)
+		}
+	})
+
 	t.Run("sql discards a rejected API key", func(t *testing.T) {
 		const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
 		for _, test := range []struct {
@@ -736,6 +957,13 @@ func TestExecute(t *testing.T) {
 			{"sql", "--base", baseID},
 			{"sql", "--base", baseID, "-e", ""},
 			{"sql", "--base", baseID, "-e", "SELECT 1;", "--server", "http://127.0.0.1:8888"},
+			{"base", "bogus"},
+			{"base", "list", "--scope", "invalid"},
+			{"base", "list", "-s", "invalid"},
+			{"base", "list", "extra"},
+			{"base", "stats", "not-a-uuid"},
+			{"base", "set-owner", baseID, ""},
+			{"base", "delete", baseID},
 		} {
 			exitCode, _, _ := runCLI(t, binary, args)
 			if exitCode != 2 {
@@ -824,6 +1052,26 @@ func saveTestLogin(
 		}
 	}
 	return store, credentialStore
+}
+
+func writeBaseListPage(t *testing.T, response http.ResponseWriter, start, count int) {
+	t.Helper()
+	response.Write([]byte(`{"bases":[`))
+	for i := 0; i < count; i++ {
+		if i > 0 {
+			response.Write([]byte(","))
+		}
+		if _, err := fmt.Fprintf(
+			response,
+			`{"id":"base-%03d","storage":%d,"rows":%d}`,
+			start+i,
+			start+i,
+			(start+i)*2,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	response.Write([]byte(`]}`))
 }
 
 func assertContainsAll(t *testing.T, output string, expected []string) {

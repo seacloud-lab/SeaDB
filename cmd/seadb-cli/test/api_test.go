@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -148,6 +149,113 @@ func TestSQLQueryAPI(t *testing.T) {
 	}
 	if string(rows[0]["0000"]) != `"Task A"` {
 		t.Fatalf("unexpected query value %s", rows[0]["0000"])
+	}
+}
+
+func TestBaseManagementAPI(t *testing.T) {
+	const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
+
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "ApiKey encoded-key" {
+			t.Fatalf("unexpected authorization header %q", request.Header.Get("Authorization"))
+		}
+
+		switch {
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/"+baseID+"/base":
+			body, err := io.ReadAll(request.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(body) != 0 {
+				t.Fatalf("unexpected create body %q", body)
+			}
+		case request.Method == http.MethodGet && request.URL.Path == "/api/v1/users/bases":
+			response.Write([]byte(`["` + baseID + `"]`))
+		case request.Method == http.MethodGet && request.URL.Path == "/api/v1/bases":
+			if request.URL.Query().Get("offset") == "99" {
+				response.Write([]byte(`null`))
+				return
+			}
+			if request.URL.Query().Get("offset") != "7" || request.URL.Query().Get("limit") != "5" {
+				t.Fatalf("unexpected list-all query %q", request.URL.RawQuery)
+			}
+			response.Write([]byte(`{"bases":[{"id":"` + baseID + `","storage":12.5,"rows":3}]}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/api/v1/"+baseID+"/base-info":
+			response.Write([]byte(`{"id":"` + baseID + `","storage":12.5,"rows":3}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/api/v1/"+baseID+"/metadata":
+			response.Write([]byte(`{"tables":[],"storage":"12"}`))
+		case request.Method == http.MethodDelete && request.URL.Path == "/api/v1/"+baseID+"/base":
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/"+baseID+"/base/update-base-owner":
+			body := struct {
+				Username string `json:"username"`
+			}{}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			switch body.Username {
+			case "bob":
+				response.Write([]byte(`{"success":true}`))
+			case "rejected":
+				response.Write([]byte(`{"success":false}`))
+			default:
+				t.Fatalf("unexpected owner request: %+v", body)
+			}
+		default:
+			http.NotFound(response, request)
+		}
+	}))
+	defer server.Close()
+
+	client, err := api.NewClient(server.URL, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.CreateBase(context.Background(), "encoded-key", baseID); err != nil {
+		t.Fatal(err)
+	}
+	userBases, err := client.ListUserBases(context.Background(), "encoded-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(userBases) != 1 || userBases[0] != baseID {
+		t.Fatalf("unexpected user bases: %v", userBases)
+	}
+	allBases, err := client.ListAllBasesPage(context.Background(), "encoded-key", 7, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(allBases) != 1 || allBases[0].ID != baseID || allBases[0].Storage != 12.5 || allBases[0].Rows != 3 {
+		t.Fatalf("unexpected all bases: %+v", allBases)
+	}
+	emptyBases, err := client.ListAllBasesPage(context.Background(), "encoded-key", 99, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(emptyBases) != 0 {
+		t.Fatalf("unexpected null list response: %+v", emptyBases)
+	}
+	stats, err := client.BaseStats(context.Background(), "encoded-key", baseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(stats) != `{"id":"`+baseID+`","storage":12.5,"rows":3}` {
+		t.Fatalf("unexpected stats JSON %s", stats)
+	}
+	metadata, err := client.BaseMetadata(context.Background(), "encoded-key", baseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(metadata) != `{"tables":[],"storage":"12"}` {
+		t.Fatalf("unexpected metadata JSON %s", metadata)
+	}
+	if err := client.SetBaseOwner(context.Background(), "encoded-key", baseID, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetBaseOwner(context.Background(), "encoded-key", baseID, "rejected"); err == nil {
+		t.Fatal("expected unsuccessful owner response to fail")
+	}
+	if err := client.DeleteBase(context.Background(), "encoded-key", baseID); err != nil {
+		t.Fatal(err)
 	}
 }
 

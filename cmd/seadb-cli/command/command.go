@@ -26,6 +26,7 @@ func NewCommands(options *ConnectionOptions, service CommandService, input io.Re
 		newInstallCommand(service),
 		newUninstallCommand(service),
 		newSQLCommand(options, service, input, output),
+		newBaseCommand(options, service, input, output),
 	}
 }
 
