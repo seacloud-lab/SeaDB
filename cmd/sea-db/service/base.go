@@ -40,7 +40,7 @@ func statsCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.IsDBAdmin {
 		return &appError{
-			Message: "invalid token",
+			Message: "permission denied",
 			Code:    http.StatusForbidden,
 		}
 	}
@@ -64,7 +64,7 @@ func statsBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	if !user.IsDBAdmin {
 		return &appError{
-			Message: "invalid token",
+			Message: "permission denied",
 			Code:    http.StatusForbidden,
 		}
 	}
@@ -175,13 +175,17 @@ func deleteBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 	uuid := mux.Vars(req)["dtable-uuid"]
 
 	base, err := bm.GetBase(uuid, false)
-	if err == nil {
-		defer base.Close()
+	if err != nil {
+		if errors.Is(err, bm.ErrBaseNotExist) {
+			return nil
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
 	}
-
-	if errors.Is(err, bm.ErrBaseNotExist) {
-		return nil
-	}
+	defer base.Close()
 
 	if base.IsTemplate() {
 		return &appError{
