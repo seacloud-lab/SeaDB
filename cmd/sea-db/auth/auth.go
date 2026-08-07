@@ -199,6 +199,16 @@ func Verify(ctx context.Context, token, baseID string, supportJWT bool) (*utils.
 	return userInfo, nil
 }
 
+// IsInvalidAPIKey reports whether the presented API key can no longer be used,
+// so the caller has to obtain a new one instead of retrying.
+func IsInvalidAPIKey(err error) bool {
+	switch err.Error() {
+	case "api key is expired", "api key not found", "invalid api key":
+		return true
+	}
+	return false
+}
+
 func parseAuthorizationHeader(header string) (Auth, error) {
 	if header == "" {
 		return nil, errors.New("missing authorization header")
@@ -207,7 +217,7 @@ func parseAuthorizationHeader(header string) (Auth, error) {
 		payload := strings.TrimSpace(strings.TrimPrefix(header, "Basic "))
 		decoded, err := base64.StdEncoding.DecodeString(payload)
 		if err != nil {
-			return nil, err
+			return nil, errors.New("invalid basic auth")
 		}
 		parts := strings.SplitN(string(decoded), ":", 2)
 		if len(parts) != 2 {
@@ -219,7 +229,7 @@ func parseAuthorizationHeader(header string) (Auth, error) {
 		payload := strings.TrimSpace(strings.TrimPrefix(header, "ApiKey "))
 		decoded, err := base64.RawURLEncoding.DecodeString(payload)
 		if err != nil {
-			return nil, err
+			return nil, errors.New("invalid api key")
 		}
 		parts := strings.SplitN(string(decoded), ":", 2)
 		if len(parts) != 2 {

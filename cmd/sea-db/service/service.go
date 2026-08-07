@@ -148,12 +148,11 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}()
 		if err != nil {
 			w.WriteHeader(http.StatusForbidden)
-			switch err.Error() {
-			case "api key is expired", "api key not found", "invalid api key":
-				w.Write([]byte("{\"error_message\":\"invalid api key\"}"))
+			if auth.IsInvalidAPIKey(err) {
+				w.Write([]byte(`{"error_message":"invalid api key"}`))
 				return
 			}
-			w.Write([]byte("{\"error_message\":\"permission denied\"}"))
+			w.Write([]byte(`{"error_message":"permission denied"}`))
 			return
 		}
 
