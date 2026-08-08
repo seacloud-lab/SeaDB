@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/api"
-	"github.com/seafileltd/sea-db/cmd/seadb-cli/login"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -27,7 +26,7 @@ const (
 	allBaseListPageSize = 100
 )
 
-func newBaseCommand(options *ConnectionOptions, service CommandService, input io.Reader, output io.Writer) *cobra.Command {
+func newBaseCommand(options *ConnectionOptions, input io.Reader, output io.Writer) *cobra.Command {
 	command := &cobra.Command{
 		Use:               "base",
 		Short:             "Manage SeaDB bases",
@@ -47,58 +46,58 @@ func newBaseCommand(options *ConnectionOptions, service CommandService, input io
 	}
 
 	command.AddCommand(
-		newBaseCreateCommand(options, service, output),
-		newBaseListCommand(options, service, output),
-		newBaseStatsCommand(options, service, output),
-		newBaseMetadataCommand(options, service, output),
-		newBaseDeleteCommand(options, service, input, output),
-		newBaseSetOwnerCommand(options, service, output),
+		newBaseCreateCommand(options, output),
+		newBaseListCommand(options, output),
+		newBaseStatsCommand(options, output),
+		newBaseMetadataCommand(options, output),
+		newBaseDeleteCommand(options, input, output),
+		newBaseSetOwnerCommand(options, output),
 	)
 	return command
 }
 
-func newBaseCreateCommand(options *ConnectionOptions, service CommandService, output io.Writer) *cobra.Command {
+func newBaseCreateCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
 	command := &cobra.Command{
 		Use:               "create",
 		Short:             "Create a SeaDB base",
-		Args:              requireNoArgs,
+		Args:              RequireNoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, _ []string) error {
-			timeout, err := validateTimeoutOption(command, options)
+			timeout, err := ValidateTimeoutOption(command, options)
 			if err != nil {
 				return err
 			}
-			return runBaseCreate(command.Context(), service, output, timeout)
+			return runBaseCreate(command.Context(), output, timeout)
 		},
 	}
-	addTimeoutOption(command, options)
+	AddTimeoutOption(command, options)
 	return command
 }
 
-func newBaseListCommand(options *ConnectionOptions, service CommandService, output io.Writer) *cobra.Command {
+func newBaseListCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
 	scope := baseListScopeMine
 	command := &cobra.Command{
 		Use:               "list",
 		Short:             "List SeaDB bases",
-		Args:              requireNoArgs,
+		Args:              RequireNoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, _ []string) error {
 			if scope != baseListScopeMine && scope != baseListScopeAll {
 				return NewUsageError(fmt.Errorf("invalid base list scope %q", scope))
 			}
-			timeout, err := validateTimeoutOption(command, options)
+			timeout, err := ValidateTimeoutOption(command, options)
 			if err != nil {
 				return err
 			}
-			return runBaseList(command.Context(), service, output, scope, timeout)
+			return runBaseList(command.Context(), output, scope, timeout)
 		},
 	}
 	command.Flags().StringVarP(&scope, "scope", "s", baseListScopeMine, "base list scope: mine or all")
-	addTimeoutOption(command, options)
+	AddTimeoutOption(command, options)
 	return command
 }
 
-func newBaseStatsCommand(options *ConnectionOptions, service CommandService, output io.Writer) *cobra.Command {
+func newBaseStatsCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
 	command := &cobra.Command{
 		Use:               "stats <uuid>",
 		Short:             "Show base statistics as JSON",
@@ -109,18 +108,18 @@ func newBaseStatsCommand(options *ConnectionOptions, service CommandService, out
 			if err != nil {
 				return err
 			}
-			timeout, err := validateTimeoutOption(command, options)
+			timeout, err := ValidateTimeoutOption(command, options)
 			if err != nil {
 				return err
 			}
-			return runBaseStats(command.Context(), service, output, baseID, timeout)
+			return runBaseStats(command.Context(), output, baseID, timeout)
 		},
 	}
-	addTimeoutOption(command, options)
+	AddTimeoutOption(command, options)
 	return command
 }
 
-func newBaseMetadataCommand(options *ConnectionOptions, service CommandService, output io.Writer) *cobra.Command {
+func newBaseMetadataCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
 	command := &cobra.Command{
 		Use:               "metadata <uuid>",
 		Short:             "Show base metadata as JSON",
@@ -131,18 +130,18 @@ func newBaseMetadataCommand(options *ConnectionOptions, service CommandService, 
 			if err != nil {
 				return err
 			}
-			timeout, err := validateTimeoutOption(command, options)
+			timeout, err := ValidateTimeoutOption(command, options)
 			if err != nil {
 				return err
 			}
-			return runBaseMetadata(command.Context(), service, output, baseID, timeout)
+			return runBaseMetadata(command.Context(), output, baseID, timeout)
 		},
 	}
-	addTimeoutOption(command, options)
+	AddTimeoutOption(command, options)
 	return command
 }
 
-func newBaseDeleteCommand(options *ConnectionOptions, service CommandService, input io.Reader, output io.Writer) *cobra.Command {
+func newBaseDeleteCommand(options *ConnectionOptions, input io.Reader, output io.Writer) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:               "delete <uuid>",
@@ -154,7 +153,7 @@ func newBaseDeleteCommand(options *ConnectionOptions, service CommandService, in
 			if err != nil {
 				return err
 			}
-			timeout, err := validateTimeoutOption(command, options)
+			timeout, err := ValidateTimeoutOption(command, options)
 			if err != nil {
 				return err
 			}
@@ -167,15 +166,15 @@ func newBaseDeleteCommand(options *ConnectionOptions, service CommandService, in
 					return writeStatus(output, "OK: base deletion canceled")
 				}
 			}
-			return runBaseDelete(command.Context(), service, output, baseID, timeout)
+			return runBaseDelete(command.Context(), output, baseID, timeout)
 		},
 	}
 	command.Flags().BoolVarP(&yes, "yes", "y", false, "delete without interactive confirmation")
-	addTimeoutOption(command, options)
+	AddTimeoutOption(command, options)
 	return command
 }
 
-func newBaseSetOwnerCommand(options *ConnectionOptions, service CommandService, output io.Writer) *cobra.Command {
+func newBaseSetOwnerCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
 	command := &cobra.Command{
 		Use:               "set-owner <uuid> <username>",
 		Short:             "Set a base owner",
@@ -191,20 +190,20 @@ func newBaseSetOwnerCommand(options *ConnectionOptions, service CommandService, 
 			if username == "" {
 				return NewUsageError(errors.New("username is required"))
 			}
-			timeout, err := validateTimeoutOption(command, options)
+			timeout, err := ValidateTimeoutOption(command, options)
 			if err != nil {
 				return err
 			}
-			return runBaseSetOwner(command.Context(), service, output, baseID, username, timeout)
+			return runBaseSetOwner(command.Context(), output, baseID, username, timeout)
 		},
 	}
-	addTimeoutOption(command, options)
+	AddTimeoutOption(command, options)
 	return command
 }
 
-func runBaseCreate(ctx context.Context, service CommandService, output io.Writer, timeout *time.Duration) error {
+func runBaseCreate(ctx context.Context, output io.Writer, timeout *time.Duration) error {
 	baseID := uuid.New().String()
-	return runBaseSession(service, timeout, func(session *login.Session) error {
+	return runBaseSession(timeout, func(session *Session) error {
 		if err := session.Client.CreateBase(ctx, session.Encoded, baseID); err != nil {
 			return err
 		}
@@ -213,8 +212,8 @@ func runBaseCreate(ctx context.Context, service CommandService, output io.Writer
 	})
 }
 
-func runBaseList(ctx context.Context, service CommandService, output io.Writer, scope string, timeout *time.Duration) error {
-	return runBaseSession(service, timeout, func(session *login.Session) error {
+func runBaseList(ctx context.Context, output io.Writer, scope string, timeout *time.Duration) error {
+	return runBaseSession(timeout, func(session *Session) error {
 		if scope == baseListScopeAll {
 			bases, err := listAllBases(ctx, session)
 			if err != nil {
@@ -231,8 +230,8 @@ func runBaseList(ctx context.Context, service CommandService, output io.Writer, 
 	})
 }
 
-func runBaseStats(ctx context.Context, service CommandService, output io.Writer, baseID string, timeout *time.Duration) error {
-	return runBaseSession(service, timeout, func(session *login.Session) error {
+func runBaseStats(ctx context.Context, output io.Writer, baseID string, timeout *time.Duration) error {
+	return runBaseSession(timeout, func(session *Session) error {
 		data, err := session.Client.BaseStats(ctx, session.Encoded, baseID)
 		if err != nil {
 			return err
@@ -241,8 +240,8 @@ func runBaseStats(ctx context.Context, service CommandService, output io.Writer,
 	})
 }
 
-func runBaseMetadata(ctx context.Context, service CommandService, output io.Writer, baseID string, timeout *time.Duration) error {
-	return runBaseSession(service, timeout, func(session *login.Session) error {
+func runBaseMetadata(ctx context.Context, output io.Writer, baseID string, timeout *time.Duration) error {
+	return runBaseSession(timeout, func(session *Session) error {
 		data, err := session.Client.BaseMetadata(ctx, session.Encoded, baseID)
 		if err != nil {
 			return err
@@ -251,8 +250,8 @@ func runBaseMetadata(ctx context.Context, service CommandService, output io.Writ
 	})
 }
 
-func runBaseDelete(ctx context.Context, service CommandService, output io.Writer, baseID string, timeout *time.Duration) error {
-	return runBaseSession(service, timeout, func(session *login.Session) error {
+func runBaseDelete(ctx context.Context, output io.Writer, baseID string, timeout *time.Duration) error {
+	return runBaseSession(timeout, func(session *Session) error {
 		if err := session.Client.DeleteBase(ctx, session.Encoded, baseID); err != nil {
 			return err
 		}
@@ -262,13 +261,12 @@ func runBaseDelete(ctx context.Context, service CommandService, output io.Writer
 
 func runBaseSetOwner(
 	ctx context.Context,
-	service CommandService,
 	output io.Writer,
 	baseID string,
 	username string,
 	timeout *time.Duration,
 ) error {
-	return runBaseSession(service, timeout, func(session *login.Session) error {
+	return runBaseSession(timeout, func(session *Session) error {
 		if err := session.Client.SetBaseOwner(ctx, session.Encoded, baseID, username); err != nil {
 			return err
 		}
@@ -276,15 +274,16 @@ func runBaseSetOwner(
 	})
 }
 
-// runBaseSession keeps base commands aligned with SQL's invalid-key cleanup.
-func runBaseSession(service CommandService, timeout *time.Duration, run func(*login.Session) error) error {
-	session, err := service.LoadSession(timeout)
+// runBaseSession runs one base operation and clears the local login state when
+// SeaDB rejects the API key.
+func runBaseSession(timeout *time.Duration, run func(*Session) error) error {
+	session, err := LoadSession(timeout)
 	if err != nil {
 		return err
 	}
 	if err := run(session); err != nil {
 		if api.IsInvalidAPIKey(err) {
-			return discardRejectedLogin(session, err)
+			return DiscardRejectedLogin(session, err)
 		}
 		return err
 	}
@@ -292,7 +291,7 @@ func runBaseSession(service CommandService, timeout *time.Duration, run func(*lo
 }
 
 // listAllBases follows the paged admin endpoint until it returns an empty page.
-func listAllBases(ctx context.Context, session *login.Session) ([]api.BaseStat, error) {
+func listAllBases(ctx context.Context, session *Session) ([]api.BaseStat, error) {
 	var bases []api.BaseStat
 	for offset := 0; ; {
 		page, err := session.Client.ListAllBasesPage(ctx, session.Encoded, offset, allBaseListPageSize)
@@ -315,7 +314,7 @@ func writeUserBaseList(writer io.Writer, bases []string) error {
 	for _, baseID := range bases {
 		rows = append(rows, table.Row{baseID})
 	}
-	return writeTable(writer, table.Row{"BASE ID"}, rows)
+	return WriteTable(writer, table.Row{"BASE ID"}, rows)
 }
 
 func writeAllBaseList(writer io.Writer, bases []api.BaseStat) error {
@@ -330,10 +329,10 @@ func writeAllBaseList(writer io.Writer, bases []api.BaseStat) error {
 			strconv.FormatFloat(base.Rows, 'f', -1, 64),
 		})
 	}
-	return writeTable(writer, table.Row{"BASE ID", "STORAGE", "ROWS"}, rows)
+	return WriteTable(writer, table.Row{"BASE ID", "STORAGE", "ROWS"}, rows)
 }
 
-// writeRawJSON preserves endpoint-specific JSON without coupling the CLI to either schema.
+// writeRawJSON prints an API response whose schema the CLI does not decode.
 func writeRawJSON(writer io.Writer, data json.RawMessage) error {
 	_, err := fmt.Fprintln(writer, string(data))
 	return err
@@ -369,15 +368,4 @@ func confirmBaseDelete(input io.Reader, output io.Writer, baseID string) (bool, 
 	}
 	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes", nil
-}
-
-// requireExactArgs classifies Cobra's exact-argument validation as a usage error.
-func requireExactArgs(count int) cobra.PositionalArgs {
-	validate := cobra.ExactArgs(count)
-	return func(command *cobra.Command, args []string) error {
-		if err := validate(command, args); err != nil {
-			return NewUsageError(err)
-		}
-		return nil
-	}
 }

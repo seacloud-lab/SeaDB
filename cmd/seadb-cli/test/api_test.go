@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/api"
-	"github.com/seafileltd/sea-db/cmd/seadb-cli/login"
 )
 
 type loginAPIKeyRequest struct {
@@ -70,7 +69,7 @@ func TestLoginAPIFlow(t *testing.T) {
 	if err := client.Ping(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	key, err := login.CreateAPIKey(
+	key, err := api.CreateAPIKey(
 		context.Background(),
 		client,
 		"alice",
@@ -84,7 +83,7 @@ func TestLoginAPIFlow(t *testing.T) {
 	if key.KeyID != "api_1" || key.Encoded != "encoded-key" {
 		t.Fatalf("unexpected API key: %+v", key)
 	}
-	if err := login.DeleteAPIKeys(
+	if err := api.DeleteAPIKeys(
 		context.Background(),
 		client,
 		key.Encoded,
@@ -274,7 +273,7 @@ func TestInvalidAPIKeyError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = login.DeleteAPIKeys(context.Background(), client, "expired", []string{"api_1"})
+	err = api.DeleteAPIKeys(context.Background(), client, "expired", []string{"api_1"})
 	if !api.IsInvalidAPIKey(err) {
 		t.Fatalf("expected invalid API key error, got %v", err)
 	}

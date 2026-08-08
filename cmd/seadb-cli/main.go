@@ -7,7 +7,8 @@ import (
 	"os"
 
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/command"
-	"github.com/seafileltd/sea-db/cmd/seadb-cli/login"
+	"github.com/seafileltd/sea-db/cmd/seadb-cli/command/sql"
+	"github.com/seafileltd/sea-db/cmd/seadb-cli/config"
 	"github.com/spf13/cobra"
 )
 
@@ -15,22 +16,21 @@ func main() {
 	os.Exit(Execute(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// Execute runs the CLI and maps command failures to the documented exit codes.
+// Execute runs the CLI and returns 0 on success, 2 for usage errors, and 1 for
+// every other failure.
 func Execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	configStore, err := newConfigStoreFromEnvironment()
-	if err != nil {
+	if _, err := config.Path(); err != nil {
 		writeError(stderr, err)
 		return 1
 	}
 
-	loginService := login.NewService(configStore, stdin, stdout)
 	options := &command.ConnectionOptions{}
-	root := newRootCommand(options, loginService, stdin, stdout)
+	root := newRootCommand(options, stdin, stdout)
 	root.SetArgs(args)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 
-	err = command.ValidateCommandPath(root, args)
+	err := command.ValidateCommandPath(root, args)
 	if err == nil {
 		err = root.Execute()
 	}
@@ -47,7 +47,6 @@ func Execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 func newRootCommand(
 	options *command.ConnectionOptions,
-	loginService *login.Service,
 	stdin io.Reader,
 	stdout io.Writer,
 ) *cobra.Command {
@@ -72,21 +71,10 @@ func newRootCommand(
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return command.NewUsageError(err)
 	})
-	root.AddCommand(command.NewCommands(options, loginService, stdin, stdout)...)
+	root.AddCommand(command.NewCommands(options, stdin, stdout)...)
+	root.AddCommand(sql.NewCommand(options, stdin, stdout))
 	command.AddBuiltinCommands(root)
 	return root
-}
-
-func newConfigStoreFromEnvironment() (*login.ConfigStore, error) {
-	path := os.Getenv("SEADB_CONFIG")
-	if path == "" {
-		var err error
-		path, err = login.DefaultConfigPath()
-		if err != nil {
-			return nil, err
-		}
-	}
-	return login.NewConfigStore(path)
 }
 
 func writeError(writer io.Writer, err error) {

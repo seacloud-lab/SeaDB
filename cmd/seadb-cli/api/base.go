@@ -118,7 +118,7 @@ func (c *Client) SetBaseOwner(ctx context.Context, encoded, baseID, username str
 	return nil
 }
 
-// getRawJSON keeps endpoint-specific stats and metadata schemas out of the CLI layer.
+// getRawJSON returns an endpoint response without decoding its schema.
 func (c *Client) getRawJSON(ctx context.Context, path, encoded string) (json.RawMessage, error) {
 	var data json.RawMessage
 	if err := c.DoJSON(ctx, http.MethodGet, path, APIKeyAuthorization(encoded), nil, &data); err != nil {

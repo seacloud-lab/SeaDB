@@ -1,4 +1,4 @@
-package command
+package sql
 
 import (
 	"bytes"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/api"
+	clicommand "github.com/seafileltd/sea-db/cmd/seadb-cli/command"
 )
 
 func writeQuery(writer io.Writer, response api.QueryResponse) error {
@@ -57,7 +58,7 @@ func writeQueryRows(writer io.Writer, response api.QueryResponse, raw json.RawMe
 		}
 		rows = append(rows, row)
 	}
-	return writeTable(writer, header, rows)
+	return clicommand.WriteTable(writer, header, rows)
 }
 
 func writeQueryObject(writer io.Writer, raw json.RawMessage) error {
@@ -85,16 +86,7 @@ func writeQueryObject(writer io.Writer, raw json.RawMessage) error {
 		header = append(header, key)
 		row = append(row, value)
 	}
-	return writeTable(writer, header, []table.Row{row})
-}
-
-func writeTable(writer io.Writer, header table.Row, rows []table.Row) error {
-	tableWriter := table.NewWriter()
-	tableWriter.AppendHeader(header)
-	tableWriter.AppendRows(rows)
-	tableWriter.SetStyle(table.StyleLight)
-	_, err := fmt.Fprintln(writer, tableWriter.Render())
-	return err
+	return clicommand.WriteTable(writer, header, []table.Row{row})
 }
 
 func writeQueryStatus(writer io.Writer, hasMetadata bool) error {
