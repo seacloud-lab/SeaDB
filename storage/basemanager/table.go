@@ -1044,7 +1044,12 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 		}
 		boundTable, err := base.applyTemplateMetadata(&table)
 		if err != nil {
-			return nil, err
+			if errors.Is(err, ErrTemplateTableNotAvailable) {
+				tables = append(tables, &table)
+				continue
+			} else {
+				return nil, err
+			}
 		}
 		tables = append(tables, boundTable)
 	}
