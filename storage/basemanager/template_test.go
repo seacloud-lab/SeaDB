@@ -10,24 +10,21 @@ import (
 	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
-func TestUpgradeBaseFromTemplateSyncsAddedAndDeletedTables(t *testing.T) {
+func TestBoundBaseSupportsLocalAndTemplateBoundTables(t *testing.T) {
 	ctx := context.Background()
 	templateBaseID := uuid.NewString()
 	boundBaseID := uuid.NewString()
 	defer fkv.DropBase(templateBaseID)
 	defer fkv.DropBase(boundBaseID)
 
-	templateBase, err := CreateBase(ctx, templateBaseID, &fkv.TemplateInfo{
-		IsTemplate:      true,
-		TemplateVersion: 1,
-	})
+	templateBase, err := CreateBase(ctx, templateBaseID, &fkv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
 	if err != nil {
 		t.Fatalf("failed to create template base: %v", err)
 	}
 	defer templateBase.Close()
 
-	deletedTable := mustCreateTableWithColumns(t, templateBase, "deleted_table", []*sqltypes.Column{
-		{Name: "value", Type: "text"},
+	templateTable := mustCreateTableWithColumns(t, templateBase, "template_table", []*sqltypes.Column{
+		{Name: "value", Type: "single-select", Data: map[string]any{"options": []any{map[string]any{"id": "a", "name": "A"}}}},
 	})
 
 	boundBase, err := CreateBase(ctx, boundBaseID, &fkv.TemplateInfo{
@@ -39,48 +36,59 @@ func TestUpgradeBaseFromTemplateSyncsAddedAndDeletedTables(t *testing.T) {
 	}
 	defer boundBase.Close()
 
-	// Seed each table-scoped namespace so the upgrade must remove all of them.
-	keys := [][]byte{
-		append([]byte{rowKeyFlag}, deletedTable.Id...),
-		append([]byte{rowSeqKeyFlag}, deletedTable.Id...),
-		append([]byte{colStatsKeyFlag}, deletedTable.Id...),
-		append([]byte{rowCountKeyFlag}, deletedTable.Id...),
-		append([]byte{statsKeyFlag, '\x01'}, deletedTable.Id...),
-		append([]byte{statsKeyFlag, '\x02'}, deletedTable.Id...),
-		append([]byte{chunkKeyFlag}, deletedTable.Id...),
+	boundTableID, err := boundBase.CreateTableFromTemplate("local_name", "template_table")
+	if err != nil {
+		t.Fatalf("failed to create template-bound table: %v", err)
 	}
-	for _, key := range keys {
-		if err := boundBase.kv.Set(key, []byte("data")); err != nil {
-			t.Fatalf("failed to write test data for key %q: %v", key, err)
-		}
+	boundTable, err := boundBase.GetTableByID(boundTableID, true, nil)
+	if err != nil {
+		t.Fatalf("failed to load template-bound table: %v", err)
 	}
-
-	if err := templateBase.DeleteTable(deletedTable.Id, deletedTable.Name); err != nil {
-		t.Fatalf("failed to delete template table: %v", err)
+	if boundTable.Id == templateTable.Id || boundTable.Name != "local_name" || boundTable.TemplateTableID != templateTable.Id {
+		t.Fatalf("unexpected template-bound table: %+v", boundTable)
 	}
-	addedTable := mustCreateTableWithColumns(t, templateBase, "added_table", []*sqltypes.Column{
-		{Name: "value", Type: "text"},
-	})
-
-	if _, err := boundBase.UpgradeBaseFromTemplate(ctx); err != nil {
-		t.Fatalf("failed to upgrade bound base: %v", err)
+	if _, ok := boundTable.ColumnsByName["value"]; !ok {
+		t.Fatal("template-bound table did not use template columns")
+	}
+	if _, err := boundTable.CreateColumnOption("", "value", "B", nil); err != nil {
+		t.Fatalf("failed to customize bound column options: %v", err)
+	}
+	reloadedBoundTable, err := boundBase.GetTableByID(boundTableID, true, nil)
+	if err != nil {
+		t.Fatalf("failed to reload template-bound table: %v", err)
+	}
+	if _, err := reloadedBoundTable.ColumnsByName["value"].OptionNameToID("B"); err != nil {
+		t.Fatalf("bound column data override was not retained: %v", err)
 	}
 
-	if _, err := boundBase.GetTableByID(addedTable.Id, true, nil); err != nil {
-		t.Fatalf("added template table was not available on bound base: %v", err)
+	normalTableID, err := boundBase.CreateTable("normal_table")
+	if err != nil {
+		t.Fatalf("failed to create normal table: %v", err)
 	}
-	if _, err := boundBase.GetTableByID(deletedTable.Id, true, nil); !errors.Is(err, ErrTableNotExist) {
-		t.Fatalf("deleted template table is still available on bound base: %v", err)
+	normalTable, err := boundBase.GetTableByID(normalTableID, true, nil)
+	if err != nil {
+		t.Fatalf("failed to load normal table: %v", err)
 	}
-	if _, err := boundBase.kv.Get(makeTableIdRecordKey(addedTable.Id)); err != nil {
-		t.Fatalf("added table ID was not recorded: %v", err)
+	if normalTable.TemplateTableID != "" {
+		t.Fatalf("normal table unexpectedly has a template binding: %+v", normalTable)
 	}
-	if _, err := boundBase.kv.Get(makeTableIdRecordKey(deletedTable.Id)); !errors.Is(err, fkv.ErrKeyNotFound) {
-		t.Fatalf("deleted table ID record still exists: %v", err)
+	if _, err := normalTable.CreateColumn("local_value", "text", nil); err != nil {
+		t.Fatalf("failed to change normal table metadata: %v", err)
 	}
-	for _, key := range keys {
-		if _, err := boundBase.kv.Get(key); !errors.Is(err, fkv.ErrKeyNotFound) {
-			t.Errorf("deleted table data still exists for key %q: %v", key, err)
-		}
+
+	if _, err := boundTable.CreateColumn("forbidden", "text", nil); !errors.Is(err, ErrMetadataManagedByTemplate) {
+		t.Fatalf("bound table allowed creating a column: %v", err)
+	}
+	if err := boundBase.UpdateTable(boundTableID, "", "renamed_local_table"); err != nil {
+		t.Fatalf("failed to rename bound table: %v", err)
+	}
+	if err := boundBase.DeleteTable(boundTableID, ""); err != nil {
+		t.Fatalf("failed to delete bound table: %v", err)
+	}
+	if _, err := boundBase.GetTableByID(boundTableID, true, nil); !errors.Is(err, ErrTableNotExist) {
+		t.Fatalf("deleted bound table is still available: %v", err)
+	}
+	if _, err := templateBase.GetTableByID(templateTable.Id, true, nil); err != nil {
+		t.Fatalf("deleting a bound table removed the template table: %v", err)
 	}
 }

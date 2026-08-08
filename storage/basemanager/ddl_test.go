@@ -21,7 +21,7 @@ func init() {
 
 func mustCreateTableWithColumns(t *testing.T, base *Base, name string, cols []*sqltypes.Column) *Table {
 	t.Helper()
-	id, err := base.CreateTableWithColumns(name, cols)
+	id, err := base.CreateTableWithColumns(name, "", cols)
 	if err != nil {
 		t.Fatalf("CreateTableWithColumns %q failed: %v", name, err)
 	}
@@ -80,7 +80,7 @@ func TestCreateTableWithColumns(t *testing.T) {
 		}
 	}
 
-	if _, err := base.CreateTableWithColumns("DDLTable", cols); !errors.Is(err, ErrTableExist) {
+	if _, err := base.CreateTableWithColumns("DDLTable", "", cols); !errors.Is(err, ErrTableExist) {
 		t.Errorf("duplicate table: expected ErrTableExist, got %v", err)
 	}
 
@@ -89,7 +89,7 @@ func TestCreateTableWithColumns(t *testing.T) {
 		{Name: "a", Type: "text"},
 		{Name: "a", Type: "int64"},
 	}
-	if _, err := base.CreateTableWithColumns("DDLTableDup", dupCols); err == nil {
+	if _, err := base.CreateTableWithColumns("DDLTableDup", "", dupCols); err == nil {
 		t.Errorf("expected error for duplicate column name, got nil")
 	}
 	if _, err := base.GetTableByName("DDLTableDup", false, nil); !errors.Is(err, ErrTableNotExist) {
@@ -98,7 +98,7 @@ func TestCreateTableWithColumns(t *testing.T) {
 
 	// unsupported column type rejected, no partial table created
 	badCols := []*sqltypes.Column{{Name: "a", Type: "numeric"}}
-	if _, err := base.CreateTableWithColumns("DDLTableBad", badCols); err == nil {
+	if _, err := base.CreateTableWithColumns("DDLTableBad", "", badCols); err == nil {
 		t.Errorf("expected error for unsupported type, got nil")
 	}
 	if _, err := base.GetTableByName("DDLTableBad", false, nil); !errors.Is(err, ErrTableNotExist) {
@@ -106,7 +106,7 @@ func TestCreateTableWithColumns(t *testing.T) {
 	}
 
 	// empty column list creates an empty table
-	emptyID, err := base.CreateTableWithColumns("DDLEmpty", nil)
+	emptyID, err := base.CreateTableWithColumns("DDLEmpty", "", nil)
 	if err != nil {
 		t.Fatalf("CreateTableWithColumns empty failed: %v", err)
 	}
@@ -130,11 +130,11 @@ func TestBaseCreateUpdateDeleteTable(t *testing.T) {
 	}
 	defer base.Close()
 
-	id, err := base.CreateTableWithColumns("BaseT", nil)
+	id, err := base.CreateTableWithColumns("BaseT", "", nil)
 	if err != nil {
 		t.Fatalf("CreateTableWithColumns failed: %v", err)
 	}
-	if _, err := base.CreateTableWithColumns("BaseT", nil); !errors.Is(err, ErrTableExist) {
+	if _, err := base.CreateTableWithColumns("BaseT", "", nil); !errors.Is(err, ErrTableExist) {
 		t.Errorf("duplicate CreateTableWithColumns: expected ErrTableExist, got %v", err)
 	}
 

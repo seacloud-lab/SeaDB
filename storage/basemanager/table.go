@@ -55,6 +55,7 @@ type Table struct {
 	FormatVersion       int       `json:"format_version"`
 	Id                  string    `json:"id"`
 	Name                string    `json:"name"`
+	TemplateTableID     string    `json:"template_table_id,omitempty"`
 	IsDeleted           bool      `json:"is_deleted"` // only accessed within basemanager
 	DeletedTime         time.Time `json:"del_time"`   // only accessed within basemanager
 
@@ -174,16 +175,38 @@ func (pkCache *PKCache) getPrimaryKey() (uint64, error) {
 
 // CreateTable creates a new table named tableName in base.
 func (base *Base) CreateTable(tableName string) (string, error) {
-	return base.CreateTableWithColumns(tableName, nil)
+	return base.CreateTableWithColumns(tableName, "", nil)
+}
+
+// CreateTableFromTemplate creates a local table whose shared column metadata
+// is sourced from a table in this base's configured template.
+func (base *Base) CreateTableFromTemplate(tableName, templateTableName string) (string, error) {
+	if base.TemplateBase == nil {
+		return "", ErrTemplateTableNotAvailable
+	}
+	if templateTableName == "" {
+		return "", ErrTemplateTableNotAvailable
+	}
+
+	templateTable, err := base.TemplateBase.GetTableByName(templateTableName, false, nil)
+	if err != nil {
+		if errors.Is(err, ErrTableNotExist) {
+			return "", ErrTemplateTableNotAvailable
+		}
+		return "", err
+	}
+
+	tableID, err := base.CreateTableWithColumns(tableName, templateTable.Id, nil)
+	if err != nil {
+		return "", err
+	}
+
+	return tableID, nil
 }
 
 // CreateTableWithColumns creates a table and its initial columns atomically.
 // Empty columns create a table with only built-in columns.
-func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.Column) (string, error) {
-	if err := base.EnsureMetadataWritable(); err != nil {
-		return "", err
-	}
-
+func (base *Base) CreateTableWithColumns(tableName, templateTableID string, columns []*sqltypes.Column) (string, error) {
 	_, err := base.GetTableByName(tableName, false, nil)
 	if err == nil {
 		return "", ErrTableExist
@@ -211,6 +234,8 @@ func (base *Base) CreateTableWithColumns(tableName string, columns []*sqltypes.C
 	if err != nil {
 		return "", err
 	}
+
+	table.TemplateTableID = templateTableID
 
 	// Assign a unique key to each column and reject duplicate names before
 	// anything is persisted.
@@ -269,10 +294,6 @@ func getExistTableIds(base *Base) (map[string]struct{}, error) {
 
 // DeleteTable deletes an existing table in the already-open base.
 func (base *Base) DeleteTable(tableId, tableName string) error {
-	if err := base.EnsureMetadataWritable(); err != nil {
-		return err
-	}
-
 	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
@@ -297,10 +318,6 @@ func (base *Base) DeleteTable(tableId, tableName string) error {
 
 // UpdateTable renames an existing table in the already-open base.
 func (base *Base) UpdateTable(tableId, tableName, newTableName string) error {
-	if err := base.EnsureMetadataWritable(); err != nil {
-		return err
-	}
-
 	_, err := base.GetTableByName(newTableName, true, nil)
 	if err == nil {
 		return ErrTableExist
@@ -347,18 +364,6 @@ func (base *Base) NewTable(tableID, tableName string, dtableFormatVersion int) (
 }
 
 func (table *Table) SaveMetadata(saveRowSchema bool) error {
-	tplInfo := table.Base.kv.GetTemplateInfo()
-
-	// For a template-bound base, index metadata is the only metadata updated locally.
-	// SaveMetadata is called only during template upgrades.
-	if tplInfo != nil && !tplInfo.IsTemplate {
-		if err := table.Base.saveTableIndex(table); err != nil {
-			return err
-		}
-
-		return nil
-	}
-
 	bw := table.Base.NewBatchWriter()
 
 	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
@@ -369,7 +374,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	}
 	bw.Set(key, value)
 
-	if saveRowSchema {
+	if table.TemplateTableID == "" && saveRowSchema {
 		buf := make([]byte, 8)
 		binary.BigEndian.PutUint64(buf, table.rowSchema.NextFieldNumber)
 		key := new(bytes.Buffer)
@@ -398,7 +403,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
 
-	if tplInfo != nil {
+	if table.Base.IsTemplate() {
 		// Metadata changes on a template base must increment its version.
 		err := table.Base.kv.BumpTemplateVersion()
 		if err != nil {
@@ -422,42 +427,13 @@ func (base *Base) getTableByIdOrName(tableId, tableName string, skipCache bool, 
 // The skipCache parameter should be true if the table is going to be modified.
 // If a table is not found, ErrTableNotExist is returned.
 func (base *Base) GetTableByName(name string, skipCache bool, tx fkv.Txn) (*Table, error) {
-	templateBase := base.TemplateBase
-	// For bases that do not use a template, as well as template bases, table is read from the current base.
-	if templateBase == nil {
-		table, err := base.getTableByName(name, skipCache, tx)
-		if err != nil {
-			return nil, err
-		} else if table.IsDeleted {
-			return nil, ErrTableNotExist
-		}
-		return table, nil
-	} else {
-		if !skipCache {
-			if table, ok := base.tableCacheByName[name]; ok {
-				return table, nil
-			}
-		}
-
-		metaTable, err := templateBase.getTableByName(name, skipCache, nil)
-		if err != nil {
-			return nil, err
-		} else if metaTable.IsDeleted {
-			return nil, ErrTableNotExist
-		}
-
-		tableIndex, err := base.loadTableIndex(metaTable.Id, tx)
-		if err != nil {
-			return nil, err
-		}
-		table, err := base.attachMetadataAndIndex(metaTable, tableIndex)
-		if err != nil {
-			return nil, err
-		}
-
-		return table, nil
-
+	table, err := base.getTableByName(name, skipCache, tx)
+	if err != nil {
+		return nil, err
+	} else if table.IsDeleted {
+		return nil, ErrTableNotExist
 	}
+	return base.applyTemplateMetadata(table)
 }
 
 // getTableByName is the internal function for GetTableByName.
@@ -539,42 +515,13 @@ func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
 // The skipCache parameter should be true if the table is going to be modified.
 // If a table is not found, ErrTableNotExist is returned.
 func (base *Base) GetTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, error) {
-	templateBase := base.TemplateBase
-	// For bases that do not use a template, as well as template bases, table is read from the current base.
-	if templateBase == nil {
-		table, err := base.getTableByID(id, skipCache, tx)
-		if err != nil {
-			return nil, err
-		} else if table.IsDeleted {
-			return nil, ErrTableNotExist
-		}
-		return table, nil
-	} else {
-		if !skipCache {
-			if table, ok := base.tableCacheByID[id]; ok {
-				return table, nil
-			}
-		}
-
-		metaTable, err := templateBase.getTableByID(id, skipCache, nil)
-		if err != nil {
-			return nil, err
-		} else if metaTable.IsDeleted {
-			return nil, ErrTableNotExist
-		}
-
-		tableIndex, err := base.loadTableIndex(id, tx)
-		if err != nil {
-			return nil, err
-		}
-
-		table, err := base.attachMetadataAndIndex(metaTable, tableIndex)
-		if err != nil {
-			return nil, err
-		}
-
-		return table, nil
+	table, err := base.getTableByID(id, skipCache, tx)
+	if err != nil {
+		return nil, err
+	} else if table.IsDeleted {
+		return nil, ErrTableNotExist
 	}
+	return base.applyTemplateMetadata(table)
 }
 
 // getTableByID is the internal function for GetTableByID.
@@ -811,13 +758,15 @@ func (table *Table) initializeColumns() error {
 		table.AddColumns([]*sqltypes.Column{pkColumn})
 	}
 
-	for _, index := range table.Indexes {
-		index.columns = nil
-		for _, key := range index.ColumnKeys {
-			if col, ok := table.ColumnsByKey[key]; ok {
-				index.columns = append(index.columns, col)
-			} else {
-				return fmt.Errorf("failed to find column: %v", key)
+	if table.TemplateTableID == "" {
+		for _, index := range table.Indexes {
+			index.columns = nil
+			for _, key := range index.ColumnKeys {
+				if col, ok := table.ColumnsByKey[key]; ok {
+					index.columns = append(index.columns, col)
+				} else {
+					return fmt.Errorf("failed to find column: %v", key)
+				}
 			}
 		}
 	}
@@ -1065,35 +1014,6 @@ func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx fkv.Txn) utils.Iter[
 // GetTables gets all tables of the base.
 // If tx is nil, a new transaction will be created.
 func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
-	templateBase := base.TemplateBase
-	if templateBase != nil {
-		templateTables, err := templateBase.GetTables(nil)
-		if err != nil {
-			return nil, err
-		}
-
-		tableIndexes, err := base.loadAllTableIndexes(tx)
-		if err != nil {
-			return nil, err
-		}
-
-		var tables []*Table
-		for _, templateTable := range templateTables {
-			tableIndex := tableIndexes[templateTable.Id]
-			if tableIndex == nil {
-				tableIndex = &TableIndex{Indexes: make(map[string]*Index)}
-			}
-
-			table, err := base.attachMetadataAndIndex(templateTable, tableIndex)
-			if err != nil {
-				return nil, err
-			}
-			tables = append(tables, table)
-		}
-
-		return tables, nil
-	}
-
 	if tx == nil {
 		var err error
 		tx, err = base.NewReadTx()
@@ -1116,7 +1036,15 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 		if err != nil && !errors.Is(err, fkv.ErrKeyNotFound) {
 			return nil, err
 		}
-		tables = append(tables, &table)
+		if table.IsDeleted {
+			tables = append(tables, &table)
+			continue
+		}
+		boundTable, err := base.applyTemplateMetadata(&table)
+		if err != nil {
+			return nil, err
+		}
+		tables = append(tables, boundTable)
 	}
 	if it.Error() != nil {
 		return nil, fmt.Errorf("failed to scan: %w", it.Error())
@@ -1125,44 +1053,51 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 	return tables, nil
 }
 
-// attachMetadataAndIndex materializes a bound-base table view from shared metadata plus local index state.
-// metaTable comes from the template base, and tableIndex is the current base's persisted index definition set.
-func (base *Base) attachMetadataAndIndex(metaTable *Table, tableIndex *TableIndex) (*Table, error) {
-	table := *metaTable
+// applyTemplateMetadata overlays a bound table's shared metadata while
+// retaining its local identity, data, indexes, and column data overrides.
+func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
+	if table.TemplateTableID == "" {
+		return table, nil
+	}
+	if base.TemplateBase == nil {
+		return nil, ErrTemplateTableNotAvailable
+	}
 
-	table.Base = base
-	table.Indexes = tableIndex.Indexes
-	table.DeletedIndexes = tableIndex.DeletedIndexes
-	table.initialzePrimaryKeyIndex()
+	templateTable, err := base.TemplateBase.GetTableByID(table.TemplateTableID, false, nil)
+	if err != nil {
+		if errors.Is(err, ErrTableNotExist) {
+			return nil, ErrTemplateTableNotAvailable
+		}
+		return nil, err
+	}
+
+	localColumns := table.ColumnsByKey
+	table.Columns = make([]*sqltypes.Column, len(templateTable.Columns))
+	for i, templateColumn := range templateTable.Columns {
+		column := *templateColumn
+		if localColumn, ok := localColumns[templateColumn.Key]; ok && localColumn.Data != nil {
+			column.Data = localColumn.Data
+		}
+		table.Columns[i] = &column
+	}
+	if err := table.initializeColumns(); err != nil {
+		return nil, err
+	}
+	table.rowSchema = templateTable.rowSchema
+	table.rowMeta = table.NewKVRowMeta(nil, BuildChunkedColumnIndex(table.Columns))
 
 	for _, index := range table.Indexes {
 		index.columns = nil
 		for _, key := range index.ColumnKeys {
-			if col, ok := table.ColumnsByKey[key]; ok {
-				index.columns = append(index.columns, col)
-			} else {
+			column, ok := table.ColumnsByKey[key]
+			if !ok {
 				return nil, fmt.Errorf("failed to find column: %v", key)
 			}
+			index.columns = append(index.columns, column)
 		}
 	}
 
-	id := table.Id
-	table.CC = base.meta.GetCC(id)
-
-	base.meta.pkCacheMutex.Lock()
-	pkCache := base.meta.pkCacheById[id]
-	if pkCache == nil {
-		pkCache = newPKCache(id, true)
-		base.meta.pkCacheById[id] = pkCache
-		go base.genPrimaryKey(pkCache)
-	}
-	base.meta.pkCacheMutex.Unlock()
-	table.pkCache = pkCache
-
-	base.tableCacheByName[table.Name] = &table
-	base.tableCacheByID[id] = &table
-
-	return &table, nil
+	return table, nil
 }
 
 // Insert inserts a row in table with an operation log.

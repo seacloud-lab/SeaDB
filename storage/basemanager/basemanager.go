@@ -39,7 +39,6 @@ const (
 	tableLockKeyFlag byte = '\x07'
 	statsKeyFlag     byte = '\x08'
 	chunkKeyFlag     byte = '\x09'
-	templateKeyFlag  byte = '\x0a'
 )
 
 var (
@@ -281,13 +280,6 @@ func CreateBase(ctx context.Context, baseID string, tplInfo *fkv.TemplateInfo) (
 	base, err := GetBase(baseID, false)
 	if err != nil {
 		return nil, err
-	}
-
-	err = base.initBaseFromTemplate(ctx)
-	if err != nil {
-		// Template initialization is retryable. The regular template upgrade
-		// process will recreate table records and reconcile indexes later.
-		log.Errorf("failed to init base %s from template: %v", baseID, err.Error())
 	}
 
 	return base, nil

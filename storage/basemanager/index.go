@@ -76,8 +76,8 @@ func (table *Table) CreateIndex(ctx context.Context, unique bool, columnNames []
 // CreateIndexWithName creates an index on the given columns with an optional
 // user-defined name. When name is empty the index is unnamed.
 func (table *Table) CreateIndexWithName(ctx context.Context, unique bool, columnNames []string, name string) error {
-	if err := table.Base.EnsureMetadataWritable(); err != nil {
-		return err
+	if table.TemplateTableID != "" {
+		return ErrMetadataManagedByTemplate
 	}
 
 	return table.createIndexInternal(ctx, unique, columnNames, name)
@@ -148,8 +148,8 @@ func (table *Table) createIndexInternal(ctx context.Context, unique bool, column
 }
 
 func (table *Table) DeleteIndex(indexID string) error {
-	if err := table.Base.EnsureMetadataWritable(); err != nil {
-		return err
+	if table.TemplateTableID != "" {
+		return ErrMetadataManagedByTemplate
 	}
 	return table.deleteIndexInternal(indexID)
 }
