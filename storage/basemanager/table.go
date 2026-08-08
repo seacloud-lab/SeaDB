@@ -652,12 +652,14 @@ func initializeTable(base *Base, table *Table, data []byte, tx fkv.Txn) error {
 		return fmt.Errorf("failed to initialize index column kinds for table %s in base %s: %w", table.Id, base.ID, err)
 	}
 
-	err = table.loadRowSchema(tx)
-	if err != nil {
-		return fmt.Errorf("failed to load table %s row schema: %w", table.Id, err)
+	if table.TemplateTableID == "" {
+		err = table.loadRowSchema(tx)
+		if err != nil {
+			return fmt.Errorf("failed to load table %s row schema: %w", table.Id, err)
+		}
+		table.rowMeta = table.NewKVRowMeta(nil, BuildChunkedColumnIndex(table.Columns))
 	}
 
-	table.rowMeta = table.NewKVRowMeta(nil, BuildChunkedColumnIndex(table.Columns))
 	table.CC = base.meta.GetCC(table.Id)
 
 	return nil
