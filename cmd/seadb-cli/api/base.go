@@ -28,22 +28,22 @@ type updateBaseOwnerResponse struct {
 }
 
 // CreateBase creates a base with a caller-provided UUID.
-func (c *Client) CreateBase(ctx context.Context, encoded, baseID string) error {
+func (c *Client) CreateBase(ctx context.Context, baseID string) error {
 	path := fmt.Sprintf("/api/v1/%s/base", url.PathEscape(baseID))
-	if err := c.DoJSON(ctx, http.MethodPost, path, APIKeyAuthorization(encoded), nil, nil); err != nil {
+	if err := c.DoJSON(ctx, http.MethodPost, path, apiKeyAuthorization(c.Encoded), nil, nil); err != nil {
 		return fmt.Errorf("create base %s: %w", baseID, err)
 	}
 	return nil
 }
 
 // ListUserBases lists base IDs owned by the current user.
-func (c *Client) ListUserBases(ctx context.Context, encoded string) ([]string, error) {
+func (c *Client) ListUserBases(ctx context.Context) ([]string, error) {
 	var bases []string
 	if err := c.DoJSON(
 		ctx,
 		http.MethodGet,
 		"/api/v1/users/bases",
-		APIKeyAuthorization(encoded),
+		apiKeyAuthorization(c.Encoded),
 		nil,
 		&bases,
 	); err != nil {
@@ -53,23 +53,23 @@ func (c *Client) ListUserBases(ctx context.Context, encoded string) ([]string, e
 }
 
 // ListAllBasesPage lists one admin-visible page of base stats.
-func (c *Client) ListAllBasesPage(ctx context.Context, encoded string, offset, limit int) ([]BaseStat, error) {
+func (c *Client) ListAllBasesPage(ctx context.Context, offset, limit int) ([]BaseStat, error) {
 	query := url.Values{}
 	query.Set("offset", fmt.Sprint(offset))
 	query.Set("limit", fmt.Sprint(limit))
 	path := "/api/v1/bases?" + query.Encode()
 
 	response := baseListResponse{}
-	if err := c.DoJSON(ctx, http.MethodGet, path, APIKeyAuthorization(encoded), nil, &response); err != nil {
+	if err := c.DoJSON(ctx, http.MethodGet, path, apiKeyAuthorization(c.Encoded), nil, &response); err != nil {
 		return nil, fmt.Errorf("list all bases: %w", err)
 	}
 	return response.List, nil
 }
 
 // BaseStats returns the raw JSON stats for one base.
-func (c *Client) BaseStats(ctx context.Context, encoded, baseID string) (json.RawMessage, error) {
+func (c *Client) BaseStats(ctx context.Context, baseID string) (json.RawMessage, error) {
 	path := fmt.Sprintf("/api/v1/%s/base-info", url.PathEscape(baseID))
-	data, err := c.getRawJSON(ctx, path, encoded)
+	data, err := c.getRawJSON(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("get base %s stats: %w", baseID, err)
 	}
@@ -77,9 +77,9 @@ func (c *Client) BaseStats(ctx context.Context, encoded, baseID string) (json.Ra
 }
 
 // BaseMetadata returns the raw JSON metadata for one base.
-func (c *Client) BaseMetadata(ctx context.Context, encoded, baseID string) (json.RawMessage, error) {
+func (c *Client) BaseMetadata(ctx context.Context, baseID string) (json.RawMessage, error) {
 	path := fmt.Sprintf("/api/v1/%s/metadata", url.PathEscape(baseID))
-	data, err := c.getRawJSON(ctx, path, encoded)
+	data, err := c.getRawJSON(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("get base %s metadata: %w", baseID, err)
 	}
@@ -87,16 +87,16 @@ func (c *Client) BaseMetadata(ctx context.Context, encoded, baseID string) (json
 }
 
 // DeleteBase deletes one base.
-func (c *Client) DeleteBase(ctx context.Context, encoded, baseID string) error {
+func (c *Client) DeleteBase(ctx context.Context, baseID string) error {
 	path := fmt.Sprintf("/api/v1/%s/base", url.PathEscape(baseID))
-	if err := c.DoJSON(ctx, http.MethodDelete, path, APIKeyAuthorization(encoded), nil, nil); err != nil {
+	if err := c.DoJSON(ctx, http.MethodDelete, path, apiKeyAuthorization(c.Encoded), nil, nil); err != nil {
 		return fmt.Errorf("delete base %s: %w", baseID, err)
 	}
 	return nil
 }
 
 // SetBaseOwner changes a base owner.
-func (c *Client) SetBaseOwner(ctx context.Context, encoded, baseID, username string) error {
+func (c *Client) SetBaseOwner(ctx context.Context, baseID, username string) error {
 	request := updateBaseOwnerRequest{
 		Username: username,
 	}
@@ -106,7 +106,7 @@ func (c *Client) SetBaseOwner(ctx context.Context, encoded, baseID, username str
 		ctx,
 		http.MethodPost,
 		path,
-		APIKeyAuthorization(encoded),
+		apiKeyAuthorization(c.Encoded),
 		request,
 		&response,
 	); err != nil {
@@ -119,9 +119,9 @@ func (c *Client) SetBaseOwner(ctx context.Context, encoded, baseID, username str
 }
 
 // getRawJSON returns an endpoint response without decoding its schema.
-func (c *Client) getRawJSON(ctx context.Context, path, encoded string) (json.RawMessage, error) {
+func (c *Client) getRawJSON(ctx context.Context, path string) (json.RawMessage, error) {
 	var data json.RawMessage
-	if err := c.DoJSON(ctx, http.MethodGet, path, APIKeyAuthorization(encoded), nil, &data); err != nil {
+	if err := c.DoJSON(ctx, http.MethodGet, path, apiKeyAuthorization(c.Encoded), nil, &data); err != nil {
 		return nil, err
 	}
 	return data, nil

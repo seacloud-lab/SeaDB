@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
+	"path/filepath"
 	"strings"
 
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/utils"
@@ -22,6 +22,8 @@ const (
 
 // ErrNotFound indicates that no credential is stored for the current login identity.
 var ErrNotFound = errors.New("login credential not found")
+
+var activeStore store
 
 // store persists the encoded API key of one login identity in a single backend.
 type store interface {
@@ -57,32 +59,49 @@ func ValidateStoreType(storeType string) error {
 	}
 }
 
-// Get loads the encoded API key for one server and user identity, and returns
-// ErrNotFound when the backend holds no credential for them.
-func Get(storeType, configPath, server, username string) (string, error) {
+// Initialize sets the process-wide credential store for one server and user.
+func Initialize(storeType, configPath, server, username string) error {
+	activeStore = nil
 	credentialStore, err := newStore(storeType, configPath, server, username)
+	if err != nil {
+		return err
+	}
+	activeStore = credentialStore
+	return nil
+}
+
+// Get loads the encoded API key and returns ErrNotFound when none is stored.
+func Get() (string, error) {
+	credentialStore, err := initializedStore()
 	if err != nil {
 		return "", err
 	}
 	return credentialStore.Get()
 }
 
-// Set persists the encoded API key for one server and user identity.
-func Set(storeType, configPath, server, username, encoded string) error {
-	credentialStore, err := newStore(storeType, configPath, server, username)
+// Set persists the encoded API key.
+func Set(encoded string) error {
+	credentialStore, err := initializedStore()
 	if err != nil {
 		return err
 	}
 	return credentialStore.Set(encoded)
 }
 
-// Delete removes the encoded API key for one server and user identity.
-func Delete(storeType, configPath, server, username string) error {
-	credentialStore, err := newStore(storeType, configPath, server, username)
+// Delete removes the encoded API key.
+func Delete() error {
+	credentialStore, err := initializedStore()
 	if err != nil {
 		return err
 	}
 	return credentialStore.Delete()
+}
+
+func initializedStore() (store, error) {
+	if activeStore == nil {
+		return nil, errors.New("credential store is not initialized")
+	}
+	return activeStore, nil
 }
 
 func newStore(storeType, configPath, server, username string) (store, error) {
@@ -106,17 +125,14 @@ func newKeyringStore(configPath, server, username string) *keyringStore {
 
 func (s *keyringStore) Get() (string, error) {
 	encoded, err := keyring.Get(s.service, s.username)
-	if err != nil {
-		return "", translateKeyringError(err)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return "", ErrNotFound
 	}
-	return encoded, nil
+	return encoded, err
 }
 
 func (s *keyringStore) Set(encoded string) error {
-	if err := keyring.Set(s.service, s.username, encoded); err != nil {
-		return translateKeyringError(err)
-	}
-	return nil
+	return keyring.Set(s.service, s.username, encoded)
 }
 
 func (s *keyringStore) Delete() error {
@@ -124,42 +140,12 @@ func (s *keyringStore) Delete() error {
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}
-	if err != nil {
-		return translateKeyringError(err)
-	}
-	return nil
-}
-
-func translateKeyringError(err error) error {
-	if errors.Is(err, keyring.ErrNotFound) {
-		return ErrNotFound
-	}
-	if errors.Is(err, keyring.ErrSetDataTooBig) {
-		return err
-	}
-
-	message := strings.ToLower(err.Error())
-	switch runtime.GOOS {
-	case "darwin":
-		return fmt.Errorf("macOS Keychain is locked or access was denied; open Keychain Access, unlock the login keychain, allow access, and retry: %w", err)
-	case "linux":
-		switch {
-		case strings.Contains(message, "unlock"), strings.Contains(message, "collection"):
-			return fmt.Errorf("the login keyring is missing or locked; create or unlock it with a keyring manager such as Seahorse, then retry: %w", err)
-		case strings.Contains(message, "dbus"),
-			strings.Contains(message, "d-bus"),
-			strings.Contains(message, "secret service"),
-			strings.Contains(message, "org.freedesktop.secrets"),
-			strings.Contains(message, "session bus"):
-			return fmt.Errorf("the Linux Secret Service is unavailable; start a user D-Bus session and a Secret Service provider such as GNOME Keyring, then retry: %w", err)
-		}
-	}
 	return err
 }
 
 func newFileStore(configPath, server, username string) *fileStore {
 	return &fileStore{
-		path:     configPath + ".credentials",
+		path:     strings.TrimSuffix(configPath, filepath.Ext(configPath)) + ".credentials",
 		server:   server,
 		username: username,
 	}

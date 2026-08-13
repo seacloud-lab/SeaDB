@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/seafileltd/sea-db/cmd/seadb-cli/api"
 	clicommand "github.com/seafileltd/sea-db/cmd/seadb-cli/command"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -61,16 +60,13 @@ func runSQL(
 	statement string,
 	timeout *time.Duration,
 ) error {
-	session, err := clicommand.LoadSession(timeout)
+	client, err := clicommand.LoadClient(timeout)
 	if err != nil {
 		return err
 	}
 
-	response, err := session.Client.Query(ctx, session.Encoded, baseID, statement)
+	response, err := client.Query(ctx, baseID, statement)
 	if err != nil {
-		if api.IsInvalidAPIKey(err) {
-			return clicommand.DiscardRejectedLogin(session, err)
-		}
 		return err
 	}
 	return writeQuery(output, response)

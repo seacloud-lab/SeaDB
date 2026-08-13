@@ -2,10 +2,12 @@ package command
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/api"
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/config"
+	"github.com/seafileltd/sea-db/cmd/seadb-cli/credential"
 	"github.com/spf13/cobra"
 )
 
@@ -64,4 +66,42 @@ func configuredTimeout(cfg config.Config, override *time.Duration) time.Duration
 		return *override
 	}
 	return cfg.Timeout.Duration()
+}
+
+// LoadClient builds the authenticated API client for one command invocation.
+func LoadClient(timeoutOption *time.Duration) (*api.Client, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.LoggedIn() {
+		return nil, errors.New("not logged in; run seadb-cli login")
+	}
+	if err := initializeCredentialStore(cfg); err != nil {
+		return nil, err
+	}
+	encoded, err := credential.Get()
+	if err != nil {
+		return nil, fmt.Errorf("read login credential: %w", err)
+	}
+	client, err := api.NewClient(cfg.Server, configuredTimeout(cfg, timeoutOption))
+	if err != nil {
+		return nil, err
+	}
+	client.KeyID = cfg.KeyID
+	client.Encoded = encoded
+	return client, nil
+}
+
+func initializeCredentialStore(cfg config.Config) error {
+	configPath, err := config.Path()
+	if err != nil {
+		return err
+	}
+	return credential.Initialize(
+		cfg.CredentialStore,
+		configPath,
+		cfg.Server,
+		cfg.Username,
+	)
 }

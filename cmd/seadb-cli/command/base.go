@@ -203,8 +203,8 @@ func newBaseSetOwnerCommand(options *ConnectionOptions, output io.Writer) *cobra
 
 func runBaseCreate(ctx context.Context, output io.Writer, timeout *time.Duration) error {
 	baseID := uuid.New().String()
-	return runBaseSession(timeout, func(session *Session) error {
-		if err := session.Client.CreateBase(ctx, session.Encoded, baseID); err != nil {
+	return runBaseClient(timeout, func(client *api.Client) error {
+		if err := client.CreateBase(ctx, baseID); err != nil {
 			return err
 		}
 		_, err := fmt.Fprintln(output, baseID)
@@ -213,16 +213,16 @@ func runBaseCreate(ctx context.Context, output io.Writer, timeout *time.Duration
 }
 
 func runBaseList(ctx context.Context, output io.Writer, scope string, timeout *time.Duration) error {
-	return runBaseSession(timeout, func(session *Session) error {
+	return runBaseClient(timeout, func(client *api.Client) error {
 		if scope == baseListScopeAll {
-			bases, err := listAllBases(ctx, session)
+			bases, err := listAllBases(ctx, client)
 			if err != nil {
 				return err
 			}
 			return writeAllBaseList(output, bases)
 		}
 
-		bases, err := session.Client.ListUserBases(ctx, session.Encoded)
+		bases, err := client.ListUserBases(ctx)
 		if err != nil {
 			return err
 		}
@@ -231,8 +231,8 @@ func runBaseList(ctx context.Context, output io.Writer, scope string, timeout *t
 }
 
 func runBaseStats(ctx context.Context, output io.Writer, baseID string, timeout *time.Duration) error {
-	return runBaseSession(timeout, func(session *Session) error {
-		data, err := session.Client.BaseStats(ctx, session.Encoded, baseID)
+	return runBaseClient(timeout, func(client *api.Client) error {
+		data, err := client.BaseStats(ctx, baseID)
 		if err != nil {
 			return err
 		}
@@ -241,8 +241,8 @@ func runBaseStats(ctx context.Context, output io.Writer, baseID string, timeout 
 }
 
 func runBaseMetadata(ctx context.Context, output io.Writer, baseID string, timeout *time.Duration) error {
-	return runBaseSession(timeout, func(session *Session) error {
-		data, err := session.Client.BaseMetadata(ctx, session.Encoded, baseID)
+	return runBaseClient(timeout, func(client *api.Client) error {
+		data, err := client.BaseMetadata(ctx, baseID)
 		if err != nil {
 			return err
 		}
@@ -251,8 +251,8 @@ func runBaseMetadata(ctx context.Context, output io.Writer, baseID string, timeo
 }
 
 func runBaseDelete(ctx context.Context, output io.Writer, baseID string, timeout *time.Duration) error {
-	return runBaseSession(timeout, func(session *Session) error {
-		if err := session.Client.DeleteBase(ctx, session.Encoded, baseID); err != nil {
+	return runBaseClient(timeout, func(client *api.Client) error {
+		if err := client.DeleteBase(ctx, baseID); err != nil {
 			return err
 		}
 		return writeStatus(output, "OK: base deleted")
@@ -266,35 +266,27 @@ func runBaseSetOwner(
 	username string,
 	timeout *time.Duration,
 ) error {
-	return runBaseSession(timeout, func(session *Session) error {
-		if err := session.Client.SetBaseOwner(ctx, session.Encoded, baseID, username); err != nil {
+	return runBaseClient(timeout, func(client *api.Client) error {
+		if err := client.SetBaseOwner(ctx, baseID, username); err != nil {
 			return err
 		}
 		return writeStatus(output, "OK: base owner updated")
 	})
 }
 
-// runBaseSession runs one base operation and clears the local login state when
-// SeaDB rejects the API key.
-func runBaseSession(timeout *time.Duration, run func(*Session) error) error {
-	session, err := LoadSession(timeout)
+func runBaseClient(timeout *time.Duration, run func(*api.Client) error) error {
+	client, err := LoadClient(timeout)
 	if err != nil {
 		return err
 	}
-	if err := run(session); err != nil {
-		if api.IsInvalidAPIKey(err) {
-			return DiscardRejectedLogin(session, err)
-		}
-		return err
-	}
-	return nil
+	return run(client)
 }
 
 // listAllBases follows the paged admin endpoint until it returns an empty page.
-func listAllBases(ctx context.Context, session *Session) ([]api.BaseStat, error) {
+func listAllBases(ctx context.Context, client *api.Client) ([]api.BaseStat, error) {
 	var bases []api.BaseStat
 	for offset := 0; ; {
-		page, err := session.Client.ListAllBasesPage(ctx, session.Encoded, offset, allBaseListPageSize)
+		page, err := client.ListAllBasesPage(ctx, offset, allBaseListPageSize)
 		if err != nil {
 			return nil, err
 		}

@@ -13,8 +13,11 @@ import (
 	"time"
 )
 
-// Client sends requests to one SeaDB server.
+// Client sends requests to one SeaDB server and retains the current API key.
 type Client struct {
+	KeyID   string
+	Encoded string
+
 	server string
 	http   *http.Client
 }
@@ -149,8 +152,7 @@ func IsInvalidAPIKey(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Message == "invalid api key"
 }
 
-// APIKeyAuthorization builds the Authorization header value for an encoded API key.
-func APIKeyAuthorization(encoded string) string {
+func apiKeyAuthorization(encoded string) string {
 	return "ApiKey " + encoded
 }
 

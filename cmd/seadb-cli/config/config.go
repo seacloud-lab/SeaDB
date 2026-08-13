@@ -170,7 +170,6 @@ func Save(cfg Config) error {
 		return err
 	}
 
-	cfg.applyDefaults()
 	cfg, err = cfg.normalizeAndValidate()
 	if err != nil {
 		return err

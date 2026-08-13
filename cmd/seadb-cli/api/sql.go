@@ -34,7 +34,7 @@ type queryRequest struct {
 }
 
 // Query executes one SQL statement against a SeaDB base.
-func (c *Client) Query(ctx context.Context, encoded, baseID, sql string) (QueryResponse, error) {
+func (c *Client) Query(ctx context.Context, baseID, sql string) (QueryResponse, error) {
 	request := queryRequest{
 		SQL: sql,
 	}
@@ -45,7 +45,7 @@ func (c *Client) Query(ctx context.Context, encoded, baseID, sql string) (QueryR
 		ctx,
 		http.MethodPost,
 		path,
-		APIKeyAuthorization(encoded),
+		apiKeyAuthorization(c.Encoded),
 		request,
 		&response,
 	); err != nil {

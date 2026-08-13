@@ -30,8 +30,7 @@ func newLogoutCommand(options *ConnectionOptions, output io.Writer) *cobra.Comma
 	return command
 }
 
-// runLogout revokes the current API key and clears the local login state even
-// when the revocation fails.
+// runLogout clears the local login state before revoking the server API key.
 func runLogout(ctx context.Context, output io.Writer, timeoutOption *time.Duration) error {
 	cfg, err := config.Load()
 	if err != nil {
@@ -42,42 +41,34 @@ func runLogout(ctx context.Context, output io.Writer, timeoutOption *time.Durati
 		return nil
 	}
 
-	configPath, err := config.Path()
-	if err != nil {
+	if err := initializeCredentialStore(cfg); err != nil {
 		return err
 	}
+	// Keep the key ID because the local cleanup clears it from cfg.
 	keyID := cfg.KeyID
-	storeTypes := []string{cfg.CredentialStore}
-	encoded, credentialErr := credential.Get(
-		cfg.CredentialStore,
-		configPath,
-		cfg.Server,
-		cfg.Username,
-	)
+	encoded, credentialErr := credential.Get()
+	client, clientErr := api.NewClient(cfg.Server, configuredTimeout(cfg, timeoutOption))
+	if clientErr == nil {
+		client.KeyID = keyID
+		client.Encoded = encoded
+	}
+
+	localErr := clearLocalLogin(&cfg)
 	var revokeErr error
-	if credentialErr == nil {
-		revokeErr = revokeLoginKey(ctx, output, cfg, encoded, timeoutOption)
-	} else if alternateType, alternateEncoded, ok := alternateCredential(cfg, configPath); ok {
-		storeTypes = append(storeTypes, alternateType)
-		revokeErr = revokeLoginKey(ctx, output, cfg, alternateEncoded, timeoutOption)
-	} else {
+	switch {
+	case credentialErr != nil:
 		revokeErr = fmt.Errorf(
-			"%w, so no revocation could be authorized",
-			credentialUseError(credentialErr),
-		)
-	}
-	if clearErr := clearLocalLogin(&cfg, configPath, storeTypes...); clearErr != nil {
-		if revokeErr != nil {
-			revokeErr = fmt.Errorf("API key %s stays active in SeaDB: %w", keyID, revokeErr)
-		}
-		return errors.Join(revokeErr, clearErr)
-	}
-	if revokeErr != nil {
-		return fmt.Errorf(
-			"cleared the local login state, but API key %s stays active in SeaDB; delete it there or wait for it to expire: %w",
+			"read login credential: %w; API key %s was not revoked",
+			credentialErr,
 			keyID,
-			revokeErr,
 		)
+	case clientErr != nil:
+		revokeErr = fmt.Errorf("%w; API key %s was not revoked", clientErr, keyID)
+	default:
+		revokeErr = revokeLoginKey(ctx, output, client)
+	}
+	if err := errors.Join(localErr, revokeErr); err != nil {
+		return err
 	}
 	fmt.Fprintln(output, "OK: logged out")
 	return nil
@@ -86,23 +77,30 @@ func runLogout(ctx context.Context, output io.Writer, timeoutOption *time.Durati
 func revokeLoginKey(
 	ctx context.Context,
 	output io.Writer,
-	cfg config.Config,
-	encoded string,
-	timeoutOption *time.Duration,
+	client *api.Client,
 ) error {
-	client, err := api.NewClient(cfg.Server, configuredTimeout(cfg, timeoutOption))
-	if err != nil {
-		return err
-	}
-	if err := api.DeleteAPIKeys(ctx, client, encoded, []string{cfg.KeyID}); err != nil {
+	if err := api.DeleteAPIKey(ctx, client); err != nil {
 		if !api.IsInvalidAPIKey(err) {
 			return err
 		}
 		fmt.Fprintf(
 			output,
 			"SeaDB reported API key %s as invalid, so it no longer needs to be revoked\n",
-			cfg.KeyID,
+			client.KeyID,
 		)
+	}
+	return nil
+}
+
+func clearLocalLogin(cfg *config.Config) error {
+	return errors.Join(clearLoginIdentity(cfg), credential.Delete())
+}
+
+func clearLoginIdentity(cfg *config.Config) error {
+	cfg.Username = ""
+	cfg.KeyID = ""
+	if err := config.Save(*cfg); err != nil {
+		return fmt.Errorf("clear login configuration: %w", err)
 	}
 	return nil
 }

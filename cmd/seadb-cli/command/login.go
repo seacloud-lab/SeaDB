@@ -33,6 +33,8 @@ type terminalPrompter struct {
 
 func newLoginCommand(options *ConnectionOptions, input io.Reader, output io.Writer) *cobra.Command {
 	prompt := newTerminalPrompter(input, output)
+	var username string
+	var password string
 	command := &cobra.Command{
 		Use:   "login",
 		Short: "Log in and save a SeaDB API key",
@@ -42,33 +44,40 @@ func newLoginCommand(options *ConnectionOptions, input io.Reader, output io.Writ
 			if err != nil {
 				return err
 			}
-			return runLogin(command.Context(), prompt, output, server, timeout)
+			return runLogin(
+				command.Context(),
+				prompt,
+				output,
+				server,
+				timeout,
+				username,
+				password,
+			)
 		},
 	}
 	addServerOption(command, options)
 	AddTimeoutOption(command, options)
+	command.Flags().StringVarP(&username, "username", "u", "", "SeaDB username")
+	command.Flags().StringVarP(&password, "password", "p", "", "SeaDB password")
 	return command
 }
 
-// runLogin creates one API key and persists the local login state after the
-// server accepts the prompted identity.
+// runLogin creates one API key and persists the accepted login state.
 func runLogin(
 	ctx context.Context,
 	prompt prompter,
 	output io.Writer,
 	serverOption *string,
 	timeoutOption *time.Duration,
+	usernameOption string,
+	passwordOption string,
 ) error {
-	// Reject non-interactive use before writing configuration.
-	if !prompt.Interactive() {
-		return errors.New("login requires an interactive terminal")
-	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	if err := clearMissingLogin(&cfg, output); err != nil {
-		return err
+	if cfg.LoggedIn() {
+		return fmt.Errorf("already logged in as %s; run seadb-cli logout first", cfg.Username)
 	}
 
 	server := cfg.Server
@@ -76,6 +85,9 @@ func runLogin(
 		server = *serverOption
 	}
 	if server == "" {
+		if !prompt.Interactive() {
+			return errors.New("server URL is required via --server or configuration")
+		}
 		server, err = prompt.ReadLine("Server URL: ")
 		if err != nil {
 			return fmt.Errorf("read server URL: %w", err)
@@ -94,111 +106,65 @@ func runLogin(
 		return err
 	}
 
-	cfg.Server = server
-	if err := config.Save(cfg); err != nil {
-		return fmt.Errorf("save connection configuration: %w", err)
+	username := strings.TrimSpace(usernameOption)
+	if username == "" {
+		if !prompt.Interactive() {
+			return errors.New("username is required via --username")
+		}
+		username, err = prompt.ReadLine("Username: ")
+		if err != nil {
+			return fmt.Errorf("read username: %w", err)
+		}
+		username = strings.TrimSpace(username)
 	}
-
-	username, err := prompt.ReadLine("Username: ")
-	if err != nil {
-		return fmt.Errorf("read username: %w", err)
-	}
-	username = strings.TrimSpace(username)
 	if username == "" {
 		return errors.New("username is required")
 	}
-	apiKey, err := createLoginAPIKey(ctx, client, prompt, username)
-	if err != nil {
+
+	password := passwordOption
+	if password == "" {
+		if !prompt.Interactive() {
+			return errors.New("password is required via --password")
+		}
+		password, err = prompt.ReadPassword("Password: ")
+		if err != nil {
+			return fmt.Errorf("read password: %w", err)
+		}
+	}
+	if password == "" {
+		return errors.New("password is required")
+	}
+	if err := createLoginAPIKey(ctx, client, username, password); err != nil {
 		return err
 	}
 
+	cfg.Server = server
 	cfg.Username = username
-	if err := persistLogin(ctx, client, cfg, apiKey); err != nil {
-		return err
+	cfg.KeyID = client.KeyID
+	if err := persistLogin(cfg, client.Encoded); err != nil {
+		return revokeNewAPIKey(ctx, client, err)
 	}
 
 	fmt.Fprintf(output, "OK: logged in as %s\n", username)
 	return nil
 }
 
-// clearMissingLogin drops login metadata whose credential can no longer be read.
-func clearMissingLogin(cfg *config.Config, output io.Writer) error {
-	if !cfg.LoggedIn() {
-		return nil
-	}
-
-	configPath, err := config.Path()
-	if err != nil {
+func persistLogin(cfg config.Config, encoded string) error {
+	if err := initializeCredentialStore(cfg); err != nil {
 		return err
 	}
-	_, credentialErr := credential.Get(
-		cfg.CredentialStore,
-		configPath,
-		cfg.Server,
-		cfg.Username,
-	)
-	if credentialErr == nil {
-		return fmt.Errorf("already logged in as %s; run seadb-cli logout first", cfg.Username)
+	if err := credential.Delete(); err != nil {
+		return fmt.Errorf("remove previous login credential: %w", err)
 	}
-	// Report the server key before clearing its local identifier.
-	fmt.Fprintf(
-		output,
-		"Note: %v; API key %s stays active in SeaDB until it expires, so delete it there if it is no longer needed\n",
-		credentialUseError(credentialErr),
-		cfg.KeyID,
-	)
-
-	storeTypes := []string{cfg.CredentialStore}
-	if alternateType, _, ok := alternateCredential(*cfg, configPath); ok {
-		storeTypes = append(storeTypes, alternateType)
+	if err := credential.Set(encoded); err != nil {
+		return fmt.Errorf("store login credential: %w", err)
 	}
-	if err := clearLocalLogin(cfg, configPath, storeTypes...); err != nil {
-		return fmt.Errorf("clear stale login state: %w", err)
-	}
-	return nil
-}
-
-func persistLogin(
-	ctx context.Context,
-	client *api.Client,
-	cfg config.Config,
-	apiKey api.APIKey,
-) error {
-	configPath, err := config.Path()
-	if err != nil {
-		return revokeNewAPIKey(ctx, client, apiKey, err)
-	}
-	if err := credential.Set(
-		cfg.CredentialStore,
-		configPath,
-		cfg.Server,
-		cfg.Username,
-		apiKey.Encoded,
-	); err != nil {
-		storeErr := fmt.Errorf("store login credential: %w", err)
-		if deleteErr := credential.Delete(
-			cfg.CredentialStore,
-			configPath,
-			cfg.Server,
-			cfg.Username,
-		); deleteErr != nil {
-			storeErr = errors.Join(storeErr, fmt.Errorf("remove partial login credential: %w", deleteErr))
-		}
-		return revokeNewAPIKey(ctx, client, apiKey, storeErr)
-	}
-
-	cfg.KeyID = apiKey.KeyID
 	if err := config.Save(cfg); err != nil {
 		saveErr := fmt.Errorf("save login state: %w", err)
-		if deleteErr := credential.Delete(
-			cfg.CredentialStore,
-			configPath,
-			cfg.Server,
-			cfg.Username,
-		); deleteErr != nil {
+		if deleteErr := credential.Delete(); deleteErr != nil {
 			saveErr = errors.Join(saveErr, fmt.Errorf("remove saved login credential: %w", deleteErr))
 		}
-		return revokeNewAPIKey(ctx, client, apiKey, saveErr)
+		return saveErr
 	}
 	return nil
 }
@@ -206,20 +172,12 @@ func persistLogin(
 func createLoginAPIKey(
 	ctx context.Context,
 	client *api.Client,
-	prompt prompter,
 	username string,
-) (api.APIKey, error) {
-	password, err := prompt.ReadPassword("Password: ")
-	if err != nil {
-		return api.APIKey{}, fmt.Errorf("read password: %w", err)
-	}
-	if password == "" {
-		return api.APIKey{}, errors.New("password is required")
-	}
-
+	password string,
+) error {
 	hostname, err := os.Hostname()
 	if err != nil {
-		return api.APIKey{}, fmt.Errorf("resolve hostname: %w", err)
+		return fmt.Errorf("resolve hostname: %w", err)
 	}
 	return api.CreateAPIKey(
 		ctx,
@@ -234,10 +192,9 @@ func createLoginAPIKey(
 func revokeNewAPIKey(
 	ctx context.Context,
 	client *api.Client,
-	apiKey api.APIKey,
 	originalErr error,
 ) error {
-	if err := api.DeleteAPIKeys(ctx, client, apiKey.Encoded, []string{apiKey.KeyID}); err != nil {
+	if err := api.DeleteAPIKey(ctx, client); err != nil {
 		return errors.Join(originalErr, fmt.Errorf("revoke new login API key: %w", err))
 	}
 	return originalErr

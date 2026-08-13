@@ -69,7 +69,7 @@ func TestLoginAPIFlow(t *testing.T) {
 	if err := client.Ping(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	key, err := api.CreateAPIKey(
+	err = api.CreateAPIKey(
 		context.Background(),
 		client,
 		"alice",
@@ -80,15 +80,10 @@ func TestLoginAPIFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if key.KeyID != "api_1" || key.Encoded != "encoded-key" {
-		t.Fatalf("unexpected API key: %+v", key)
+	if client.KeyID != "api_1" || client.Encoded != "encoded-key" {
+		t.Fatalf("unexpected API key: %+v", client)
 	}
-	if err := api.DeleteAPIKeys(
-		context.Background(),
-		client,
-		key.Encoded,
-		[]string{key.KeyID},
-	); err != nil {
+	if err := api.DeleteAPIKey(context.Background(), client); err != nil {
 		t.Fatal(err)
 	}
 	if len(deletedIDs) != 1 || deletedIDs[0] != "api_1" {
@@ -130,9 +125,9 @@ func TestSQLQueryAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	client.Encoded = "encoded-key"
 	result, err := client.Query(
 		context.Background(),
-		"encoded-key",
 		baseID,
 		"SELECT title, priority FROM Tasks",
 	)
@@ -209,51 +204,52 @@ func TestBaseManagementAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.CreateBase(context.Background(), "encoded-key", baseID); err != nil {
+	client.Encoded = "encoded-key"
+	if err := client.CreateBase(context.Background(), baseID); err != nil {
 		t.Fatal(err)
 	}
-	userBases, err := client.ListUserBases(context.Background(), "encoded-key")
+	userBases, err := client.ListUserBases(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(userBases) != 1 || userBases[0] != baseID {
 		t.Fatalf("unexpected user bases: %v", userBases)
 	}
-	allBases, err := client.ListAllBasesPage(context.Background(), "encoded-key", 7, 5)
+	allBases, err := client.ListAllBasesPage(context.Background(), 7, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(allBases) != 1 || allBases[0].ID != baseID || allBases[0].Storage != 12.5 || allBases[0].Rows != 3 {
 		t.Fatalf("unexpected all bases: %+v", allBases)
 	}
-	emptyBases, err := client.ListAllBasesPage(context.Background(), "encoded-key", 99, 5)
+	emptyBases, err := client.ListAllBasesPage(context.Background(), 99, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(emptyBases) != 0 {
 		t.Fatalf("unexpected null list response: %+v", emptyBases)
 	}
-	stats, err := client.BaseStats(context.Background(), "encoded-key", baseID)
+	stats, err := client.BaseStats(context.Background(), baseID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(stats) != `{"id":"`+baseID+`","storage":12.5,"rows":3}` {
 		t.Fatalf("unexpected stats JSON %s", stats)
 	}
-	metadata, err := client.BaseMetadata(context.Background(), "encoded-key", baseID)
+	metadata, err := client.BaseMetadata(context.Background(), baseID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(metadata) != `{"tables":[],"storage":"12"}` {
 		t.Fatalf("unexpected metadata JSON %s", metadata)
 	}
-	if err := client.SetBaseOwner(context.Background(), "encoded-key", baseID, "bob"); err != nil {
+	if err := client.SetBaseOwner(context.Background(), baseID, "bob"); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.SetBaseOwner(context.Background(), "encoded-key", baseID, "rejected"); err == nil {
+	if err := client.SetBaseOwner(context.Background(), baseID, "rejected"); err == nil {
 		t.Fatal("expected unsuccessful owner response to fail")
 	}
-	if err := client.DeleteBase(context.Background(), "encoded-key", baseID); err != nil {
+	if err := client.DeleteBase(context.Background(), baseID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -273,7 +269,9 @@ func TestInvalidAPIKeyError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = api.DeleteAPIKeys(context.Background(), client, "expired", []string{"api_1"})
+	client.KeyID = "api_1"
+	client.Encoded = "expired"
+	err = api.DeleteAPIKey(context.Background(), client)
 	if !api.IsInvalidAPIKey(err) {
 		t.Fatalf("expected invalid API key error, got %v", err)
 	}
