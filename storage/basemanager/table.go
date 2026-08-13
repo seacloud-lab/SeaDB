@@ -294,6 +294,9 @@ func getExistTableIds(base *Base) (map[string]struct{}, error) {
 
 // DeleteTable deletes an existing table in the already-open base.
 func (base *Base) DeleteTable(tableId, tableName string) error {
+	if base.IsTemplate() {
+		return ErrTemplateBaseTableCannotBeDeleted
+	}
 	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {

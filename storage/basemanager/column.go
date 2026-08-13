@@ -186,15 +186,16 @@ func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, up
 			columnData[key] = value
 		}
 		column.Data = columnData
+
+		if t.TemplateTableID != "" {
+			return t.saveColumnDataOverride(column)
+		}
 	}
 
 	if newColumnName != "" {
 		delete(t.ColumnsByName, column.Name)
 		column.Name = newColumnName
 		t.ColumnsByName[column.Name] = column
-	}
-	if t.TemplateTableID != "" {
-		return t.saveColumnDataOverride(column)
 	}
 
 	err = t.SaveMetadata(false)

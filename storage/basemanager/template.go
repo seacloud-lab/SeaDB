@@ -10,8 +10,9 @@ import (
 )
 
 var (
-	ErrMetadataManagedByTemplate = fmt.Errorf("base metadata is managed by template")
-	ErrTemplateTableNotAvailable = fmt.Errorf("template table is not available")
+	ErrMetadataManagedByTemplate        = fmt.Errorf("base metadata is managed by template")
+	ErrTemplateTableNotAvailable        = fmt.Errorf("template table is not available")
+	ErrTemplateBaseTableCannotBeDeleted = fmt.Errorf("tables in template base cannot be deleted")
 )
 
 // loadBaseTemplate opens the referenced template base so metadata reads can be redirected there.

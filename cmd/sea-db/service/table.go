@@ -151,6 +151,13 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	err = base.DeleteTable(req.TableId, req.TableName)
 	if err != nil {
+		if errors.Is(err, basemanager.ErrTemplateBaseTableCannotBeDeleted) {
+			return &appError{
+				Error:   err,
+				Message: "tables in template base cannot be deleted",
+				Code:    http.StatusBadRequest,
+			}
+		}
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
