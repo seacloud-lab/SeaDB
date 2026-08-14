@@ -22,7 +22,8 @@ var (
 )
 
 const (
-	pageSize = 100
+	pageSize                   = 100
+	templateUpgradeConcurrency = 3
 )
 
 type TemplateUpgradeTask struct {
@@ -73,6 +74,9 @@ func (w *TemplateUpgradeWorker) handle(ctx context.Context, task worker_pool.Tas
 		w.mutex.Unlock()
 	}()
 
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, templateUpgradeConcurrency)
+
 	for {
 		targetVersion, err := getTemplateVersion(upgradeTask.TemplateBaseID)
 		if err != nil {
@@ -95,11 +99,31 @@ func (w *TemplateUpgradeWorker) handle(ctx context.Context, task worker_pool.Tas
 					continue
 				}
 
-				err := upgradeOneBase(ctx, baseID, upgradeTask.TemplateBaseID, targetVersion)
-				if err != nil {
-					log.Errorf("failed to upgrade base %s: %v", baseID, err)
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					wg.Wait()
+					return ctx.Err()
 				}
+
+				wg.Add(1)
+				go func(boundBaseID string) {
+					defer func() {
+						<-sem
+						if err := recover(); err != nil {
+							log.Errorf("bound base upgrade goroutine crashed: %v\n%s", err, debug.Stack())
+						}
+						wg.Done()
+					}()
+
+					err := upgradeOneBase(ctx, boundBaseID, upgradeTask.TemplateBaseID, targetVersion)
+					if err != nil {
+						log.Errorf("failed to upgrade base %s: %v", boundBaseID, err)
+					}
+				}(baseID)
 			}
+
+			wg.Wait()
 
 			if len(bases) < pageSize {
 				break
