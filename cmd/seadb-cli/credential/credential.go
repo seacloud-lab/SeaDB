@@ -24,8 +24,8 @@ const (
 var ErrNotFound = errors.New("login credential not found")
 
 var (
-	activeStore Store
-	activeErr   = errors.New("credential store is not initialized")
+	activeStore    Store
+	errActiveStore = errors.New("credential store is not initialized")
 )
 
 // Store persists encoded API keys in one credential backend.
@@ -62,12 +62,12 @@ func ValidateStoreType(storeType string) error {
 // Initialize creates the process-wide credential store. A failure is reported
 // by Get, Set, and Delete, matching how the configuration reports its own.
 func Initialize(storeType, configPath string) {
-	activeStore, activeErr = NewStore(storeType, configPath)
+	activeStore, errActiveStore = NewStore(storeType, configPath)
 }
 
 func initializedStore() (Store, error) {
-	if activeErr != nil {
-		return nil, activeErr
+	if errActiveStore != nil {
+		return nil, errActiveStore
 	}
 	return activeStore, nil
 }

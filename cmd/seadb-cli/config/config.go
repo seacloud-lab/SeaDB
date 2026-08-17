@@ -19,8 +19,8 @@ import (
 const DefaultTimeout = 30 * time.Second
 
 var (
-	active    Config
-	activeErr = errors.New("config is not initialized")
+	active          Config
+	errActiveConfig = errors.New("config is not initialized")
 )
 
 // Duration preserves human-readable timeout values in YAML.
@@ -120,14 +120,14 @@ func Path() (string, error) {
 // failure is reported by Active instead of here, so commands that never read
 // the configuration keep working with an unusable config file.
 func Initialize(path string) (Config, error) {
-	active, activeErr = load(path)
-	return active, activeErr
+	active, errActiveConfig = load(path)
+	return active, errActiveConfig
 }
 
 // Active returns the configuration initialized during CLI startup.
 func Active() (*Config, error) {
-	if activeErr != nil {
-		return nil, activeErr
+	if errActiveConfig != nil {
+		return nil, errActiveConfig
 	}
 	return &active, nil
 }
@@ -204,7 +204,7 @@ func Save(cfg Config) error {
 	if err := utils.WriteFileAtomic(path, data); err != nil {
 		return fmt.Errorf("save config file: %w", err)
 	}
-	if activeErr == nil {
+	if errActiveConfig == nil {
 		active = cfg
 	}
 	return nil
