@@ -66,6 +66,7 @@ func DrawRouters() {
 
 	// = API for SeaDB
 
+	route("GET /ping", pingAPI)
 	route("POST /api/v1/{base_id}/query", queryAPI)
 	route("POST /api/v1/{base_id}/rows", memberWriteAPI)
 	route("PUT /api/v1/{base_id}/rows", memberWriteAPI)

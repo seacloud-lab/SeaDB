@@ -130,7 +130,7 @@ func handleCreateTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast
 		columns = append(columns, &sqltypes.Column{Name: def.Name, Type: seaType})
 	}
 
-	_, err = kvBase.CreateTableWithColumns(stmt.Table.Name, columns)
+	_, err = kvBase.CreateTableWithColumns(stmt.Table.Name, "", columns)
 	if stmt.IfNotExists && errors.Is(err, basemanager.ErrTableExist) {
 		return nil
 	}

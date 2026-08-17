@@ -1133,6 +1133,15 @@ func templateTest(t *testing.T, handler *mux.Router) {
 
 	apitest.New().
 		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, boundBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"table_name": "table1_local", "template_table_name": "table1"}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	apitest.New().
+		Handler(handler).
 		Get(fmt.Sprintf("%s/api/v1/%s/metadata", baseURL, boundBaseID)).
 		Header("Authorization", basicAuths[testUser]).
 		Expect(t).
@@ -1145,7 +1154,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Header("Authorization", basicAuths[testUser]).
 		JSON(map[string]any{"table_name": "new_table"}).
 		Expect(t).
-		Status(http.StatusBadRequest).
+		Status(http.StatusOK).
 		End()
 
 	// add index to template, triggers upgrade
@@ -1209,7 +1218,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 	found := false
 	for _, t := range metaTables {
 		tm := t.(map[string]any)
-		if tm["name"] == "table1" {
+		if tm["name"] == "table1_local" {
 			cols := tm["columns"].([]any)
 			for _, c := range cols {
 				cm := c.(map[string]any)
@@ -1224,7 +1233,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		t.Errorf("bound base metadata did not propagate new column field3 from template")
 	}
 
-	if err := waitForTemplateUpgrade(boundBaseID, "table1", []string{"0001"}, true); err != nil {
+	if err := waitForTemplateUpgrade(boundBaseID, "table1_local", []string{"0001"}, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1254,7 +1263,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 	}
 
 	// test row CRUD on bound base
-	insertSQL := `INSERT INTO table1(field1, field2) VALUES ('row1',1.0),('row2',2.0)`
+	insertSQL := `INSERT INTO table1_local(field1, field2) VALUES ('row1',1.0),('row2',2.0)`
 	apitest.New().
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/query", baseURL, boundBaseID)).
@@ -1264,7 +1273,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Status(http.StatusOK).
 		End()
 
-	selectSQL := `SELECT field1 FROM table1 ORDER BY _pk`
+	selectSQL := `SELECT field1 FROM table1_local ORDER BY _pk`
 	apitest.New().
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/query", baseURL, boundBaseID)).
@@ -1274,7 +1283,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Status(http.StatusOK).
 		End()
 
-	updateSQL := `UPDATE table1 SET field1 = 'row1_updated' WHERE field1 = 'row1'`
+	updateSQL := `UPDATE table1_local SET field1 = 'row1_updated' WHERE field1 = 'row1'`
 	apitest.New().
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/query", baseURL, boundBaseID)).
@@ -1284,7 +1293,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Status(http.StatusOK).
 		End()
 
-	deleteSQL := `DELETE FROM table1 WHERE field1 = 'row1_updated'`
+	deleteSQL := `DELETE FROM table1_local WHERE field1 = 'row1_updated'`
 	apitest.New().
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/query", baseURL, boundBaseID)).

@@ -39,6 +39,16 @@ func getMemberProxy(id int) (*httputil.ReverseProxy, error) {
 	return proxy, nil
 }
 
+func getAnyMemberProxy() (int, *httputil.ReverseProxy, error) {
+	members.mutex.Lock()
+	defer members.mutex.Unlock()
+
+	for id, proxy := range members.proxies {
+		return id, proxy, nil
+	}
+	return 0, nil, fmt.Errorf("no member proxy")
+}
+
 func syncClusterNodes() {
 	defer func() {
 		if err := recover(); err != nil {

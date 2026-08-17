@@ -19,8 +19,8 @@ var (
 
 // CreateColumn creates a new column named columnname in table.
 func (table *Table) CreateColumn(columnName, columnType string, columnData map[string]any) (string, error) {
-	if err := table.Base.EnsureMetadataWritable(); err != nil {
-		return "", err
+	if table.TemplateTableID != "" {
+		return "", ErrMetadataManagedByTemplate
 	}
 	// check if column type is supproted.
 	ok := verifyColumnType(columnType)
@@ -102,8 +102,8 @@ func (table *Table) getColumnByKeyOrName(columnKey, columnName string) (*sqltype
 
 // DeleteColumn deletes an existing column in table.
 func (table *Table) DeleteColumn(columnKey, columnName string) error {
-	if err := table.Base.EnsureMetadataWritable(); err != nil {
-		return err
+	if table.TemplateTableID != "" {
+		return ErrMetadataManagedByTemplate
 	}
 	meta := table.Base.meta
 	meta.Lock()
@@ -154,8 +154,8 @@ func (table *Table) DeleteColumn(columnKey, columnName string) error {
 
 // UpdateColumn updates an existing column's name in table.
 func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, updatedColumnData map[string]any) error {
-	if err := table.Base.EnsureMetadataWritable(); err != nil {
-		return err
+	if table.TemplateTableID != "" && newColumnName != "" {
+		return ErrMetadataManagedByTemplate
 	}
 	meta := table.Base.meta
 	meta.Lock()
@@ -186,6 +186,10 @@ func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, up
 			columnData[key] = value
 		}
 		column.Data = columnData
+
+		if t.TemplateTableID != "" {
+			return t.saveColumnDataOverride(column)
+		}
 	}
 
 	if newColumnName != "" {
@@ -203,9 +207,6 @@ func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, up
 }
 
 func (table *Table) CreateColumnOption(columnKey, columnName, optionName string, optionData map[string]any) (string, error) {
-	if err := table.Base.EnsureMetadataWritable(); err != nil {
-		return "", err
-	}
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
@@ -261,6 +262,10 @@ func (table *Table) CreateColumnOption(columnKey, columnName, optionName string,
 	columnData["options"] = options
 	column.Data = columnData
 
+	if t.TemplateTableID != "" {
+		return optionId, t.saveColumnDataOverride(column)
+	}
+
 	err = t.SaveMetadata(false)
 	if err != nil {
 		return "", err
@@ -270,9 +275,6 @@ func (table *Table) CreateColumnOption(columnKey, columnName, optionName string,
 }
 
 func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, optionNames map[string]struct{}) error {
-	if err := table.Base.EnsureMetadataWritable(); err != nil {
-		return err
-	}
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
@@ -320,6 +322,10 @@ func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, 
 
 	columnData["options"] = newOptions
 
+	if t.TemplateTableID != "" {
+		return t.saveColumnDataOverride(column)
+	}
+
 	err = t.SaveMetadata(false)
 	if err != nil {
 		return err
@@ -329,9 +335,6 @@ func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, 
 }
 
 func (table *Table) UpdateColumnOption(columnKey, columnName, optionId, optionName, newOptionName string, optionData map[string]any) error {
-	if err := table.Base.EnsureMetadataWritable(); err != nil {
-		return err
-	}
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
@@ -390,6 +393,10 @@ func (table *Table) UpdateColumnOption(columnKey, columnName, optionId, optionNa
 		return ErrOptionNotExist
 	}
 
+	if t.TemplateTableID != "" {
+		return t.saveColumnDataOverride(column)
+	}
+
 	err = t.SaveMetadata(false)
 	if err != nil {
 		return err
@@ -398,9 +405,30 @@ func (table *Table) UpdateColumnOption(columnKey, columnName, optionId, optionNa
 	return nil
 }
 
+// saveColumnDataOverride persists only a bound table's explicitly customized
+// column data, leaving all other column definitions owned by the template.
+func (table *Table) saveColumnDataOverride(column *sqltypes.Column) error {
+	t, err := table.Base.getTableByID(table.Id, true, nil)
+	if err != nil {
+		return err
+	}
+
+	for _, localColumn := range t.Columns {
+		if localColumn.Key == column.Key {
+			localColumn.Name = column.Name
+			localColumn.Data = column.Data
+			return t.SaveMetadata(false)
+		}
+	}
+
+	override := *column
+	t.Columns = append(t.Columns, &override)
+	return t.SaveMetadata(false)
+}
+
 func (table *Table) CopyColumn(srcColumnName, dstColumnName string) (string, error) {
-	if err := table.Base.EnsureMetadataWritable(); err != nil {
-		return "", err
+	if table.TemplateTableID != "" {
+		return "", ErrMetadataManagedByTemplate
 	}
 	srcColumnKey, dstColumnKey, err := table.copyColumn(srcColumnName, dstColumnName)
 	if err != nil {

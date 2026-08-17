@@ -15,7 +15,8 @@ import (
 )
 
 type CreateTableRequest struct {
-	TableName string `json:"table_name"`
+	TableName         string `json:"table_name"`
+	TemplateTableName string `json:"template_table_name"`
 }
 
 type CreateTableResponse struct {
@@ -64,7 +65,12 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	defer base.Close()
 
-	tableId, err := base.CreateTable(req.TableName)
+	var tableId string
+	if req.TemplateTableName != "" {
+		tableId, err = base.CreateTableFromTemplate(req.TableName, req.TemplateTableName)
+	} else {
+		tableId, err = base.CreateTable(req.TableName)
+	}
 	if err != nil {
 		if errors.Is(err, basemanager.ErrTableExist) {
 			return &appError{
@@ -73,12 +79,8 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 			}
 		}
-		if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
-			return &appError{
-				Error:   err,
-				Message: "base metadata is managed by template",
-				Code:    http.StatusBadRequest,
-			}
+		if errors.Is(err, basemanager.ErrTemplateTableNotAvailable) {
+			return &appError{Error: err, Message: "template table not found", Code: http.StatusBadRequest}
 		}
 		return &appError{
 			Error:   err,
@@ -149,10 +151,10 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	err = base.DeleteTable(req.TableId, req.TableName)
 	if err != nil {
-		if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+		if errors.Is(err, basemanager.ErrTemplateBaseTableCannotBeDeleted) {
 			return &appError{
 				Error:   err,
-				Message: "base metadata is managed by template",
+				Message: "tables in template base cannot be deleted",
 				Code:    http.StatusBadRequest,
 			}
 		}
@@ -230,13 +232,6 @@ func updateTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			return &appError{
 				Error:   err,
 				Message: "table name already exists",
-				Code:    http.StatusBadRequest,
-			}
-		}
-		if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
-			return &appError{
-				Error:   err,
-				Message: "base metadata is managed by template",
 				Code:    http.StatusBadRequest,
 			}
 		}
