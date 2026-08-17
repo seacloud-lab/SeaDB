@@ -30,9 +30,9 @@ func newLogoutCommand(options *ConnectionOptions, output io.Writer) *cobra.Comma
 	return command
 }
 
-// runLogout clears the local login state before revoking the server API key.
+// runLogout attempts server revocation and local cleanup even when either one fails.
 func runLogout(ctx context.Context, output io.Writer, timeoutOption *time.Duration) error {
-	cfg, err := config.Load()
+	cfg, err := config.Active()
 	if err != nil {
 		return err
 	}
@@ -41,44 +41,42 @@ func runLogout(ctx context.Context, output io.Writer, timeoutOption *time.Durati
 		return nil
 	}
 
-	if err := initializeCredentialStore(cfg); err != nil {
-		return err
-	}
-	// Keep the key ID because the local cleanup clears it from cfg.
+	// Keep the key ID because local cleanup updates the active configuration.
 	keyID := cfg.KeyID
-	encoded, credentialErr := credential.Get()
-	client, clientErr := api.NewClient(cfg.Server, configuredTimeout(cfg, timeoutOption))
-	if clientErr == nil {
-		client.KeyID = keyID
-		client.Encoded = encoded
-	}
-
-	localErr := clearLocalLogin(&cfg)
-	var revokeErr error
-	switch {
-	case credentialErr != nil:
+	revokeErr := revokeLoginKey(ctx, output, *cfg, timeoutOption)
+	localErr := clearLocalLogin(cfg)
+	if revokeErr != nil {
 		revokeErr = fmt.Errorf(
-			"read login credential: %w; API key %s was not revoked",
-			credentialErr,
+			"%w; API key %s was not revoked and must be deleted manually",
+			revokeErr,
 			keyID,
 		)
-	case clientErr != nil:
-		revokeErr = fmt.Errorf("%w; API key %s was not revoked", clientErr, keyID)
-	default:
-		revokeErr = revokeLoginKey(ctx, output, client)
 	}
-	if err := errors.Join(localErr, revokeErr); err != nil {
+	if err := errors.Join(revokeErr, localErr); err != nil {
 		return err
 	}
 	fmt.Fprintln(output, "OK: logged out")
 	return nil
 }
 
+// revokeLoginKey reports why the server still holds the API key; the caller adds
+// the manual-cleanup instruction.
 func revokeLoginKey(
 	ctx context.Context,
 	output io.Writer,
-	client *api.Client,
+	cfg config.Config,
+	timeoutOption *time.Duration,
 ) error {
+	encoded, err := credential.Get(cfg.Server, cfg.Username)
+	if err != nil {
+		return fmt.Errorf("read login credential: %w", err)
+	}
+	client, err := api.NewClient(cfg.Server, configuredTimeout(cfg, timeoutOption))
+	if err != nil {
+		return err
+	}
+	client.KeyID = cfg.KeyID
+	client.Encoded = encoded
 	if err := api.DeleteAPIKey(ctx, client); err != nil {
 		if !api.IsInvalidAPIKey(err) {
 			return err
@@ -93,14 +91,16 @@ func revokeLoginKey(
 }
 
 func clearLocalLogin(cfg *config.Config) error {
-	return errors.Join(clearLoginIdentity(cfg), credential.Delete())
-}
-
-func clearLoginIdentity(cfg *config.Config) error {
-	cfg.Username = ""
-	cfg.KeyID = ""
-	if err := config.Save(*cfg); err != nil {
-		return fmt.Errorf("clear login configuration: %w", err)
+	credentialErr := credential.Delete(cfg.Server, cfg.Username)
+	if credentialErr != nil {
+		credentialErr = fmt.Errorf("clear login credential: %w", credentialErr)
 	}
-	return nil
+	next := *cfg
+	next.Username = ""
+	next.KeyID = ""
+	configErr := config.Save(next)
+	if configErr != nil {
+		configErr = fmt.Errorf("clear login configuration: %w", configErr)
+	}
+	return errors.Join(credentialErr, configErr)
 }

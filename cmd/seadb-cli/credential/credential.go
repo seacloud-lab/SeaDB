@@ -23,24 +23,24 @@ const (
 // ErrNotFound indicates that no credential is stored for the current login identity.
 var ErrNotFound = errors.New("login credential not found")
 
-var activeStore store
+var (
+	activeStore Store
+	activeErr   = errors.New("credential store is not initialized")
+)
 
-// store persists the encoded API key of one login identity in a single backend.
-type store interface {
-	Get() (string, error)
-	Set(encoded string) error
-	Delete() error
+// Store persists encoded API keys in one credential backend.
+type Store interface {
+	Get(server, username string) (string, error)
+	Set(server, username, encoded string) error
+	Delete(server, username string) error
 }
 
 type keyringStore struct {
-	service  string
-	username string
+	configPath string
 }
 
 type fileStore struct {
-	path     string
-	server   string
-	username string
+	path string
 }
 
 type fileCredential struct {
@@ -59,99 +59,94 @@ func ValidateStoreType(storeType string) error {
 	}
 }
 
-// Initialize sets the process-wide credential store for one server and user.
-func Initialize(storeType, configPath, server, username string) error {
-	activeStore = nil
-	credentialStore, err := newStore(storeType, configPath, server, username)
-	if err != nil {
-		return err
-	}
-	activeStore = credentialStore
-	return nil
+// Initialize creates the process-wide credential store. A failure is reported
+// by Get, Set, and Delete, matching how the configuration reports its own.
+func Initialize(storeType, configPath string) {
+	activeStore, activeErr = NewStore(storeType, configPath)
 }
 
-// Get loads the encoded API key and returns ErrNotFound when none is stored.
-func Get() (string, error) {
-	credentialStore, err := initializedStore()
-	if err != nil {
-		return "", err
-	}
-	return credentialStore.Get()
-}
-
-// Set persists the encoded API key.
-func Set(encoded string) error {
-	credentialStore, err := initializedStore()
-	if err != nil {
-		return err
-	}
-	return credentialStore.Set(encoded)
-}
-
-// Delete removes the encoded API key.
-func Delete() error {
-	credentialStore, err := initializedStore()
-	if err != nil {
-		return err
-	}
-	return credentialStore.Delete()
-}
-
-func initializedStore() (store, error) {
-	if activeStore == nil {
-		return nil, errors.New("credential store is not initialized")
+func initializedStore() (Store, error) {
+	if activeErr != nil {
+		return nil, activeErr
 	}
 	return activeStore, nil
 }
 
-func newStore(storeType, configPath, server, username string) (store, error) {
+// Get loads the encoded API key for one server and user identity.
+func Get(server, username string) (string, error) {
+	store, err := initializedStore()
+	if err != nil {
+		return "", err
+	}
+	return store.Get(server, username)
+}
+
+// Set persists the encoded API key for one server and user identity.
+func Set(server, username, encoded string) error {
+	store, err := initializedStore()
+	if err != nil {
+		return err
+	}
+	return store.Set(server, username, encoded)
+}
+
+// Delete removes the encoded API key for one server and user identity.
+func Delete(server, username string) error {
+	store, err := initializedStore()
+	if err != nil {
+		return err
+	}
+	return store.Delete(server, username)
+}
+
+// NewStore builds the credential backend selected by the configuration.
+func NewStore(storeType, configPath string) (Store, error) {
 	switch storeType {
 	case StoreKeyring:
-		return newKeyringStore(configPath, server, username), nil
+		return newKeyringStore(configPath), nil
 	case StoreFile:
-		return newFileStore(configPath, server, username), nil
+		return newFileStore(configPath), nil
 	default:
 		return nil, fmt.Errorf("unsupported credential store %q", storeType)
 	}
 }
 
-func newKeyringStore(configPath, server, username string) *keyringStore {
-	location := sha256.Sum256([]byte(configPath + "\x00" + server))
-	return &keyringStore{
-		service:  fmt.Sprintf("seadb-cli:%x", location),
-		username: username,
-	}
+func newKeyringStore(configPath string) *keyringStore {
+	return &keyringStore{configPath: configPath}
 }
 
-func (s *keyringStore) Get() (string, error) {
-	encoded, err := keyring.Get(s.service, s.username)
+func (s *keyringStore) service(server string) string {
+	location := sha256.Sum256([]byte(s.configPath + "\x00" + server))
+	return fmt.Sprintf("seadb-cli:%x", location)
+}
+
+func (s *keyringStore) Get(server, username string) (string, error) {
+	encoded, err := keyring.Get(s.service(server), username)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return "", ErrNotFound
 	}
 	return encoded, err
 }
 
-func (s *keyringStore) Set(encoded string) error {
-	return keyring.Set(s.service, s.username, encoded)
+func (s *keyringStore) Set(server, username, encoded string) error {
+	return keyring.Set(s.service(server), username, encoded)
 }
 
-func (s *keyringStore) Delete() error {
-	err := keyring.Delete(s.service, s.username)
+func (s *keyringStore) Delete(server, username string) error {
+	err := keyring.Delete(s.service(server), username)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}
 	return err
 }
 
-func newFileStore(configPath, server, username string) *fileStore {
+func newFileStore(configPath string) *fileStore {
 	return &fileStore{
-		path:     strings.TrimSuffix(configPath, filepath.Ext(configPath)) + ".credentials",
-		server:   server,
-		username: username,
+		path: strings.TrimSuffix(configPath, filepath.Ext(configPath)) + ".credentials",
 	}
 }
 
-func (s *fileStore) Get() (string, error) {
+func (s *fileStore) Get(server, username string) (string, error) {
 	file, err := os.Open(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", ErrNotFound
@@ -170,7 +165,7 @@ func (s *fileStore) Get() (string, error) {
 	if err := ensureEOF(decoder); err != nil {
 		return "", err
 	}
-	if value.Server != s.server || value.Username != s.username {
+	if value.Server != server || value.Username != username {
 		return "", errors.New("credential file does not match the configured server and username")
 	}
 	if value.Encoded == "" {
@@ -179,14 +174,14 @@ func (s *fileStore) Get() (string, error) {
 	return value.Encoded, nil
 }
 
-func (s *fileStore) Set(encoded string) error {
+func (s *fileStore) Set(server, username, encoded string) error {
 	if encoded == "" {
 		return errors.New("encoded API key is required")
 	}
 
 	data, err := json.Marshal(fileCredential{
-		Server:   s.server,
-		Username: s.username,
+		Server:   server,
+		Username: username,
 		Encoded:  encoded,
 	})
 	if err != nil {
@@ -199,7 +194,9 @@ func (s *fileStore) Set(encoded string) error {
 	return nil
 }
 
-func (s *fileStore) Delete() error {
+// Delete ignores the identity because the file backend keeps a single credential
+// per configuration path, so removing the file clears whichever identity it held.
+func (s *fileStore) Delete(_, _ string) error {
 	if err := os.Remove(s.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("delete credential file: %w", err)
 	}

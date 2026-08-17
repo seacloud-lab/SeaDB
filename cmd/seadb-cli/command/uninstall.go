@@ -25,7 +25,7 @@ func newUninstallCommand(output io.Writer) *cobra.Command {
 // runUninstall removes the installed executable and the default configuration
 // directory, and refuses to run while a login is stored.
 func runUninstall(output io.Writer) error {
-	cfg, err := config.Load()
+	cfg, err := config.Active()
 	if err != nil {
 		return err
 	}

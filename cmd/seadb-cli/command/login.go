@@ -72,7 +72,7 @@ func runLogin(
 	usernameOption string,
 	passwordOption string,
 ) error {
-	cfg, err := config.Load()
+	cfg, err := config.Active()
 	if err != nil {
 		return err
 	}
@@ -98,7 +98,7 @@ func runLogin(
 		return err
 	}
 
-	client, err := api.NewClient(server, configuredTimeout(cfg, timeoutOption))
+	client, err := api.NewClient(server, configuredTimeout(*cfg, timeoutOption))
 	if err != nil {
 		return err
 	}
@@ -138,10 +138,11 @@ func runLogin(
 		return err
 	}
 
-	cfg.Server = server
-	cfg.Username = username
-	cfg.KeyID = client.KeyID
-	if err := persistLogin(cfg, client.Encoded); err != nil {
+	next := *cfg
+	next.Server = server
+	next.Username = username
+	next.KeyID = client.KeyID
+	if err := persistLogin(next, client.Encoded); err != nil {
 		return revokeNewAPIKey(ctx, client, err)
 	}
 
@@ -150,18 +151,15 @@ func runLogin(
 }
 
 func persistLogin(cfg config.Config, encoded string) error {
-	if err := initializeCredentialStore(cfg); err != nil {
-		return err
-	}
-	if err := credential.Delete(); err != nil {
+	if err := credential.Delete(cfg.Server, cfg.Username); err != nil {
 		return fmt.Errorf("remove previous login credential: %w", err)
 	}
-	if err := credential.Set(encoded); err != nil {
+	if err := credential.Set(cfg.Server, cfg.Username, encoded); err != nil {
 		return fmt.Errorf("store login credential: %w", err)
 	}
 	if err := config.Save(cfg); err != nil {
 		saveErr := fmt.Errorf("save login state: %w", err)
-		if deleteErr := credential.Delete(); deleteErr != nil {
+		if deleteErr := credential.Delete(cfg.Server, cfg.Username); deleteErr != nil {
 			saveErr = errors.Join(saveErr, fmt.Errorf("remove saved login credential: %w", deleteErr))
 		}
 		return saveErr

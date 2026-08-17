@@ -18,6 +18,11 @@ import (
 // DefaultTimeout applies to requests when the configuration omits a timeout.
 const DefaultTimeout = 30 * time.Second
 
+var (
+	active    Config
+	activeErr = errors.New("config is not initialized")
+)
+
 // Duration preserves human-readable timeout values in YAML.
 type Duration time.Duration
 
@@ -111,6 +116,22 @@ func Path() (string, error) {
 	return resolvePath(path)
 }
 
+// Initialize loads the process-wide configuration during CLI startup. A load
+// failure is reported by Active instead of here, so commands that never read
+// the configuration keep working with an unusable config file.
+func Initialize(path string) (Config, error) {
+	active, activeErr = load(path)
+	return active, activeErr
+}
+
+// Active returns the configuration initialized during CLI startup.
+func Active() (*Config, error) {
+	if activeErr != nil {
+		return nil, activeErr
+	}
+	return &active, nil
+}
+
 // Load reads the active YAML configuration and applies defaults for absent fields.
 func Load() (Config, error) {
 	path, err := Path()
@@ -163,7 +184,8 @@ func load(path string) (Config, error) {
 	return cfg, nil
 }
 
-// Save validates and atomically replaces the active configuration.
+// Save validates and atomically replaces the active configuration file. When
+// the CLI has initialized its process-wide configuration, Save updates it too.
 func Save(cfg Config) error {
 	path, err := Path()
 	if err != nil {
@@ -181,6 +203,9 @@ func Save(cfg Config) error {
 	}
 	if err := utils.WriteFileAtomic(path, data); err != nil {
 		return fmt.Errorf("save config file: %w", err)
+	}
+	if activeErr == nil {
+		active = cfg
 	}
 	return nil
 }

@@ -66,11 +66,11 @@ func newSetConfigCommand(options *ConnectionOptions, output io.Writer) *cobra.Co
 }
 
 func runSetConfig(ctx context.Context, output io.Writer, update configUpdate) error {
-	cfg, err := config.Load()
+	cfg, err := config.Active()
 	if err != nil {
 		return err
 	}
-	next := cfg
+	next := *cfg
 	if update.server != nil {
 		next.Server = *update.server
 	}

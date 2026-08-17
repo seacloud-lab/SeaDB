@@ -9,6 +9,7 @@ import (
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/command"
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/command/sql"
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/config"
+	"github.com/seafileltd/sea-db/cmd/seadb-cli/credential"
 	"github.com/spf13/cobra"
 )
 
@@ -19,10 +20,13 @@ func main() {
 // Execute runs the CLI and returns 0 on success, 2 for usage errors, and 1 for
 // every other failure.
 func Execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if _, err := config.Path(); err != nil {
+	configPath, err := config.Path()
+	if err != nil {
 		writeError(stderr, err)
 		return 1
 	}
+
+	initializeRuntimeState(configPath)
 
 	options := &command.ConnectionOptions{}
 	root := newRootCommand(options, stdin, stdout)
@@ -30,7 +34,7 @@ func Execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 
-	err := command.ValidateCommandPath(root, args)
+	err = command.ValidateCommandPath(root, args)
 	if err == nil {
 		err = root.Execute()
 	}
@@ -43,6 +47,16 @@ func Execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// initializeRuntimeState loads the configuration and credential store shared by
+// every command. A load failure is reported by config.Active.
+func initializeRuntimeState(configPath string) {
+	cfg, err := config.Initialize(configPath)
+	if err != nil {
+		return
+	}
+	credential.Initialize(cfg.CredentialStore, configPath)
 }
 
 func newRootCommand(

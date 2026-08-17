@@ -116,48 +116,24 @@ func TestConfigPersistence(t *testing.T) {
 func TestFileCredentialStore(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")
-	if err := credential.Initialize(
-		credential.StoreFile,
-		configPath,
-		"https://seadb.example.com",
-		"alice",
-	); err != nil {
+	store := newTestStore(t, configPath)
+	if err := store.Set("https://seadb.example.com", "alice", "encoded-key"); err != nil {
 		t.Fatal(err)
 	}
-	if err := credential.Set("encoded-key"); err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := credential.Get()
+	encoded, err := store.Get("https://seadb.example.com", "alice")
 	if err != nil || encoded != "encoded-key" {
 		t.Fatalf("unexpected credential %q: %v", encoded, err)
 	}
 
-	if err := credential.Initialize(
-		credential.StoreFile,
-		configPath,
-		"https://seadb.example.com",
-		"bob",
-	); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := credential.Get(); err == nil {
+	if _, err := store.Get("https://seadb.example.com", "bob"); err == nil {
 		t.Fatal("expected mismatched credential identity to be rejected")
-	}
-
-	if err := credential.Initialize(
-		credential.StoreFile,
-		configPath,
-		"https://seadb.example.com",
-		"alice",
-	); err != nil {
-		t.Fatal(err)
 	}
 
 	credentialPath := filepath.Join(dir, "config.credentials")
 	if err := os.Chmod(credentialPath, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := credential.Set("replacement-key"); err != nil {
+	if err := store.Set("https://seadb.example.com", "alice", "replacement-key"); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(credentialPath)
@@ -373,7 +349,8 @@ func TestExecute(t *testing.T) {
 				if cfg.LoggedIn() {
 					t.Fatalf("logout kept the login state: %+v", cfg)
 				}
-				if _, err := credential.Get(); !errors.Is(err, credential.ErrNotFound) {
+				store := newTestStore(t, path)
+				if _, err := store.Get(server.URL, "alice"); !errors.Is(err, credential.ErrNotFound) {
 					t.Fatalf("logout kept the credential: %v", err)
 				}
 				if test.wantRequest && (len(requested) != 1 || requested[0] != "api_1") {
@@ -425,6 +402,41 @@ func TestExecute(t *testing.T) {
 		}
 	})
 
+	t.Run("logout reports server and local cleanup failures", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.yaml")
+		var revokeRequests int
+		server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			revokeRequests++
+			response.Write([]byte(`{"deleted_ids":[]}`))
+		}))
+		defer server.Close()
+		t.Setenv("SEADB_CONFIG", path)
+		saveTestLogin(t, path, server.URL, "encoded-key")
+
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(dir, 0o700)
+
+		exitCode, _, stderr := runCLI(t, binary, []string{"logout"})
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if exitCode != 1 {
+			t.Fatalf("unexpected logout exit code %d: %s", exitCode, stderr)
+		}
+		assertContainsAll(t, stderr, []string{
+			`SeaDB did not delete "api_1"`,
+			"API key api_1 was not revoked and must be deleted manually",
+			"clear login credential",
+			"clear login configuration",
+		})
+		if revokeRequests != 1 {
+			t.Fatalf("expected one revoke request, got %d", revokeRequests)
+		}
+	})
+
 	t.Run("login accepts credentials from options", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 			switch {
@@ -472,15 +484,8 @@ func TestExecute(t *testing.T) {
 		if cfg.Username != "alice" || cfg.KeyID != "api_1" {
 			t.Fatalf("login did not persist identity: %+v", cfg)
 		}
-		if err := credential.Initialize(
-			cfg.CredentialStore,
-			path,
-			cfg.Server,
-			cfg.Username,
-		); err != nil {
-			t.Fatal(err)
-		}
-		encoded, err := credential.Get()
+		store := newTestStore(t, path)
+		encoded, err := store.Get(cfg.Server, cfg.Username)
 		if err != nil || encoded != "encoded-key" {
 			t.Fatalf("unexpected stored credential %q: %v", encoded, err)
 		}
@@ -900,15 +905,8 @@ func TestExecute(t *testing.T) {
 				t.Setenv("SEADB_CONFIG", path)
 				saveTestLogin(t, path, server, "")
 				if test.otherUsername != "" {
-					if err := credential.Initialize(
-						credential.StoreFile,
-						path,
-						server,
-						test.otherUsername,
-					); err != nil {
-						t.Fatal(err)
-					}
-					if err := credential.Set("encoded-key"); err != nil {
+					store := newTestStore(t, path)
+					if err := store.Set(server, test.otherUsername, "encoded-key"); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -962,6 +960,70 @@ func TestExecute(t *testing.T) {
 			if exitCode != 2 {
 				t.Fatalf("unexpected exit code %d for %v", exitCode, args)
 			}
+		}
+	})
+
+	t.Run("an unusable config file only blocks commands that read it", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte("server: [oops\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("SEADB_CONFIG", path)
+
+		for _, args := range [][]string{
+			{"set-config"},
+			{"logout", "--bogus"},
+			{"logout", "extra"},
+			{"base", "list", "--scope", "invalid"},
+			{"base", "stats", "not-a-uuid"},
+		} {
+			if exitCode, _, _ := runCLI(t, binary, args); exitCode != 2 {
+				t.Fatalf("unexpected exit code %d for %v", exitCode, args)
+			}
+		}
+
+		for _, args := range [][]string{
+			{"--help"},
+			{"login", "--help"},
+			{"help", "logout"},
+			{"completion", "bash"},
+		} {
+			if exitCode, _, stderr := runCLI(t, binary, args); exitCode != 0 {
+				t.Fatalf("unexpected exit code %d for %v: %s", exitCode, args, stderr)
+			}
+		}
+
+		exitCode, _, stderr := runCLI(t, binary, []string{"logout"})
+		if exitCode != 1 {
+			t.Fatalf("unexpected logout exit code %d: %s", exitCode, stderr)
+		}
+		assertContainsAll(t, stderr, []string{"parse config file"})
+	})
+
+	t.Run("a help flag value is not a help request", func(t *testing.T) {
+		t.Setenv("SEADB_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
+		for _, test := range []struct {
+			args      []string
+			wantError string
+		}{
+			{
+				args:      []string{"login", "-u", "--help", "-p", "secret"},
+				wantError: "server URL is required",
+			},
+			{
+				args: []string{
+					"sql",
+					"--base", "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b",
+					"-e", "--help",
+				},
+				wantError: "not logged in",
+			},
+		} {
+			exitCode, _, stderr := runCLI(t, binary, test.args)
+			if exitCode != 1 {
+				t.Fatalf("unexpected exit code %d for %v: %s", exitCode, test.args, stderr)
+			}
+			assertContainsAll(t, stderr, []string{test.wantError})
 		}
 	})
 }
@@ -1027,19 +1089,21 @@ func saveTestLogin(
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := credential.Initialize(
-		cfg.CredentialStore,
-		path,
-		cfg.Server,
-		cfg.Username,
-	); err != nil {
-		t.Fatal(err)
-	}
 	if encoded != "" {
-		if err := credential.Set(encoded); err != nil {
+		store := newTestStore(t, path)
+		if err := store.Set(cfg.Server, cfg.Username, encoded); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+func newTestStore(t *testing.T, configPath string) credential.Store {
+	t.Helper()
+	store, err := credential.NewStore(credential.StoreFile, configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
 }
 
 func testCredentialPath(configPath string) string {
