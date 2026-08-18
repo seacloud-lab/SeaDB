@@ -163,24 +163,25 @@ type Base struct {
 
 	ID string
 
-	// TemplateBase is the source of table metadata for a template-bound base.
-	// Such bases persist only local index state and template table-ID records;
-	// table definitions, columns, and row schemas are read from TemplateBase.
-	// If TemplateBase is nil, this base can be either a template base or a base without template.
-	// Use base.IsTemplate() to tell between the two cases
+	// TemplateBase is the template base that this base is bound to. For a
+	// template-bound base, shared metadata (columns, row schema, and index
+	// definitions) is read from TemplateBase, while the bound base persists only
+	// its local state (table name, table id, template table id, indexes, and CustomColumns).
+	// It is nil for a template base itself and for an ordinary base without a
+	// template. use base.IsTemplate() to tell those two apart.
 	TemplateBase *Base
 
-	// tableCahe caches table metadata in memory.
-	// As table metadata is rarely changed, this cache can effectively reduce the access time to table metadata from key-value storage.
-	// Return value types for link-formula columns are also calculated and cached in the table struct, to avoid duplicated calculation for return types.
-	// Because return value types for link-formula columns may change after its referred tables' column types change,
-	// we have to remove all tables from cache if any table's column types change in a base.
-	// If columns are added to or removed from a table, we only have to remove cache for that table.
+	// tableCacheByName and tableCacheByID cache loaded tables keyed by name and
+	// id respectively. Table metadata changes rarely, so this avoids repeated
+	// reads from the key-value store. For a template-bound table the cached entry
+	// holds the merged view (template columns already overlaid), so it must be
+	// treated as read-only: to modify a table, fetch a fresh copy with
+	// GetTableByID/GetTableByName (skipCache=true) instead of mutating the cached
+	// object in place. Both maps are guarded by tableCacheLock.
 	tableCacheByName map[string]*Table
-	// The table in the cache cannot be modified directly.
-	// If you need to modify it, you need to obtain an independent copy through function GetTableByID
-	// and then replace it with the cache
-	tableCacheByID map[string]*Table
+	tableCacheByID   map[string]*Table
+
+	tableCacheLock sync.Mutex
 
 	meta *BaseMeta
 }

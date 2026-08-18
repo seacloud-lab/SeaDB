@@ -464,7 +464,9 @@ func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 		}
 	} else {
 		var ok bool
+		base.tableCacheLock.Lock()
 		table, ok = base.tableCacheByName[name]
+		base.tableCacheLock.Unlock()
 		if ok {
 			return table, nil
 		}
@@ -491,8 +493,10 @@ func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 		return nil, err
 	}
 
+	base.tableCacheLock.Lock()
 	base.tableCacheByName[name] = table
 	base.tableCacheByID[tableId] = table
+	base.tableCacheLock.Unlock()
 
 	return table, nil
 }
@@ -558,7 +562,9 @@ func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 		}
 	} else {
 		var ok bool
+		base.tableCacheLock.Lock()
 		table, ok = base.tableCacheByID[id]
+		base.tableCacheLock.Unlock()
 		if ok {
 			return table, nil
 		}
@@ -584,8 +590,10 @@ func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 		return nil, err
 	}
 
+	base.tableCacheLock.Lock()
 	base.tableCacheByName[table.Name] = table
 	base.tableCacheByID[id] = table
+	base.tableCacheLock.Unlock()
 
 	return table, nil
 }
