@@ -1063,9 +1063,15 @@ func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
 	table.Columns = make([]*sqltypes.Column, len(templateTable.Columns))
 	for i, templateColumn := range templateTable.Columns {
 		column := *templateColumn
-		column.Data = maps.Clone(templateColumn.Data)
+		columnData, ok := templateColumn.Data.(map[string]any)
+		if ok {
+			column.Data = maps.Clone(columnData)
+		}
 		if localColumn, ok := localColumns[templateColumn.Key]; ok && localColumn.Data != nil {
-			column.Data = maps.Clone(localColumn.Data)
+			columnData, ok := localColumn.Data.(map[string]any)
+			if ok {
+				column.Data = maps.Clone(columnData)
+			}
 		}
 		table.Columns[i] = &column
 	}
