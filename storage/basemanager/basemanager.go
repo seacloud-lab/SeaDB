@@ -709,17 +709,21 @@ func (base *Base) removeTrashMetadata(objs *TrashObjects) error {
 			continue
 		}
 
+		t, err := base.readTableByID(table.Id, nil)
+		if err != nil {
+			return fmt.Errorf("failed to get table %s: %w", table.Id, err)
+		}
 		var indexes []string
-		for _, indexID := range table.DeletedIndexes {
+		for _, indexID := range t.DeletedIndexes {
 			if !slices.Contains(objs.indexIDs, indexID) {
 				indexes = append(indexes, indexID)
 			}
 		}
-		table.DeletedIndexes = indexes
+		t.DeletedIndexes = indexes
 
-		err = table.SaveMetadata(false)
+		err = t.SaveMetadata(false)
 		if err != nil {
-			return fmt.Errorf("failed to save metadata for table %s: %w", table.Name, err)
+			return fmt.Errorf("failed to save metadata for table %s: %w", t.Name, err)
 		}
 	}
 

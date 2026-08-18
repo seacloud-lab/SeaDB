@@ -408,7 +408,7 @@ func (table *Table) UpdateColumnOption(columnKey, columnName, optionId, optionNa
 // saveColumnDataOverride persists only a bound table's explicitly customized
 // column data, leaving all other column definitions owned by the template.
 func (table *Table) saveColumnDataOverride(column *sqltypes.Column) error {
-	t, err := table.Base.getTableByID(table.Id, true, nil)
+	t, err := table.Base.readTableByID(table.Id, nil)
 	if err != nil {
 		return err
 	}

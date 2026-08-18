@@ -180,7 +180,7 @@ func (base *Base) CreateTable(tableName string) (string, error) {
 
 // CreateTableFromTemplate creates a local table whose shared column metadata
 // is sourced from a table in this base's configured template.
-func (base *Base) CreateTableFromTemplate(tableName, templateTableName string) (string, error) {
+func (base *Base) CreateTableFromTemplate(ctx context.Context, tableName, templateTableName string) (string, error) {
 	if base.TemplateBase == nil {
 		return "", ErrTemplateTableNotAvailable
 	}
@@ -200,6 +200,8 @@ func (base *Base) CreateTableFromTemplate(tableName, templateTableName string) (
 	if err != nil {
 		return "", err
 	}
+
+	base.UpgradeBaseFromTemplate()
 
 	return tableID, nil
 }
@@ -419,9 +421,9 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 
 func (base *Base) getTableByIdOrName(tableId, tableName string, skipCache bool, tx fkv.Txn) (*Table, error) {
 	if tableId != "" {
-		return base.GetTableByID(tableId, skipCache, tx)
+		return base.getTableByID(tableId, skipCache, tx)
 	} else if tableName != "" {
-		return base.GetTableByName(tableName, skipCache, tx)
+		return base.getTableByName(tableName, skipCache, tx)
 	}
 	return nil, fmt.Errorf("invalid table_id and table_name")
 }
@@ -436,7 +438,8 @@ func (base *Base) GetTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 	} else if table.IsDeleted {
 		return nil, ErrTableNotExist
 	}
-	return base.applyTemplateMetadata(table)
+
+	return table, nil
 }
 
 // getTableByName is the internal function for GetTableByName.
@@ -477,7 +480,7 @@ func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 	base.tableCacheByName[name] = table
 	base.tableCacheByID[tableId] = table
 
-	return table, nil
+	return base.applyTemplateMetadata(table)
 }
 
 func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
@@ -524,7 +527,8 @@ func (base *Base) GetTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 	} else if table.IsDeleted {
 		return nil, ErrTableNotExist
 	}
-	return base.applyTemplateMetadata(table)
+
+	return table, nil
 }
 
 // getTableByID is the internal function for GetTableByID.
@@ -564,8 +568,7 @@ func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 	base.tableCacheByName[table.Name] = table
 	base.tableCacheByID[id] = table
 
-	return table, nil
-
+	return base.applyTemplateMetadata(table)
 }
 
 func (base *Base) readTableByID(id string, tx fkv.Txn) (*Table, error) {
@@ -1085,8 +1088,9 @@ func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
 	table.Columns = make([]*sqltypes.Column, len(templateTable.Columns))
 	for i, templateColumn := range templateTable.Columns {
 		column := *templateColumn
+		column.Data = maps.Clone(templateColumn.Data)
 		if localColumn, ok := localColumns[templateColumn.Key]; ok && localColumn.Data != nil {
-			column.Data = localColumn.Data
+			column.Data = maps.Clone(localColumn.Data)
 		}
 		table.Columns[i] = &column
 	}

@@ -36,7 +36,7 @@ func TestBoundBaseSupportsLocalAndTemplateBoundTables(t *testing.T) {
 	}
 	defer boundBase.Close()
 
-	boundTableID, err := boundBase.CreateTableFromTemplate("local_name", "template_table")
+	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_name", "template_table")
 	if err != nil {
 		t.Fatalf("failed to create template-bound table: %v", err)
 	}
