@@ -10,6 +10,77 @@ import (
 	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
+func TestBoundTableReceivesTemplateIndexes(t *testing.T) {
+	ctx := context.Background()
+	templateBaseID := uuid.NewString()
+	boundBaseID := uuid.NewString()
+	defer fkv.DropBase(templateBaseID)
+	defer fkv.DropBase(boundBaseID)
+
+	templateBase, err := CreateBase(ctx, templateBaseID, &fkv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
+	if err != nil {
+		t.Fatalf("failed to create template base: %v", err)
+	}
+	defer templateBase.Close()
+
+	templateTable := mustCreateTableWithColumns(t, templateBase, "template_table", []*sqltypes.Column{
+		{Name: "value", Type: "text"},
+	})
+	valueKey := templateTable.ColumnsByName["value"].Key
+
+	boundBase, err := CreateBase(ctx, boundBaseID, &fkv.TemplateInfo{
+		TemplateBaseID:  templateBaseID,
+		TemplateVersion: templateBase.TemplateVersion(),
+	})
+	if err != nil {
+		t.Fatalf("failed to create bound base: %v", err)
+	}
+	defer boundBase.Close()
+
+	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_name", "template_table")
+	if err != nil {
+		t.Fatalf("failed to create template-bound table: %v", err)
+	}
+
+	// Adding an index to the template table bumps the template version.
+	if err := templateTable.CreateIndex(ctx, true, []string{"value"}); err != nil {
+		t.Fatalf("failed to create index on template table: %v", err)
+	}
+
+	// Reconcile the bound base against the bumped template version.
+	if _, err := boundBase.UpgradeBaseFromTemplate(ctx); err != nil {
+		t.Fatalf("failed to upgrade bound base from template: %v", err)
+	}
+
+	boundTable, err := boundBase.GetTableByID(boundTableID, true, nil)
+	if err != nil {
+		t.Fatalf("failed to load template-bound table: %v", err)
+	}
+
+	if len(boundTable.DeletedIndexes) != 0 {
+		t.Fatalf("template index was recorded as deleted: %v", boundTable.DeletedIndexes)
+	}
+
+	found := false
+	for _, idx := range boundTable.Indexes {
+		if idx.IsPrimaryKey() {
+			continue
+		}
+		for _, key := range idx.ColumnKeys {
+			if key == valueKey {
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("bound table did not receive template index on column %q", "value")
+	}
+}
+
 func TestBoundBaseSupportsLocalAndTemplateBoundTables(t *testing.T) {
 	ctx := context.Background()
 	templateBaseID := uuid.NewString()
