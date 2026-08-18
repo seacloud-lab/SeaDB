@@ -63,6 +63,12 @@ type Table struct {
 	// call initializeColumns() after the Columns structure updated
 	Columns []*sqltypes.Column `json:"columns"`
 
+	//When a table uses a template, CustomColumns stores the columns whose data has been customized.
+	CustomColumns []*sqltypes.Column `json:"custom_columns,omitempty"`
+	// column key -> Custom Column.
+	// Only for convenience, don't need to persist to key-value store.
+	CustomColumnsByKey map[string]*sqltypes.Column `json:"-"`
+
 	// column key -> Column.
 	// Only for convenience, don't need to persist to key-value store.
 	ColumnsByKey map[string]*sqltypes.Column `json:"-"`
@@ -302,7 +308,7 @@ func (base *Base) DeleteTable(tableId, tableName string) error {
 	if base.IsTemplate() {
 		return ErrTemplateBaseTableCannotBeDeleted
 	}
-	table, err := base.readTableByIdOrName(tableId, tableName, nil)
+	table, err := base.getTableByIdOrName(tableId, tableName, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return nil
@@ -333,7 +339,7 @@ func (base *Base) UpdateTable(tableId, tableName, newTableName string) error {
 		return err
 	}
 
-	table, err := base.readTableByIdOrName(tableId, tableName, nil)
+	table, err := base.getTableByIdOrName(tableId, tableName, nil)
 	if err != nil {
 		return err
 	}
@@ -422,11 +428,11 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	return nil
 }
 
-func (base *Base) readTableByIdOrName(tableId, tableName string, tx fkv.Txn) (*Table, error) {
+func (base *Base) getTableByIdOrName(tableId, tableName string, tx fkv.Txn) (*Table, error) {
 	if tableId != "" {
-		return base.readTableByID(tableId, tx)
+		return base.GetTableByID(tableId, true, tx)
 	} else if tableName != "" {
-		return base.readTableByName(tableName, tx)
+		return base.GetTableByName(tableName, true, tx)
 	}
 	return nil, fmt.Errorf("invalid table_id and table_name")
 }
@@ -728,6 +734,9 @@ func (table *Table) initializeColumns() error {
 	)
 	table.ColumnsByName = sliceToMap(table.Columns,
 		func(col *sqltypes.Column) string { return col.Name },
+	)
+	table.CustomColumnsByKey = sliceToMap(table.CustomColumns,
+		func(col *sqltypes.Column) string { return col.Key },
 	)
 
 	// add builtin primary key column
@@ -1059,7 +1068,7 @@ func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
 		return nil, err
 	}
 
-	localColumns := table.ColumnsByKey
+	customColumns := table.CustomColumnsByKey
 	table.Columns = make([]*sqltypes.Column, len(templateTable.Columns))
 	for i, templateColumn := range templateTable.Columns {
 		column := *templateColumn
@@ -1067,8 +1076,8 @@ func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
 		if ok {
 			column.Data = maps.Clone(columnData)
 		}
-		if localColumn, ok := localColumns[templateColumn.Key]; ok && localColumn.Data != nil {
-			columnData, ok := localColumn.Data.(map[string]any)
+		if customColumn, ok := customColumns[templateColumn.Key]; ok && customColumn.Data != nil {
+			columnData, ok := customColumn.Data.(map[string]any)
 			if ok {
 				column.Data = maps.Clone(columnData)
 			}

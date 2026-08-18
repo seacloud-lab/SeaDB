@@ -168,7 +168,7 @@ func (table *Table) deleteIndexInternal(indexID string) error {
 	meta.Lock()
 	defer meta.Unlock()
 
-	t, err := table.Base.readTableByID(table.Id, nil)
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
@@ -432,7 +432,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 	meta.Lock()
 	defer meta.Unlock()
 
-	mergedTable, err := table.Base.getTableByID(table.Id, true, nil)
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
@@ -440,30 +440,24 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 	// If a column is deleted during index creation, record the index in the list of deleted indexes.
 	isDeleted := false
 	for _, columnKey := range index.ColumnKeys {
-		if _, ok := mergedTable.ColumnsByKey[columnKey]; !ok {
+		if _, ok := t.ColumnsByKey[columnKey]; !ok {
 			isDeleted = true
 			break
 		}
 	}
 
-	rawTable, err := table.Base.readTableByID(table.Id, nil)
-	if err != nil {
-		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
-	}
-
 	if isDeleted {
-		rawTable.DeletedIndexes = append(rawTable.DeletedIndexes, index.Id)
+		t.DeletedIndexes = append(t.DeletedIndexes, index.Id)
 	} else {
-		rawTable.Indexes[index.Id] = index
-		mergedTable.Indexes[index.Id] = index
+		t.Indexes[index.Id] = index
 	}
 
-	err = rawTable.SaveMetadata(false)
+	err = t.SaveMetadata(false)
 	if err != nil {
 		return fmt.Errorf("failed to save metadata: %w", err)
 	}
 
-	mergedTable.UpdateStats(true)
+	t.UpdateStats(true)
 
 	return nil
 }
