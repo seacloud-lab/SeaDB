@@ -201,7 +201,10 @@ func (base *Base) CreateTableFromTemplate(ctx context.Context, tableName, templa
 		return "", err
 	}
 
-	base.UpgradeBaseFromTemplate(ctx)
+	_, err = base.UpgradeBaseFromTemplate(ctx)
+	if err != nil {
+		log.Errorf("failed to upgrade table %s in base %s", tableName, base.ID)
+	}
 
 	return tableID, nil
 }

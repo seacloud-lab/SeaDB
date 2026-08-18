@@ -432,7 +432,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 	meta.Lock()
 	defer meta.Unlock()
 
-	t, err := table.Base.readTableByID(table.Id, nil)
+	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
@@ -446,6 +446,11 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 		}
 	}
 
+	t, err := table.Base.readTableByID(table.Id, nil)
+	if err != nil {
+		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
+	}
+
 	if isDeleted {
 		t.DeletedIndexes = append(t.DeletedIndexes, index.Id)
 	} else {
@@ -457,10 +462,6 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 		return fmt.Errorf("failed to save metadata: %w", err)
 	}
 
-	t, err = table.Base.GetTableByID(table.Id, true, nil)
-	if err != nil {
-		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
-	}
 	t.UpdateStats(true)
 
 	return nil
