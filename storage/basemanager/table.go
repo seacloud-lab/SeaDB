@@ -201,7 +201,7 @@ func (base *Base) CreateTableFromTemplate(ctx context.Context, tableName, templa
 		return "", err
 	}
 
-	base.UpgradeBaseFromTemplate()
+	base.UpgradeBaseFromTemplate(ctx)
 
 	return tableID, nil
 }
@@ -299,7 +299,7 @@ func (base *Base) DeleteTable(tableId, tableName string) error {
 	if base.IsTemplate() {
 		return ErrTemplateBaseTableCannotBeDeleted
 	}
-	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
+	table, err := base.readTableByIdOrName(tableId, tableName, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return nil
@@ -330,7 +330,7 @@ func (base *Base) UpdateTable(tableId, tableName, newTableName string) error {
 		return err
 	}
 
-	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
+	table, err := base.readTableByIdOrName(tableId, tableName, nil)
 	if err != nil {
 		return err
 	}
@@ -419,11 +419,11 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	return nil
 }
 
-func (base *Base) getTableByIdOrName(tableId, tableName string, skipCache bool, tx fkv.Txn) (*Table, error) {
+func (base *Base) readTableByIdOrName(tableId, tableName string, tx fkv.Txn) (*Table, error) {
 	if tableId != "" {
-		return base.getTableByID(tableId, skipCache, tx)
+		return base.readTableByID(tableId, tx)
 	} else if tableName != "" {
-		return base.getTableByName(tableName, skipCache, tx)
+		return base.readTableByName(tableName, tx)
 	}
 	return nil, fmt.Errorf("invalid table_id and table_name")
 }
@@ -477,10 +477,15 @@ func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 	base.meta.pkCacheMutex.Unlock()
 	table.pkCache = pkCache
 
+	table, err = base.applyTemplateMetadata(table)
+	if err != nil {
+		return nil, err
+	}
+
 	base.tableCacheByName[name] = table
 	base.tableCacheByID[tableId] = table
 
-	return base.applyTemplateMetadata(table)
+	return table, nil
 }
 
 func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
@@ -565,10 +570,15 @@ func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 	base.meta.pkCacheMutex.Unlock()
 	table.pkCache = pkCache
 
+	table, err = base.applyTemplateMetadata(table)
+	if err != nil {
+		return nil, err
+	}
+
 	base.tableCacheByName[table.Name] = table
 	base.tableCacheByID[id] = table
 
-	return base.applyTemplateMetadata(table)
+	return table, nil
 }
 
 func (base *Base) readTableByID(id string, tx fkv.Txn) (*Table, error) {
@@ -600,40 +610,6 @@ func (base *Base) readTableByID(id string, tx fkv.Txn) (*Table, error) {
 	return &table, nil
 }
 
-func initializeIndexKinds(table *Table) error {
-	needSaveColumnKinds := false
-	for _, index := range table.Indexes {
-		// checking for compatibility with old data and preventing other errors
-		if len(index.ColumnKinds) != len(index.ColumnKeys) {
-			index.ColumnKinds = make([]sqltypes.Kind, len(index.ColumnKeys))
-			needSaveColumnKinds = true
-		}
-		for i, key := range index.ColumnKeys {
-			if col, ok := table.ColumnsByKey[key]; ok {
-				if index.ColumnKinds[i] == 0 {
-					index.ColumnKinds[i] = col.Kind
-					needSaveColumnKinds = true
-				}
-			} else {
-				return fmt.Errorf("failed to find column: %v", key)
-			}
-		}
-	}
-	if needSaveColumnKinds {
-		value, err := sonic.Marshal(table)
-		if err != nil {
-			return fmt.Errorf("failed to marshal json: %w", err)
-		}
-
-		key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
-		if err := table.Base.kv.Set(key, value); err != nil {
-			return fmt.Errorf("failed to set pairs: %w", err)
-		}
-	}
-
-	return nil
-}
-
 func initializeTable(base *Base, table *Table, data []byte, tx fkv.Txn) error {
 	if table.Indexes == nil {
 		table.Indexes = make(map[string]*Index)
@@ -653,10 +629,6 @@ func initializeTable(base *Base, table *Table, data []byte, tx fkv.Txn) error {
 	}
 
 	table.initialzePrimaryKeyIndex()
-	err = initializeIndexKinds(table)
-	if err != nil {
-		return fmt.Errorf("failed to initialize index column kinds for table %s in base %s: %w", table.Id, base.ID, err)
-	}
 
 	if table.TemplateTableID == "" {
 		err = table.loadRowSchema(tx)
