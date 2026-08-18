@@ -106,8 +106,7 @@ func DefaultPath() (string, error) {
 	return resolvePath(filepath.Join(configDir, "seadb-cli", "seadb_cli.yaml"))
 }
 
-// Path returns the path selected by SEADB_CONFIG, or the default path when the
-// variable is unset.
+// Path returns the path selected by SEADB_CONFIG, or the default path when the variable is unset.
 func Path() (string, error) {
 	path := os.Getenv("SEADB_CONFIG")
 	if path == "" {
@@ -116,9 +115,7 @@ func Path() (string, error) {
 	return resolvePath(path)
 }
 
-// Initialize loads the process-wide configuration during CLI startup. A load
-// failure is reported by Active instead of here, so commands that never read
-// the configuration keep working with an unusable config file.
+// Initialize loads the process-wide configuration during CLI startup.
 func Initialize(path string) (Config, error) {
 	active, errActiveConfig = load(path)
 	return active, errActiveConfig
