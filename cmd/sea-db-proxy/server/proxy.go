@@ -14,6 +14,21 @@ import (
 	"github.com/gorilla/mux"
 )
 
+func pingAPI(w http.ResponseWriter, r *http.Request) *appError {
+	id, proxy, err := getAnyMemberProxy()
+	if err != nil {
+		return &appError{
+			Code:    http.StatusInternalServerError,
+			Message: "internal server error",
+			Error:   fmt.Errorf("failed to get member proxy: %w", err),
+		}
+	}
+
+	w.Header().Set("X-Cluster-Node-ID", strconv.Itoa(id))
+	proxy.ServeHTTP(w, r)
+	return nil
+}
+
 func managerAPI(w http.ResponseWriter, r *http.Request) *appError {
 	managerProxy.ServeHTTP(w, r)
 	return nil

@@ -148,7 +148,11 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}()
 		if err != nil {
 			w.WriteHeader(http.StatusForbidden)
-			w.Write([]byte("{\"error_message\":\"permission denied\"}"))
+			if auth.IsInvalidAPIKey(err) {
+				w.Write([]byte(`{"error_message":"invalid api key"}`))
+				return
+			}
+			w.Write([]byte(`{"error_message":"permission denied"}`))
 			return
 		}
 

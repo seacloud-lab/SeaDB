@@ -345,7 +345,7 @@ func (s *Store) GetAPIKey(ctx context.Context, keyID string) (*APIKeyInfo, error
 		return nil, err
 	}
 	if len(rows) == 0 {
-		return nil, errors.New("api key not found")
+		return nil, errAPIKeyNotFound
 	}
 
 	row := rows[0]

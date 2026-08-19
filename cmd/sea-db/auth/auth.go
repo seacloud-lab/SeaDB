@@ -21,6 +21,10 @@ var (
 	authStore        *Store
 	derivedHashGroup singleflight.Group
 	tokenVerifier    *TokenVerifier
+
+	errAPIKeyExpired  = errors.New("api key is expired")
+	errAPIKeyNotFound = errors.New("api key not found")
+	errInvalidAPIKey  = errors.New("invalid api key")
 )
 
 const (
@@ -97,7 +101,7 @@ func (apiKey *APIKeyAuth) Verify(ctx context.Context, baseID string) (*utils.Use
 		authCache.SetAPIKey(apiKey.KeyID, entry)
 	}
 	if entry.KeyExpireTime >= 0 && time.Now().Unix() > entry.KeyExpireTime {
-		return nil, false, errors.New("api key is expired")
+		return nil, false, errAPIKeyExpired
 	}
 	ok, err := verifyPassword(entry.UserName, apiKey.Key, entry.Key)
 	if err != nil {
@@ -167,7 +171,7 @@ func Verify(ctx context.Context, token, baseID string, supportJWT bool) (*utils.
 		case *BasicAuth:
 			return nil, errors.New("invalid password")
 		case *APIKeyAuth:
-			return nil, errors.New("invalid api key")
+			return nil, errInvalidAPIKey
 		case *JWTAuth:
 			return nil, errors.New("invalid jwt token")
 		}
@@ -199,6 +203,14 @@ func Verify(ctx context.Context, token, baseID string, supportJWT bool) (*utils.
 	return userInfo, nil
 }
 
+// IsInvalidAPIKey reports whether the presented API key can no longer be used,
+// so the caller has to obtain a new one instead of retrying.
+func IsInvalidAPIKey(err error) bool {
+	return errors.Is(err, errAPIKeyExpired) ||
+		errors.Is(err, errAPIKeyNotFound) ||
+		errors.Is(err, errInvalidAPIKey)
+}
+
 func parseAuthorizationHeader(header string) (Auth, error) {
 	if header == "" {
 		return nil, errors.New("missing authorization header")
@@ -207,7 +219,7 @@ func parseAuthorizationHeader(header string) (Auth, error) {
 		payload := strings.TrimSpace(strings.TrimPrefix(header, "Basic "))
 		decoded, err := base64.StdEncoding.DecodeString(payload)
 		if err != nil {
-			return nil, err
+			return nil, errors.New("invalid basic auth")
 		}
 		parts := strings.SplitN(string(decoded), ":", 2)
 		if len(parts) != 2 {
@@ -219,14 +231,14 @@ func parseAuthorizationHeader(header string) (Auth, error) {
 		payload := strings.TrimSpace(strings.TrimPrefix(header, "ApiKey "))
 		decoded, err := base64.RawURLEncoding.DecodeString(payload)
 		if err != nil {
-			return nil, err
+			return nil, errInvalidAPIKey
 		}
 		parts := strings.SplitN(string(decoded), ":", 2)
 		if len(parts) != 2 {
-			return nil, errors.New("invalid api key")
+			return nil, errInvalidAPIKey
 		}
 		if parts[0] == "" || parts[1] == "" {
-			return nil, errors.New("invalid api key")
+			return nil, errInvalidAPIKey
 		}
 		return &APIKeyAuth{KeyID: parts[0], Key: parts[1]}, nil
 	}
