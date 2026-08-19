@@ -456,6 +456,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 	if err != nil {
 		return fmt.Errorf("failed to save metadata: %w", err)
 	}
+
 	t.UpdateStats(true)
 
 	return nil

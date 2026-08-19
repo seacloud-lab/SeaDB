@@ -67,7 +67,7 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	var tableId string
 	if req.TemplateTableName != "" {
-		tableId, err = base.CreateTableFromTemplate(req.TableName, req.TemplateTableName)
+		tableId, err = base.CreateTableFromTemplate(r.Context(), req.TableName, req.TemplateTableName)
 	} else {
 		tableId, err = base.CreateTable(req.TableName)
 	}

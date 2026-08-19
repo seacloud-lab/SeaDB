@@ -63,6 +63,12 @@ type Table struct {
 	// call initializeColumns() after the Columns structure updated
 	Columns []*sqltypes.Column `json:"columns"`
 
+	//When a table uses a template, CustomColumns stores the columns whose data has been customized.
+	CustomColumns []*sqltypes.Column `json:"custom_columns,omitempty"`
+	// column key -> Custom Column.
+	// Only for convenience, don't need to persist to key-value store.
+	CustomColumnsByKey map[string]*sqltypes.Column `json:"-"`
+
 	// column key -> Column.
 	// Only for convenience, don't need to persist to key-value store.
 	ColumnsByKey map[string]*sqltypes.Column `json:"-"`
@@ -180,7 +186,7 @@ func (base *Base) CreateTable(tableName string) (string, error) {
 
 // CreateTableFromTemplate creates a local table whose shared column metadata
 // is sourced from a table in this base's configured template.
-func (base *Base) CreateTableFromTemplate(tableName, templateTableName string) (string, error) {
+func (base *Base) CreateTableFromTemplate(ctx context.Context, tableName, templateTableName string) (string, error) {
 	if base.TemplateBase == nil {
 		return "", ErrTemplateTableNotAvailable
 	}
@@ -199,6 +205,11 @@ func (base *Base) CreateTableFromTemplate(tableName, templateTableName string) (
 	tableID, err := base.CreateTableWithColumns(tableName, templateTable.Id, nil)
 	if err != nil {
 		return "", err
+	}
+
+	_, err = base.UpgradeBaseFromTemplate(ctx)
+	if err != nil {
+		log.Errorf("failed to upgrade table %s in base %s", tableName, base.ID)
 	}
 
 	return tableID, nil
@@ -297,7 +308,7 @@ func (base *Base) DeleteTable(tableId, tableName string) error {
 	if base.IsTemplate() {
 		return ErrTemplateBaseTableCannotBeDeleted
 	}
-	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
+	table, err := base.getTableByIdOrName(tableId, tableName, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return nil
@@ -328,7 +339,7 @@ func (base *Base) UpdateTable(tableId, tableName, newTableName string) error {
 		return err
 	}
 
-	table, err := base.getTableByIdOrName(tableId, tableName, true, nil)
+	table, err := base.getTableByIdOrName(tableId, tableName, nil)
 	if err != nil {
 		return err
 	}
@@ -417,11 +428,11 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	return nil
 }
 
-func (base *Base) getTableByIdOrName(tableId, tableName string, skipCache bool, tx fkv.Txn) (*Table, error) {
+func (base *Base) getTableByIdOrName(tableId, tableName string, tx fkv.Txn) (*Table, error) {
 	if tableId != "" {
-		return base.GetTableByID(tableId, skipCache, tx)
+		return base.GetTableByID(tableId, true, tx)
 	} else if tableName != "" {
-		return base.GetTableByName(tableName, skipCache, tx)
+		return base.GetTableByName(tableName, true, tx)
 	}
 	return nil, fmt.Errorf("invalid table_id and table_name")
 }
@@ -436,7 +447,8 @@ func (base *Base) GetTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 	} else if table.IsDeleted {
 		return nil, ErrTableNotExist
 	}
-	return base.applyTemplateMetadata(table)
+
+	return table, nil
 }
 
 // getTableByName is the internal function for GetTableByName.
@@ -452,7 +464,9 @@ func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 		}
 	} else {
 		var ok bool
+		base.tableCacheLock.Lock()
 		table, ok = base.tableCacheByName[name]
+		base.tableCacheLock.Unlock()
 		if ok {
 			return table, nil
 		}
@@ -474,8 +488,15 @@ func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 	base.meta.pkCacheMutex.Unlock()
 	table.pkCache = pkCache
 
+	table, err = base.applyTemplateMetadata(table)
+	if err != nil {
+		return nil, err
+	}
+
+	base.tableCacheLock.Lock()
 	base.tableCacheByName[name] = table
 	base.tableCacheByID[tableId] = table
+	base.tableCacheLock.Unlock()
 
 	return table, nil
 }
@@ -524,7 +545,8 @@ func (base *Base) GetTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 	} else if table.IsDeleted {
 		return nil, ErrTableNotExist
 	}
-	return base.applyTemplateMetadata(table)
+
+	return table, nil
 }
 
 // getTableByID is the internal function for GetTableByID.
@@ -540,7 +562,9 @@ func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 		}
 	} else {
 		var ok bool
+		base.tableCacheLock.Lock()
 		table, ok = base.tableCacheByID[id]
+		base.tableCacheLock.Unlock()
 		if ok {
 			return table, nil
 		}
@@ -561,11 +585,17 @@ func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 	base.meta.pkCacheMutex.Unlock()
 	table.pkCache = pkCache
 
+	table, err = base.applyTemplateMetadata(table)
+	if err != nil {
+		return nil, err
+	}
+
+	base.tableCacheLock.Lock()
 	base.tableCacheByName[table.Name] = table
 	base.tableCacheByID[id] = table
+	base.tableCacheLock.Unlock()
 
 	return table, nil
-
 }
 
 func (base *Base) readTableByID(id string, tx fkv.Txn) (*Table, error) {
@@ -597,40 +627,6 @@ func (base *Base) readTableByID(id string, tx fkv.Txn) (*Table, error) {
 	return &table, nil
 }
 
-func initializeIndexKinds(table *Table) error {
-	needSaveColumnKinds := false
-	for _, index := range table.Indexes {
-		// checking for compatibility with old data and preventing other errors
-		if len(index.ColumnKinds) != len(index.ColumnKeys) {
-			index.ColumnKinds = make([]sqltypes.Kind, len(index.ColumnKeys))
-			needSaveColumnKinds = true
-		}
-		for i, key := range index.ColumnKeys {
-			if col, ok := table.ColumnsByKey[key]; ok {
-				if index.ColumnKinds[i] == 0 {
-					index.ColumnKinds[i] = col.Kind
-					needSaveColumnKinds = true
-				}
-			} else {
-				return fmt.Errorf("failed to find column: %v", key)
-			}
-		}
-	}
-	if needSaveColumnKinds {
-		value, err := sonic.Marshal(table)
-		if err != nil {
-			return fmt.Errorf("failed to marshal json: %w", err)
-		}
-
-		key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
-		if err := table.Base.kv.Set(key, value); err != nil {
-			return fmt.Errorf("failed to set pairs: %w", err)
-		}
-	}
-
-	return nil
-}
-
 func initializeTable(base *Base, table *Table, data []byte, tx fkv.Txn) error {
 	if table.Indexes == nil {
 		table.Indexes = make(map[string]*Index)
@@ -650,10 +646,6 @@ func initializeTable(base *Base, table *Table, data []byte, tx fkv.Txn) error {
 	}
 
 	table.initialzePrimaryKeyIndex()
-	err = initializeIndexKinds(table)
-	if err != nil {
-		return fmt.Errorf("failed to initialize index column kinds for table %s in base %s: %w", table.Id, base.ID, err)
-	}
 
 	if table.TemplateTableID == "" {
 		err = table.loadRowSchema(tx)
@@ -750,6 +742,9 @@ func (table *Table) initializeColumns() error {
 	)
 	table.ColumnsByName = sliceToMap(table.Columns,
 		func(col *sqltypes.Column) string { return col.Name },
+	)
+	table.CustomColumnsByKey = sliceToMap(table.CustomColumns,
+		func(col *sqltypes.Column) string { return col.Key },
 	)
 
 	// add builtin primary key column
@@ -1081,12 +1076,19 @@ func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
 		return nil, err
 	}
 
-	localColumns := table.ColumnsByKey
+	customColumns := table.CustomColumnsByKey
 	table.Columns = make([]*sqltypes.Column, len(templateTable.Columns))
 	for i, templateColumn := range templateTable.Columns {
 		column := *templateColumn
-		if localColumn, ok := localColumns[templateColumn.Key]; ok && localColumn.Data != nil {
-			column.Data = localColumn.Data
+		columnData, ok := templateColumn.Data.(map[string]any)
+		if ok {
+			column.Data = maps.Clone(columnData)
+		}
+		if customColumn, ok := customColumns[templateColumn.Key]; ok && customColumn.Data != nil {
+			columnData, ok := customColumn.Data.(map[string]any)
+			if ok {
+				column.Data = maps.Clone(columnData)
+			}
 		}
 		table.Columns[i] = &column
 	}

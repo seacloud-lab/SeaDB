@@ -79,7 +79,7 @@ func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int64, error) {
 		if baseTable.TemplateTableID == "" {
 			continue
 		}
-		templateTable, err := templateBase.GetTableByID(baseTable.TemplateTableID, false, nil)
+		templateTable, err := templateBase.GetTableByID(baseTable.TemplateTableID, true, nil)
 		if errors.Is(err, ErrTableNotExist) {
 			log.Warnf("template table %s no longer exists for base %s table %s", baseTable.TemplateTableID, base.ID, baseTable.Name)
 			continue

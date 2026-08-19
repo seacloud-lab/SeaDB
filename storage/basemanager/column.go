@@ -413,7 +413,7 @@ func (table *Table) saveColumnDataOverride(column *sqltypes.Column) error {
 		return err
 	}
 
-	for _, localColumn := range t.Columns {
+	for _, localColumn := range t.CustomColumns {
 		if localColumn.Key == column.Key {
 			localColumn.Name = column.Name
 			localColumn.Data = column.Data
@@ -422,7 +422,7 @@ func (table *Table) saveColumnDataOverride(column *sqltypes.Column) error {
 	}
 
 	override := *column
-	t.Columns = append(t.Columns, &override)
+	t.CustomColumns = append(t.CustomColumns, &override)
 	return t.SaveMetadata(false)
 }
 
