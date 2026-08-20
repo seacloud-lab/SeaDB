@@ -15,9 +15,10 @@ import (
 const importExportBaseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
 
 type importReceivedMetadata struct {
-	BaseID       string `json:"base_id"`
-	TemplateName string `json:"template_name"`
-	Tables       []struct {
+	BaseID             string `json:"base_id"`
+	ExportTemplateName string `json:"export_template_name"`
+	ImportTemplateName string `json:"import_template_name"`
+	Tables             []struct {
 		Name              string `json:"name"`
 		TemplateTableName string `json:"template_table_name"`
 	} `json:"tables"`
@@ -25,7 +26,7 @@ type importReceivedMetadata struct {
 }
 
 func TestExportCommand(t *testing.T) {
-	const exportBody = `{"metadata":{"base_id":"` + importExportBaseID + `","template_name":"template1","tables":[]}}` + "\n" +
+	const exportBody = `{"metadata":{"base_id":"` + importExportBaseID + `","export_template_name":"template1","import_template_name":"","tables":[]}}` + "\n" +
 		`{"table":"Table1"}` + "\n" +
 		`{"row":{"_pk":1,"name":"Alice"}}` + "\n"
 
@@ -74,40 +75,42 @@ func TestExportCommand(t *testing.T) {
 
 func TestImportCommand(t *testing.T) {
 	const newBaseID = "f4c9b7a3-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
-	const dumpBody = `{"metadata":{"base_id":"source-base","template_name":"template1","tables":[{"name":"Table1","template_table_name":"template_table1","columns":[],"indexes":[]}]}}` + "\n" +
+	const dumpBody = `{"metadata":{"base_id":"source-base","export_template_name":"template1","import_template_name":"","tables":[{"name":"Table1","template_table_name":"template_table1","columns":[],"indexes":[]}]}}` + "\n" +
 		`{"table":"Table1"}` + "\n" +
 		`{"row":{"_pk":1,"name":"Alice"}}` + "\n"
 
 	tests := []struct {
-		name             string
-		extraArgs        []string
-		wantTemplateName string
-		wantTableTmpl    string
-		wantMapping      bool
+		name                   string
+		extraArgs              []string
+		wantExportTemplateName string
+		wantImportTemplateName string
+		wantTableTmpl          string
+		wantMapping            bool
 	}{
 		{
-			name:             "roundtrip",
-			wantTemplateName: "template1",
-			wantTableTmpl:    "template_table1",
+			name:                   "roundtrip",
+			wantExportTemplateName: "template1",
+			wantTableTmpl:          "template_table1",
 		},
 		{
-			name:             "override template name",
-			extraArgs:        []string{"--template-name", "template2"},
-			wantTemplateName: "template2",
-			wantTableTmpl:    "template_table1",
+			name:                   "set matching template name",
+			extraArgs:              []string{"--template-name", "template1"},
+			wantExportTemplateName: "template1",
+			wantImportTemplateName: "template1",
+			wantTableTmpl:          "template_table1",
 		},
 		{
-			name:             "skip template",
-			extraArgs:        []string{"--skip-template"},
-			wantTemplateName: "",
-			wantTableTmpl:    "",
+			name:                   "skip template",
+			extraArgs:              []string{"--skip-template"},
+			wantExportTemplateName: "",
+			wantTableTmpl:          "",
 		},
 		{
-			name:             "table templates mapping",
-			extraArgs:        []string{"--table-templates"},
-			wantTemplateName: "template1",
-			wantTableTmpl:    "template_table1",
-			wantMapping:      true,
+			name:                   "table templates mapping",
+			extraArgs:              []string{"--table-templates"},
+			wantExportTemplateName: "template1",
+			wantTableTmpl:          "template_table1",
+			wantMapping:            true,
 		},
 	}
 
@@ -185,8 +188,11 @@ func TestImportCommand(t *testing.T) {
 
 			receivedMu.Lock()
 			defer receivedMu.Unlock()
-			if received.TemplateName != test.wantTemplateName {
-				t.Fatalf("unexpected template name %q, want %q", received.TemplateName, test.wantTemplateName)
+			if received.ExportTemplateName != test.wantExportTemplateName {
+				t.Fatalf("unexpected exported template name %q, want %q", received.ExportTemplateName, test.wantExportTemplateName)
+			}
+			if received.ImportTemplateName != test.wantImportTemplateName {
+				t.Fatalf("unexpected imported template name %q, want %q", received.ImportTemplateName, test.wantImportTemplateName)
 			}
 			if len(received.Tables) != 1 || received.Tables[0].TemplateTableName != test.wantTableTmpl {
 				t.Fatalf("unexpected table template %+v, want %q", received.Tables, test.wantTableTmpl)

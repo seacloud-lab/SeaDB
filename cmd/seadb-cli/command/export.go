@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
 
@@ -40,7 +39,7 @@ func newExportCommand(options *ConnectionOptions, output io.Writer) *cobra.Comma
 			if err != nil {
 				return err
 			}
-			return runExport(command.Context(), output, parsedBaseID.String(), outputDir, timeout)
+			return runExport(command.Context(), output, baseID, outputDir, timeout)
 		},
 	}
 	command.Flags().StringVar(&baseID, "base-id", "", "source base id")
