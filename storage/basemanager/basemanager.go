@@ -693,24 +693,25 @@ func (base *Base) removeTrashMetadata(objs *TrashObjects) error {
 	if err != nil {
 		return fmt.Errorf("failed to get tables: %w", err)
 	}
-	bw := base.NewBatchWriter()
+	batch := base.NewBatch()
+	defer batch.Close()
 
 	for _, table := range tables {
 		if slices.Contains(objs.tableIDs, table.Id) {
 			prefix := append([]byte{tableKeyFlag}, table.Id...)
-			bw.Delete(prefix)
+			batch.Delete(prefix)
 
 			key := new(bytes.Buffer)
 			key.WriteByte(rowSchemaFlag)
 			key.WriteString(table.Id)
 			key.WriteString("schema_next_field_number")
-			bw.Delete(key.Bytes())
+			batch.Delete(key.Bytes())
 
 			key = new(bytes.Buffer)
 			key.WriteByte(rowSchemaFlag)
 			key.WriteString(table.Id)
 			key.WriteString("schema_descriptor")
-			bw.Delete(key.Bytes())
+			batch.Delete(key.Bytes())
 			continue
 		}
 
@@ -728,7 +729,7 @@ func (base *Base) removeTrashMetadata(objs *TrashObjects) error {
 		}
 	}
 
-	err = bw.Commit()
+	err = batch.Commit()
 	if err != nil {
 		return fmt.Errorf("failed to commit: %w", err)
 	}

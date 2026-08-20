@@ -378,7 +378,8 @@ func (base *Base) NewTable(tableID, tableName string, dtableFormatVersion int) (
 }
 
 func (table *Table) SaveMetadata(saveRowSchema bool) error {
-	bw := table.Base.NewBatchWriter()
+	batch := table.Base.NewBatch()
+	defer batch.Close()
 
 	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
 
@@ -386,7 +387,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
-	bw.Set(key, value)
+	batch.Set(key, value)
 
 	if table.TemplateTableID == "" && saveRowSchema {
 		buf := make([]byte, 8)
@@ -395,7 +396,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 		key.WriteByte(rowSchemaFlag)
 		key.WriteString(table.Id)
 		key.WriteString("schema_next_field_number")
-		bw.Set(key.Bytes(), buf)
+		batch.Set(key.Bytes(), buf)
 
 		fileDescProto := protodesc.ToFileDescriptorProto(table.rowSchema)
 		// The first MessageType stores the metadata of the row schema.
@@ -410,10 +411,10 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 		key.WriteByte(rowSchemaFlag)
 		key.WriteString(table.Id)
 		key.WriteString("schema_descriptor")
-		bw.Set(key.Bytes(), data)
+		batch.Set(key.Bytes(), data)
 	}
 
-	if err := bw.Commit(); err != nil {
+	if err := batch.Commit(); err != nil {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
 

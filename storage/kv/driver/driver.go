@@ -66,6 +66,7 @@ type WTX interface {
 }
 
 type Batch interface {
+	Close()
 	Set(key, val []byte)
 	Delete(key []byte)
 	Commit() error

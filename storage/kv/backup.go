@@ -1,11 +1,14 @@
-package fkv
+package kv
 
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"math"
+
+	"github.com/seafileltd/sea-db/storage/kv/driver"
 
 	"google.golang.org/protobuf/encoding/protowire"
 )
@@ -25,19 +28,14 @@ var (
 	backupMagic = []byte("B7FBE3D1")
 )
 
-func (fkv *FKV) Backup(w io.Writer) (uint64, error) {
-	version, err := fkv.MaxVersion()
-	if err != nil {
-		return 0, err
-	}
-
+func (base *KVBase) Backup(w io.Writer) error {
 	buf := bufio.NewWriter(w)
 	buf.Write(backupMagic)
 	buf.Write(protowire.AppendFixed64(nil, backupFormat))
 
-	err = fkv.backupData(buf)
+	err := base.backupData(buf)
 	if err != nil {
-		return 0, err
+		return err
 	}
 
 	// Write the end of the backup file.
@@ -48,22 +46,21 @@ func (fkv *FKV) Backup(w io.Writer) (uint64, error) {
 
 	err = buf.Flush()
 	if err != nil {
-		return 0, err
+		return err
 	}
 
-	return version, nil
+	return nil
 }
 
-func (fkv *FKV) backupData(w io.Writer) error {
-	rtx, err := fkv.NewRTX()
+func (base *KVBase) backupData(w io.Writer) error {
+	rtx, err := base.NewRTX()
 	if err != nil {
 		return err
 	}
 	defer rtx.Close()
 
-	it := fkv.Scan(nil, nil, false, rtx)
-
 	var buf []byte
+	it := rtx.Scan(nil, nil, false)
 	for key, val := range it.Range() {
 		buf = buf[:0]
 		buf = protowire.AppendBytes(buf, key)
@@ -100,20 +97,22 @@ func Restore(baseID string, r io.Reader) error {
 		return fmt.Errorf("unknown backup format")
 	}
 
-	kv, err := Open(baseID, true)
+	base, err := backend.OpenBase(baseID)
+	if errors.Is(err, ErrBaseNotFound) {
+		// continue
+	} else if err != nil {
+		return err
+	} else {
+		base.Close()
+		return fmt.Errorf("base %s already exists", baseID)
+	}
+	base, err = backend.CreateBase(baseID, nil)
 	if err != nil {
 		return err
 	}
-	defer kv.Close()
+	defer base.Close()
 
-	version, err = kv.MaxVersion()
-	if err != nil {
-		return err
-	} else if version != 0 {
-		return fmt.Errorf("base %v is not empty", baseID)
-	}
-
-	err = kv.restoreData(buf)
+	err = restoreData(buf, base)
 	if err != nil {
 		return err
 	}
@@ -121,32 +120,32 @@ func Restore(baseID string, r io.Reader) error {
 	return nil
 }
 
-func (fkv *FKV) restoreData(r *bufio.Reader) error {
-	bw := fkv.NewBatchWriter()
+func restoreData(r *bufio.Reader, base driver.KVBase) error {
+	batch := base.NewBatch()
 
 	for {
-		key, err := consumeBytes(r)
+		key, end, err := consumeBytes(r)
 		if err != nil {
 			return err
-		} else if key == nil {
+		} else if end {
 			break
 		}
-		val, err := consumeBytes(r)
+		val, end, err := consumeBytes(r)
 		if err != nil {
 			return err
-		} else if val == nil {
+		} else if end {
 			return io.ErrUnexpectedEOF
 		}
 
-		bw.Set(key, val)
+		batch.Set(key, val)
 
-		err = bw.Error()
+		err = batch.Error()
 		if err != nil {
 			return err
 		}
 	}
 
-	err := bw.Flush()
+	err := batch.Commit()
 	if err != nil {
 		return err
 	}
@@ -154,26 +153,27 @@ func (fkv *FKV) restoreData(r *bufio.Reader) error {
 	return nil
 }
 
-func consumeBytes(r *bufio.Reader) ([]byte, error) {
+func consumeBytes(r *bufio.Reader) ([]byte, bool, error) {
 	buf, err := r.Peek(10)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	len, n := protowire.ConsumeVarint(buf)
 	if n < 0 {
-		return nil, fmt.Errorf("invalid data")
+		return nil, false, fmt.Errorf("invalid data")
 	} else if len == math.MaxUint64 {
-		return nil, nil
+		return nil, true, nil
 	}
-	buf, err = r.Peek(n + int(len))
+
+	data := make([]byte, n+int(len))
+	_, err = io.ReadFull(r, data)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	data, n := protowire.ConsumeBytes(buf)
+	data, n = protowire.ConsumeBytes(data)
 	if n < 0 {
-		return nil, fmt.Errorf("invalid data")
+		return nil, false, fmt.Errorf("invalid data")
 	}
-	data = bytes.Clone(data)
-	r.Discard(n)
-	return data, nil
+
+	return data, false, nil
 }

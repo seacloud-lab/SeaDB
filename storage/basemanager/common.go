@@ -12,7 +12,7 @@ func (base *Base) NewWriteTx() (kv.Txn, error) {
 	return base.kv.NewWTX()
 }
 
-func (base *Base) NewBatchWriter() *kv.Batch {
+func (base *Base) NewBatch() *kv.Batch {
 	return base.kv.NewBatch()
 }
 

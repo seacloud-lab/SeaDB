@@ -1,0 +1,273 @@
+package pebble
+
+import (
+	"bytes"
+	"fmt"
+
+	"github.com/seafileltd/sea-db/storage/kv/driver"
+	"github.com/seafileltd/sea-db/utils"
+
+	"github.com/cockroachdb/pebble/v2"
+)
+
+type RTX struct {
+	base *KVBase
+	ss   *pebble.Snapshot
+}
+
+func (base *KVBase) NewRTX() (driver.RTX, error) {
+	return base.newRTX()
+}
+
+func (base *KVBase) newRTX() (*RTX, error) {
+	var rtx RTX
+	rtx.base = base
+	rtx.ss = database.NewSnapshot()
+	return &rtx, nil
+}
+
+func (rtx *RTX) Close() {
+	rtx.ss.Close()
+}
+
+func (rtx *RTX) Get(key []byte) ([]byte, bool, error) {
+	return rtx.get(rtx.base.makeDataKey(key))
+}
+
+func (rtx *RTX) get(key []byte) ([]byte, bool, error) {
+	val, ref, err := rtx.ss.Get(key)
+	if err == pebble.ErrNotFound {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, fmt.Errorf("failed to get key %#v: %w", string(key), err)
+	}
+	data := bytes.Clone(val)
+	ref.Close()
+	return data, true, nil
+}
+
+func (rtx *RTX) GetValues(keys [][]byte) ([][]byte, error) {
+	var vals [][]byte
+	for _, key := range keys {
+		val, _, err := rtx.Get(key)
+		if err != nil {
+			return nil, err
+		}
+		vals = append(vals, val)
+	}
+	return vals, nil
+}
+
+func (rtx *RTX) GetPrefixValues(prefixes [][]byte) ([][][]byte, error) {
+	var results [][][]byte
+	for _, prefix := range prefixes {
+		var vals [][]byte
+		it := rtx.Scan(prefix, nil, false)
+		for _, val := range it.Range() {
+			vals = append(vals, val)
+		}
+		if it.Error() != nil {
+			return nil, it.Error()
+		}
+		results = append(results, vals)
+	}
+	return results, nil
+}
+
+func (rtx *RTX) Scan(prefix []byte, start []byte, reverse bool) utils.Iter2[[]byte, []byte] {
+	return utils.NewIter2(func(yield func([]byte, []byte) bool) error {
+		prefix = rtx.base.makeDataKey(prefix)
+		if start != nil {
+			start = rtx.base.makeDataKey(start)
+		}
+		it := scan(rtx.ss, prefix, start, reverse)
+		for key, val := range it.Range() {
+			key = rtx.base.trimDataKey(key)
+			if !yield(key, val) {
+				return nil
+			}
+		}
+		if it.Error() != nil {
+			return it.Error()
+		}
+		return nil
+	})
+}
+
+func (rtx *RTX) EstimateSize(prefix []byte) (int64, error) {
+	lower, upper := makeBounds(rtx.base.makeDataKey(prefix))
+	size, err := database.EstimateDiskUsage(lower, upper)
+	if err != nil {
+		return 0, fmt.Errorf("failed to estimate disk usage: %w", err)
+	}
+	return int64(size), nil
+}
+
+type WTX struct {
+	base *KVBase
+	tx   *pebble.Batch
+	err  error
+}
+
+func (base *KVBase) NewWTX() (driver.WTX, error) {
+	return base.newWTX()
+}
+
+func (base *KVBase) newWTX() (*WTX, error) {
+	// Lock only WTX instances. KVBase.Set(), KVBase.Delete(), and Batch do not
+	// use this lock since they operate on separate data ranges, so contention
+	// is limited to concurrent WTX operations.
+	err := base.wtxLock.Lock()
+	if err != nil {
+		return nil, err
+	}
+
+	var wtx WTX
+	wtx.base = base
+	wtx.tx = database.NewIndexedBatch()
+	return &wtx, nil
+}
+
+func (wtx *WTX) Close() {
+	wtx.tx.Close()
+	wtx.base.wtxLock.Unlock()
+}
+
+func (wtx *WTX) Commit() error {
+	if wtx.err != nil {
+		return wtx.err
+	}
+
+	err := wtx.tx.Commit(pebble.Sync)
+	if err != nil {
+		return fmt.Errorf("failed to commit: %w", err)
+	}
+	return nil
+}
+
+func (wtx *WTX) Get(key []byte) ([]byte, bool, error) {
+	return wtx.get(wtx.base.makeDataKey(key))
+}
+
+func (wtx *WTX) get(key []byte) ([]byte, bool, error) {
+	val, ref, err := wtx.tx.Get(key)
+	if err == pebble.ErrNotFound {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, fmt.Errorf("failed to get key %#v: %w", string(key), err)
+	}
+	data := bytes.Clone(val)
+	ref.Close()
+	return data, true, nil
+}
+
+func (wtx *WTX) GetValues(keys [][]byte) ([][]byte, error) {
+	var vals [][]byte
+	for _, key := range keys {
+		val, _, err := wtx.Get(key)
+		if err != nil {
+			return nil, err
+		}
+		vals = append(vals, val)
+	}
+	return vals, nil
+}
+
+func (wtx *WTX) GetPrefixValues(prefixes [][]byte) ([][][]byte, error) {
+	var results [][][]byte
+	for _, prefix := range prefixes {
+		var vals [][]byte
+		it := wtx.Scan(prefix, nil, false)
+		for _, val := range it.Range() {
+			vals = append(vals, val)
+		}
+		if it.Error() != nil {
+			return nil, it.Error()
+		}
+		results = append(results, vals)
+	}
+	return results, nil
+}
+
+func (wtx *WTX) Scan(prefix []byte, start []byte, reverse bool) utils.Iter2[[]byte, []byte] {
+	return utils.NewIter2(func(yield func([]byte, []byte) bool) error {
+		prefix = wtx.base.makeDataKey(prefix)
+		if start != nil {
+			start = wtx.base.makeDataKey(start)
+		}
+		it := scan(wtx.tx, prefix, start, reverse)
+		for key, val := range it.Range() {
+			key = wtx.base.trimDataKey(key)
+			if !yield(key, val) {
+				return nil
+			}
+		}
+		if it.Error() != nil {
+			return it.Error()
+		}
+		return nil
+	})
+}
+
+func (wtx *WTX) EstimateSize(prefix []byte) (int64, error) {
+	lower, upper := makeBounds(wtx.base.makeDataKey(prefix))
+	size, err := database.EstimateDiskUsage(lower, upper)
+	if err != nil {
+		return 0, fmt.Errorf("failed to estimate disk usage: %w", err)
+	}
+	return int64(size), nil
+}
+
+func (wtx *WTX) Set(key, val []byte) {
+	wtx.set(wtx.base.makeDataKey(key), val)
+}
+
+func (wtx *WTX) set(key, val []byte) {
+	if wtx.err != nil {
+		return
+	}
+	err := wtx.tx.Set(key, val, pebble.NoSync)
+	if err != nil {
+		wtx.err = fmt.Errorf("failed to set key %#v: %w", string(key), err)
+	}
+}
+
+func (wtx *WTX) Delete(key []byte) {
+	wtx.delete(wtx.base.makeDataKey(key))
+}
+
+func (wtx *WTX) delete(key []byte) {
+	if wtx.err != nil {
+		return
+	}
+	err := wtx.tx.Delete(key, pebble.NoSync)
+	if err != nil {
+		wtx.err = fmt.Errorf("failed to delete key %#v: %w", string(key), err)
+	}
+}
+
+func (wtx *WTX) DeletePrefix(prefix []byte) {
+	wtx.deletePrefix(wtx.base.makeDataKey(prefix))
+}
+
+func (wtx *WTX) deletePrefix(prefix []byte) {
+	if wtx.err != nil {
+		return
+	}
+	lower, upper := makeBounds(prefix)
+	err := wtx.tx.DeleteRange(lower, upper, pebble.NoSync)
+	if err != nil {
+		wtx.err = fmt.Errorf("failed to delete range %#v: %w", string(prefix), err)
+	}
+}
+
+func (wtx *WTX) ScanUniqueKey(prefix []byte) ([]byte, bool, error) {
+	it := wtx.Scan(prefix, nil, false)
+	for key := range it.Range() {
+		return key, true, nil
+	}
+	if it.Error() != nil {
+		return nil, false, it.Error()
+	}
+	return nil, false, nil
+}

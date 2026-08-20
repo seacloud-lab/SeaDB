@@ -1,11 +1,11 @@
-package fkv
+package fdb
 
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
 
+	"github.com/seafileltd/sea-db/storage/kv/driver"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/apple/foundationdb/bindings/go/src/fdb"
@@ -16,26 +16,18 @@ const (
 	batchSize      int   = 100
 )
 
-var (
-	ErrKeyNotFound error = errors.New("key not found")
-)
-
-func (fkv *FKV) Get(key []byte) ([]byte, error) {
-	rtx, err := fkv.NewRTX()
+func (base *KVBase) Get(key []byte) ([]byte, bool, error) {
+	rtx, err := base.newRTX()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rtx.Close()
 
-	val, err := rtx.Get(key)
-	if err != nil {
-		return nil, err
-	}
-	return val, nil
+	return rtx.Get(key)
 }
 
-func (fkv *FKV) Set(key, val []byte) error {
-	wtx, err := fkv.NewWTX()
+func (base *KVBase) Set(key, val []byte) error {
+	wtx, err := base.newWTX()
 	if err != nil {
 		return err
 	}
@@ -50,8 +42,8 @@ func (fkv *FKV) Set(key, val []byte) error {
 	return nil
 }
 
-func (fkv *FKV) Delete(key []byte) error {
-	wtx, err := fkv.NewWTX()
+func (base *KVBase) Delete(key []byte) error {
+	wtx, err := base.newWTX()
 	if err != nil {
 		return err
 	}
@@ -67,20 +59,25 @@ func (fkv *FKV) Delete(key []byte) error {
 }
 
 // Add performs an addition of little-endian integers.
-func (fkv *FKV) Add(key, val []byte) error {
-	wtx, err := fkv.NewWTX()
+func (base *KVBase) Add(key []byte, num int64) error {
+	wtx, err := base.newWTX()
 	if err != nil {
 		return err
 	}
 	defer wtx.Close()
 
-	wtx.Add(key, val)
+	wtx.Add(key, num)
 
 	err = wtx.Commit()
 	if err != nil {
 		return err
 	}
 	return nil
+}
+
+type Scanner interface {
+	getRange(fdb.KeyConvertible, fdb.KeyConvertible, bool, int) ([]fdb.KeyValue, error)
+	getRangeSplitPoints(fdb.KeyConvertible, fdb.KeyConvertible, int64) ([]fdb.Key, error)
 }
 
 // Scan returns an iterator that scans data incrementally.
@@ -101,9 +98,9 @@ func (fkv *FKV) Add(key, val []byte) error {
 //
 // The start key must match the prefix if it is not nil. It is recommended to
 // use the prefix to limit the scan range for better performance.
-func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) utils.Iter2[[]byte, []byte] {
+func (base *KVBase) Scan(scanner Scanner, prefix []byte, start []byte, reverse bool) utils.Iter2[[]byte, []byte] {
 	return utils.NewIter2(func(yield func([]byte, []byte) bool) error {
-		r, err := fdb.PrefixRange(fkv.makeDataKey(prefix))
+		r, err := fdb.PrefixRange(base.makeDataKey(prefix))
 		if err != nil {
 			return fmt.Errorf("failed to create prefix range: %w", err)
 		}
@@ -113,11 +110,11 @@ func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) utils.It
 			}
 
 			if !reverse {
-				r.Begin = fdb.Key(fkv.makeDataKey(start))
+				r.Begin = fdb.Key(base.makeDataKey(start))
 			} else {
 				// In reverse scan, the end key is exclusive, so we need to
 				// increase it to include the start key.
-				key, err := fdb.Strinc(fkv.makeDataKey(start))
+				key, err := fdb.Strinc(base.makeDataKey(start))
 				if err != nil {
 					return fmt.Errorf("failed to increase key: %w", err)
 				}
@@ -126,12 +123,12 @@ func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) utils.It
 		}
 
 		// First, we do a small range read to see if the range is small enough.
-		items, err := tx.getRange(r.Begin, r.End, reverse, 128)
+		items, err := scanner.getRange(r.Begin, r.End, reverse, 128)
 		if err != nil {
 			return fmt.Errorf("failed to get fdb range: %w", err)
 		}
 		for _, item := range items {
-			k := fkv.trimDataKey(item.Key)
+			k := base.trimDataKey(item.Key)
 			v := item.Value
 			if !yield(k, v) {
 				return nil
@@ -150,12 +147,12 @@ func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) utils.It
 		}
 
 		// Next, we do a medium range read to see if the range is medium size.
-		items, err = tx.getRange(r.Begin, r.End, reverse, 1024)
+		items, err = scanner.getRange(r.Begin, r.End, reverse, 1024)
 		if err != nil {
 			return fmt.Errorf("failed to get fdb range: %w", err)
 		}
 		for _, item := range items {
-			k := fkv.trimDataKey(item.Key)
+			k := base.trimDataKey(item.Key)
 			v := item.Value
 			if !yield(k, v) {
 				return nil
@@ -175,18 +172,18 @@ func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) utils.It
 
 		// The range is large, we need to split it into chunks. Each chunk is
 		// large enough (1MB) to reduce the number of range reads.
-		keys, err := tx.getRangeSplitPoints(r.Begin, r.End, rangeChunkSize)
+		keys, err := scanner.getRangeSplitPoints(r.Begin, r.End, rangeChunkSize)
 		if err != nil {
 			return fmt.Errorf("failed to get range split points: %w", err)
 		}
 		if !reverse {
 			for i := 0; i < len(keys)-1; i++ {
-				items, err := tx.getRange(keys[i], keys[i+1], reverse, 0)
+				items, err := scanner.getRange(keys[i], keys[i+1], reverse, 0)
 				if err != nil {
 					return fmt.Errorf("failed to get fdb range: %w", err)
 				}
 				for _, item := range items {
-					k := fkv.trimDataKey(item.Key)
+					k := base.trimDataKey(item.Key)
 					v := item.Value
 					if !yield(k, v) {
 						return nil
@@ -195,12 +192,12 @@ func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) utils.It
 			}
 		} else {
 			for i := len(keys) - 2; i >= 0; i-- {
-				items, err := tx.getRange(keys[i], keys[i+1], reverse, 0)
+				items, err := scanner.getRange(keys[i], keys[i+1], reverse, 0)
 				if err != nil {
 					return fmt.Errorf("failed to get fdb range: %w", err)
 				}
 				for _, item := range items {
-					k := fkv.trimDataKey(item.Key)
+					k := base.trimDataKey(item.Key)
 					v := item.Value
 					if !yield(k, v) {
 						return nil
@@ -213,11 +210,11 @@ func (fkv *FKV) Scan(prefix []byte, start []byte, reverse bool, tx Txn) utils.It
 	})
 }
 
-// BatchWriter allows to set or delete unlimited number of keys. It
+// Batch allows to set or delete unlimited number of keys. It
 // automatically flushes the changes to the database when the number of keys
 // reaches a certain threshold (batchSize) or when Flush() is called.
-type BatchWriter struct {
-	fkv *FKV
+type Batch struct {
+	base *KVBase
 
 	keys [][]byte
 	vals [][]byte
@@ -226,74 +223,63 @@ type BatchWriter struct {
 	err error
 }
 
-func (fkv *FKV) NewBatchWriter() *BatchWriter {
-	bw := &BatchWriter{
-		fkv: fkv,
-	}
-	return bw
+func (base *KVBase) NewBatch() driver.Batch {
+	return base.newBatch()
 }
 
-func (bw *BatchWriter) Set(key, val []byte) {
+func (base *KVBase) newBatch() *Batch {
+	return &Batch{base: base}
+}
+
+func (batch *Batch) Close() {
+	// do nothing
+}
+
+func (batch *Batch) Set(key, val []byte) {
 	// We use nil values to distinguish between a set and a delete operation.
 	// So we always convert nil values to empty byte slices in set operations.
 	if val == nil {
 		val = []byte{}
 	}
-	bw.keys = append(bw.keys, key)
-	bw.vals = append(bw.vals, val)
-	bw.err = bw.flush(false)
+	batch.keys = append(batch.keys, key)
+	batch.vals = append(batch.vals, val)
+	batch.err = batch.flush(false)
 }
 
-func (bw *BatchWriter) Delete(key []byte) {
-	bw.keys = append(bw.keys, key)
-	bw.vals = append(bw.vals, nil)
-	bw.err = bw.flush(false)
+func (batch *Batch) Delete(key []byte) {
+	batch.keys = append(batch.keys, key)
+	batch.vals = append(batch.vals, nil)
+	batch.err = batch.flush(false)
 }
 
-// SetSyncPoint marks a point in the batch where the changes can be flushed
-// independently. This is useful for large batches where you want to ensure
-// that some changes are persisted atomically, even if the batch is not fully
-// flushed.
-func (bw *BatchWriter) SetSyncPoint() {
-	bw.sync = append(bw.sync, len(bw.keys))
+func (batch *Batch) Commit() error {
+	return batch.flush(true)
 }
 
-func (bw *BatchWriter) BufferedSyncPoints() int {
-	return len(bw.sync)
-}
-
-func (bw *BatchWriter) Error() error {
-	return bw.err
-}
-
-func (bw *BatchWriter) Flush() error {
-	return bw.flush(true)
-}
-
-func (bw *BatchWriter) flush(force bool) error {
-	if !force && len(bw.keys) < batchSize {
-		return bw.err
+func (batch *Batch) flush(force bool) error {
+	if !force && len(batch.keys) < batchSize {
+		return batch.err
 	}
-	if bw.err != nil {
-		return bw.err
+	if batch.err != nil {
+		return batch.err
 	}
 
-	n := len(bw.keys)
-	if !force && len(bw.sync) != 0 {
-		n = bw.sync[len(bw.sync)-1]
+	n := len(batch.keys)
+	if !force && len(batch.sync) != 0 {
+		n = batch.sync[len(batch.sync)-1]
 	}
 
-	wtx, err := bw.fkv.NewWTX()
+	wtx, err := batch.base.newWTX()
 	if err != nil {
-		bw.err = err
+		batch.err = err
 		return err
 	}
 	defer wtx.Close()
 
-	for i, key := range bw.keys[:n] {
-		key = bw.fkv.makeDataKey(key)
-		if bw.vals[i] != nil {
-			wtx.set(fdb.Key(key), bw.vals[i])
+	for i, key := range batch.keys[:n] {
+		key = batch.base.makeDataKey(key)
+		if batch.vals[i] != nil {
+			wtx.set(fdb.Key(key), batch.vals[i])
 		} else {
 			wtx.clear(fdb.Key(key))
 		}
@@ -301,29 +287,33 @@ func (bw *BatchWriter) flush(force bool) error {
 
 	err = wtx.Commit()
 	if err != nil {
-		bw.err = err
+		batch.err = err
 		return err
 	}
 
-	bw.keys = bw.keys[n:]
-	bw.vals = bw.vals[n:]
-	bw.sync = nil
+	batch.keys = batch.keys[n:]
+	batch.vals = batch.vals[n:]
+	batch.sync = nil
 
 	return nil
 }
 
+func (batch *Batch) Error() error {
+	return batch.err
+}
+
 // Sequence is a utility to generate unique sequential numbers.
 type Sequence struct {
-	fkv *FKV
-	key []byte
+	base *KVBase
+	key  []byte
 
 	curr uint64
 }
 
-func (fkv *FKV) NewSequence(key []byte) (*Sequence, error) {
+func (base *KVBase) NewSequence(key []byte) (driver.Sequence, error) {
 	seq := &Sequence{
-		fkv: fkv,
-		key: key,
+		base: base,
+		key:  key,
 	}
 
 	err := seq.acquire()
@@ -334,36 +324,29 @@ func (fkv *FKV) NewSequence(key []byte) (*Sequence, error) {
 }
 
 func (seq *Sequence) acquire() error {
-	rtx, err := seq.fkv.NewRTX()
+	rtx, err := seq.base.newRTX()
 	if err != nil {
 		return err
 	}
 	defer rtx.Close()
 
-	val, err := rtx.Get(seq.key)
-	if errors.Is(err, ErrKeyNotFound) {
-		return nil
-	}
+	val, found, err := rtx.Get(seq.key)
 	if err != nil {
 		return fmt.Errorf("failed to get fdb key %#v: %w", string(seq.key), err)
+	} else if !found {
+		return nil
 	}
-	if val != nil && len(val) != 8 {
 
+	if len(val) != 8 {
 		return fmt.Errorf("sequence key %#v has invalid value", string(seq.key))
 	}
-
-	if val != nil {
-		seq.curr = binary.LittleEndian.Uint64(val)
-	}
+	seq.curr = binary.LittleEndian.Uint64(val)
 
 	return nil
 }
 
 func (seq *Sequence) Next() (uint64, error) {
-	value := make([]byte, 8)
-	binary.LittleEndian.PutUint64(value, uint64(1))
-
-	err := seq.fkv.Add(seq.key, value)
+	err := seq.base.Add(seq.key, 1)
 	if err != nil {
 		return 0, err
 	}

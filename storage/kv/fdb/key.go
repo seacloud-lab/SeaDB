@@ -1,4 +1,4 @@
-package fkv
+package fdb
 
 import (
 	"bytes"
@@ -34,13 +34,13 @@ func makeBaseVersionKey(pkey uint32) []byte {
 }
 */
 
-func (fkv *FKV) makeDataKey(key []byte) []byte {
+func (base *KVBase) makeDataKey(key []byte) []byte {
 	var buf []byte
-	buf = append(buf, fkv.dataPrefix...)
+	buf = append(buf, base.dataPrefix...)
 	buf = append(buf, key...)
 	return buf
 }
 
-func (fkv *FKV) trimDataKey(key []byte) []byte {
-	return bytes.TrimPrefix(key, fkv.dataPrefix)
+func (base *KVBase) trimDataKey(key []byte) []byte {
+	return bytes.TrimPrefix(key, base.dataPrefix)
 }
