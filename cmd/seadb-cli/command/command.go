@@ -37,6 +37,8 @@ func NewCommands(options *ConnectionOptions, input io.Reader, output io.Writer) 
 		newInstallCommand(output),
 		newUninstallCommand(output),
 		newBaseCommand(options, input, output),
+		newExportCommand(options, output),
+		newImportCommand(options, output),
 	}
 }
 
