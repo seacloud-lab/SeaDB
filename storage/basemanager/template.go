@@ -135,6 +135,10 @@ func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int64, error) {
 				return 0, fmt.Errorf("failed to delete index %s on table %s: %w", idx.Id, baseTable.Name, err)
 			}
 		}
+
+		if err := checkAndDeleteCustomColumn(templateTable, baseTable); err != nil {
+			return 0, fmt.Errorf("failed to delete custom column on table %s: %w", baseTable.Name, err)
+		}
 	}
 
 	if err := base.kv.SetTemplateVersion(targetVersion); err != nil {
@@ -142,6 +146,18 @@ func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int64, error) {
 	}
 
 	return targetVersion, nil
+}
+
+func checkAndDeleteCustomColumn(templateTable, baseTable *Table) error {
+	for _, col := range baseTable.CustomColumns {
+		if _, ok := templateTable.ColumnsByKey[col.Key]; !ok {
+			if err := baseTable.deleteCustomColumn(col.Key); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 func indexColumnKey(index *Index) string {
