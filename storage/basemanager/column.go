@@ -152,7 +152,11 @@ func (table *Table) DeleteColumn(columnKey, columnName string) error {
 	return nil
 }
 
-func (table *Table) deleteCustomColumn(columnKey string) error {
+func (table *Table) deleteCustomColumns(columnKeys map[string]struct{}) error {
+	if len(columnKeys) == 0 {
+		return nil
+	}
+
 	meta := table.Base.meta
 	meta.Lock()
 	defer meta.Unlock()
@@ -165,20 +169,15 @@ func (table *Table) deleteCustomColumn(columnKey string) error {
 		return err
 	}
 
-	column := t.CustomColumnsByKey[columnKey]
-	if column == nil {
-		return nil
-	}
-
-	columns := t.CustomColumns
-	for i, col := range columns {
-		if col.Key == column.Key {
-			t.CustomColumns = append(t.CustomColumns[0:i], t.CustomColumns[i+1:]...)
-			break
+	customColumns := t.CustomColumns[:0]
+	for _, column := range t.CustomColumns {
+		if _, ok := columnKeys[column.Key]; ok {
+			delete(t.CustomColumnsByKey, column.Key)
+		} else {
+			customColumns = append(customColumns, column)
 		}
 	}
-
-	delete(t.CustomColumnsByKey, column.Key)
+	t.CustomColumns = customColumns
 
 	err = t.SaveMetadata(true)
 	if err != nil {

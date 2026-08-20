@@ -96,8 +96,10 @@ func TestBoundTableRemovesCustomColumnForDeletedTemplateColumn(t *testing.T) {
 
 	templateTable := mustCreateTableWithColumns(t, templateBase, "template_table", []*sqltypes.Column{
 		{Name: "value", Type: "single-select", Data: map[string]any{"options": []any{map[string]any{"id": "a", "name": "A"}}}},
+		{Name: "status", Type: "single-select", Data: map[string]any{"options": []any{map[string]any{"id": "open", "name": "Open"}}}},
 	})
 	valueKey := templateTable.ColumnsByName["value"].Key
+	statusKey := templateTable.ColumnsByName["status"].Key
 
 	boundBase, err := CreateBase(ctx, boundBaseID, &fkv.TemplateInfo{
 		TemplateBaseID:  templateBaseID,
@@ -119,8 +121,14 @@ func TestBoundTableRemovesCustomColumnForDeletedTemplateColumn(t *testing.T) {
 	if _, err := boundTable.CreateColumnOption(valueKey, "", "B", nil); err != nil {
 		t.Fatalf("failed to customize bound column options: %v", err)
 	}
+	if _, err := boundTable.CreateColumnOption(statusKey, "", "Closed", nil); err != nil {
+		t.Fatalf("failed to customize bound column options: %v", err)
+	}
 
 	if err := templateTable.DeleteColumn(valueKey, ""); err != nil {
+		t.Fatalf("failed to delete template column: %v", err)
+	}
+	if err := templateTable.DeleteColumn(statusKey, ""); err != nil {
 		t.Fatalf("failed to delete template column: %v", err)
 	}
 	if _, err := boundBase.UpgradeBaseFromTemplate(ctx); err != nil {
@@ -131,8 +139,10 @@ func TestBoundTableRemovesCustomColumnForDeletedTemplateColumn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to reload template-bound table: %v", err)
 	}
-	if _, ok := boundTable.CustomColumnsByKey[valueKey]; ok {
-		t.Fatalf("custom column override for deleted template column %q was retained", valueKey)
+	for _, columnKey := range []string{valueKey, statusKey} {
+		if _, ok := boundTable.CustomColumnsByKey[columnKey]; ok {
+			t.Fatalf("custom column override for deleted template column %q was retained", columnKey)
+		}
 	}
 	if len(boundTable.CustomColumns) != 0 {
 		t.Fatalf("deleted template column override was persisted: %+v", boundTable.CustomColumns)

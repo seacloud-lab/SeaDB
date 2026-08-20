@@ -149,15 +149,14 @@ func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int64, error) {
 }
 
 func checkAndDeleteCustomColumn(templateTable, baseTable *Table) error {
+	deletedColumnKeys := make(map[string]struct{})
 	for _, col := range baseTable.CustomColumns {
 		if _, ok := templateTable.ColumnsByKey[col.Key]; !ok {
-			if err := baseTable.deleteCustomColumn(col.Key); err != nil {
-				return err
-			}
+			deletedColumnKeys[col.Key] = struct{}{}
 		}
 	}
 
-	return nil
+	return baseTable.deleteCustomColumns(deletedColumnKeys)
 }
 
 func indexColumnKey(index *Index) string {
