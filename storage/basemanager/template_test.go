@@ -81,6 +81,74 @@ func TestBoundTableReceivesTemplateIndexes(t *testing.T) {
 	}
 }
 
+func TestBoundTableRemovesCustomColumnForDeletedTemplateColumn(t *testing.T) {
+	ctx := context.Background()
+	templateBaseID := uuid.NewString()
+	boundBaseID := uuid.NewString()
+	defer fkv.DropBase(templateBaseID)
+	defer fkv.DropBase(boundBaseID)
+
+	templateBase, err := CreateBase(ctx, templateBaseID, &fkv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
+	if err != nil {
+		t.Fatalf("failed to create template base: %v", err)
+	}
+	defer templateBase.Close()
+
+	templateTable := mustCreateTableWithColumns(t, templateBase, "template_table", []*sqltypes.Column{
+		{Name: "value", Type: "single-select", Data: map[string]any{"options": []any{map[string]any{"id": "a", "name": "A"}}}},
+		{Name: "status", Type: "single-select", Data: map[string]any{"options": []any{map[string]any{"id": "open", "name": "Open"}}}},
+	})
+	valueKey := templateTable.ColumnsByName["value"].Key
+	statusKey := templateTable.ColumnsByName["status"].Key
+
+	boundBase, err := CreateBase(ctx, boundBaseID, &fkv.TemplateInfo{
+		TemplateBaseID:  templateBaseID,
+		TemplateVersion: templateBase.TemplateVersion(),
+	})
+	if err != nil {
+		t.Fatalf("failed to create bound base: %v", err)
+	}
+	defer boundBase.Close()
+
+	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_name", "template_table")
+	if err != nil {
+		t.Fatalf("failed to create template-bound table: %v", err)
+	}
+	boundTable, err := boundBase.GetTableByID(boundTableID, true, nil)
+	if err != nil {
+		t.Fatalf("failed to load template-bound table: %v", err)
+	}
+	if _, err := boundTable.CreateColumnOption(valueKey, "", "B", nil); err != nil {
+		t.Fatalf("failed to customize bound column options: %v", err)
+	}
+	if _, err := boundTable.CreateColumnOption(statusKey, "", "Closed", nil); err != nil {
+		t.Fatalf("failed to customize bound column options: %v", err)
+	}
+
+	if err := templateTable.DeleteColumn(valueKey, ""); err != nil {
+		t.Fatalf("failed to delete template column: %v", err)
+	}
+	if err := templateTable.DeleteColumn(statusKey, ""); err != nil {
+		t.Fatalf("failed to delete template column: %v", err)
+	}
+	if _, err := boundBase.UpgradeBaseFromTemplate(ctx); err != nil {
+		t.Fatalf("failed to upgrade bound base from template: %v", err)
+	}
+
+	boundTable, err = boundBase.GetTableByID(boundTableID, true, nil)
+	if err != nil {
+		t.Fatalf("failed to reload template-bound table: %v", err)
+	}
+	for _, columnKey := range []string{valueKey, statusKey} {
+		if _, ok := boundTable.CustomColumnsByKey[columnKey]; ok {
+			t.Fatalf("custom column override for deleted template column %q was retained", columnKey)
+		}
+	}
+	if len(boundTable.CustomColumns) != 0 {
+		t.Fatalf("deleted template column override was persisted: %+v", boundTable.CustomColumns)
+	}
+}
+
 func TestBoundBaseSupportsLocalAndTemplateBoundTables(t *testing.T) {
 	ctx := context.Background()
 	templateBaseID := uuid.NewString()

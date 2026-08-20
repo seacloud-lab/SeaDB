@@ -152,6 +152,41 @@ func (table *Table) DeleteColumn(columnKey, columnName string) error {
 	return nil
 }
 
+func (table *Table) deleteCustomColumns(columnKeys map[string]struct{}) error {
+	if len(columnKeys) == 0 {
+		return nil
+	}
+
+	meta := table.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		if errors.Is(err, ErrTableNotExist) {
+			return nil
+		}
+		return err
+	}
+
+	customColumns := t.CustomColumns[:0]
+	for _, column := range t.CustomColumns {
+		if _, ok := columnKeys[column.Key]; ok {
+			delete(t.CustomColumnsByKey, column.Key)
+		} else {
+			customColumns = append(customColumns, column)
+		}
+	}
+	t.CustomColumns = customColumns
+
+	err = t.SaveMetadata(true)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
 // UpdateColumn updates an existing column's name in table.
 func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, updatedColumnData map[string]any) error {
 	if table.TemplateTableID != "" && newColumnName != "" {
