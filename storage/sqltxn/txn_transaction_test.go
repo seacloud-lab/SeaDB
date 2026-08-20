@@ -95,7 +95,7 @@ func TestCommit(t *testing.T) {
 	assert.Equal(t, 2, len(tables))
 
 	assert.True(t, fakeTxn.commit)
-	assert.False(t, fakeTxn.closed)
+	assert.True(t, fakeTxn.closed)
 
 	assert.Equal(t, 0, len(manager.txnPool))
 }
