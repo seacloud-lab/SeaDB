@@ -7,7 +7,7 @@ import (
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 
 	"github.com/dgraph-io/ristretto/z"
 	"github.com/google/uuid"
@@ -45,7 +45,7 @@ func Shutdown() {
 
 type TxnWrap struct {
 	id        string
-	txn       fkv.Txn
+	txn       kv.Txn
 	aTime     time.Time
 	tableName map[string]struct{} // record updated tables for updating metadata
 	kvBase    *basemanager.Base
@@ -61,7 +61,7 @@ func (t *TxnWrap) SetTable(tableName string) {
 	t.tableName[tableName] = struct{}{}
 }
 
-func (t *TxnWrap) GetTxn() fkv.Txn {
+func (t *TxnWrap) GetTxn() kv.Txn {
 	return t.txn
 }
 
@@ -99,6 +99,7 @@ func Commit(txnId string) (map[string]struct{}, error) {
 	var ok bool
 	manager.lock.Lock()
 	if txnWrap, ok = manager.txnPool[txnId]; ok {
+		txnWrap.txn.Close()
 		delete(manager.txnPool, txnId)
 		manager.lock.Unlock()
 	} else {
@@ -118,6 +119,7 @@ func Commit(txnId string) (map[string]struct{}, error) {
 func Rollback(txnId string) {
 	manager.lock.Lock()
 	if txnWrap, ok := manager.txnPool[txnId]; ok {
+		txnWrap.txn.Close()
 		delete(manager.txnPool, txnId)
 		manager.lock.Unlock()
 		txnWrap.txn.Close()

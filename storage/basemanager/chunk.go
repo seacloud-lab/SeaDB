@@ -10,7 +10,7 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	schemapb "github.com/seafileltd/sea-db/engine/sqltypes/schema"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/DataDog/zstd"
@@ -260,7 +260,7 @@ func pbValueByKind(kind sqltypes.Kind, value any) *schemapb.Value {
 	return nil
 }
 
-func (table *Table) writeChunks(group *ChunkGroup, chunkedColumns map[string]struct{}, wtx *fkv.WTX) {
+func (table *Table) writeChunks(group *ChunkGroup, chunkedColumns map[string]struct{}, wtx *kv.WTX) {
 	if group == nil || len(group.Chunks) == 0 {
 		return
 	}
@@ -298,7 +298,7 @@ func makeChunkKey(tableID string, chunk *Chunk) []byte {
 
 // ChunkIter is a pull-style iterator used to scan chunked values from FoundationDB.
 type ChunkIter struct {
-	tx   fkv.Txn
+	tx   kv.Txn
 	next func() ([]byte, []byte, bool)
 	stop func()
 
@@ -561,7 +561,7 @@ func (table *Table) ReadRowsColumnChunks(wg *sync.WaitGroup, desc protoreflect.M
 	}
 	defer tx.Close()
 
-	valsList, err := tx.GetRangeValues(prefixKeys)
+	valsList, err := tx.GetPrefixValues(prefixKeys)
 	if err != nil {
 		errCh <- err
 		return

@@ -13,7 +13,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/formula/parser"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -163,6 +163,7 @@ func calAndCompareRows(formula parser.ExprNode, base *bm.Base, table *bm.Table, 
 }
 
 func TestMain(m *testing.M) {
+	option.Storage.Backend = "fdb"
 	option.Storage.DataDir = "testdata"
 	option.Backup.BackupInterval = 24 * 3600
 	option.Others.Env = "test"
@@ -171,7 +172,7 @@ func TestMain(m *testing.M) {
 }
 
 func initBase(uuid, path string) (*bm.Base, error) {
-	err := fkv.Init()
+	err := kv.Init()
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +204,7 @@ func initBase(uuid, path string) (*bm.Base, error) {
 
 func TestBaseFormula(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	testBaseFormula(t, baseID)
 }
@@ -299,7 +300,7 @@ func testBaseFormula(t *testing.T, baseID string) {
 
 func TestMathFormula(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	testMathFormula(t, baseID)
 }
@@ -402,7 +403,7 @@ func testMathFormula(t *testing.T, baseID string) {
 
 func TestTextFormula(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	testTextFormula(t, baseID)
 }
@@ -476,7 +477,7 @@ func testTextFormula(t *testing.T, baseID string) {
 
 func TestDateFormula(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	testDateFormula(t, baseID)
 }
@@ -610,7 +611,7 @@ func testDateFormula(t *testing.T, baseID string) {
 
 func TestStatisticFormula(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	testStatisticFormula(t, baseID)
 }
@@ -651,7 +652,7 @@ func testStatisticFormula(t *testing.T, baseID string) {
 
 func TestLogicalFormula(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	testLogicalFormula(t, baseID)
 }
@@ -769,7 +770,7 @@ func TestParseInsideContent(t *testing.T) {
 
 func TestFinancialFormula(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	testFinancialFormula(t, baseID)
 }

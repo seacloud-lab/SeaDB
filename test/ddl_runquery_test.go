@@ -14,7 +14,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -46,7 +46,7 @@ func runDDL(t *testing.T, kvBase *bm.Base, sql string) ([]byte, error) {
 
 func TestRunQueryDDLTableColumn(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	kvBase, err := bm.GetBase(baseID, true)
 	if err != nil {
@@ -183,7 +183,7 @@ func TestRunQueryDDLTableColumn(t *testing.T) {
 
 func TestRunQueryDDLIndex(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	kvBase, err := bm.GetBase(baseID, true)
 	if err != nil {
@@ -312,7 +312,7 @@ func TestRunQueryDDLIndex(t *testing.T) {
 
 func TestRunQueryDDLRejectedByExecutionMode(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	kvBase, err := bm.GetBase(baseID, true)
 	if err != nil {
@@ -348,7 +348,7 @@ func TestRunQueryDDLRejectedByExecutionMode(t *testing.T) {
 
 func TestRunQueryDDLPermissionDenied(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	kvBase, err := bm.GetBase(baseID, true)
 	if err != nil {

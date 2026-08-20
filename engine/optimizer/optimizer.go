@@ -12,7 +12,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 )
 
 var (
@@ -76,7 +76,7 @@ func MakeTableKey(elements ...string) string {
 // Planner generates several logical plans from the SELECT statement and
 // returns the best one.
 // Finally, the physical plan is generated from the logical plan.
-func OptimizeSelectStmt(ctx context.Context, stmt *ast.SelectStmt, params []interface{}, bases *Bases, flags Flags, tx fkv.Txn) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
+func OptimizeSelectStmt(ctx context.Context, stmt *ast.SelectStmt, params []interface{}, bases *Bases, flags Flags, tx kv.Txn) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
 	qc := NewQueryContext(ctx, bases)
 	err := CheckSelectStmt(qc, stmt, params, flags)
 	if err != nil {
@@ -102,7 +102,7 @@ func OptimizeSelectStmt(ctx context.Context, stmt *ast.SelectStmt, params []inte
 }
 
 // OptimizeInsertStmt checks the INSERT and Replace statement and returns a execute plan.
-func OptimizeInsertStmt(ctx context.Context, stmt *ast.InsertStmt, params []interface{}, kvBase *bm.Base, kv bool, uid, token string, tx fkv.Txn) (*execute.ExecPlanNode, error) {
+func OptimizeInsertStmt(ctx context.Context, stmt *ast.InsertStmt, params []interface{}, kvBase *bm.Base, kv bool, uid, token string, tx kv.Txn) (*execute.ExecPlanNode, error) {
 	bases := NewBases()
 	bases.KV[kvBase.ID] = kvBase
 	qc := NewQueryContext(ctx, bases)
@@ -119,7 +119,7 @@ func OptimizeInsertStmt(ctx context.Context, stmt *ast.InsertStmt, params []inte
 }
 
 // OptimizeUpdateStmt checks the UPDATE statement and returns a execute plan.
-func OptimizeUpdateStmt(ctx context.Context, stmt *ast.UpdateStmt, params []interface{}, kvBase *bm.Base, uid, token string, tx fkv.Txn) (*execute.ExecPlanNode, error) {
+func OptimizeUpdateStmt(ctx context.Context, stmt *ast.UpdateStmt, params []interface{}, kvBase *bm.Base, uid, token string, tx kv.Txn) (*execute.ExecPlanNode, error) {
 	bases := NewBases()
 	bases.KV[kvBase.ID] = kvBase
 	qc := NewQueryContext(ctx, bases)
@@ -136,7 +136,7 @@ func OptimizeUpdateStmt(ctx context.Context, stmt *ast.UpdateStmt, params []inte
 }
 
 // OptimizeDeleteStmt checks the DELETE statement and returns a execute plan.
-func OptimizeDeleteStmt(ctx context.Context, stmt *ast.DeleteStmt, params []interface{}, kvBase *bm.Base, token string, tx fkv.Txn) (*execute.ExecPlanNode, error) {
+func OptimizeDeleteStmt(ctx context.Context, stmt *ast.DeleteStmt, params []interface{}, kvBase *bm.Base, token string, tx kv.Txn) (*execute.ExecPlanNode, error) {
 	bases := NewBases()
 	bases.KV[kvBase.ID] = kvBase
 	qc := NewQueryContext(ctx, bases)
@@ -167,7 +167,7 @@ func OptimizeExplainStmt(ctx context.Context, stmt *ast.ExplainStmt, params []in
 	return qc.metadata, execNode, nil
 }
 
-func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx fkv.Txn) *execute.ExecPlanNode {
+func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx kv.Txn) *execute.ExecPlanNode {
 	execNode := new(execute.ExecPlanNode)
 	execNode.MemSize = node.MemSize
 	for _, child := range node.Children {

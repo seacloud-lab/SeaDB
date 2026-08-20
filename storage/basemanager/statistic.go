@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 
 	"github.com/bytedance/sonic"
 )
@@ -53,7 +53,7 @@ func (table *Table) UpdateStats(skipColumnStats bool) error {
 	return nil
 }
 
-func (table *Table) getSampleRows(tx fkv.Txn, size int) (int64, []*sqltypes.KVRow, error) {
+func (table *Table) getSampleRows(tx kv.Txn, size int) (int64, []*sqltypes.KVRow, error) {
 	var (
 		count int64
 		rows  []*sqltypes.KVRow
@@ -81,7 +81,7 @@ func (table *Table) getSampleRows(tx fkv.Txn, size int) (int64, []*sqltypes.KVRo
 	return count, rows, nil
 }
 
-func (table *Table) updateTableStats(tx fkv.Txn, count int64) error {
+func (table *Table) updateTableStats(tx kv.Txn, count int64) error {
 	var stats sqltypes.TableStats
 	stats.CreatedAt = time.Now().Unix()
 	stats.RowCount = count
@@ -118,7 +118,7 @@ func (table *Table) updateTableStats(tx fkv.Txn, count int64) error {
 	return nil
 }
 
-func (table *Table) updateColumnStats(tx fkv.Txn, count int64, rows []*sqltypes.KVRow) error {
+func (table *Table) updateColumnStats(tx kv.Txn, count int64, rows []*sqltypes.KVRow) error {
 	it := tx.Scan(table.makeColumnStatsKey(""), nil, false)
 	for key := range it.Range() {
 		colKey := table.parseColumnStatsKey(key)
@@ -247,9 +247,11 @@ func (table *Table) generateHistogram(col *sqltypes.Column, rows []*sqltypes.KVR
 
 func (table *Table) GetTableStats() (*sqltypes.TableStats, error) {
 	key := table.makeTableStatsKey()
-	data, err := table.Base.kv.Get(key)
+	data, found, err := table.Base.kv.Get(key)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read key %#v: %w", string(key), err)
+	} else if !found {
+		return nil, fmt.Errorf("failed to read key %#v: key not found", string(key))
 	}
 	var stats sqltypes.TableStats
 	err = sonic.Unmarshal(data, &stats)
@@ -261,9 +263,11 @@ func (table *Table) GetTableStats() (*sqltypes.TableStats, error) {
 
 func (table *Table) GetColumnStats(colKey string) (*sqltypes.ColumnStats, error) {
 	key := table.makeColumnStatsKey(colKey)
-	data, err := table.Base.kv.Get(key)
+	data, found, err := table.Base.kv.Get(key)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read key %#v: %w", string(key), err)
+	} else if !found {
+		return nil, fmt.Errorf("key %#v not found", string(key))
 	}
 	var stats sqltypes.ColumnStats
 	err = sonic.Unmarshal(data, &stats)

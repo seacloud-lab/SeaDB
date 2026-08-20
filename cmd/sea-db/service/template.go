@@ -10,7 +10,7 @@ import (
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/google/uuid"
@@ -127,7 +127,7 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 		continue
 	}
 
-	tplInfo := &fkv.TemplateInfo{
+	tplInfo := &kv.TemplateInfo{
 		IsTemplate:      true,
 		TemplateName:    name,
 		TemplateVersion: 1,
@@ -143,7 +143,7 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 		if success {
 			return
 		}
-		if err := fkv.DropBase(baseID); err != nil {
+		if err := kv.Drop(baseID); err != nil {
 			log.Errorf("failed to remove template base %s after creation failure: %v", baseID, err)
 		}
 	}()

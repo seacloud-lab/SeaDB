@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
@@ -130,7 +130,7 @@ func (base *Base) genPrimaryKey(pkCache *PKCache) {
 		pkCache.pkCloser.Done()
 	}()
 
-	var seq *fkv.Sequence
+	var seq *kv.Sequence
 	var err error
 
 	for {
@@ -413,7 +413,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 		bw.Set(key.Bytes(), data)
 	}
 
-	if err := bw.Flush(); err != nil {
+	if err := bw.Commit(); err != nil {
 		return fmt.Errorf("failed to update table: %w", err)
 	}
 
@@ -428,7 +428,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	return nil
 }
 
-func (base *Base) getTableByIdOrName(tableId, tableName string, tx fkv.Txn) (*Table, error) {
+func (base *Base) getTableByIdOrName(tableId, tableName string, tx kv.Txn) (*Table, error) {
 	if tableId != "" {
 		return base.GetTableByID(tableId, true, tx)
 	} else if tableName != "" {
@@ -440,7 +440,7 @@ func (base *Base) getTableByIdOrName(tableId, tableName string, tx fkv.Txn) (*Ta
 // GetTableByName looks up a table by its name.
 // The skipCache parameter should be true if the table is going to be modified.
 // If a table is not found, ErrTableNotExist is returned.
-func (base *Base) GetTableByName(name string, skipCache bool, tx fkv.Txn) (*Table, error) {
+func (base *Base) GetTableByName(name string, skipCache bool, tx kv.Txn) (*Table, error) {
 	table, err := base.getTableByName(name, skipCache, tx)
 	if err != nil {
 		return nil, err
@@ -453,7 +453,7 @@ func (base *Base) GetTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 
 // getTableByName is the internal function for GetTableByName.
 // It doesn't check whether the table is marked as deleted.
-func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Table, error) {
+func (base *Base) getTableByName(name string, skipCache bool, tx kv.Txn) (*Table, error) {
 	var table *Table
 	var err error
 
@@ -501,7 +501,7 @@ func (base *Base) getTableByName(name string, skipCache bool, tx fkv.Txn) (*Tabl
 	return table, nil
 }
 
-func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
+func (base *Base) readTableByName(name string, tx kv.Txn) (*Table, error) {
 	if tx == nil {
 		var err error
 		tx, err = base.NewReadTx()
@@ -538,7 +538,7 @@ func (base *Base) readTableByName(name string, tx fkv.Txn) (*Table, error) {
 // GetTableByID looks up a table by its id.
 // The skipCache parameter should be true if the table is going to be modified.
 // If a table is not found, ErrTableNotExist is returned.
-func (base *Base) GetTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, error) {
+func (base *Base) GetTableByID(id string, skipCache bool, tx kv.Txn) (*Table, error) {
 	table, err := base.getTableByID(id, skipCache, tx)
 	if err != nil {
 		return nil, err
@@ -551,7 +551,7 @@ func (base *Base) GetTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 
 // getTableByID is the internal function for GetTableByID.
 // It doesn't check whether the table is marked as deleted.
-func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, error) {
+func (base *Base) getTableByID(id string, skipCache bool, tx kv.Txn) (*Table, error) {
 	var table *Table
 	var err error
 
@@ -598,7 +598,7 @@ func (base *Base) getTableByID(id string, skipCache bool, tx fkv.Txn) (*Table, e
 	return table, nil
 }
 
-func (base *Base) readTableByID(id string, tx fkv.Txn) (*Table, error) {
+func (base *Base) readTableByID(id string, tx kv.Txn) (*Table, error) {
 	if tx == nil {
 		var err error
 		tx, err = base.NewReadTx()
@@ -607,13 +607,13 @@ func (base *Base) readTableByID(id string, tx fkv.Txn) (*Table, error) {
 		}
 		defer tx.Close()
 	}
-	value, err := tx.Get(
+	value, found, err := tx.Get(
 		append([]byte{tableKeyFlag}, []byte(id)...),
 	)
-	if errors.Is(err, fkv.ErrKeyNotFound) {
-		return nil, ErrTableNotExist
-	} else if err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("failed to get db item: %w", err)
+	} else if !found {
+		return nil, ErrTableNotExist
 	}
 	var table Table
 	err = sonic.Unmarshal(value, &table)
@@ -627,7 +627,7 @@ func (base *Base) readTableByID(id string, tx fkv.Txn) (*Table, error) {
 	return &table, nil
 }
 
-func initializeTable(base *Base, table *Table, data []byte, tx fkv.Txn) error {
+func initializeTable(base *Base, table *Table, data []byte, tx kv.Txn) error {
 	if table.Indexes == nil {
 		table.Indexes = make(map[string]*Index)
 	}
@@ -792,10 +792,7 @@ func (table *Table) updateRowCount(rowCount int) {
 }
 
 func (table *Table) updateRowCountWithKey(key []byte, rowCount int) {
-	value := make([]byte, 8)
-	binary.LittleEndian.PutUint64(value, uint64(rowCount))
-
-	table.Base.kv.Add(key, value)
+	table.Base.kv.Add(key, int64(rowCount))
 }
 
 func (table *Table) checkAndUpdateStatistics() error {
@@ -829,13 +826,13 @@ func (table *Table) RowCount() (int64, error) {
 	key.WriteString(table.Id)
 	key.WriteString("row_count")
 
-	value, err := table.Base.kv.Get(key.Bytes())
-	if errors.Is(err, fkv.ErrKeyNotFound) {
-		return 0, nil
-	}
+	value, found, err := table.Base.kv.Get(key.Bytes())
 	if err != nil {
 		return 0, err
+	} else if !found {
+		return 0, nil
 	}
+
 	if len(value) == 0 {
 		return 0, nil
 	}
@@ -893,32 +890,34 @@ func BuildChunkedColumnIndex(columns []*sqltypes.Column) map[string]int {
 
 // ReadRow reads a row by its primary key
 // If tx is nil, a new transaction will be created.
-func (table *Table) ReadRow(key uint64, meta *sqltypes.KVRowMeta, tx fkv.Txn) (*sqltypes.KVRow, error) {
+func (table *Table) ReadRow(key uint64, meta *sqltypes.KVRowMeta, tx kv.Txn) (*sqltypes.KVRow, bool, error) {
 	if tx == nil {
 		var err error
 		tx, err = table.Base.NewReadTx()
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		defer tx.Close()
 	}
 	buf := make([]byte, 8)
 	binary.BigEndian.PutUint64(buf, key)
-	value, err := tx.Get(append(
+	value, found, err := tx.Get(append(
 		append([]byte{rowKeyFlag}, []byte(table.Id)...), buf...,
 	))
 	if err != nil {
-		return nil, fmt.Errorf("failed to get db item: %w", err)
+		return nil, false, fmt.Errorf("failed to get db item: %w", err)
+	} else if !found {
+		return nil, false, nil
 	}
 	row := sqltypes.NewKVRow(key, value, meta)
 	err = table.ReadRowsChunks([]*sqltypes.KVRow{row}, meta.ChunkedColumnIndex)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get chunks: %w", err)
+		return nil, false, fmt.Errorf("failed to get chunks: %w", err)
 	}
-	return row, nil
+	return row, true, nil
 }
 
-func (table *Table) ReadRows(pkeys []uint64, meta *sqltypes.KVRowMeta, tx fkv.Txn) ([]*sqltypes.KVRow, error) {
+func (table *Table) ReadRows(pkeys []uint64, meta *sqltypes.KVRowMeta, tx kv.Txn) ([]*sqltypes.KVRow, error) {
 	if tx == nil {
 		var err error
 		tx, err = table.Base.NewReadTx()
@@ -959,7 +958,7 @@ func (table *Table) ReadRows(pkeys []uint64, meta *sqltypes.KVRowMeta, tx fkv.Tx
 	return rows, nil
 }
 
-func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx fkv.Txn) utils.Iter[*sqltypes.KVRow] {
+func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx kv.Txn) utils.Iter[*sqltypes.KVRow] {
 	return utils.NewIter(func(yield func(*sqltypes.KVRow) bool) error {
 		valueDesc := table.rowSchema.Messages().ByName("Value")
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
@@ -1013,7 +1012,7 @@ func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx fkv.Txn) utils.Iter[
 
 // GetTables gets all tables of the base.
 // If tx is nil, a new transaction will be created.
-func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
+func (base *Base) GetTables(tx kv.Txn) ([]*Table, error) {
 	if tx == nil {
 		var err error
 		tx, err = base.NewReadTx()
@@ -1033,7 +1032,7 @@ func (base *Base) GetTables(tx fkv.Txn) ([]*Table, error) {
 			return nil, fmt.Errorf("failed to unmarshal json: %w", err)
 		}
 		err = initializeTable(base, &table, val, tx)
-		if err != nil && !errors.Is(err, fkv.ErrKeyNotFound) {
+		if err != nil {
 			return nil, err
 		}
 		if table.IsDeleted {
@@ -1114,7 +1113,7 @@ func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
 
 // Insert inserts a row in table with an operation log.
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx *fkv.WTX) ([]uint64, error) {
+func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx *kv.WTX) ([]uint64, error) {
 	if len(inputRows) == 0 {
 		return nil, nil
 	}
@@ -1203,7 +1202,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx *f
 	return pks, nil
 }
 
-func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, wtx *fkv.WTX) (sqltypes.SQLRow, error) {
+func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, wtx *kv.WTX) (sqltypes.SQLRow, error) {
 	key := makeRowKey(table.Id, primaryKey)
 
 	val, group, err := table.marshalRow(row, primaryKey)
@@ -1248,7 +1247,7 @@ type UpdatedRow struct {
 
 // Update with an operation log
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx *fkv.WTX) error {
+func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx *kv.WTX) error {
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
 
@@ -1313,12 +1312,12 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx *fkv.WTX)
 	return nil
 }
 
-func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx *fkv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
-	row, err := table.ReadRow(oldPK, table.rowMeta, wtx)
-	if errors.Is(err, fkv.ErrKeyNotFound) {
-		return nil, nil, nil
-	} else if err != nil {
+func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx *kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
+	row, found, err := table.ReadRow(oldPK, table.rowMeta, wtx)
+	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read row %d from table %s: %w", oldPK, table.Id, err)
+	} else if !found {
+		return nil, nil, nil
 	}
 
 	// Fill the newRow with values from the oldRow for marshalRow.
@@ -1391,7 +1390,7 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 // Delete
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
 // if record is true, it will create an operation log.
-func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx *fkv.WTX) error {
+func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx *kv.WTX) error {
 	if len(primaryKeys) == 0 {
 		return nil
 	}
@@ -1480,12 +1479,12 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx *fkv.W
 	return nil
 }
 
-func (table *Table) deleteRow(primaryKey uint64, wtx *fkv.WTX) (sqltypes.SQLRow, error) {
-	row, err := table.ReadRow(primaryKey, table.rowMeta, wtx)
-	if errors.Is(err, fkv.ErrKeyNotFound) {
-		return nil, nil
-	} else if err != nil {
+func (table *Table) deleteRow(primaryKey uint64, wtx *kv.WTX) (sqltypes.SQLRow, error) {
+	row, found, err := table.ReadRow(primaryKey, table.rowMeta, wtx)
+	if err != nil {
 		return nil, err
+	} else if !found {
+		return nil, nil
 	}
 
 	key := makeRowKey(table.Id, primaryKey)
@@ -1508,7 +1507,7 @@ func (table *Table) deleteRow(primaryKey uint64, wtx *fkv.WTX) (sqltypes.SQLRow,
 }
 
 // Replace inserts a row or updates a row in table.
-func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx *fkv.WTX) ([]uint64, error) {
+func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx *kv.WTX) ([]uint64, error) {
 	if len(inputRows) == 0 {
 		return nil, nil
 	}
@@ -1601,7 +1600,7 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx *
 	return pks, nil
 }
 
-func (table *Table) replaceRow(newPK uint64, newRow sqltypes.Row, wtx *fkv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
+func (table *Table) replaceRow(newPK uint64, newRow sqltypes.Row, wtx *kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
 	var oldPK uint64
 
 	// Check whether there are duplicate rows in the unique index.
@@ -1673,7 +1672,7 @@ func (table *Table) lock() (int64, error) {
 		if now <= lockExpire {
 			return 0, ErrTableLocked
 		}
-	} else if err != nil && !errors.Is(err, fkv.ErrKeyNotFound) {
+	} else if err != nil && !errors.Is(err, kv.ErrKeyNotFound) {
 		return 0, err
 	}
 
@@ -1681,7 +1680,7 @@ func (table *Table) lock() (int64, error) {
 	wtx.Set(key.Bytes(), value)
 
 	err = wtx.Commit()
-	if fkv.IsTxConflict(err) {
+	if kv.IsTxConflict(err) {
 		return 0, ErrTableLocked
 	} else if err != nil {
 		return 0, err
@@ -1752,7 +1751,7 @@ func (table *Table) isLocked() (bool, error) {
 	key.WriteString(table.Id)
 
 	value, err := table.Base.kv.Get(key.Bytes())
-	if errors.Is(err, fkv.ErrKeyNotFound) {
+	if errors.Is(err, kv.ErrKeyNotFound) {
 		return false, nil
 	} else if err != nil {
 		return false, err

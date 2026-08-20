@@ -5,14 +5,13 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/dgraph-io/ristretto/z"
 	"github.com/stretchr/testify/assert"
 )
 
 type fakeTx struct {
-	fkv.RTX
 	commit bool
 	closed bool
 }
@@ -26,8 +25,28 @@ func (f *fakeTx) Commit() error {
 	return nil
 }
 
-func (f *fakeTx) Get(_ []byte) ([]byte, error) {
+func (f *fakeTx) CommitIfNeeded(int) error {
+	return nil
+}
+
+func (f *fakeTx) Get([]byte) ([]byte, bool, error) {
+	return nil, false, nil
+}
+
+func (f *fakeTx) GetValues([][]byte) ([][]byte, error) {
 	return nil, nil
+}
+
+func (f *fakeTx) GetPrefixValues([][]byte) ([][][]byte, error) {
+	return nil, nil
+}
+
+func (f *fakeTx) Scan([]byte, []byte, bool) utils.Iter2[[]byte, []byte] {
+	return nil
+}
+
+func (f *fakeTx) EstimateSize([]byte) (int64, error) {
+	return 0, nil
 }
 
 func TestCleanTransaction(t *testing.T) {

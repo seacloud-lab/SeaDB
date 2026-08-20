@@ -7,17 +7,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 )
 
 func TestBoundTableReceivesTemplateIndexes(t *testing.T) {
 	ctx := context.Background()
 	templateBaseID := uuid.NewString()
 	boundBaseID := uuid.NewString()
-	defer fkv.DropBase(templateBaseID)
-	defer fkv.DropBase(boundBaseID)
+	defer kv.Drop(templateBaseID)
+	defer kv.Drop(boundBaseID)
 
-	templateBase, err := CreateBase(ctx, templateBaseID, &fkv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
+	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
 	if err != nil {
 		t.Fatalf("failed to create template base: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestBoundTableReceivesTemplateIndexes(t *testing.T) {
 	})
 	valueKey := templateTable.ColumnsByName["value"].Key
 
-	boundBase, err := CreateBase(ctx, boundBaseID, &fkv.TemplateInfo{
+	boundBase, err := CreateBase(ctx, boundBaseID, &kv.TemplateInfo{
 		TemplateBaseID:  templateBaseID,
 		TemplateVersion: templateBase.TemplateVersion(),
 	})
@@ -153,10 +153,10 @@ func TestBoundBaseSupportsLocalAndTemplateBoundTables(t *testing.T) {
 	ctx := context.Background()
 	templateBaseID := uuid.NewString()
 	boundBaseID := uuid.NewString()
-	defer fkv.DropBase(templateBaseID)
-	defer fkv.DropBase(boundBaseID)
+	defer kv.Drop(templateBaseID)
+	defer kv.Drop(boundBaseID)
 
-	templateBase, err := CreateBase(ctx, templateBaseID, &fkv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
+	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
 	if err != nil {
 		t.Fatalf("failed to create template base: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestBoundBaseSupportsLocalAndTemplateBoundTables(t *testing.T) {
 		{Name: "value", Type: "single-select", Data: map[string]any{"options": []any{map[string]any{"id": "a", "name": "A"}}}},
 	})
 
-	boundBase, err := CreateBase(ctx, boundBaseID, &fkv.TemplateInfo{
+	boundBase, err := CreateBase(ctx, boundBaseID, &kv.TemplateInfo{
 		TemplateBaseID:  templateBaseID,
 		TemplateVersion: templateBase.TemplateVersion(),
 	})

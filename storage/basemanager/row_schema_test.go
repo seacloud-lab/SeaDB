@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -33,7 +33,7 @@ var columns = map[string]*sqltypes.Column{
 
 func TestRowSchema(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	err := testRowSchema(baseID)
 	if err != nil {
@@ -367,7 +367,7 @@ func buildTestRowData2(columnsByName map[string]*sqltypes.Column) sqltypes.Row {
 
 func TestUpdateColumn(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	err := testUpdateColumn(baseID)
 	if err != nil {
@@ -657,7 +657,7 @@ func unmarshalRow(table *Table, data []byte, pk uint64) (sqltypes.Row, error) {
 		}
 		if col.NeedChunk() && (val == nil || val == true) {
 			prefix := makeChunkPrefixKey(tableId, col.Key, pk)
-			valsList, err := tx.GetRangeValues([][]byte{prefix})
+			valsList, err := tx.GetPrefixValues([][]byte{prefix})
 			if err != nil {
 				return nil, err
 			}

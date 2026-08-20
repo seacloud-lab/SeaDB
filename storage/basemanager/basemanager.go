@@ -15,7 +15,7 @@ import (
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
@@ -159,7 +159,7 @@ func (meta *BaseMeta) GetCC(tableID string) *ConcurrencyController {
 
 // Base is a database object for a given dtable.
 type Base struct {
-	kv *fkv.FKV
+	kv *kv.KVBase
 
 	ID string
 
@@ -197,7 +197,7 @@ func (base *Base) GetDMLLog(tableId string) *DMLLog {
 // Base must be closed to flush all pending updates.
 func GetBase(dtable_uuid string, create bool) (*Base, error) {
 	base, err := getBase(dtable_uuid, create)
-	if errors.Is(err, fkv.ErrBaseNotFound) {
+	if errors.Is(err, kv.ErrBaseNotFound) {
 		return nil, ErrBaseNotExist
 	} else if err != nil {
 		return nil, err
@@ -218,9 +218,13 @@ func getBase(uuid string, create bool) (*Base, error) {
 	base.tableCacheByName = make(map[string]*Table)
 	base.tableCacheByID = make(map[string]*Table)
 
-	base.kv, err = fkv.Open(uuid, create)
+	if create {
+		base.kv, err = kv.Create(uuid, nil)
+	} else {
+		base.kv, err = kv.Open(uuid)
+	}
 	if err != nil {
-		if errors.Is(err, fkv.ErrBaseNotFound) {
+		if errors.Is(err, kv.ErrBaseNotFound) {
 			return nil, ErrBaseNotExist
 		}
 		return nil, fmt.Errorf("failed to open base %v: %w", uuid, err)
@@ -267,12 +271,12 @@ func (base *Base) Size() (int64, error) {
 }
 
 // CreateBase creates a base with template info.
-func CreateBase(ctx context.Context, baseID string, tplInfo *fkv.TemplateInfo) (*Base, error) {
+func CreateBase(ctx context.Context, baseID string, tplInfo *kv.TemplateInfo) (*Base, error) {
 	if tplInfo == nil {
 		return GetBase(baseID, true)
 	}
 
-	kv, err := fkv.CreateBase(baseID, tplInfo)
+	kv, err := kv.Create(baseID, tplInfo)
 	if err != nil {
 		return nil, err
 	}
@@ -531,7 +535,7 @@ func toSQLSliceOfAny(columnType string, elmtKind sqltypes.Kind, v any) *sqltypes
 
 // GetBaseList returns all base ids except the metabase.
 func GetBaseList() ([]string, error) {
-	baseIds, err := fkv.ListBases()
+	baseIds, err := kv.List()
 	if err != nil {
 		return nil, err
 	}
@@ -724,7 +728,7 @@ func (base *Base) removeTrashMetadata(objs *TrashObjects) error {
 		}
 	}
 
-	err = bw.Flush()
+	err = bw.Commit()
 	if err != nil {
 		return fmt.Errorf("failed to commit: %w", err)
 	}
