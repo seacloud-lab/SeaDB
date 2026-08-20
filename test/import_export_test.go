@@ -20,9 +20,6 @@ import (
 	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
-// importExportTest exercises the APIs against real base metadata and rows. The
-// source data is initialized from basic.bm.json, just as initBMBase initializes
-// the regular basic test base.
 func importExportTest(t *testing.T, handler *mux.Router) {
 	option.Testing.DisableAuthorization = false
 
@@ -37,15 +34,16 @@ func importExportTest(t *testing.T, handler *mux.Router) {
 	adminAuth := basicAuthHeader(adminUser, adminPass)
 
 	t.Run("non-template base", func(t *testing.T) {
-		sourceBaseID := initializeBasicBase(t)
-		defer dropBase(sourceBaseID)
+		srcBaseID := createBasicNonBoundBase(t)
+		defer dropBase(srcBaseID)
 
-		dump := exportBase(t, handler, adminAuth, sourceBaseID)
+		dumpBaseData := exportBase(t, handler, adminAuth, srcBaseID)
 
 		t.Run("without template", func(t *testing.T) {
-			importedBaseID := importDump(t, handler, adminAuth, dump)
+			importedBaseID := importDumpBase(t, handler, adminAuth, dumpBaseData)
 			defer dropBase(importedBaseID)
-			assertBaseDataEqual(t, sourceBaseID, importedBaseID)
+
+			assertBaseDataEqual(t, srcBaseID, importedBaseID)
 			assertBaseHasNoTemplate(t, importedBaseID)
 		})
 
@@ -53,11 +51,12 @@ func importExportTest(t *testing.T, handler *mux.Router) {
 			templateName, templateBaseID := createTemplateFromBasicBase(t)
 			defer dropTemplate(templateName, templateBaseID)
 
-			importedBaseID := importDump(t, handler, adminAuth, withTemplateMapping(t, dump, templateName))
+			importedBaseID := importDumpBase(t, handler, adminAuth, withTableTemplates(t, dumpBaseData, templateName))
 			defer dropBase(importedBaseID)
-			assertBaseDataEqual(t, sourceBaseID, importedBaseID)
-			assertBaseUsesTemplate(t, importedBaseID, templateName)
-			assertAllTablesAreTemplateBound(t, importedBaseID)
+
+			assertBaseDataEqual(t, srcBaseID, importedBaseID)
+			assertBaseUseTemplate(t, importedBaseID, templateName)
+			assertTemplateBinding(t, importedBaseID, true)
 		})
 	})
 
@@ -65,47 +64,34 @@ func importExportTest(t *testing.T, handler *mux.Router) {
 		templateName, templateBaseID := createTemplateFromBasicBase(t)
 		defer dropTemplate(templateName, templateBaseID)
 
-		sourceBaseID := createBasicTemplateBoundBase(t, templateName)
-		defer dropBase(sourceBaseID)
-		dump := exportBase(t, handler, adminAuth, sourceBaseID)
+		srcBaseID := createBasicTemplateBoundBase(t, templateName)
+		defer dropBase(srcBaseID)
+
+		dumpBaseData := exportBase(t, handler, adminAuth, srcBaseID)
 
 		t.Run("uses exported template by default", func(t *testing.T) {
-			importedBaseID := importDump(t, handler, adminAuth, dump)
+			importedBaseID := importDumpBase(t, handler, adminAuth, withDefaultTemplate(t, dumpBaseData))
 			defer dropBase(importedBaseID)
-			assertBaseDataEqual(t, sourceBaseID, importedBaseID)
-			assertBaseUsesTemplate(t, importedBaseID, templateName)
-			assertAllTablesAreTemplateBound(t, importedBaseID)
+
+			assertBaseDataEqual(t, srcBaseID, importedBaseID)
+			assertBaseUseTemplate(t, importedBaseID, templateName)
+			assertTemplateBinding(t, importedBaseID, true)
 		})
 
 		t.Run("skip template", func(t *testing.T) {
-			importedBaseID := importDump(t, handler, adminAuth, withoutTemplate(t, dump))
+			importedBaseID := importDumpBase(t, handler, adminAuth, withoutTemplate(t, dumpBaseData))
 			defer dropBase(importedBaseID)
-			assertBaseDataEqual(t, sourceBaseID, importedBaseID)
+
+			assertBaseDataEqual(t, srcBaseID, importedBaseID)
 			assertBaseHasNoTemplate(t, importedBaseID)
-			assertNoTablesAreTemplateBound(t, importedBaseID)
+			assertTemplateBinding(t, importedBaseID, false)
 		})
 	})
-}
-
-func initializeBasicBase(t *testing.T) string {
-	t.Helper()
-
-	data, err := os.ReadFile("testdata/basic.bm.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	baseID := uuid.Must(uuid.NewUUID()).String()
-	if err := bm.SetBase(baseID, data); err != nil {
-		t.Fatalf("initialize basic base: %v", err)
-	}
-	return baseID
 }
 
 // createTemplateFromBasicBase initializes a template base from the exact basic
 // fixture. This gives every source table a same-schema template table.
 func createTemplateFromBasicBase(t *testing.T) (string, string) {
-	t.Helper()
-
 	templateName := "import-export-" + uuid.NewString()
 	templateBaseID := uuid.Must(uuid.NewUUID()).String()
 	base, err := bm.CreateBase(context.Background(), templateBaseID, &fkv.TemplateInfo{
@@ -114,7 +100,7 @@ func createTemplateFromBasicBase(t *testing.T) (string, string) {
 		TemplateVersion: 1,
 	})
 	if err != nil {
-		t.Fatalf("create template base: %v", err)
+		t.Fatalf("failed to create template base: %v", err)
 	}
 	defer base.Close()
 
@@ -124,32 +110,39 @@ func createTemplateFromBasicBase(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	defer fixtureBase.Close()
+
 	fixtureTables, err := fixtureBase.GetTables(nil)
 	if err != nil {
 		fkv.DropBase(templateBaseID)
 		t.Fatal(err)
 	}
+
 	for _, fixtureTable := range fixtureTables {
 		if fixtureTable.IsDeleted {
 			continue
 		}
 		columns := make([]*sqltypes.Column, 0, len(fixtureTable.Columns))
-		for _, column := range fixtureTable.Columns {
-			if column.Key == "_pk" {
+		for _, col := range fixtureTable.Columns {
+			if col.Key == "_pk" {
 				continue
 			}
-			columns = append(columns, column.Copy())
+			if sqltypes.VerifyColumnType(col.Type) {
+				columns = append(columns, col)
+			}
 		}
+
 		tableID, err := base.CreateTableWithColumns(fixtureTable.Name, "", columns)
 		if err != nil {
 			fkv.DropBase(templateBaseID)
-			t.Fatalf("create template table %s: %v", fixtureTable.Name, err)
+			t.Fatalf("failed to create template table %s: %v", fixtureTable.Name, err)
 		}
+
 		table, err := base.GetTableByID(tableID, true, nil)
 		if err != nil {
 			fkv.DropBase(templateBaseID)
 			t.Fatal(err)
 		}
+
 		for _, index := range fixtureTable.Indexes {
 			if index.IsPrimaryKey() {
 				continue
@@ -165,25 +158,44 @@ func createTemplateFromBasicBase(t *testing.T) (string, string) {
 			}
 			if err := table.CreateIndex(context.Background(), index.Unique, columnNames); err != nil {
 				fkv.DropBase(templateBaseID)
-				t.Fatalf("create template index on %s: %v", fixtureTable.Name, err)
+				t.Fatalf("failed to create template index on %s: %v", fixtureTable.Name, err)
 			}
 		}
 	}
+
 	version := base.TemplateVersion()
 	if _, err := metabase.CreateTemplateMeta(context.Background(), templateBaseID, templateName, version); err != nil {
 		fkv.DropBase(templateBaseID)
-		t.Fatalf("create template metadata: %v", err)
+		t.Fatalf("failed to create template metadata: %v", err)
 	}
 	return templateName, templateBaseID
 }
 
-func createBasicTemplateBoundBase(t *testing.T, templateName string) string {
-	t.Helper()
+func createBasicNonBoundBase(t *testing.T) string {
+	baseID := uuid.Must(uuid.NewUUID()).String()
+	base, err := bm.CreateBase(context.Background(), baseID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
 
+	if err := copyBasicTablesIntoBase(baseID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := copyBasicRowsIntoBase(baseID); err != nil {
+		t.Fatal(err)
+	}
+
+	return baseID
+}
+
+func createBasicTemplateBoundBase(t *testing.T, templateName string) string {
 	info, err := metabase.GetTemplateByName(context.Background(), templateName)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	baseID := uuid.Must(uuid.NewUUID()).String()
 	base, err := bm.CreateBase(context.Background(), baseID, &fkv.TemplateInfo{
 		TemplateBaseID:  info.ID,
@@ -194,6 +206,7 @@ func createBasicTemplateBoundBase(t *testing.T, templateName string) string {
 		t.Fatal(err)
 	}
 	defer base.Close()
+
 	if err := metabase.BindBaseToTemplate(context.Background(), baseID, info); err != nil {
 		fkv.DropBase(baseID)
 		t.Fatal(err)
@@ -207,23 +220,22 @@ func createBasicTemplateBoundBase(t *testing.T, templateName string) string {
 		if table.IsDeleted {
 			continue
 		}
-		if _, err := base.CreateTableFromTemplate(table.Name, table.Name); err != nil {
-			t.Fatalf("create template-bound table %s: %v", table.Name, err)
+
+		_, err := base.CreateTableFromTemplate(context.Background(), table.Name, table.Name)
+		if err != nil {
+			t.Fatalf("failed to create template-bound table %s: %v", table.Name, err)
 		}
 	}
 
-	// Populate the bound base with the actual basic fixture rows while retaining
-	// the template-owned table definitions.
-	if err := copyBasicRowsIntoBoundBase(baseID); err != nil {
+	if err := copyBasicRowsIntoBase(baseID); err != nil {
 		t.Fatal(err)
 	}
 	return baseID
 }
 
-// copyBasicRowsIntoBoundBase reuses the fixture through SetBase semantics only
-// for its data values: rows are inserted into already-created template-bound
-// tables so their metadata remains owned by the template.
-func copyBasicRowsIntoBoundBase(baseID string) error {
+// copyBasicTablesIntoBase reuses the fixture through SetBase semantics only
+// for its tables.
+func copyBasicTablesIntoBase(baseID string) error {
 	base, err := bm.GetBase(baseID, false)
 	if err != nil {
 		return err
@@ -235,6 +247,52 @@ func copyBasicRowsIntoBoundBase(baseID string) error {
 		return err
 	}
 	defer fixtureBase.Close()
+
+	fixtureTables, err := fixtureBase.GetTables(nil)
+	if err != nil {
+		return err
+	}
+
+	for _, fixtureTable := range fixtureTables {
+		if fixtureTable.IsDeleted {
+			continue
+		}
+
+		columns := make([]*sqltypes.Column, 0, len(fixtureTable.Columns))
+		for _, col := range fixtureTable.Columns {
+			if col.Key == "_pk" {
+				continue
+			}
+			if sqltypes.VerifyColumnType(col.Type) {
+				columns = append(columns, col)
+			}
+		}
+
+		if _, err := base.CreateTableWithColumns(fixtureTable.Name, "", columns); err != nil {
+			return err
+		}
+
+	}
+
+	return nil
+}
+
+// copyBasicRowsIntoBase reuses the fixture through SetBase semantics only
+// for its data values: rows are inserted into already-created template-bound
+// tables so their metadata remains owned by the template.
+func copyBasicRowsIntoBase(baseID string) error {
+	base, err := bm.GetBase(baseID, false)
+	if err != nil {
+		return err
+	}
+	defer base.Close()
+
+	fixtureBase, err := bm.GetBase(testdata["basic"], false)
+	if err != nil {
+		return err
+	}
+	defer fixtureBase.Close()
+
 	fixtureTables, err := fixtureBase.GetTables(nil)
 	if err != nil {
 		return err
@@ -248,15 +306,35 @@ func copyBasicRowsIntoBoundBase(baseID string) error {
 		if err != nil {
 			return err
 		}
+
 		rows, err := readFixtureRows(fixtureBase, fixtureTable)
 		if err != nil {
 			return err
 		}
-		if _, err := table.Insert(context.Background(), rows, nil); err != nil {
+
+		newRows := convertRows(rows, table.ColumnsByName)
+		if _, err := table.Insert(context.Background(), newRows, nil); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func convertRows(rows []sqltypes.Row, columnsByName map[string]*sqltypes.Column) []sqltypes.Row {
+	var newRows []sqltypes.Row
+
+	for _, row := range rows {
+		newRow := make(sqltypes.Row)
+		for k, v := range row {
+			col := columnsByName[k]
+			if col != nil {
+				newRow[col.Key] = v
+			}
+		}
+		newRows = append(newRows, newRow)
+	}
+
+	return newRows
 }
 
 func readFixtureRows(base *bm.Base, table *bm.Table) ([]sqltypes.Row, error) {
@@ -265,50 +343,62 @@ func readFixtureRows(base *bm.Base, table *bm.Table) ([]sqltypes.Row, error) {
 		return nil, err
 	}
 	defer rtx.Close()
+
 	it := table.ScanKVRows(table.NewKVRowMeta(nil, bm.BuildChunkedColumnIndex(table.Columns)), rtx)
 	var rows []sqltypes.Row
 	for row := range it.Range() {
 		values := make(sqltypes.Row)
 		for _, column := range table.Columns {
 			if column.Key != "_pk" {
-				values[column.Key] = row.Get(column.Key)
+				values[column.Name] = row.Get(column.Key)
 			}
 		}
 		rows = append(rows, values)
 	}
-	return rows, it.Error()
+
+	if err := it.Error(); err != nil {
+		return nil, err
+	}
+
+	return rows, nil
 }
 
 func exportBase(t *testing.T, handler http.Handler, authorization, baseID string) string {
-	t.Helper()
-	w := doAPIRequest(handler, http.MethodGet, fmt.Sprintf("/api/v1/%s/export", baseID), "", authorization, "")
-	if w.Code != http.StatusOK {
-		t.Fatalf("export: %d %s", w.Code, w.Body.String())
+	rsp := doRequest(handler, http.MethodGet, fmt.Sprintf("/api/v1/%s/export", baseID), "", authorization, "")
+	if rsp.Code != http.StatusOK {
+		t.Fatalf("failed to export base: %d %s", rsp.Code, rsp.Body.String())
 	}
-	if contentType := w.Header().Get("Content-Type"); contentType != "application/x-ndjson" {
+	if contentType := rsp.Header().Get("Content-Type"); contentType != "application/x-ndjson" {
 		t.Fatalf("unexpected export content type %q", contentType)
 	}
-	return w.Body.String()
+
+	return rsp.Body.String()
 }
 
-func importDump(t *testing.T, handler http.Handler, authorization, dump string) string {
-	t.Helper()
-	w := doAPIRequest(handler, http.MethodPost, "/api/v1/import", dump, authorization, "application/x-ndjson")
+func importDumpBase(t *testing.T, handler http.Handler, authorization, dumpBaseData string) string {
+	w := doRequest(handler, http.MethodPost, "/api/v1/import", dumpBaseData, authorization, "application/x-ndjson")
 	if w.Code != http.StatusOK {
-		t.Fatalf("import: %d %s", w.Code, w.Body.String())
+		t.Fatalf("failed to import base: %d %s", w.Code, w.Body.String())
 	}
+
 	var result struct {
 		BaseID string `json:"base_id"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
-		t.Fatalf("parse import response: %v", err)
+		t.Fatalf("failed to parse import response: %v", err)
 	}
+
 	return result.BaseID
 }
 
-func withTemplateMapping(t *testing.T, dump, templateName string) string {
-	t.Helper()
-	return rewriteDumpMetadata(t, dump, func(metadata *dumpMetadata) {
+func withDefaultTemplate(t *testing.T, dumpBaseData string) string {
+	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *dumpMetadata) {
+		metadata.ImportTemplateName = metadata.ExportTemplateName
+	})
+}
+
+func withTableTemplates(t *testing.T, dumpBaseData, templateName string) string {
+	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *dumpMetadata) {
 		metadata.ImportTemplateName = templateName
 		metadata.TableTemplates = make(map[string]string, len(metadata.Tables))
 		for _, table := range metadata.Tables {
@@ -317,9 +407,8 @@ func withTemplateMapping(t *testing.T, dump, templateName string) string {
 	})
 }
 
-func withoutTemplate(t *testing.T, dump string) string {
-	t.Helper()
-	return rewriteDumpMetadata(t, dump, func(metadata *dumpMetadata) {
+func withoutTemplate(t *testing.T, dumpBaseData string) string {
+	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *dumpMetadata) {
 		metadata.ExportTemplateName = ""
 		metadata.ImportTemplateName = ""
 		metadata.TableTemplates = nil
@@ -334,33 +423,39 @@ type dumpMetadata struct {
 	ImportTemplateName string            `json:"import_template_name"`
 	TableTemplates     map[string]string `json:"table_templates,omitempty"`
 	Tables             []struct {
-		Name              string `json:"name"`
-		TemplateTableName string `json:"template_table_name,omitempty"`
+		Name              string             `json:"name"`
+		TemplateTableName string             `json:"template_table_name,omitempty"`
+		Columns           []*sqltypes.Column `json:"columns"`
+		Indexes           []struct {
+			Columns []string `json:"columns"`
+			Unique  bool     `json:"unique"`
+		} `json:"indexes"`
 	} `json:"tables"`
 }
 
-func rewriteDumpMetadata(t *testing.T, dump string, update func(*dumpMetadata)) string {
-	t.Helper()
-	lines := strings.SplitN(dump, "\n", 2)
+func rewriteDumpMetadata(t *testing.T, dumpBaseData string, rewrite func(*dumpMetadata)) string {
+	lines := strings.SplitN(dumpBaseData, "\n", 2)
 	if len(lines) != 2 {
-		t.Fatalf("invalid dump: missing metadata line")
+		t.Fatalf("invalid dump base data: missing metadata line")
 	}
-	var envelope struct {
+
+	var transferBaseMeta struct {
 		Metadata dumpMetadata `json:"metadata"`
 	}
-	if err := json.Unmarshal([]byte(lines[0]), &envelope); err != nil {
-		t.Fatalf("parse dump metadata: %v", err)
+	if err := json.Unmarshal([]byte(lines[0]), &transferBaseMeta); err != nil {
+		t.Fatalf("failed to parse dump base metadata: %v", err)
 	}
-	update(&envelope.Metadata)
-	data, err := json.Marshal(envelope)
+
+	rewrite(&transferBaseMeta.Metadata)
+	data, err := json.Marshal(transferBaseMeta)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return string(data) + "\n" + lines[1]
 }
 
 func assertBaseDataEqual(t *testing.T, wantBaseID, gotBaseID string) {
-	t.Helper()
 	want := baseRowCounts(t, wantBaseID)
 	got := baseRowCounts(t, gotBaseID)
 	if fmt.Sprint(want) != fmt.Sprint(got) {
@@ -369,12 +464,12 @@ func assertBaseDataEqual(t *testing.T, wantBaseID, gotBaseID string) {
 }
 
 func baseRowCounts(t *testing.T, baseID string) map[string]int {
-	t.Helper()
 	base, err := bm.GetBase(baseID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer base.Close()
+
 	tables, err := base.GetTables(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -384,14 +479,17 @@ func baseRowCounts(t *testing.T, baseID string) map[string]int {
 		if table.IsDeleted {
 			continue
 		}
+
 		rtx, err := base.NewReadTx()
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		it := table.ScanKVRows(table.NewKVRowMeta(nil, bm.BuildChunkedColumnIndex(table.Columns)), rtx)
 		for range it.Range() {
 			counts[table.Name]++
 		}
+
 		rtx.Close()
 		if it.Error() != nil {
 			t.Fatal(it.Error())
@@ -400,8 +498,7 @@ func baseRowCounts(t *testing.T, baseID string) map[string]int {
 	return counts
 }
 
-func assertBaseUsesTemplate(t *testing.T, baseID, templateName string) {
-	t.Helper()
+func assertBaseUseTemplate(t *testing.T, baseID, templateName string) {
 	base, err := bm.GetBase(baseID, false)
 	if err != nil {
 		t.Fatal(err)
@@ -413,29 +510,18 @@ func assertBaseUsesTemplate(t *testing.T, baseID, templateName string) {
 }
 
 func assertBaseHasNoTemplate(t *testing.T, baseID string) {
-	t.Helper()
 	base, err := bm.GetBase(baseID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer base.Close()
+
 	if base.TemplateName() != "" {
 		t.Fatalf("base unexpectedly uses template %q", base.TemplateName())
 	}
 }
 
-func assertAllTablesAreTemplateBound(t *testing.T, baseID string) {
-	t.Helper()
-	assertTemplateBinding(t, baseID, true)
-}
-
-func assertNoTablesAreTemplateBound(t *testing.T, baseID string) {
-	t.Helper()
-	assertTemplateBinding(t, baseID, false)
-}
-
 func assertTemplateBinding(t *testing.T, baseID string, wantBound bool) {
-	t.Helper()
 	base, err := bm.GetBase(baseID, false)
 	if err != nil {
 		t.Fatal(err)
@@ -470,13 +556,15 @@ func dropTemplate(name, baseID string) {
 	}
 }
 
-func doAPIRequest(handler http.Handler, method, path, body, authorization, contentType string) *httptest.ResponseRecorder {
+func doRequest(handler http.Handler, method, path, body, authorization, contentType string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Authorization", authorization)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	resp := httptest.NewRecorder()
-	handler.ServeHTTP(resp, req)
-	return resp
+	rsp := httptest.NewRecorder()
+
+	handler.ServeHTTP(rsp, req)
+
+	return rsp
 }

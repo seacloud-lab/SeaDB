@@ -159,7 +159,8 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 			return "", fmt.Errorf("failed to get table %s: %w", tableId, err)
 		}
 
-		err = table.AddColumns(tableSpec.Columns)
+		err = table.AddColumns(tableSpec.Columns, true)
+
 		if err != nil {
 			return "", fmt.Errorf("failed to add columns: %w", err)
 		}

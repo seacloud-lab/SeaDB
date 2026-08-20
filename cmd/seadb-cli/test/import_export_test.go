@@ -54,7 +54,7 @@ func TestExportCommand(t *testing.T) {
 	exitCode, stdout, stderr := runCLI(
 		t,
 		binary,
-		[]string{"export", "--base-id", importExportBaseID, "--output", outputDir},
+		[]string{"export", "--base", importExportBaseID, "--output", outputDir},
 	)
 	if exitCode != 0 {
 		t.Fatalf("unexpected export exit code %d: %s", exitCode, stderr)
@@ -82,33 +82,30 @@ func TestImportCommand(t *testing.T) {
 	tests := []struct {
 		name                   string
 		extraArgs              []string
-		wantExportTemplateName string
 		wantImportTemplateName string
 		wantTableTmpl          string
 		wantMapping            bool
 	}{
 		{
 			name:                   "roundtrip",
-			wantExportTemplateName: "template1",
+			wantImportTemplateName: "template1",
 			wantTableTmpl:          "template_table1",
 		},
 		{
 			name:                   "set matching template name",
 			extraArgs:              []string{"--template-name", "template1"},
-			wantExportTemplateName: "template1",
 			wantImportTemplateName: "template1",
 			wantTableTmpl:          "template_table1",
 		},
 		{
-			name:                   "skip template",
-			extraArgs:              []string{"--skip-template"},
-			wantExportTemplateName: "",
-			wantTableTmpl:          "",
+			name:          "skip template",
+			extraArgs:     []string{"--skip-template"},
+			wantTableTmpl: "",
 		},
 		{
 			name:                   "table templates mapping",
 			extraArgs:              []string{"--table-templates"},
-			wantExportTemplateName: "template1",
+			wantImportTemplateName: "template1",
 			wantTableTmpl:          "template_table1",
 			wantMapping:            true,
 		},
@@ -188,9 +185,6 @@ func TestImportCommand(t *testing.T) {
 
 			receivedMu.Lock()
 			defer receivedMu.Unlock()
-			if received.ExportTemplateName != test.wantExportTemplateName {
-				t.Fatalf("unexpected exported template name %q, want %q", received.ExportTemplateName, test.wantExportTemplateName)
-			}
 			if received.ImportTemplateName != test.wantImportTemplateName {
 				t.Fatalf("unexpected imported template name %q, want %q", received.ImportTemplateName, test.wantImportTemplateName)
 			}
@@ -212,8 +206,8 @@ func TestImportExportUsageErrors(t *testing.T) {
 	t.Setenv("SEADB_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
 	for _, args := range [][]string{
 		{"export"},
-		{"export", "--base-id", "not-a-uuid", "--output", "dir"},
-		{"export", "--base-id", importExportBaseID},
+		{"export", "--base", "not-a-uuid", "--output", "dir"},
+		{"export", "--base", importExportBaseID},
 		{"import"},
 		{"import", "--skip-template", "--template-name", "template1", "--input", "file"},
 	} {

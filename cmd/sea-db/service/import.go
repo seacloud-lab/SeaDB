@@ -75,13 +75,6 @@ func importBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	if importMeta.Meta.ExportTemplateName != "" && importMeta.Meta.ExportTemplateName != importMeta.Meta.ImportTemplateName {
-		return &appError{
-			Message: "invalid request: template name does not match",
-			Code:    http.StatusBadRequest,
-		}
-	}
-
 	baseID, appErr := importBase(r.Context(), user, importMeta.Meta, scanner)
 	if appErr != nil {
 		return appErr
@@ -478,7 +471,7 @@ func parseImportRow(table *bm.Table, rowData map[string]any) (sqltypes.Row, uint
 				Code:    http.StatusBadRequest,
 			}
 		}
-		val, err := bm.ConvertValue(col, val, true)
+		val, err := bm.ConvertValue(col, val, false)
 		if err != nil {
 			msg := fmt.Sprintf("column %s has %s", col.Name, err)
 			return nil, 0, &appError{

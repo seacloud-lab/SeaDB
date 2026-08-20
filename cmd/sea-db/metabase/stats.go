@@ -78,7 +78,7 @@ func StatsInit() error {
 
 func initArchivedBasesStats(table *bm.Table) error {
 	columns := getArchivedBasesStatsColumns()
-	err := table.AddColumns(columns)
+	err := table.AddColumns(columns, true)
 	if err != nil {
 		return err
 	}
@@ -121,7 +121,7 @@ func getArchivedBasesStatsColumns() []*sqltypes.Column {
 func initArchivedTablesStats(table *bm.Table) error {
 	columns, indexNames := getArchivedTablesStatsColumns()
 
-	err := table.AddColumns(columns)
+	err := table.AddColumns(columns, true)
 	if err != nil {
 		return err
 	}

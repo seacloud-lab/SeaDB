@@ -585,6 +585,15 @@ func ResultTypeToKind(t string) Kind {
 	return columnKind
 }
 
+// VerifyColumnType checks if column type is supproted.
+func VerifyColumnType(columnType string) bool {
+	switch columnType {
+	case "text", "float64", "float32", "int64", "bool", "datetime", "single-select", "multiple-select", "list":
+		return true
+	}
+	return false
+}
+
 type QueryColumns struct {
 	RefColumns        []string
 	FilterColumns     []string

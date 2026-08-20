@@ -23,7 +23,7 @@ func (table *Table) CreateColumn(columnName, columnType string, columnData map[s
 		return "", ErrMetadataManagedByTemplate
 	}
 	// check if column type is supproted.
-	ok := verifyColumnType(columnType)
+	ok := sqltypes.VerifyColumnType(columnType)
 	if !ok {
 		return "", ErrColumnTypeNotSupported
 	}
@@ -79,14 +79,6 @@ func (table *Table) CreateColumn(columnName, columnType string, columnData map[s
 	}
 
 	return columnKey, nil
-}
-
-func verifyColumnType(columnType string) bool {
-	switch columnType {
-	case "text", "float64", "float32", "int64", "bool", "datetime", "single-select", "multiple-select", "list":
-		return true
-	}
-	return false
 }
 
 func (table *Table) getColumnByKeyOrName(columnKey, columnName string) (*sqltypes.Column, bool) {

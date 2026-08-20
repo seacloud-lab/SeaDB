@@ -66,7 +66,7 @@ func newImportCommand(options *ConnectionOptions, output io.Writer) *cobra.Comma
 			return runImport(command.Context(), output, inputPath, templateName, tableTemplatesPath, skipTemplate, timeout)
 		},
 	}
-	command.Flags().StringVar(&inputPath, "input", "", "dump file to import")
+	command.Flags().StringVarP(&inputPath, "input", "i", "", "dump file to import")
 	command.Flags().StringVar(&templateName, "template-name", "", "base template name to use")
 	command.Flags().StringVar(&tableTemplatesPath, "table-templates", "", "table to template-table mapping JSON file")
 	command.Flags().BoolVar(&skipTemplate, "skip-template", false, "import without using a base template")
@@ -129,6 +129,8 @@ func rewriteMetadata(baseMeta, templateName, tableTemplatesPath string, skipTemp
 	}
 
 	metadata := transferMeta.Metadata
+	metadata.ImportTemplateName = metadata.ExportTemplateName
+
 	if skipTemplate {
 		metadata.ExportTemplateName = ""
 		metadata.ImportTemplateName = ""

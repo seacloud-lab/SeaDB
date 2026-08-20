@@ -20,12 +20,12 @@ func newExportCommand(options *ConnectionOptions, output io.Writer) *cobra.Comma
 
 	command := &cobra.Command{
 		Use:               "export",
-		Short:             "Export a SeaDB base to a dump file",
+		Short:             "Export a base to a dump file",
 		Args:              RequireNoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, _ []string) error {
 			if baseID == "" {
-				return NewUsageError(errors.New("--base-id is required"))
+				return NewUsageError(errors.New("--base is required"))
 			}
 			if outputDir == "" {
 				return NewUsageError(errors.New("--output is required"))
@@ -42,8 +42,8 @@ func newExportCommand(options *ConnectionOptions, output io.Writer) *cobra.Comma
 			return runExport(command.Context(), output, baseID, outputDir, timeout)
 		},
 	}
-	command.Flags().StringVar(&baseID, "base-id", "", "source base id")
-	command.Flags().StringVar(&outputDir, "output", "", "output directory for the dump file")
+	command.Flags().StringVarP(&baseID, "base", "b", "", "target base UUID")
+	command.Flags().StringVarP(&outputDir, "output", "o", "", "output directory for the dump file")
 	AddTimeoutOption(command, options)
 	return command
 }
