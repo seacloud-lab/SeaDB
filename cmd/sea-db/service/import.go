@@ -405,6 +405,13 @@ func importRows(ctx context.Context, scanner *bufio.Scanner, importTables map[st
 			continue
 		}
 
+		if currentTable == nil {
+			return &appError{
+				Message: "invalid request: missing table",
+				Code:    http.StatusBadRequest,
+			}
+		}
+
 		// read imported table rows.
 		if lineObj.Row == nil {
 			return &appError{
@@ -448,6 +455,15 @@ func parseImportRow(table *bm.Table, rowData map[string]any) (sqltypes.Row, uint
 		return nil, 0, &appError{
 			Message: "missing _pk",
 			Code:    http.StatusBadRequest,
+		}
+	}
+
+	if f, ok := pkVal.(float64); ok {
+		if f > float64(math.MaxInt64) {
+			return nil, 0, &appError{
+				Message: "invalid _pk",
+				Code:    http.StatusBadRequest,
+			}
 		}
 	}
 
