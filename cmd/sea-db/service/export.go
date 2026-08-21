@@ -125,6 +125,7 @@ func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
+// buildExportMetadata formats the base metadata, including metadata definitions for all tables.
 func buildExportMetadata(base *bm.Base, tables []*bm.Table) *transferBaseMeta {
 	metadata := &baseMetadata{
 		BaseID:             base.ID,
@@ -194,6 +195,7 @@ func buildExportIndexes(table *bm.Table) []*indexMetadata {
 	return indexes
 }
 
+// exportTableRows exports all row data, including primary keys and chunk data.
 func exportTableRows(w http.ResponseWriter, table *bm.Table, rtx fkv.Txn) error {
 	chunkedColumnIndex := bm.BuildChunkedColumnIndex(table.Columns)
 	rowMeta := table.NewKVRowMeta(nil, chunkedColumnIndex)

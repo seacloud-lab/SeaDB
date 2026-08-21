@@ -338,6 +338,7 @@ func verifyTableSchema(table *bm.Table, tm *tableMetadata) error {
 	return nil
 }
 
+// importRows parses table and row information from the JSONL file, then batch-inserts the rows into the tables.
 func importRows(ctx context.Context, scanner *bufio.Scanner, importTables map[string]*importTable) *appError {
 	var (
 		currentTable *importTable
