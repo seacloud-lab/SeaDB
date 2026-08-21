@@ -23,16 +23,27 @@ type exportTableName struct {
 	Table string `json:"table"`
 }
 
+// baseMetadata is the first line of an export file. It describes the base and
+// the table definitions required before row data can be imported.
 type baseMetadata struct {
-	BaseID             string            `json:"base_id"`
-	ExportTemplateName string            `json:"export_template_name"`
-	ImportTemplateName string            `json:"import_template_name"`
-	Tables             []*tableMetadata  `json:"tables"`
-	TableTemplates     map[string]string `json:"table_templates"`
+	BaseID string `json:"base_id"`
+	// ExportTemplateName identifies the template currently bound to the source base.
+	// The CLI uses it as the default template to bind when importing the dump.
+	ExportTemplateName string `json:"export_template_name"`
+	// ImportTemplateName identifies the template to bind to the new base during import.
+	// It is normally derived from ExportTemplateName, but can be replaced by an import option.
+	ImportTemplateName string `json:"import_template_name"`
+	// Definitions of exported, non-deleted tables.
+	Tables []*tableMetadata `json:"tables"`
+	// TableTemplates optionally overrides template-table mappings by destination table name.
+	TableTemplates map[string]string `json:"table_templates"`
 }
 
+// tableMetadata describes one table before its exported rows are read.
 type tableMetadata struct {
-	Name              string             `json:"name"`
+	Name string `json:"name"`
+	// TemplateTableName identifies the source template table from which this table was created.
+	// On import, it creates the table from that template and verifies that its exported schema matches.
 	TemplateTableName string             `json:"template_table_name"`
 	Columns           []*sqltypes.Column `json:"columns"`
 	Indexes           []*indexMetadata   `json:"indexes"`
