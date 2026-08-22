@@ -227,10 +227,14 @@ func dropBase(ctx context.Context, baseID string) error {
 	return nil
 }
 
-func createImportTable(ctx context.Context, base *bm.Base, tableMeta *tableMetadata, tableTemplates map[string]string) (*importTable, *appError) {
+func createImportTable(ctx context.Context, base *bm.Base, tableMeta *tableMetadata, tableTemplates map[string]*tableTemplateMetadata) (*importTable, *appError) {
 	templateTableName := tableMeta.TemplateTableName
+	var tableTemplateMeta *tableTemplateMetadata
 	if templateTableName == "" && tableTemplates != nil {
-		templateTableName = tableTemplates[tableMeta.Name]
+		tableTemplateMeta = tableTemplates[tableMeta.Name]
+		if tableTemplateMeta != nil {
+			templateTableName = tableTemplateMeta.Name
+		}
 	}
 
 	t := &importTable{}
@@ -267,6 +271,24 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *tableMetad
 				Error:   err,
 				Message: "internal server error",
 				Code:    http.StatusInternalServerError,
+			}
+		}
+
+		customColumns, err := getCustomColumns(tableMeta, tableTemplateMeta)
+		if err != nil {
+			return nil, &appError{
+				Error:   err,
+				Message: err.Error(),
+				Code:    http.StatusBadRequest,
+			}
+		}
+		if len(customColumns) > 0 {
+			if err := table.AddCustomColumns(customColumns); err != nil {
+				return nil, &appError{
+					Error:   err,
+					Message: "internal server error",
+					Code:    http.StatusInternalServerError,
+				}
 			}
 		}
 
@@ -319,6 +341,35 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *tableMetad
 
 	t.table = table
 	return t, nil
+}
+
+func getCustomColumns(tableMeta *tableMetadata, tableTemplateMeta *tableTemplateMetadata) ([]*sqltypes.Column, error) {
+	customColumnsByName := make(map[string]*sqltypes.Column)
+	columnsByName := make(map[string]*sqltypes.Column)
+	for _, col := range tableMeta.Columns {
+		columnsByName[col.Name] = col
+	}
+
+	columns := make([]*sqltypes.Column, 0, len(tableMeta.CustomColumns))
+	for _, col := range tableMeta.CustomColumns {
+		customColumnsByName[col.Name] = col
+		columns = append(columns, col)
+	}
+
+	if tableTemplateMeta != nil {
+		for _, colName := range tableTemplateMeta.CustomColumns {
+			if _, ok := customColumnsByName[colName]; ok {
+				continue
+			}
+			col, ok := columnsByName[colName]
+			if !ok {
+				return nil, fmt.Errorf("no such column %s", colName)
+			}
+			columns = append(columns, col)
+		}
+	}
+
+	return columns, nil
 }
 
 // verifyTableSchema checks that the metadata columns of a table match the

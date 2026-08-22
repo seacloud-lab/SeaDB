@@ -566,6 +566,35 @@ func (table *Table) copyColumn(srcColumnName, dstColumnName string) (string, str
 	return srcColumn.Key, columnKey, nil
 }
 
+func (table *Table) AddCustomColumns(customColumns []*sqltypes.Column) error {
+	meta := table.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		return err
+	}
+
+	for _, overrideColumn := range customColumns {
+		col, ok := table.ColumnsByName[overrideColumn.Name]
+		if !ok {
+			return fmt.Errorf("no such column %s", overrideColumn.Name)
+		}
+
+		customColumn, ok := t.CustomColumnsByKey[col.Key]
+		if !ok {
+			override := *col
+			override.Data = overrideColumn.Data
+			t.CustomColumns = append(t.CustomColumns, &override)
+		} else {
+			customColumn.Data = overrideColumn.Data
+		}
+	}
+
+	return t.SaveMetadata(false)
+}
+
 // toColumnKeys converts list from Columns to column keys
 func toColumnKeys(columns []*sqltypes.Column) []string {
 	keys := make([]string, len(columns))

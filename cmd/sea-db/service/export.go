@@ -36,7 +36,12 @@ type baseMetadata struct {
 	// Definitions of exported, non-deleted tables.
 	Tables []*tableMetadata `json:"tables"`
 	// TableTemplates optionally overrides template-table mappings by destination table name.
-	TableTemplates map[string]string `json:"table_templates"`
+	TableTemplates map[string]*tableTemplateMetadata `json:"table_templates"`
+}
+
+type tableTemplateMetadata struct {
+	Name          string   `json:"name"`
+	CustomColumns []string `json:"custom_columns"`
 }
 
 // tableMetadata describes one table before its exported rows are read.
@@ -46,6 +51,7 @@ type tableMetadata struct {
 	// On import, it creates the table from that template and verifies that its exported schema matches.
 	TemplateTableName string             `json:"template_table_name"`
 	Columns           []*sqltypes.Column `json:"columns"`
+	CustomColumns     []*sqltypes.Column `json:"custom_columns"`
 	Indexes           []*indexMetadata   `json:"indexes"`
 }
 
@@ -148,10 +154,12 @@ func buildExportMetadata(base *bm.Base, tables []*bm.Table) *transferBaseMeta {
 		if table.IsDeleted {
 			continue
 		}
+		templateTableName := getTemplateTableName(base, table)
 		metadata.Tables = append(metadata.Tables, &tableMetadata{
 			Name:              table.Name,
-			TemplateTableName: getTemplateTableName(base, table),
+			TemplateTableName: templateTableName,
 			Columns:           buildExportColumns(table),
+			CustomColumns:     buildExportCustomColumns(table),
 			Indexes:           buildExportIndexes(table),
 		})
 	}
@@ -178,6 +186,14 @@ func buildExportColumns(table *bm.Table) []*sqltypes.Column {
 		if col.Key == "_pk" {
 			continue
 		}
+		columns = append(columns, col)
+	}
+	return columns
+}
+
+func buildExportCustomColumns(table *bm.Table) []*sqltypes.Column {
+	columns := make([]*sqltypes.Column, 0, len(table.CustomColumns))
+	for _, col := range table.CustomColumns {
 		columns = append(columns, col)
 	}
 	return columns

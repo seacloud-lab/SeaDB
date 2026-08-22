@@ -27,13 +27,14 @@ type importMetadata struct {
 	ExportTemplateName string                `json:"export_template_name"`
 	ImportTemplateName string                `json:"import_template_name"`
 	Tables             []importTableMetadata `json:"tables"`
-	TableTemplates     map[string]string     `json:"table_templates,omitempty"`
+	TableTemplates     map[string]any        `json:"table_templates,omitempty"`
 }
 
 type importTableMetadata struct {
 	Name              string          `json:"name"`
 	TemplateTableName string          `json:"template_table_name,omitempty"`
 	Columns           json.RawMessage `json:"columns"`
+	CustomColumns     json.RawMessage `json:"custom_columns"`
 	Indexes           json.RawMessage `json:"indexes"`
 }
 
@@ -160,13 +161,13 @@ func rewriteMetadata(baseMeta, templateName, tableTemplatesPath string, skipTemp
 	return &transferMeta, nil
 }
 
-func readTableTemplates(path string) (map[string]string, error) {
+func readTableTemplates(path string) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read table templates file: %w", err)
 	}
 
-	var tableTemplates map[string]string
+	var tableTemplates map[string]any
 	if err := json.Unmarshal(data, &tableTemplates); err != nil {
 		return nil, fmt.Errorf("parse table templates file: %w", err)
 	}
