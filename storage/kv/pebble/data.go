@@ -157,6 +157,8 @@ func (batch *Batch) Set(key, val []byte) {
 			batch.err = fmt.Errorf("failed to commit batch: %w", err)
 			return
 		}
+		batch.tx.Close()
+		batch.tx = database.NewBatch()
 		batch.updates = 0
 	}
 }
@@ -178,6 +180,8 @@ func (batch *Batch) Delete(key []byte) {
 			batch.err = fmt.Errorf("failed to commit batch: %w", err)
 			return
 		}
+		batch.tx.Close()
+		batch.tx = database.NewBatch()
 		batch.updates = 0
 	}
 }
