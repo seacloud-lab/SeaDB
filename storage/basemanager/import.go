@@ -100,5 +100,19 @@ func (table *Table) UpdatePrimaryKeySequence(maxPK uint64) error {
 	key := append([]byte{rowSeqKeyFlag}, []byte(table.Id)...)
 	value := make([]byte, 8)
 	binary.LittleEndian.PutUint64(value, maxPK)
-	return table.Base.kv.Set(key, value)
+	if err := table.Base.kv.Set(key, value); err != nil {
+		return err
+	}
+
+	base := table.Base
+	base.meta.pkCacheMutex.Lock()
+	defer base.meta.pkCacheMutex.Unlock()
+
+	pkCache := base.meta.pkCacheById[table.Id]
+	if pkCache != nil {
+		delete(base.meta.pkCacheById, table.Id)
+		pkCache.pkCloser.SignalAndWait()
+	}
+
+	return nil
 }
