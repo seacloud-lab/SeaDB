@@ -66,6 +66,7 @@ func importExportTest(t *testing.T, handler *mux.Router) {
 
 		srcBaseID := createBasicTemplateBoundBase(t, templateName)
 		defer dropBase(srcBaseID)
+		customTableName, customColumnName := addCustomColumnData(t, srcBaseID)
 
 		dumpBaseData := exportBase(t, handler, adminAuth, srcBaseID)
 
@@ -76,6 +77,7 @@ func importExportTest(t *testing.T, handler *mux.Router) {
 			assertBaseDataEqual(t, srcBaseID, importedBaseID)
 			assertBaseUseTemplate(t, importedBaseID, templateName)
 			assertTemplateBinding(t, importedBaseID, true)
+			assertCustomColumnData(t, importedBaseID, customTableName, customColumnName)
 		})
 
 		t.Run("skip template", func(t *testing.T) {
@@ -87,6 +89,56 @@ func importExportTest(t *testing.T, handler *mux.Router) {
 			assertTemplateBinding(t, importedBaseID, false)
 		})
 	})
+}
+
+func addCustomColumnData(t *testing.T, baseID string) (string, string) {
+	t.Helper()
+
+	base, err := bm.GetBase(baseID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
+
+	tables, err := base.GetTables(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		if table.IsDeleted || table.TemplateTableID == "" {
+			continue
+		}
+		for _, column := range table.Columns {
+			if column.Key == "_pk" {
+				continue
+			}
+			if err := table.UpdateColumn("", column.Name, "", map[string]any{"import_export_custom": true}); err != nil {
+				t.Fatal(err)
+			}
+			return table.Name, column.Name
+		}
+	}
+	t.Fatal("no template-bound column to customize")
+	return "", ""
+}
+
+func assertCustomColumnData(t *testing.T, baseID, tableName, columnName string) {
+	t.Helper()
+
+	base, err := bm.GetBase(baseID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
+
+	table, err := base.GetTableByName(tableName, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	column := table.ColumnsByName[columnName]
+	if column == nil || !column.DataBool("import_export_custom") {
+		t.Fatalf("custom column data was not restored for %s.%s", tableName, columnName)
+	}
 }
 
 // createTemplateFromBasicBase initializes a template base from the exact basic
