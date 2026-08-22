@@ -3,6 +3,7 @@ package pebble
 import (
 	"bytes"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/seafileltd/sea-db/storage/kv/driver"
 	"github.com/seafileltd/sea-db/utils"
@@ -107,6 +108,9 @@ type WTX struct {
 	base *KVBase
 	tx   *pebble.Batch
 	err  error
+
+	// closed is a guard to ensure that Close() is only called once.
+	closed atomic.Bool
 }
 
 func (base *KVBase) NewWTX() (driver.WTX, error) {
@@ -129,8 +133,10 @@ func (base *KVBase) newWTX() (*WTX, error) {
 }
 
 func (wtx *WTX) Close() {
-	wtx.tx.Close()
-	wtx.base.wtxLock.Unlock()
+	if wtx.closed.CompareAndSwap(false, true) {
+		wtx.tx.Close()
+		wtx.base.wtxLock.Unlock()
+	}
 }
 
 func (wtx *WTX) Commit() error {

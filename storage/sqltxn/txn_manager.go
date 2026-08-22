@@ -99,13 +99,13 @@ func Commit(txnId string) (map[string]struct{}, error) {
 	var ok bool
 	manager.lock.Lock()
 	if txnWrap, ok = manager.txnPool[txnId]; ok {
-		txnWrap.txn.Close()
 		delete(manager.txnPool, txnId)
 		manager.lock.Unlock()
 	} else {
 		manager.lock.Unlock()
 		return nil, ErrTxnNotFound
 	}
+	defer txnWrap.txn.Close()
 
 	// lock for txnWrap.tableName memory visible
 	txnWrap.lock.RLock()
@@ -119,7 +119,6 @@ func Commit(txnId string) (map[string]struct{}, error) {
 func Rollback(txnId string) {
 	manager.lock.Lock()
 	if txnWrap, ok := manager.txnPool[txnId]; ok {
-		txnWrap.txn.Close()
 		delete(manager.txnPool, txnId)
 		manager.lock.Unlock()
 		txnWrap.txn.Close()
