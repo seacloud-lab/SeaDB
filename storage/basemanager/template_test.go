@@ -85,10 +85,10 @@ func TestBoundTableRemovesCustomColumnForDeletedTemplateColumn(t *testing.T) {
 	ctx := context.Background()
 	templateBaseID := uuid.NewString()
 	boundBaseID := uuid.NewString()
-	defer fkv.DropBase(templateBaseID)
-	defer fkv.DropBase(boundBaseID)
+	defer kv.Drop(templateBaseID)
+	defer kv.Drop(boundBaseID)
 
-	templateBase, err := CreateBase(ctx, templateBaseID, &fkv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
+	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
 	if err != nil {
 		t.Fatalf("failed to create template base: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestBoundTableRemovesCustomColumnForDeletedTemplateColumn(t *testing.T) {
 	valueKey := templateTable.ColumnsByName["value"].Key
 	statusKey := templateTable.ColumnsByName["status"].Key
 
-	boundBase, err := CreateBase(ctx, boundBaseID, &fkv.TemplateInfo{
+	boundBase, err := CreateBase(ctx, boundBaseID, &kv.TemplateInfo{
 		TemplateBaseID:  templateBaseID,
 		TemplateVersion: templateBase.TemplateVersion(),
 	})
