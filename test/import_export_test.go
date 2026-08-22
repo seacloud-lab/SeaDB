@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 
+	"github.com/seafileltd/sea-db/cmd/common"
 	authpkg "github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
@@ -444,25 +445,25 @@ func importDumpBase(t *testing.T, handler http.Handler, authorization, dumpBaseD
 }
 
 func withDefaultTemplate(t *testing.T, dumpBaseData string) string {
-	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *dumpMetadata) {
+	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *common.BaseMetadata) {
 		metadata.ImportTemplateName = metadata.ExportTemplateName
 	})
 }
 
 func withTableTemplates(t *testing.T, dumpBaseData, templateName string) string {
-	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *dumpMetadata) {
+	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *common.BaseMetadata) {
 		metadata.ImportTemplateName = templateName
-		metadata.TableTemplates = make(map[string]any, len(metadata.Tables))
+		metadata.TableTemplates = make(map[string]*common.TableTemplateMetadata, len(metadata.Tables))
 		for _, table := range metadata.Tables {
-			metadata.TableTemplates[table.Name] = map[string]any{
-				"name": table.Name,
+			metadata.TableTemplates[table.Name] = &common.TableTemplateMetadata{
+				Name: table.Name,
 			}
 		}
 	})
 }
 
 func withoutTemplate(t *testing.T, dumpBaseData string) string {
-	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *dumpMetadata) {
+	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *common.BaseMetadata) {
 		metadata.ExportTemplateName = ""
 		metadata.ImportTemplateName = ""
 		metadata.TableTemplates = nil
@@ -472,36 +473,18 @@ func withoutTemplate(t *testing.T, dumpBaseData string) string {
 	})
 }
 
-type dumpMetadata struct {
-	ExportTemplateName string         `json:"export_template_name"`
-	ImportTemplateName string         `json:"import_template_name"`
-	TableTemplates     map[string]any `json:"table_templates,omitempty"`
-	Tables             []struct {
-		Name              string             `json:"name"`
-		TemplateTableName string             `json:"template_table_name,omitempty"`
-		Columns           []*sqltypes.Column `json:"columns"`
-		CustomColumns     []*sqltypes.Column `json:"custom_columns"`
-		Indexes           []struct {
-			Columns []string `json:"columns"`
-			Unique  bool     `json:"unique"`
-		} `json:"indexes"`
-	} `json:"tables"`
-}
-
-func rewriteDumpMetadata(t *testing.T, dumpBaseData string, rewrite func(*dumpMetadata)) string {
+func rewriteDumpMetadata(t *testing.T, dumpBaseData string, rewrite func(*common.BaseMetadata)) string {
 	lines := strings.SplitN(dumpBaseData, "\n", 2)
 	if len(lines) != 2 {
 		t.Fatalf("invalid dump base data: missing metadata line")
 	}
 
-	var transferBaseMeta struct {
-		Metadata dumpMetadata `json:"metadata"`
-	}
+	var transferBaseMeta common.TransferMeta
 	if err := json.Unmarshal([]byte(lines[0]), &transferBaseMeta); err != nil {
 		t.Fatalf("failed to parse dump base metadata: %v", err)
 	}
 
-	rewrite(&transferBaseMeta.Metadata)
+	rewrite(transferBaseMeta.Meta)
 	data, err := json.Marshal(transferBaseMeta)
 	if err != nil {
 		t.Fatal(err)

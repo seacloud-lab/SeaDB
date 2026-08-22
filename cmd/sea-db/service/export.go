@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/seafileltd/sea-db/cmd/common"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/fkv"
@@ -12,57 +13,6 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
 )
-
-const importExportContentType = "application/x-ndjson"
-
-type transferBaseMeta struct {
-	Meta *baseMetadata `json:"metadata"`
-}
-
-type exportTableName struct {
-	Table string `json:"table"`
-}
-
-// baseMetadata is the first line of an export file. It describes the base and
-// the table definitions required before row data can be imported.
-type baseMetadata struct {
-	BaseID string `json:"base_id"`
-	// ExportTemplateName identifies the template currently bound to the source base.
-	// The CLI uses it as the default template to bind when importing the dump.
-	ExportTemplateName string `json:"export_template_name"`
-	// ImportTemplateName identifies the template to bind to the new base during import.
-	// It is normally derived from ExportTemplateName, but can be replaced by an import option.
-	ImportTemplateName string `json:"import_template_name"`
-	// Definitions of exported, non-deleted tables.
-	Tables []*tableMetadata `json:"tables"`
-	// TableTemplates optionally overrides template-table mappings by destination table name.
-	TableTemplates map[string]*tableTemplateMetadata `json:"table_templates"`
-}
-
-type tableTemplateMetadata struct {
-	Name          string   `json:"name"`
-	CustomColumns []string `json:"custom_columns"`
-}
-
-// tableMetadata describes one table before its exported rows are read.
-type tableMetadata struct {
-	Name string `json:"name"`
-	// TemplateTableName identifies the source template table from which this table was created.
-	// On import, it creates the table from that template and verifies that its exported schema matches.
-	TemplateTableName string             `json:"template_table_name"`
-	Columns           []*sqltypes.Column `json:"columns"`
-	CustomColumns     []*sqltypes.Column `json:"custom_columns"`
-	Indexes           []*indexMetadata   `json:"indexes"`
-}
-
-type indexMetadata struct {
-	Columns []string `json:"columns"`
-	Unique  bool     `json:"unique"`
-}
-
-type exportRowData struct {
-	Row map[string]any `json:"row"`
-}
 
 func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
@@ -85,7 +35,7 @@ func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 	}
 	defer base.Close()
 
-	w.Header().Set("Content-Type", importExportContentType)
+	w.Header().Set("Content-Type", common.ImportExportContentType)
 
 	rtx, err := base.NewReadTx()
 	if err != nil {
@@ -119,7 +69,7 @@ func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 		if table.IsDeleted {
 			continue
 		}
-		if err := writeJSONL(w, exportTableName{Table: table.Name}); err != nil {
+		if err := writeJSONL(w, common.ExportTableName{Table: table.Name}); err != nil {
 			return &appError{
 				Error:   err,
 				Message: "internal server error",
@@ -143,11 +93,11 @@ func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 }
 
 // buildExportMetadata formats the base metadata, including metadata definitions for all tables.
-func buildExportMetadata(base *bm.Base, tables []*bm.Table) *transferBaseMeta {
-	metadata := &baseMetadata{
+func buildExportMetadata(base *bm.Base, tables []*bm.Table) *common.TransferMeta {
+	metadata := &common.BaseMetadata{
 		BaseID:             base.ID,
 		ExportTemplateName: base.TemplateName(),
-		Tables:             make([]*tableMetadata, 0, len(tables)),
+		Tables:             make([]*common.TableMetadata, 0, len(tables)),
 	}
 
 	for _, table := range tables {
@@ -155,7 +105,7 @@ func buildExportMetadata(base *bm.Base, tables []*bm.Table) *transferBaseMeta {
 			continue
 		}
 		templateTableName := getTemplateTableName(base, table)
-		metadata.Tables = append(metadata.Tables, &tableMetadata{
+		metadata.Tables = append(metadata.Tables, &common.TableMetadata{
 			Name:              table.Name,
 			TemplateTableName: templateTableName,
 			Columns:           buildExportColumns(table),
@@ -164,7 +114,7 @@ func buildExportMetadata(base *bm.Base, tables []*bm.Table) *transferBaseMeta {
 		})
 	}
 
-	return &transferBaseMeta{
+	return &common.TransferMeta{
 		Meta: metadata,
 	}
 }
@@ -198,8 +148,8 @@ func buildExportCustomColumns(table *bm.Table) []*sqltypes.Column {
 	return columns
 }
 
-func buildExportIndexes(table *bm.Table) []*indexMetadata {
-	indexes := make([]*indexMetadata, 0, len(table.Indexes))
+func buildExportIndexes(table *bm.Table) []*common.IndexMetadata {
+	indexes := make([]*common.IndexMetadata, 0, len(table.Indexes))
 	for _, idx := range table.Indexes {
 		if idx.IsPrimaryKey() {
 			continue
@@ -215,7 +165,7 @@ func buildExportIndexes(table *bm.Table) []*indexMetadata {
 			}
 		}
 		if isValidIndex {
-			indexes = append(indexes, &indexMetadata{Columns: columns, Unique: idx.Unique})
+			indexes = append(indexes, &common.IndexMetadata{Columns: columns, Unique: idx.Unique})
 		}
 	}
 	return indexes
@@ -248,7 +198,7 @@ func exportTableRows(w http.ResponseWriter, table *bm.Table, rtx fkv.Txn) error 
 		}
 		outRow["_pk"] = row.PrimaryKey()
 
-		if err := writeJSONL(w, exportRowData{Row: outRow}); err != nil {
+		if err := writeJSONL(w, common.ExportRowData{Row: outRow}); err != nil {
 			return err
 		}
 	}

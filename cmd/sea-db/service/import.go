@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/seafileltd/sea-db/cmd/common"
 	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
@@ -37,7 +38,7 @@ type importTable struct {
 func importBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
-	if !strings.HasPrefix(r.Header.Get("Content-Type"), importExportContentType) {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), common.ImportExportContentType) {
 		return &appError{
 			Message: "invalid request: Content-Type must be application/x-ndjson",
 			Code:    http.StatusBadRequest,
@@ -61,7 +62,7 @@ func importBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	var importMeta transferBaseMeta
+	var importMeta common.TransferMeta
 	if err := sonic.Unmarshal(scanner.Bytes(), &importMeta); err != nil {
 		return &appError{
 			Error:   err,
@@ -87,7 +88,7 @@ func importBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-func importBase(ctx context.Context, user *utils.UserInfo, metadata *baseMetadata, scanner *bufio.Scanner) (string, *appError) {
+func importBase(ctx context.Context, user *utils.UserInfo, metadata *common.BaseMetadata, scanner *bufio.Scanner) (string, *appError) {
 	var templateInfo *metabase.TemplateInfo
 	if metadata.ImportTemplateName != "" {
 		info, err := metabase.GetTemplateByName(ctx, metadata.ImportTemplateName)
@@ -227,9 +228,9 @@ func dropBase(ctx context.Context, baseID string) error {
 	return nil
 }
 
-func createImportTable(ctx context.Context, base *bm.Base, tableMeta *tableMetadata, tableTemplates map[string]*tableTemplateMetadata) (*importTable, *appError) {
+func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.TableMetadata, tableTemplates map[string]*common.TableTemplateMetadata) (*importTable, *appError) {
 	templateTableName := tableMeta.TemplateTableName
-	var tableTemplateMeta *tableTemplateMetadata
+	var tableTemplateMeta *common.TableTemplateMetadata
 	if templateTableName == "" && tableTemplates != nil {
 		tableTemplateMeta = tableTemplates[tableMeta.Name]
 		if tableTemplateMeta != nil {
@@ -343,7 +344,7 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *tableMetad
 	return t, nil
 }
 
-func getCustomColumns(tableMeta *tableMetadata, tableTemplateMeta *tableTemplateMetadata) ([]*sqltypes.Column, error) {
+func getCustomColumns(tableMeta *common.TableMetadata, tableTemplateMeta *common.TableTemplateMetadata) ([]*sqltypes.Column, error) {
 	customColumnsByName := make(map[string]*sqltypes.Column)
 	columnsByName := make(map[string]*sqltypes.Column)
 	for _, col := range tableMeta.Columns {
@@ -374,7 +375,7 @@ func getCustomColumns(tableMeta *tableMetadata, tableTemplateMeta *tableTemplate
 
 // verifyTableSchema checks that the metadata columns of a table match the
 // effective columns of its template table.
-func verifyTableSchema(table *bm.Table, tm *tableMetadata) error {
+func verifyTableSchema(table *bm.Table, tm *common.TableMetadata) error {
 	if len(table.Columns) != len(tm.Columns)+1 {
 		return fmt.Errorf("table %s schema does not match template table: column count mismatch", tm.Name)
 	}

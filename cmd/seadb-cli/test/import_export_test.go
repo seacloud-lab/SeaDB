@@ -10,20 +10,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/seafileltd/sea-db/cmd/common"
 )
 
 const importExportBaseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
-
-type importReceivedMetadata struct {
-	BaseID             string `json:"base_id"`
-	ExportTemplateName string `json:"export_template_name"`
-	ImportTemplateName string `json:"import_template_name"`
-	Tables             []struct {
-		Name              string `json:"name"`
-		TemplateTableName string `json:"template_table_name"`
-	} `json:"tables"`
-	TableTemplates map[string]string `json:"table_templates"`
-}
 
 func TestExportCommand(t *testing.T) {
 	const exportBody = `{"metadata":{"base_id":"` + importExportBaseID + `","export_template_name":"template1","import_template_name":"","tables":[]}}` + "\n" +
@@ -116,11 +107,11 @@ func TestImportCommand(t *testing.T) {
 			dir := t.TempDir()
 
 			mappingPath := filepath.Join(dir, "templates.json")
-			if err := os.WriteFile(mappingPath, []byte(`{"Table1":"template_table1"}`), 0o600); err != nil {
+			if err := os.WriteFile(mappingPath, []byte(`{"Table1":{"name":"template_table1"}}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
 
-			var received importReceivedMetadata
+			var received common.BaseMetadata
 			var receivedMu sync.Mutex
 			server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 				if request.Method != http.MethodPost || request.URL.Path != "/api/v1/import" {
@@ -143,7 +134,7 @@ func TestImportCommand(t *testing.T) {
 					t.Fatalf("import body did not preserve row data:\n%s", body)
 				}
 				var envelope struct {
-					Metadata importReceivedMetadata `json:"metadata"`
+					Metadata common.BaseMetadata `json:"metadata"`
 				}
 				if err := json.Unmarshal([]byte(lines[0]), &envelope); err != nil {
 					t.Fatalf("import metadata is not JSON: %v", err)
@@ -191,7 +182,7 @@ func TestImportCommand(t *testing.T) {
 			if len(received.Tables) != 1 || received.Tables[0].TemplateTableName != test.wantTableTmpl {
 				t.Fatalf("unexpected table template %+v, want %q", received.Tables, test.wantTableTmpl)
 			}
-			if test.wantMapping && received.TableTemplates["Table1"] != "template_table1" {
+			if test.wantMapping && received.TableTemplates["Table1"].Name != "template_table1" {
 				t.Fatalf("unexpected table templates mapping %+v", received.TableTemplates)
 			}
 			if !test.wantMapping && len(received.TableTemplates) != 0 {

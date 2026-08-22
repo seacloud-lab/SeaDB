@@ -12,31 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/seafileltd/sea-db/cmd/common"
+
 	"github.com/spf13/cobra"
 )
-
-type transferMetadata struct {
-	Metadata *importMetadata `json:"metadata"`
-}
-
-// importMetadata is the metadata carried in the first JSONL line of a dump.
-// Columns and indexes are preserved as raw JSON because the CLI only rewrites
-// the template fields.
-type importMetadata struct {
-	BaseID             string                `json:"base_id"`
-	ExportTemplateName string                `json:"export_template_name"`
-	ImportTemplateName string                `json:"import_template_name"`
-	Tables             []importTableMetadata `json:"tables"`
-	TableTemplates     map[string]any        `json:"table_templates,omitempty"`
-}
-
-type importTableMetadata struct {
-	Name              string          `json:"name"`
-	TemplateTableName string          `json:"template_table_name,omitempty"`
-	Columns           json.RawMessage `json:"columns"`
-	CustomColumns     json.RawMessage `json:"custom_columns"`
-	Indexes           json.RawMessage `json:"indexes"`
-}
 
 // newImportCommand builds the import command, which creates a new base from a
 // dump file.
@@ -115,21 +94,21 @@ func runImport(ctx context.Context, output io.Writer, inputPath string, template
 }
 
 // rewriteMetadata parses the dump's first line applies the template options.
-func rewriteMetadata(baseMeta, templateName, tableTemplatesPath string, skipTemplate bool) (*transferMetadata, error) {
+func rewriteMetadata(baseMeta, templateName, tableTemplatesPath string, skipTemplate bool) (*common.TransferMeta, error) {
 	metadataLine := strings.TrimSpace(baseMeta)
 	if metadataLine == "" {
 		return nil, errors.New("dump file has no metadata line")
 	}
 
-	var transferMeta transferMetadata
+	var transferMeta common.TransferMeta
 	if err := json.Unmarshal([]byte(metadataLine), &transferMeta); err != nil {
 		return nil, fmt.Errorf("failed to parse dump metadata: %w", err)
 	}
-	if transferMeta.Metadata == nil {
+	if transferMeta.Meta == nil {
 		return nil, errors.New("no metadata field")
 	}
 
-	metadata := transferMeta.Metadata
+	metadata := transferMeta.Meta
 	metadata.ImportTemplateName = metadata.ExportTemplateName
 
 	if skipTemplate {
@@ -161,13 +140,13 @@ func rewriteMetadata(baseMeta, templateName, tableTemplatesPath string, skipTemp
 	return &transferMeta, nil
 }
 
-func readTableTemplates(path string) (map[string]any, error) {
+func readTableTemplates(path string) (map[string]*common.TableTemplateMetadata, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read table templates file: %w", err)
 	}
 
-	var tableTemplates map[string]any
+	var tableTemplates map[string]*common.TableTemplateMetadata
 	if err := json.Unmarshal(data, &tableTemplates); err != nil {
 		return nil, fmt.Errorf("parse table templates file: %w", err)
 	}
