@@ -452,9 +452,11 @@ func withDefaultTemplate(t *testing.T, dumpBaseData string) string {
 func withTableTemplates(t *testing.T, dumpBaseData, templateName string) string {
 	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *dumpMetadata) {
 		metadata.ImportTemplateName = templateName
-		metadata.TableTemplates = make(map[string]string, len(metadata.Tables))
+		metadata.TableTemplates = make(map[string]any, len(metadata.Tables))
 		for _, table := range metadata.Tables {
-			metadata.TableTemplates[table.Name] = table.Name
+			metadata.TableTemplates[table.Name] = map[string]any{
+				"name": table.Name,
+			}
 		}
 	})
 }
@@ -471,13 +473,14 @@ func withoutTemplate(t *testing.T, dumpBaseData string) string {
 }
 
 type dumpMetadata struct {
-	ExportTemplateName string            `json:"export_template_name"`
-	ImportTemplateName string            `json:"import_template_name"`
-	TableTemplates     map[string]string `json:"table_templates,omitempty"`
+	ExportTemplateName string         `json:"export_template_name"`
+	ImportTemplateName string         `json:"import_template_name"`
+	TableTemplates     map[string]any `json:"table_templates,omitempty"`
 	Tables             []struct {
 		Name              string             `json:"name"`
 		TemplateTableName string             `json:"template_table_name,omitempty"`
 		Columns           []*sqltypes.Column `json:"columns"`
+		CustomColumns     []*sqltypes.Column `json:"custom_columns"`
 		Indexes           []struct {
 			Columns []string `json:"columns"`
 			Unique  bool     `json:"unique"`

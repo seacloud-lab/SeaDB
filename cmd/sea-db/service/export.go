@@ -193,9 +193,8 @@ func buildExportColumns(table *bm.Table) []*sqltypes.Column {
 
 func buildExportCustomColumns(table *bm.Table) []*sqltypes.Column {
 	columns := make([]*sqltypes.Column, 0, len(table.CustomColumns))
-	for _, col := range table.CustomColumns {
-		columns = append(columns, col)
-	}
+	columns = append(columns, table.CustomColumns...)
+
 	return columns
 }
 
