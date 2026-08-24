@@ -15,34 +15,6 @@ const (
 	batchSize int = 100
 )
 
-func (base *KVBase) Get(key []byte) ([]byte, bool, error) {
-	val, ref, err := database.Get(base.makeDataKey(key))
-	if err == pebble.ErrNotFound {
-		return nil, false, nil
-	} else if err != nil {
-		return nil, false, fmt.Errorf("failed to get key %#v: %w", string(key), err)
-	}
-	data := bytes.Clone(val)
-	ref.Close()
-	return data, true, nil
-}
-
-func (base *KVBase) Set(key, val []byte) error {
-	err := database.Set(base.makeDataKey(key), val, pebble.Sync)
-	if err != nil {
-		return fmt.Errorf("failed to set key %#v: %w", string(key), err)
-	}
-	return nil
-}
-
-func (base *KVBase) Delete(key []byte) error {
-	err := database.Delete(base.makeDataKey(key), pebble.Sync)
-	if err != nil {
-		return fmt.Errorf("failed to delete key %#v: %w", string(key), err)
-	}
-	return nil
-}
-
 func (base *KVBase) Add(key []byte, num int64) error {
 	wtx, err := base.newWTX()
 	if err != nil {
@@ -123,43 +95,34 @@ func scan(scanner Scanner, prefix, start []byte, reverse bool) utils.Iter2[[]byt
 
 type Batch struct {
 	base *KVBase
-	tx   *pebble.Batch
-	err  error
 
-	updates int
+	keys [][]byte
+	vals [][]byte
+	dels []bool
+
+	err error
 }
 
 func (base *KVBase) NewBatch() driver.Batch {
 	var batch Batch
 	batch.base = base
-	batch.tx = database.NewBatch()
 	return &batch
 }
 
 func (batch *Batch) Close() {
-	batch.tx.Close()
 }
 
 func (batch *Batch) Set(key, val []byte) {
 	if batch.err != nil {
 		return
 	}
-	err := batch.tx.Set(batch.base.makeDataKey(key), val, pebble.NoSync)
-	if err != nil {
-		batch.err = fmt.Errorf("failed to set key %#v: %w", string(key), err)
-		return
-	}
 
-	batch.updates++
-	if batch.updates >= batchSize {
-		err := batch.tx.Commit(pebble.NoSync)
-		if err != nil {
-			batch.err = fmt.Errorf("failed to commit batch: %w", err)
-			return
-		}
-		batch.tx.Close()
-		batch.tx = database.NewBatch()
-		batch.updates = 0
+	batch.keys = append(batch.keys, key)
+	batch.vals = append(batch.vals, val)
+	batch.dels = append(batch.dels, false)
+
+	if len(batch.keys) >= batchSize {
+		batch.flush(false)
 	}
 }
 
@@ -167,22 +130,13 @@ func (batch *Batch) Delete(key []byte) {
 	if batch.err != nil {
 		return
 	}
-	err := batch.tx.Delete(batch.base.makeDataKey(key), pebble.NoSync)
-	if err != nil {
-		batch.err = fmt.Errorf("failed to delete key %#v: %w", string(key), err)
-		return
-	}
 
-	batch.updates++
-	if batch.updates >= batchSize {
-		err := batch.tx.Commit(pebble.NoSync)
-		if err != nil {
-			batch.err = fmt.Errorf("failed to commit batch: %w", err)
-			return
-		}
-		batch.tx.Close()
-		batch.tx = database.NewBatch()
-		batch.updates = 0
+	batch.keys = append(batch.keys, key)
+	batch.vals = append(batch.vals, nil)
+	batch.dels = append(batch.dels, true)
+
+	if len(batch.keys) >= batchSize {
+		batch.flush(false)
 	}
 }
 
@@ -190,15 +144,53 @@ func (batch *Batch) Commit() error {
 	if batch.err != nil {
 		return batch.err
 	}
-	err := batch.tx.Commit(pebble.Sync)
-	if err != nil {
-		return fmt.Errorf("failed to commit batch: %w", err)
-	}
-	return nil
+	batch.flush(true)
+	return batch.err
 }
 
 func (batch *Batch) Error() error {
 	return batch.err
+}
+
+func (batch *Batch) flush(sync bool) {
+	err := batch.base.wtxLock.Lock()
+	if err != nil {
+		batch.err = err
+		return
+	}
+	defer batch.base.wtxLock.Unlock()
+
+	tx := database.NewBatch()
+	defer tx.Close()
+
+	for i, key := range batch.keys {
+		var err error
+		key = batch.base.makeDataKey(key)
+
+		if batch.dels[i] {
+			err = tx.Delete(key, pebble.NoSync)
+		} else {
+			err = tx.Set(key, batch.vals[i], pebble.NoSync)
+		}
+		if err != nil {
+			batch.err = fmt.Errorf("failed to set/delete key %#v: %w", string(key), err)
+			return
+		}
+	}
+
+	if sync {
+		err = tx.Commit(pebble.Sync)
+	} else {
+		err = tx.Commit(pebble.NoSync)
+	}
+	if err != nil {
+		batch.err = fmt.Errorf("failed to commit: %w", err)
+		return
+	}
+
+	batch.keys = batch.keys[:0]
+	batch.vals = batch.vals[:0]
+	batch.dels = batch.dels[:0]
 }
 
 type Sequence struct {

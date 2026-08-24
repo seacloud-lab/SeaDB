@@ -118,9 +118,6 @@ func (base *KVBase) NewWTX() (driver.WTX, error) {
 }
 
 func (base *KVBase) newWTX() (*WTX, error) {
-	// Lock only WTX instances. KVBase.Set(), KVBase.Delete(), and Batch do not
-	// use this lock since they operate on separate data ranges, so contention
-	// is limited to concurrent WTX operations.
 	err := base.wtxLock.Lock()
 	if err != nil {
 		return nil, err

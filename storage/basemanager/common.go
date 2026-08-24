@@ -2,6 +2,7 @@ package basemanager
 
 import (
 	"github.com/seafileltd/sea-db/storage/kv"
+	"github.com/seafileltd/sea-db/storage/kv/driver"
 )
 
 func (base *Base) NewReadTx() (kv.Txn, error) {
@@ -12,7 +13,7 @@ func (base *Base) NewWriteTx() (kv.Txn, error) {
 	return base.kv.NewWTX()
 }
 
-func (base *Base) NewBatch() *kv.Batch {
+func (base *Base) NewBatch() driver.Batch {
 	return base.kv.NewBatch()
 }
 

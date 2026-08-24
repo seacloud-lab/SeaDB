@@ -8,6 +8,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
+	"github.com/seafileltd/sea-db/storage/kv/driver"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -35,10 +36,10 @@ func (op *InsertOp) Output() utils.Iter[sqltypes.SQLRow] {
 		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
 		// will fail, causing transaction errors. To handle high-volume row
 		// processing, use the API instead.
-		var wtx *kv.WTX
+		var wtx driver.WTX
 		var ok bool
 		if op.tx != nil {
-			wtx, ok = op.tx.(*kv.WTX)
+			wtx, ok = op.tx.(driver.WTX)
 			if !ok {
 				return fmt.Errorf("invalid txn type %T for kv write", op.tx)
 			}
@@ -124,10 +125,10 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 			// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
 			// will fail, causing transaction errors. To handle high-volume row
 			// processing, use the API instead.
-			var wtx *kv.WTX
+			var wtx driver.WTX
 			var ok bool
 			if op.tx != nil {
-				wtx, ok = op.tx.(*kv.WTX)
+				wtx, ok = op.tx.(driver.WTX)
 				if !ok {
 					return fmt.Errorf("invalid txn type %T for kv write", op.tx)
 				}
@@ -199,10 +200,10 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 			// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
 			// will fail, causing transaction errors. To handle high-volume row
 			// processing, use the API instead.
-			var wtx *kv.WTX
+			var wtx driver.WTX
 			var ok bool
 			if op.tx != nil {
-				wtx, ok = op.tx.(*kv.WTX)
+				wtx, ok = op.tx.(driver.WTX)
 				if !ok {
 					return fmt.Errorf("invalid txn type %T for kv write", op.tx)
 				}

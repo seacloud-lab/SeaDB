@@ -11,6 +11,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	schemapb "github.com/seafileltd/sea-db/engine/sqltypes/schema"
 	"github.com/seafileltd/sea-db/storage/kv"
+	"github.com/seafileltd/sea-db/storage/kv/driver"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/DataDog/zstd"
@@ -260,7 +261,7 @@ func pbValueByKind(kind sqltypes.Kind, value any) *schemapb.Value {
 	return nil
 }
 
-func (table *Table) writeChunks(group *ChunkGroup, chunkedColumns map[string]struct{}, wtx *kv.WTX) {
+func (table *Table) writeChunks(group *ChunkGroup, chunkedColumns map[string]struct{}, wtx driver.WTX) {
 	if group == nil || len(group.Chunks) == 0 {
 		return
 	}

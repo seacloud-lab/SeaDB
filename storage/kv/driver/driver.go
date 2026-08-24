@@ -30,16 +30,12 @@ type KVBase interface {
 	SetTemplateVersion(int64) error
 	BumpTemplateVersion() error
 
-	Get([]byte) ([]byte, bool, error)
-	Set([]byte, []byte) error
-	Delete([]byte) error
-	Add([]byte, int64) error
-
 	NewRTX() (RTX, error)
 	NewWTX() (WTX, error)
 	NewBatch() Batch
 	NewSequence([]byte) (Sequence, error)
 
+	Add([]byte, int64) error
 	Size() (int64, error)
 }
 
@@ -49,7 +45,12 @@ type RTX interface {
 	CommitIfNeeded(size int) error
 
 	Get(key []byte) ([]byte, bool, error)
+	// GetValues retrieves multiple values for the given keys.
+	// Missing keys will leave the corresponding value as nil.
+	// In practice, keys should be less than 100, as transaction may time out.
+	// Also, an error for single key will cause the whole operation to fail.
 	GetValues(keys [][]byte) ([][]byte, error)
+	// GetPrefixValues retrieves multiple range values for the given prefix keys.
 	GetPrefixValues(prefixes [][]byte) ([][][]byte, error)
 	Scan(prefix []byte, start []byte, reverse bool) utils.Iter2[[]byte, []byte]
 

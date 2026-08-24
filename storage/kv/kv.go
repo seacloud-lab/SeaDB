@@ -7,7 +7,6 @@ import (
 	"github.com/seafileltd/sea-db/storage/kv/driver"
 	"github.com/seafileltd/sea-db/storage/kv/fdb"
 	"github.com/seafileltd/sea-db/storage/kv/pebble"
-	"github.com/seafileltd/sea-db/utils"
 )
 
 var (
@@ -95,15 +94,32 @@ func (base *KVBase) BumpTemplateVersion() error {
 }
 
 func (base *KVBase) Get(key []byte) ([]byte, bool, error) {
-	return base.db.Get(key)
+	rtx, err := base.NewRTX()
+	if err != nil {
+		return nil, false, err
+	}
+	defer rtx.Close()
+	return rtx.Get(key)
 }
 
 func (base *KVBase) Set(key, val []byte) error {
-	return base.db.Set(key, val)
+	wtx, err := base.NewWTX()
+	if err != nil {
+		return err
+	}
+	defer wtx.Close()
+	wtx.Set(key, val)
+	return wtx.Commit()
 }
 
 func (base *KVBase) Delete(key []byte) error {
-	return base.db.Delete(key)
+	wtx, err := base.NewWTX()
+	if err != nil {
+		return err
+	}
+	defer wtx.Close()
+	wtx.Delete(key)
+	return wtx.Commit()
 }
 
 func (base *KVBase) Add(key []byte, num int64) error {
@@ -114,56 +130,20 @@ func (base *KVBase) Size() (int64, error) {
 	return base.db.Size()
 }
 
-type Txn interface {
-	Close()
-	Commit() error
-	CommitIfNeeded(size int) error
+type Txn driver.RTX
 
-	Get(key []byte) ([]byte, bool, error)
-	// GetValues retrieves multiple values for the given keys.
-	// Missing keys will leave the corresponding value as nil.
-	// In practice, keys should be less than 100, as transaction may time out.
-	// Also, an error for single key will cause the whole operation to fail.
-	GetValues(keys [][]byte) ([][]byte, error)
-	// GetPrefixValues retrieves multiple range values for the given prefix keys.
-	GetPrefixValues(prefixes [][]byte) ([][][]byte, error)
-	Scan(prefix []byte, start []byte, reverse bool) utils.Iter2[[]byte, []byte]
-
-	EstimateSize(prefix []byte) (int64, error)
-}
-
-func (base *KVBase) NewRTX() (Txn, error) {
+func (base *KVBase) NewRTX() (driver.RTX, error) {
 	return base.db.NewRTX()
 }
 
-type WTX struct {
-	driver.WTX
+func (base *KVBase) NewWTX() (driver.WTX, error) {
+	return base.db.NewWTX()
 }
 
-func (base *KVBase) NewWTX() (*WTX, error) {
-	wtx, err := base.db.NewWTX()
-	if err != nil {
-		return nil, err
-	}
-	return &WTX{wtx}, nil
+func (base *KVBase) NewBatch() driver.Batch {
+	return base.db.NewBatch()
 }
 
-type Batch struct {
-	driver.Batch
-}
-
-func (base *KVBase) NewBatch() *Batch {
-	return &Batch{base.db.NewBatch()}
-}
-
-type Sequence struct {
-	driver.Sequence
-}
-
-func (base *KVBase) NewSequence(key []byte) (*Sequence, error) {
-	seq, err := base.db.NewSequence(key)
-	if err != nil {
-		return nil, err
-	}
-	return &Sequence{seq}, nil
+func (base *KVBase) NewSequence(key []byte) (driver.Sequence, error) {
+	return base.db.NewSequence(key)
 }

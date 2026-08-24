@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -32,7 +33,8 @@ func withBackend(t *testing.T, backend string) {
 		t.Run("BaseCRUD", testKVBaseCRUD)
 		t.Run("Txn", testKVTxn)
 		t.Run("WTX", testKVWTX)
-		t.Run("BatchAndSequence", testKVBatchAndSequence)
+		t.Run("Batch", testBatch)
+		t.Run("Sequence", testSequence)
 		t.Run("BackupRestore", testKVBackupRestore)
 	})
 }
@@ -236,7 +238,7 @@ func testKVWTX(t *testing.T) {
 	}
 }
 
-func testKVBatchAndSequence(t *testing.T) {
+func testBatch(t *testing.T) {
 	baseID, base := createTestBase(t)
 	defer closeAndDropBase(t, baseID, base)
 
@@ -267,6 +269,28 @@ func testKVBatchAndSequence(t *testing.T) {
 	if !found || !bytes.Equal(val, []byte("v2")) {
 		t.Fatalf("unexpected b/2 value: found=%v val=%q", found, string(val))
 	}
+
+	batch = base.NewBatch()
+	for i := range 10000 {
+		batch.Set(fmt.Appendf(nil, "b/%v", i), fmt.Appendf(nil, "%v", i))
+	}
+	if err := batch.Commit(); err != nil {
+		t.Fatalf("batch commit failed: %v", err)
+	}
+	batch.Close()
+
+	val, found, err = base.Get([]byte("b/9999"))
+	if err != nil {
+		t.Fatalf("get b/9999 failed: %v", err)
+	}
+	if !found || !bytes.Equal(val, []byte("9999")) {
+		t.Fatalf("unexpected b/9999 value: found=%v val=%q", found, string(val))
+	}
+}
+
+func testSequence(t *testing.T) {
+	baseID, base := createTestBase(t)
+	defer closeAndDropBase(t, baseID, base)
 
 	seq, err := base.NewSequence([]byte("seq/main"))
 	if err != nil {

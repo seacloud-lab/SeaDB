@@ -16,48 +16,6 @@ const (
 	batchSize      int   = 100
 )
 
-func (base *KVBase) Get(key []byte) ([]byte, bool, error) {
-	rtx, err := base.newRTX()
-	if err != nil {
-		return nil, false, err
-	}
-	defer rtx.Close()
-
-	return rtx.Get(key)
-}
-
-func (base *KVBase) Set(key, val []byte) error {
-	wtx, err := base.newWTX()
-	if err != nil {
-		return err
-	}
-	defer wtx.Close()
-
-	wtx.Set(key, val)
-
-	err = wtx.Commit()
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
-func (base *KVBase) Delete(key []byte) error {
-	wtx, err := base.newWTX()
-	if err != nil {
-		return err
-	}
-	defer wtx.Close()
-
-	wtx.Delete(key)
-
-	err = wtx.Commit()
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
 // Add performs an addition of little-endian integers.
 func (base *KVBase) Add(key []byte, num int64) error {
 	wtx, err := base.newWTX()
