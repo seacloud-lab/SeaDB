@@ -577,10 +577,13 @@ func (table *Table) AddCustomColumns(customColumns []*sqltypes.Column) error {
 	}
 
 	for _, overrideColumn := range customColumns {
-		col, ok := table.ColumnsByName[overrideColumn.Name]
-		if !ok {
+		if _, ok := t.ColumnsByName[overrideColumn.Name]; !ok {
 			return fmt.Errorf("no such column %s", overrideColumn.Name)
 		}
+	}
+
+	for _, overrideColumn := range customColumns {
+		col := t.ColumnsByName[overrideColumn.Name]
 
 		customColumn, ok := t.CustomColumnsByKey[col.Key]
 		if !ok {

@@ -70,7 +70,6 @@ func runExport(ctx context.Context, output io.Writer, baseID string, outputDir s
 		if !success {
 			os.Remove(tempPath)
 		}
-
 	}()
 
 	if err := client.ExportBase(ctx, baseID, tFile); err != nil {
@@ -83,6 +82,8 @@ func runExport(ctx context.Context, output io.Writer, baseID string, outputDir s
 	if err := os.Rename(tempPath, path); err != nil {
 		return fmt.Errorf("failed to rename temp file: %w", err)
 	}
+
+	success = true
 
 	if _, err := fmt.Fprintln(output, path); err != nil {
 		return err
