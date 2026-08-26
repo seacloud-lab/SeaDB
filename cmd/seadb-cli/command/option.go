@@ -17,8 +17,9 @@ type ConnectionOptions struct {
 	Timeout time.Duration
 }
 
-// AddTimeoutOption binds the request timeout flag to the commands that send requests.
-func AddTimeoutOption(command *cobra.Command, options *ConnectionOptions) {
+// addTimeoutOption binds the timeout flag to set-config, the only command that
+// changes it. Every other command reads the configured value.
+func addTimeoutOption(command *cobra.Command, options *ConnectionOptions) {
 	command.Flags().DurationVarP(&options.Timeout, "timeout", "t", 0, "HTTP request timeout")
 }
 
@@ -27,27 +28,23 @@ func addServerOption(command *cobra.Command, options *ConnectionOptions) {
 	command.Flags().StringVarP(&options.Server, "server", "s", "", "SeaDB server URL")
 }
 
-func validateConnectionOptions(
+// validateServerOption normalizes the server flag and reports an unset flag as nil.
+func validateServerOption(
 	command *cobra.Command,
 	options *ConnectionOptions,
-) (*string, *time.Duration, error) {
-	var server *string
-	if command.Flags().Changed("server") {
-		normalized, err := api.NormalizeServer(options.Server)
-		if err != nil {
-			return nil, nil, NewUsageError(err)
-		}
-		server = &normalized
+) (*string, error) {
+	if !command.Flags().Changed("server") {
+		return nil, nil
 	}
-	timeout, err := ValidateTimeoutOption(command, options)
+	normalized, err := api.NormalizeServer(options.Server)
 	if err != nil {
-		return nil, nil, err
+		return nil, NewUsageError(err)
 	}
-	return server, timeout, nil
+	return &normalized, nil
 }
 
-// ValidateTimeoutOption rejects a non-positive timeout flag and reports an unset flag as nil.
-func ValidateTimeoutOption(
+// validateTimeoutOption rejects a non-positive timeout flag and reports an unset flag as nil.
+func validateTimeoutOption(
 	command *cobra.Command,
 	options *ConnectionOptions,
 ) (*time.Duration, error) {
@@ -61,15 +58,8 @@ func ValidateTimeoutOption(
 	return &timeout, nil
 }
 
-func configuredTimeout(cfg config.Config, override *time.Duration) time.Duration {
-	if override != nil {
-		return *override
-	}
-	return cfg.Timeout.Duration()
-}
-
 // LoadClient builds the authenticated API client for one command invocation.
-func LoadClient(timeoutOption *time.Duration) (*api.Client, error) {
+func LoadClient() (*api.Client, error) {
 	cfg, err := config.Active()
 	if err != nil {
 		return nil, err
@@ -81,7 +71,7 @@ func LoadClient(timeoutOption *time.Duration) (*api.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read login credential: %w", err)
 	}
-	client, err := api.NewClient(cfg.Server, configuredTimeout(*cfg, timeoutOption))
+	client, err := api.NewClient(cfg.Server, cfg.Timeout.Duration())
 	if err != nil {
 		return nil, err
 	}

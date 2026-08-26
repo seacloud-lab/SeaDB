@@ -31,7 +31,11 @@ func newSetConfigCommand(options *ConnectionOptions, output io.Writer) *cobra.Co
 				!command.Flags().Changed("credential-store") {
 				return NewUsageError(errors.New("at least one configuration option is required"))
 			}
-			server, timeout, err := validateConnectionOptions(command, options)
+			server, err := validateServerOption(command, options)
+			if err != nil {
+				return err
+			}
+			timeout, err := validateTimeoutOption(command, options)
 			if err != nil {
 				return err
 			}
@@ -61,7 +65,7 @@ func newSetConfigCommand(options *ConnectionOptions, output io.Writer) *cobra.Co
 		"credential storage mode: keyring or file",
 	)
 	addServerOption(command, options)
-	AddTimeoutOption(command, options)
+	addTimeoutOption(command, options)
 	return command
 }
 

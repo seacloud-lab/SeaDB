@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/api"
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/config"
@@ -13,25 +12,19 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newLogoutCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
-	command := &cobra.Command{
+func newLogoutCommand(output io.Writer) *cobra.Command {
+	return &cobra.Command{
 		Use:   "logout",
 		Short: "Revoke the current API key and clear login state",
 		Args:  RequireNoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
-			timeout, err := ValidateTimeoutOption(command, options)
-			if err != nil {
-				return err
-			}
-			return runLogout(command.Context(), output, timeout)
+			return runLogout(command.Context(), output)
 		},
 	}
-	AddTimeoutOption(command, options)
-	return command
 }
 
 // runLogout attempts server revocation and local cleanup even when either one fails.
-func runLogout(ctx context.Context, output io.Writer, timeoutOption *time.Duration) error {
+func runLogout(ctx context.Context, output io.Writer) error {
 	cfg, err := config.Active()
 	if err != nil {
 		return err
@@ -43,7 +36,7 @@ func runLogout(ctx context.Context, output io.Writer, timeoutOption *time.Durati
 
 	// Keep the key ID because local cleanup updates the active configuration.
 	keyID := cfg.KeyID
-	revokeErr := revokeLoginKey(ctx, output, *cfg, timeoutOption)
+	revokeErr := revokeLoginKey(ctx, output, *cfg)
 	localErr := clearLocalLogin(cfg)
 	if revokeErr != nil {
 		revokeErr = fmt.Errorf(
@@ -65,13 +58,12 @@ func revokeLoginKey(
 	ctx context.Context,
 	output io.Writer,
 	cfg config.Config,
-	timeoutOption *time.Duration,
 ) error {
 	encoded, err := credential.Get(cfg.Server, cfg.Username)
 	if err != nil {
 		return fmt.Errorf("read login credential: %w", err)
 	}
-	client, err := api.NewClient(cfg.Server, configuredTimeout(cfg, timeoutOption))
+	client, err := api.NewClient(cfg.Server, cfg.Timeout.Duration())
 	if err != nil {
 		return err
 	}

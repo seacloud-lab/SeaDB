@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	clicommand "github.com/seafileltd/sea-db/cmd/seadb-cli/command"
@@ -15,7 +14,7 @@ import (
 )
 
 // NewCommand builds the SQL command.
-func NewCommand(options *clicommand.ConnectionOptions, input io.Reader, output io.Writer) *cobra.Command {
+func NewCommand(input io.Reader, output io.Writer) *cobra.Command {
 	var baseID string
 	var statement string
 	command := &cobra.Command{
@@ -34,33 +33,16 @@ func NewCommand(options *clicommand.ConnectionOptions, input io.Reader, output i
 			if err != nil {
 				return clicommand.NewUsageError(err)
 			}
-			timeout, err := clicommand.ValidateTimeoutOption(command, options)
-			if err != nil {
-				return err
-			}
-			return runSQL(
-				command.Context(),
-				output,
-				parsedBaseID.String(),
-				statement,
-				timeout,
-			)
+			return runSQL(command.Context(), output, parsedBaseID.String(), statement)
 		},
 	}
 	command.Flags().StringVarP(&baseID, "base", "b", "", "target base UUID")
 	command.Flags().StringVarP(&statement, "execute", "e", "", "SQL statement to execute")
-	clicommand.AddTimeoutOption(command, options)
 	return command
 }
 
-func runSQL(
-	ctx context.Context,
-	output io.Writer,
-	baseID string,
-	statement string,
-	timeout *time.Duration,
-) error {
-	client, err := clicommand.LoadClient(timeout)
+func runSQL(ctx context.Context, output io.Writer, baseID string, statement string) error {
+	client, err := clicommand.LoadClient()
 	if err != nil {
 		return err
 	}
