@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/DataDog/zstd"
@@ -22,18 +22,18 @@ import (
 )
 
 // Backup generates backups of DB.
-func (base *Base) Backup(w io.Writer) (uint64, error) {
-	version, err := base.kv.Backup(w)
+func (base *Base) Backup(w io.Writer) error {
+	err := base.kv.Backup(w)
 	if err != nil {
 		err := fmt.Errorf("failed to backup base %s: %v", base.ID, err)
-		return 0, err
+		return err
 	}
-	return version, nil
+	return nil
 }
 
 // Load restores DB from backups.
 func Load(baseID string, r io.Reader) error {
-	err := fkv.Restore(baseID, r)
+	err := kv.Restore(baseID, r)
 	if err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func Restore(baseID string, restoreLatest bool, restoreVersion uint64, newBaseID
 	if err != nil {
 		return fmt.Errorf("failed to fetch backups: %w", err)
 	}
-	err = restoreBackup(baseID, r)
+	err = restoreBackup(newBaseID, r)
 	if err != nil {
 		return fmt.Errorf("failed to restore backups: %w", err)
 	}
@@ -324,27 +324,6 @@ func backupBase(uuid string) error {
 	}
 	defer base.Close()
 
-	backups, err := listBackups(uuid)
-	if err != nil {
-		return fmt.Errorf("failed to list backups: %w", err)
-	}
-
-	sort.Slice(backups, func(i, j int) bool {
-		return backups[i].Version > backups[j].Version
-	})
-	var latestVersion uint64
-	if len(backups) > 0 {
-		latestVersion = backups[0].Version
-	}
-	version, err := base.kv.MaxVersion()
-	if err != nil {
-		return fmt.Errorf("failed to get max version: %w", err)
-	}
-	// If the latest backup version is up to date, we skip backing up this base.
-	if latestVersion >= version {
-		return nil
-	}
-
 	log.Infof("start to back up base %s", uuid)
 	err = putBase(base)
 	if err != nil {
@@ -370,7 +349,7 @@ func putBase(base *Base) error {
 
 	// We are reducing the buffer file size by using zstd compressor.
 	encoder := zstd.NewWriterLevel(file, 3)
-	version, err := base.Backup(encoder)
+	err = base.Backup(encoder)
 	if err != nil {
 		return err
 	}
@@ -386,7 +365,7 @@ func putBase(base *Base) error {
 	decoder := zstd.NewReader(file)
 	defer decoder.Close()
 
-	url := fmt.Sprintf("%s/backups/%s/%d", option.Backup.DtableStorageServerUrl, base.ID, version)
+	url := fmt.Sprintf("%s/backups/%s/%d", option.Backup.DtableStorageServerUrl, base.ID, time.Now().Unix())
 	header := map[string][]string{
 		"Accept":       {"application/json"},
 		"Content-Type": {"application/octet-stream"},
@@ -408,7 +387,7 @@ func putBase(base *Base) error {
 func restoreBackup(baseID string, r io.ReadCloser) error {
 	defer r.Close()
 
-	err := fkv.Restore(baseID, r)
+	err := kv.Restore(baseID, r)
 	if err != nil {
 		return err
 	}

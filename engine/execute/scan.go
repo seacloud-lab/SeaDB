@@ -11,7 +11,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -25,11 +25,11 @@ type TableScanOp struct {
 
 	kvBase       *bm.Base
 	queryColumns *sqltypes.QueryColumns
-	tx           fkv.Txn
+	tx           kv.Txn
 	user         *utils.UserInfo
 }
 
-func NewTableScanOp(plan *plan.TableScanOp, ctx context.Context, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *TableScanOp {
+func NewTableScanOp(plan *plan.TableScanOp, ctx context.Context, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx kv.Txn) *TableScanOp {
 	op := new(TableScanOp)
 	op.initBasicOperator(ctx)
 
@@ -127,14 +127,14 @@ type IndexScanOp struct {
 	queryColumns *sqltypes.QueryColumns
 	rowMeta      *sqltypes.KVRowMeta
 
-	tx      fkv.Txn
+	tx      kv.Txn
 	kvTable *bm.Table
 	cal     *formula.Calculator
 	cmp     func(v1, v2 interface{}) int
 	user    *utils.UserInfo
 }
 
-func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *IndexScanOp {
+func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx kv.Txn) *IndexScanOp {
 	op := new(IndexScanOp)
 	op.initBasicOperator(ctx)
 

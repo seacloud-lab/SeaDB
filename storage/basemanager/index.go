@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -13,7 +12,7 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -189,7 +188,7 @@ func (table *Table) deleteIndexInternal(indexID string) error {
 }
 
 // IndexNameExists reports whether a non-obsolete index has the given name.
-func (base *Base) IndexNameExists(name string, tx fkv.Txn) (bool, error) {
+func (base *Base) IndexNameExists(name string, tx kv.Txn) (bool, error) {
 	tables, err := base.GetTables(tx)
 	if err != nil {
 		return false, fmt.Errorf("failed to load tables: %w", err)
@@ -210,7 +209,7 @@ func (base *Base) IndexNameExists(name string, tx fkv.Txn) (bool, error) {
 	return false, nil
 }
 
-func (base *Base) reserveIndex(tx fkv.Txn, name string) (string, error) {
+func (base *Base) reserveIndex(tx kv.Txn, name string) (string, error) {
 	meta := base.meta
 	meta.indexAddingMutex.Lock()
 	defer meta.indexAddingMutex.Unlock()
@@ -294,7 +293,7 @@ func (base *Base) FindIndexByNameOrID(nameOrID string) (owner *Table, indexID st
 	return owner, indexID, matches, nil
 }
 
-func (table *Table) prepareBuildIndex(dmlLog *DMLLog, unique bool, name string, columns ...*sqltypes.Column) (*Index, fkv.Txn, error) {
+func (table *Table) prepareBuildIndex(dmlLog *DMLLog, unique bool, name string, columns ...*sqltypes.Column) (*Index, kv.Txn, error) {
 	// Acquire the write lock of the DMLLog, this operation will block until no DML operations are being executed.
 	dmlLog.Lock()
 	defer dmlLog.Unlock()
@@ -330,7 +329,7 @@ func (table *Table) prepareBuildIndex(dmlLog *DMLLog, unique bool, name string, 
 	return &index, rtx, nil
 }
 
-func (table *Table) buildIndex(ctx context.Context, index *Index, rtx fkv.Txn) error {
+func (table *Table) buildIndex(ctx context.Context, index *Index, rtx kv.Txn) error {
 	bw := table.NewBatchWriterWithUniqueIndex(nil)
 
 	chunkedColumnIndex := BuildChunkedColumnIndex(index.columns)
@@ -463,7 +462,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 }
 
 // generateIndexId excludes IDs reserved by in-progress builds before checking stored index keys.
-func generateIndexId(tx fkv.Txn, indexIDAdding map[string]struct{}) (string, error) {
+func generateIndexId(tx kv.Txn, indexIDAdding map[string]struct{}) (string, error) {
 	for i := 0; i < 20; i++ {
 		num, err := rand.Int(rand.Reader, big.NewInt(14776336)) // 62 ** 4
 		if err != nil {
@@ -547,21 +546,21 @@ func (index *Index) isKindMatched() bool {
 
 // insert will take values from item according to index columns and write to tx.
 // Each slice column will expand recursively.
-func (index *Index) insert(row sqltypes.SQLRow, wtx *fkv.WTX) error {
+func (index *Index) insert(row sqltypes.SQLRow, wtx kv.WTX) error {
 	if index.isKindMatched() {
 		return index.updateExpanded(row, nil, wtx, addIndex)
 	}
 	return nil
 }
 
-func (index *Index) delete(row sqltypes.SQLRow, wtx *fkv.WTX) error {
+func (index *Index) delete(row sqltypes.SQLRow, wtx kv.WTX) error {
 	if index.isKindMatched() {
 		return index.updateExpanded(row, nil, wtx, delIndex)
 	}
 	return nil
 }
 
-func (index *Index) updateExpanded(row sqltypes.SQLRow, values []interface{}, wtx *fkv.WTX, im IndexModification) error {
+func (index *Index) updateExpanded(row sqltypes.SQLRow, values []interface{}, wtx kv.WTX, im IndexModification) error {
 	if index.IsPrimaryKey() {
 		return nil
 	}
@@ -779,7 +778,7 @@ type IndexItem struct {
 // Scan(nil, true) yields: [("b", 4), ("ab", 3), ("a", 2), (null, 1)]
 // Scan(["a"], false) yields: [("a", 2), ("ab", 3), ("b", 4)]
 // Scan(["a"], true) yields: [("ab", 3), ("a", 2), (null, 1)]
-func (index *Index) Scan(startValues []any, reverse bool, tx fkv.Txn) utils.Iter[*IndexItem] {
+func (index *Index) Scan(startValues []any, reverse bool, tx kv.Txn) utils.Iter[*IndexItem] {
 	return utils.NewIter(func(yield func(*IndexItem) bool) error {
 		prefix := append([]byte{indexKeyFlag}, index.Id...)
 
@@ -816,7 +815,7 @@ func (index *Index) Scan(startValues []any, reverse bool, tx fkv.Txn) utils.Iter
 
 // ScanPrimaryKey returns an iterator that scans the rows incrementally.
 // Since the primary key itself is ordered, the row can be retrieved directly based on the primary key during scanning.
-func (index *Index) ScanPrimaryKey(meta *sqltypes.KVRowMeta, startValues []any, reverse bool, tx fkv.Txn) utils.Iter[*sqltypes.KVRow] {
+func (index *Index) ScanPrimaryKey(meta *sqltypes.KVRowMeta, startValues []any, reverse bool, tx kv.Txn) utils.Iter[*sqltypes.KVRow] {
 	return utils.NewIter(func(yield func(*sqltypes.KVRow) bool) error {
 		if !index.IsPrimaryKey() {
 			return fmt.Errorf("index is not primary key index")
@@ -886,7 +885,7 @@ func (index *Index) ScanPrimaryKey(meta *sqltypes.KVRowMeta, startValues []any, 
 }
 
 // ScanUniqueKey is used to query the unique key for a given prefix, rather than scanning the range of keys with that prefix.
-func (index *Index) ScanUniqueKey(startValues []any, wtx *fkv.WTX) (*IndexItem, error) {
+func (index *Index) ScanUniqueKey(startValues []any, wtx kv.WTX) (*IndexItem, error) {
 	if index.IsPrimaryKey() {
 		return index.scanUniquePrimaryKey(startValues, wtx)
 	}
@@ -901,12 +900,11 @@ func (index *Index) ScanUniqueKey(startValues []any, wtx *fkv.WTX) (*IndexItem, 
 		}
 	}
 
-	key, err := wtx.ScanUniqueKey(buf.Bytes())
-	if errors.Is(err, fkv.ErrKeyNotFound) {
-		return nil, nil
-	}
+	key, found, err := wtx.ScanUniqueKey(buf.Bytes())
 	if err != nil {
 		return nil, err
+	} else if !found {
+		return nil, nil
 	}
 
 	reader := bytes.NewReader(key)
@@ -918,7 +916,7 @@ func (index *Index) ScanUniqueKey(startValues []any, wtx *fkv.WTX) (*IndexItem, 
 	return item, nil
 }
 
-func (index *Index) scanUniquePrimaryKey(startValues []any, wtx *fkv.WTX) (*IndexItem, error) {
+func (index *Index) scanUniquePrimaryKey(startValues []any, wtx kv.WTX) (*IndexItem, error) {
 	if len(startValues) != 1 {
 		return nil, nil
 	}
@@ -932,12 +930,11 @@ func (index *Index) scanUniquePrimaryKey(startValues []any, wtx *fkv.WTX) (*Inde
 	b := make([]byte, 8)
 	binary.BigEndian.PutUint64(b, uint64(pk))
 	buf.Write(b)
-	_, err := wtx.Get(buf.Bytes())
-	if errors.Is(err, fkv.ErrKeyNotFound) {
-		return nil, nil
-	}
+	_, found, err := wtx.Get(buf.Bytes())
 	if err != nil {
 		return nil, err
+	} else if !found {
+		return nil, nil
 	}
 	item := IndexItem{}
 	item.Value = make(map[string]interface{})

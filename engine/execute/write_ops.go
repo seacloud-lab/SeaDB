@@ -7,7 +7,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -16,10 +16,10 @@ type InsertOp struct {
 	basicOperator
 	plan   *plan.InsertOp
 	kvBase *bm.Base
-	tx     fkv.Txn
+	tx     kv.Txn
 }
 
-func NewInsertOp(plan *plan.InsertOp, ctx context.Context, kvBase *bm.Base, tx fkv.Txn) Operator {
+func NewInsertOp(plan *plan.InsertOp, ctx context.Context, kvBase *bm.Base, tx kv.Txn) Operator {
 	op := new(InsertOp)
 	op.initBasicOperator(ctx)
 	op.plan = plan
@@ -35,10 +35,10 @@ func (op *InsertOp) Output() utils.Iter[sqltypes.SQLRow] {
 		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
 		// will fail, causing transaction errors. To handle high-volume row
 		// processing, use the API instead.
-		var wtx *fkv.WTX
+		var wtx kv.WTX
 		var ok bool
 		if op.tx != nil {
-			wtx, ok = op.tx.(*fkv.WTX)
+			wtx, ok = op.tx.(kv.WTX)
 			if !ok {
 				return fmt.Errorf("invalid txn type %T for kv write", op.tx)
 			}
@@ -74,10 +74,10 @@ type UpdateOp struct {
 	basicOperator
 	plan   *plan.UpdateOp
 	kvBase *bm.Base
-	tx     fkv.Txn
+	tx     kv.Txn
 }
 
-func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, kvBase *bm.Base, tx fkv.Txn) *UpdateOp {
+func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, kvBase *bm.Base, tx kv.Txn) *UpdateOp {
 	op := new(UpdateOp)
 	op.initBasicOperator(ctx)
 	op.plan = plan
@@ -124,10 +124,10 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 			// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
 			// will fail, causing transaction errors. To handle high-volume row
 			// processing, use the API instead.
-			var wtx *fkv.WTX
+			var wtx kv.WTX
 			var ok bool
 			if op.tx != nil {
-				wtx, ok = op.tx.(*fkv.WTX)
+				wtx, ok = op.tx.(kv.WTX)
 				if !ok {
 					return fmt.Errorf("invalid txn type %T for kv write", op.tx)
 				}
@@ -152,10 +152,10 @@ type DeleteOp struct {
 	basicOperator
 	plan   *plan.DeleteOp
 	kvBase *bm.Base
-	tx     fkv.Txn
+	tx     kv.Txn
 }
 
-func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, kvBase *bm.Base, tx fkv.Txn) Operator {
+func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, kvBase *bm.Base, tx kv.Txn) Operator {
 	op := new(DeleteOp)
 	op.initBasicOperator(ctx)
 	op.plan = plan
@@ -199,10 +199,10 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 			// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
 			// will fail, causing transaction errors. To handle high-volume row
 			// processing, use the API instead.
-			var wtx *fkv.WTX
+			var wtx kv.WTX
 			var ok bool
 			if op.tx != nil {
-				wtx, ok = op.tx.(*fkv.WTX)
+				wtx, ok = op.tx.(kv.WTX)
 				if !ok {
 					return fmt.Errorf("invalid txn type %T for kv write", op.tx)
 				}

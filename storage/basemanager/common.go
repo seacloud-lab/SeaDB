@@ -1,19 +1,20 @@
 package basemanager
 
 import (
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
+	"github.com/seafileltd/sea-db/storage/kv/driver"
 )
 
-func (base *Base) NewReadTx() (fkv.Txn, error) {
+func (base *Base) NewReadTx() (kv.Txn, error) {
 	return base.kv.NewRTX()
 }
 
-func (base *Base) NewWriteTx() (fkv.Txn, error) {
+func (base *Base) NewWriteTx() (kv.Txn, error) {
 	return base.kv.NewWTX()
 }
 
-func (base *Base) NewBatchWriter() *fkv.BatchWriter {
-	return base.kv.NewBatchWriter()
+func (base *Base) NewBatch() driver.Batch {
+	return base.kv.NewBatch()
 }
 
 func (table *Table) makeTableStatsKey() []byte {

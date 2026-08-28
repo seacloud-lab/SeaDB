@@ -19,7 +19,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
@@ -75,15 +75,15 @@ func clean() {
 	os.RemoveAll("testdata/data")
 
 	for _, baseID := range testdata {
-		fkv.DropBase(baseID)
+		kv.Drop(baseID)
 	}
-	fkv.DropBase(utils.MetabaseUUID)
+	kv.Drop(utils.MetabaseUUID)
 }
 
 func initBMBase(files map[string]string) error {
-	err := fkv.Init()
+	err := kv.Init()
 	if err != nil {
-		return fmt.Errorf("failed to initialize fdb: %w", err)
+		return fmt.Errorf("failed to initialize kv: %w", err)
 	}
 	err = bm.Init(true)
 	if err != nil {

@@ -12,7 +12,7 @@ import (
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
@@ -199,7 +199,7 @@ func deleteBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 }
 
 func removeBaseLocal(ctx context.Context, rsp http.ResponseWriter, uuid string) *appError {
-	err := fkv.DropBase(uuid)
+	err := kv.Drop(uuid)
 	if err != nil {
 		err := fmt.Errorf("failed to delete base %s: %w", uuid, err)
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
@@ -307,7 +307,7 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 		}
 		defer kvBase.Close()
 	} else if createReq.TemplateName != "" {
-		tplInfo := &fkv.TemplateInfo{
+		tplInfo := &kv.TemplateInfo{
 			TemplateBaseID:  info.ID,
 			TemplateName:    info.Name,
 			TemplateVersion: info.Version,
@@ -325,7 +325,7 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 
 		err = metabase.BindBaseToTemplate(req.Context(), uuid, info)
 		if err != nil {
-			fkv.DropBase(uuid)
+			kv.Drop(uuid)
 			if errors.Is(err, metabase.ErrTemplateNotFound) {
 				return &appError{
 					Error:   err,

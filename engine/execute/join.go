@@ -9,7 +9,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -26,7 +26,7 @@ type LoopJoinOp struct {
 	queryColumns *sqltypes.QueryColumns
 	rowMeta      *sqltypes.KVRowMeta
 
-	tx                fkv.Txn
+	tx                kv.Txn
 	shouldDiscardTx   bool // if the tx is a temp, we should discard the tx after read completely
 	kvTable           *bm.Table
 	kvIndex           *bm.Index
@@ -36,7 +36,7 @@ type LoopJoinOp struct {
 	user              *utils.UserInfo
 }
 
-func NewLoopJoinOp(plan *plan.LoopJoinOp, ctx context.Context, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx fkv.Txn) *LoopJoinOp {
+func NewLoopJoinOp(plan *plan.LoopJoinOp, ctx context.Context, kvBase *bm.Base, queryColumns *sqltypes.QueryColumns, tx kv.Txn) *LoopJoinOp {
 	op := new(LoopJoinOp)
 	op.initBasicOperator(ctx)
 
@@ -655,12 +655,12 @@ type HashJoinOp struct {
 	inputs [2]utils.Iter[sqltypes.SQLRow]
 
 	base *bm.Base
-	tx   fkv.Txn
+	tx   kv.Txn
 
 	ht HashTableIface
 }
 
-func NewHashJoinOp(plan *plan.HashJoinOp, ctx context.Context, base *bm.Base, tx fkv.Txn) *HashJoinOp {
+func NewHashJoinOp(plan *plan.HashJoinOp, ctx context.Context, base *bm.Base, tx kv.Txn) *HashJoinOp {
 	op := new(HashJoinOp)
 	op.initBasicOperator(ctx)
 	op.plan = plan

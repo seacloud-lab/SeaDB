@@ -12,7 +12,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/storage/sqltxn"
 	"github.com/seafileltd/sea-db/utils"
 
@@ -141,7 +141,7 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 			}
 
-		case fkv.IsTxConflict(err):
+		case kv.IsTxConflict(err):
 			return &appError{
 				Message: "please retry",
 				Code:    http.StatusBadRequest,
@@ -189,7 +189,7 @@ func commitTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 			}
 		}
-		if fkv.IsTxConflict(err) {
+		if kv.IsTxConflict(err) {
 			return &appError{
 				Error:   err,
 				Message: "please retry",

@@ -17,7 +17,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/execute"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -108,9 +108,9 @@ func start() error {
 		return fmt.Errorf("failed to initialize execute: %v", err)
 	}
 
-	err = fkv.Init()
+	err = kv.Init()
 	if err != nil {
-		return fmt.Errorf("failed to initialize fdb: %v", err)
+		return fmt.Errorf("failed to initialize kv: %v", err)
 	}
 
 	err = basemanager.Init(false)
@@ -155,9 +155,9 @@ func stop() {
 	execute.Shutdown()
 
 	metabase.Shutdown()
-	// basemanager.Shutdown and fkv.Shutdown must be the last to be called.
+	// basemanager.Shutdown and kv.Shutdown must be the last to be called.
 	basemanager.Shutdown()
-	fkv.Shutdown()
+	kv.Shutdown()
 
 	if option.Cluster.Enable {
 		cluster.Stop()
@@ -183,9 +183,9 @@ func addAdmin(cmd *cobra.Command, args []string) {
 		log.Fatalf("failed to initialize execute: %v", err)
 	}
 
-	err = fkv.Init()
+	err = kv.Init()
 	if err != nil {
-		log.Fatalf("failed to initialize fdb: %v", err)
+		log.Fatalf("failed to initialize kv: %v", err)
 	}
 
 	err = basemanager.Init(false)

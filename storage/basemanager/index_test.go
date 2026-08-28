@@ -9,14 +9,14 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
+	"github.com/seafileltd/sea-db/storage/kv"
 
 	"github.com/google/uuid"
-	"github.com/seafileltd/sea-db/storage/fkv"
 )
 
 func TestRowsOperations(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	base, err := GetBase(baseID, true)
 	if err != nil {
@@ -106,7 +106,7 @@ func TestRowsOperations(t *testing.T) {
 
 func TestRowsOperationsWithUniqueIndex(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	base, err := GetBase(baseID, true)
 	if err != nil {
@@ -224,7 +224,7 @@ func TestRowsOperationsWithUniqueIndex(t *testing.T) {
 
 func TestConcurrentRowsOperations(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	base, err := GetBase(baseID, true)
 	if err != nil {

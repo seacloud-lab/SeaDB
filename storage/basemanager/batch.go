@@ -2,7 +2,7 @@ package basemanager
 
 import (
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 )
 
 const (
@@ -181,7 +181,7 @@ func (bw *BatchWriterWithUniqueIndex) flush(force bool) error {
 	return nil
 }
 
-func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx *fkv.WTX) error {
+func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx kv.WTX) error {
 	if len(bw.insertRowOps) == 0 {
 		return nil
 	}
@@ -205,7 +205,7 @@ func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx *fkv.WTX) error {
 	return nil
 }
 
-func (bw *BatchWriterWithUniqueIndex) handleDeleteRow(wtx *fkv.WTX) error {
+func (bw *BatchWriterWithUniqueIndex) handleDeleteRow(wtx kv.WTX) error {
 	if len(bw.deleteRowOps) == 0 {
 		return nil
 	}
@@ -231,7 +231,7 @@ func (bw *BatchWriterWithUniqueIndex) handleDeleteRow(wtx *fkv.WTX) error {
 	return nil
 }
 
-func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx *fkv.WTX) error {
+func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx kv.WTX) error {
 	if len(bw.updateRowOps) == 0 {
 		return nil
 	}
@@ -258,7 +258,7 @@ func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx *fkv.WTX) error {
 	return nil
 }
 
-func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx *fkv.WTX) error {
+func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx kv.WTX) error {
 	if len(bw.replaceRowOps) == 0 {
 		return nil
 	}
@@ -286,7 +286,7 @@ func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx *fkv.WTX) error {
 	return nil
 }
 
-func (bw *BatchWriterWithUniqueIndex) handleInsertIndex(wtx *fkv.WTX) error {
+func (bw *BatchWriterWithUniqueIndex) handleInsertIndex(wtx kv.WTX) error {
 	if len(bw.insertIndexOps) == 0 {
 		return nil
 	}
@@ -302,7 +302,7 @@ func (bw *BatchWriterWithUniqueIndex) handleInsertIndex(wtx *fkv.WTX) error {
 	return nil
 }
 
-func (bw *BatchWriterWithUniqueIndex) handleDeleteIndex(wtx *fkv.WTX) error {
+func (bw *BatchWriterWithUniqueIndex) handleDeleteIndex(wtx kv.WTX) error {
 	if len(bw.deleteIndexOps) == 0 {
 		return nil
 	}

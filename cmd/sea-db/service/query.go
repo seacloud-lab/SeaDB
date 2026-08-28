@@ -18,7 +18,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
@@ -193,7 +193,7 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: err.Error(),
 				Code:    http.StatusRequestTimeout,
 			}
-		case fkv.IsTxConflict(err):
+		case kv.IsTxConflict(err):
 			return &appError{
 				Message: "conflict with another transaction",
 				Code:    http.StatusConflict,
@@ -431,7 +431,7 @@ func writeResponse(writer http.ResponseWriter, success bool, meta *sqltypes.Outp
 // RunQuery
 // If the given tx is not nil, all changes won't commit immediately.
 // This is only the case when this method is called in a SQL transaction.
-func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, req *QueryRequest, onlySelect bool, tx fkv.Txn) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
+func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, req *QueryRequest, onlySelect bool, tx kv.Txn) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
 	if isDDLStatement(req.Node) {
 		return runDDL(ctx, bases, req.Node, onlySelect, tx)
 	}
@@ -443,7 +443,7 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 	}
 }
 
-func runDML(ctx context.Context, bases *optimizer.Bases, token, uid string, req *QueryRequest, onlySelect bool, tx fkv.Txn) (*sqltypes.OutputMetadata, []byte, error) {
+func runDML(ctx context.Context, bases *optimizer.Bases, token, uid string, req *QueryRequest, onlySelect bool, tx kv.Txn) (*sqltypes.OutputMetadata, []byte, error) {
 	var uuid string
 	for _, base := range bases.KV {
 		uuid = base.ID
@@ -495,7 +495,7 @@ func runDML(ctx context.Context, bases *optimizer.Bases, token, uid string, req 
 	return new(sqltypes.OutputMetadata), nil, nil
 }
 
-func runDDL(ctx context.Context, bases *optimizer.Bases, node ast.Node, onlySelect bool, tx fkv.Txn) (*sqltypes.OutputMetadata, []byte, error) {
+func runDDL(ctx context.Context, bases *optimizer.Bases, node ast.Node, onlySelect bool, tx kv.Txn) (*sqltypes.OutputMetadata, []byte, error) {
 	if tx != nil {
 		return nil, nil, newDDLCheckError("DDL statements are not allowed in a transaction")
 	}
@@ -519,7 +519,7 @@ func runDDL(ctx context.Context, bases *optimizer.Bases, node ast.Node, onlySele
 	return new(sqltypes.OutputMetadata), data, nil
 }
 
-func runSelect(ctx context.Context, bases *optimizer.Bases, req *QueryRequest, tx fkv.Txn) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
+func runSelect(ctx context.Context, bases *optimizer.Bases, req *QueryRequest, tx kv.Txn) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
 	var (
 		plan    *execute.ExecPlanNode
 		flags   = optimizer.Flags{ConvertKeys: req.ConvertKeys, ConvertLink: req.convertLink, ConvertDate: req.convertDateColumn}
@@ -578,7 +578,7 @@ func hasJoinOp(plan *execute.ExecPlanNode) bool {
 	return false
 }
 
-func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertStmt, params []interface{}, token, uid string, tx fkv.Txn) error {
+func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertStmt, params []interface{}, token, uid string, tx kv.Txn) error {
 	plan, err := optimizer.OptimizeInsertStmt(ctx, stmt, params, kvBase, true, uid, token, tx)
 	if err != nil {
 		return err
@@ -592,7 +592,7 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 	return nil
 }
 
-func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateStmt, params []interface{}, token, uid string, tx fkv.Txn) error {
+func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateStmt, params []interface{}, token, uid string, tx kv.Txn) error {
 	plan, err := optimizer.OptimizeUpdateStmt(ctx, stmt, params, kvBase, uid, token, tx)
 	if err != nil {
 		return err
@@ -607,7 +607,7 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 	return nil
 }
 
-func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteStmt, params []interface{}, token string, tx fkv.Txn) error {
+func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteStmt, params []interface{}, token string, tx kv.Txn) error {
 	plan, err := optimizer.OptimizeDeleteStmt(ctx, stmt, params, kvBase, token, tx)
 	if err != nil {
 		return err
