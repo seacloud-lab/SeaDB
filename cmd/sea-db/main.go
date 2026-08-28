@@ -110,7 +110,7 @@ func start() error {
 
 	err = kv.Init()
 	if err != nil {
-		return fmt.Errorf("failed to initialize fdb: %v", err)
+		return fmt.Errorf("failed to initialize kv: %v", err)
 	}
 
 	err = basemanager.Init(false)
@@ -185,7 +185,7 @@ func addAdmin(cmd *cobra.Command, args []string) {
 
 	err = kv.Init()
 	if err != nil {
-		log.Fatalf("failed to initialize fdb: %v", err)
+		log.Fatalf("failed to initialize kv: %v", err)
 	}
 
 	err = basemanager.Init(false)

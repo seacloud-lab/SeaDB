@@ -54,7 +54,9 @@ func (d *Driver) Start() error {
 }
 
 func (d *Driver) Stop() {
-	database.Close()
+	if database != nil {
+		database.Close()
+	}
 }
 
 func (d *Driver) CreateBase(baseID string, tplInfo *driver.TemplateInfo) (driver.KVBase, error) {

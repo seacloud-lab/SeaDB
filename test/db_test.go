@@ -83,7 +83,7 @@ func clean() {
 func initBMBase(files map[string]string) error {
 	err := kv.Init()
 	if err != nil {
-		return fmt.Errorf("failed to initialize fdb: %w", err)
+		return fmt.Errorf("failed to initialize kv: %w", err)
 	}
 	err = bm.Init(true)
 	if err != nil {

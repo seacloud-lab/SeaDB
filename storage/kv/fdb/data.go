@@ -170,13 +170,12 @@ func (base *KVBase) Scan(scanner Scanner, prefix []byte, start []byte, reverse b
 
 // Batch allows to set or delete unlimited number of keys. It
 // automatically flushes the changes to the database when the number of keys
-// reaches a certain threshold (batchSize) or when Flush() is called.
+// reaches a certain threshold (batchSize) or when Commit() is called.
 type Batch struct {
 	base *KVBase
 
 	keys [][]byte
 	vals [][]byte
-	sync []int
 
 	err error
 }
@@ -222,11 +221,6 @@ func (batch *Batch) flush(force bool) error {
 		return batch.err
 	}
 
-	n := len(batch.keys)
-	if !force && len(batch.sync) != 0 {
-		n = batch.sync[len(batch.sync)-1]
-	}
-
 	wtx, err := batch.base.newWTX()
 	if err != nil {
 		batch.err = err
@@ -234,7 +228,7 @@ func (batch *Batch) flush(force bool) error {
 	}
 	defer wtx.Close()
 
-	for i, key := range batch.keys[:n] {
+	for i, key := range batch.keys {
 		key = batch.base.makeDataKey(key)
 		if batch.vals[i] != nil {
 			wtx.set(fdb.Key(key), batch.vals[i])
@@ -249,9 +243,8 @@ func (batch *Batch) flush(force bool) error {
 		return err
 	}
 
-	batch.keys = batch.keys[n:]
-	batch.vals = batch.vals[n:]
-	batch.sync = nil
+	batch.keys = batch.keys[:0]
+	batch.vals = batch.vals[:0]
 
 	return nil
 }
