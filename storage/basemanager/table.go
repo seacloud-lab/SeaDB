@@ -1115,7 +1115,7 @@ func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
 
 // Insert inserts a row in table with an operation log.
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx driver.WTX) ([]uint64, error) {
+func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx kv.WTX) ([]uint64, error) {
 	if len(inputRows) == 0 {
 		return nil, nil
 	}
@@ -1204,7 +1204,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx dr
 	return pks, nil
 }
 
-func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, wtx driver.WTX) (sqltypes.SQLRow, error) {
+func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, wtx kv.WTX) (sqltypes.SQLRow, error) {
 	key := makeRowKey(table.Id, primaryKey)
 
 	val, group, err := table.marshalRow(row, primaryKey)
@@ -1249,7 +1249,7 @@ type UpdatedRow struct {
 
 // Update with an operation log
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx driver.WTX) error {
+func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) error {
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
 
@@ -1314,7 +1314,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx driver.WT
 	return nil
 }
 
-func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx driver.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
+func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
 	row, found, err := table.ReadRow(oldPK, table.rowMeta, wtx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read row %d from table %s: %w", oldPK, table.Id, err)
@@ -1392,7 +1392,7 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 // Delete
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
 // if record is true, it will create an operation log.
-func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx driver.WTX) error {
+func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx kv.WTX) error {
 	if len(primaryKeys) == 0 {
 		return nil
 	}
@@ -1481,7 +1481,7 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx driver
 	return nil
 }
 
-func (table *Table) deleteRow(primaryKey uint64, wtx driver.WTX) (sqltypes.SQLRow, error) {
+func (table *Table) deleteRow(primaryKey uint64, wtx kv.WTX) (sqltypes.SQLRow, error) {
 	row, found, err := table.ReadRow(primaryKey, table.rowMeta, wtx)
 	if err != nil {
 		return nil, err
@@ -1509,7 +1509,7 @@ func (table *Table) deleteRow(primaryKey uint64, wtx driver.WTX) (sqltypes.SQLRo
 }
 
 // Replace inserts a row or updates a row in table.
-func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx driver.WTX) ([]uint64, error) {
+func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx kv.WTX) ([]uint64, error) {
 	if len(inputRows) == 0 {
 		return nil, nil
 	}
@@ -1602,7 +1602,7 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx d
 	return pks, nil
 }
 
-func (table *Table) replaceRow(newPK uint64, newRow sqltypes.Row, wtx driver.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
+func (table *Table) replaceRow(newPK uint64, newRow sqltypes.Row, wtx kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
 	var oldPK uint64
 
 	// Check whether there are duplicate rows in the unique index.

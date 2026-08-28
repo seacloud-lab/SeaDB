@@ -132,11 +132,13 @@ func (base *KVBase) Size() (int64, error) {
 
 type Txn driver.RTX
 
-func (base *KVBase) NewRTX() (driver.RTX, error) {
+func (base *KVBase) NewRTX() (Txn, error) {
 	return base.db.NewRTX()
 }
 
-func (base *KVBase) NewWTX() (driver.WTX, error) {
+type WTX driver.WTX
+
+func (base *KVBase) NewWTX() (WTX, error) {
 	return base.db.NewWTX()
 }
 

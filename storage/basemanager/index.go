@@ -13,7 +13,6 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/kv"
-	"github.com/seafileltd/sea-db/storage/kv/driver"
 	"github.com/seafileltd/sea-db/utils"
 )
 
@@ -547,21 +546,21 @@ func (index *Index) isKindMatched() bool {
 
 // insert will take values from item according to index columns and write to tx.
 // Each slice column will expand recursively.
-func (index *Index) insert(row sqltypes.SQLRow, wtx driver.WTX) error {
+func (index *Index) insert(row sqltypes.SQLRow, wtx kv.WTX) error {
 	if index.isKindMatched() {
 		return index.updateExpanded(row, nil, wtx, addIndex)
 	}
 	return nil
 }
 
-func (index *Index) delete(row sqltypes.SQLRow, wtx driver.WTX) error {
+func (index *Index) delete(row sqltypes.SQLRow, wtx kv.WTX) error {
 	if index.isKindMatched() {
 		return index.updateExpanded(row, nil, wtx, delIndex)
 	}
 	return nil
 }
 
-func (index *Index) updateExpanded(row sqltypes.SQLRow, values []interface{}, wtx driver.WTX, im IndexModification) error {
+func (index *Index) updateExpanded(row sqltypes.SQLRow, values []interface{}, wtx kv.WTX, im IndexModification) error {
 	if index.IsPrimaryKey() {
 		return nil
 	}
@@ -886,7 +885,7 @@ func (index *Index) ScanPrimaryKey(meta *sqltypes.KVRowMeta, startValues []any, 
 }
 
 // ScanUniqueKey is used to query the unique key for a given prefix, rather than scanning the range of keys with that prefix.
-func (index *Index) ScanUniqueKey(startValues []any, wtx driver.WTX) (*IndexItem, error) {
+func (index *Index) ScanUniqueKey(startValues []any, wtx kv.WTX) (*IndexItem, error) {
 	if index.IsPrimaryKey() {
 		return index.scanUniquePrimaryKey(startValues, wtx)
 	}
@@ -917,7 +916,7 @@ func (index *Index) ScanUniqueKey(startValues []any, wtx driver.WTX) (*IndexItem
 	return item, nil
 }
 
-func (index *Index) scanUniquePrimaryKey(startValues []any, wtx driver.WTX) (*IndexItem, error) {
+func (index *Index) scanUniquePrimaryKey(startValues []any, wtx kv.WTX) (*IndexItem, error) {
 	if len(startValues) != 1 {
 		return nil, nil
 	}
