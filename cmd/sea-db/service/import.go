@@ -14,7 +14,7 @@ import (
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
@@ -195,7 +195,7 @@ func createImportBase(ctx context.Context, baseID string, info *metabase.Templat
 		return bm.CreateBase(ctx, baseID, nil)
 	}
 
-	tplInfo := &fkv.TemplateInfo{
+	tplInfo := &kv.TemplateInfo{
 		TemplateBaseID:  info.ID,
 		TemplateName:    info.Name,
 		TemplateVersion: info.Version,
@@ -207,7 +207,7 @@ func createImportBase(ctx context.Context, baseID string, info *metabase.Templat
 
 	if err := metabase.BindBaseToTemplate(ctx, baseID, info); err != nil {
 		base.Close()
-		fkv.DropBase(baseID)
+		kv.Drop(baseID)
 		return nil, err
 	}
 
@@ -215,7 +215,7 @@ func createImportBase(ctx context.Context, baseID string, info *metabase.Templat
 }
 
 func dropBase(ctx context.Context, baseID string) error {
-	if err := fkv.DropBase(baseID); err != nil {
+	if err := kv.Drop(baseID); err != nil {
 		return err
 	}
 	if err := metabase.RemoveBaseTemplateBinding(ctx, baseID); err != nil {

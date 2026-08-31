@@ -8,7 +8,7 @@ import (
 	"github.com/seafileltd/sea-db/cmd/common"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 
 	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
@@ -172,7 +172,7 @@ func buildExportIndexes(table *bm.Table) []*common.IndexMetadata {
 }
 
 // exportTableRows exports all row data, including primary keys and chunk data.
-func exportTableRows(w http.ResponseWriter, table *bm.Table, rtx fkv.Txn) error {
+func exportTableRows(w http.ResponseWriter, table *bm.Table, rtx kv.Txn) error {
 	chunkedColumnIndex := bm.BuildChunkedColumnIndex(table.Columns)
 	rowMeta := table.NewKVRowMeta(nil, chunkedColumnIndex)
 

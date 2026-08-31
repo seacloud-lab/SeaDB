@@ -18,7 +18,7 @@ import (
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 )
 
 func importExportTest(t *testing.T, handler *mux.Router) {
@@ -147,7 +147,7 @@ func assertCustomColumnData(t *testing.T, baseID, tableName, columnName string) 
 func createTemplateFromBasicBase(t *testing.T) (string, string) {
 	templateName := "import-export-" + uuid.NewString()
 	templateBaseID := uuid.Must(uuid.NewUUID()).String()
-	base, err := bm.CreateBase(context.Background(), templateBaseID, &fkv.TemplateInfo{
+	base, err := bm.CreateBase(context.Background(), templateBaseID, &kv.TemplateInfo{
 		IsTemplate:      true,
 		TemplateName:    templateName,
 		TemplateVersion: 1,
@@ -159,14 +159,14 @@ func createTemplateFromBasicBase(t *testing.T) (string, string) {
 
 	fixtureBase, err := bm.GetBase(testdata["basic"], false)
 	if err != nil {
-		fkv.DropBase(templateBaseID)
+		kv.Drop(templateBaseID)
 		t.Fatal(err)
 	}
 	defer fixtureBase.Close()
 
 	fixtureTables, err := fixtureBase.GetTables(nil)
 	if err != nil {
-		fkv.DropBase(templateBaseID)
+		kv.Drop(templateBaseID)
 		t.Fatal(err)
 	}
 
@@ -186,13 +186,13 @@ func createTemplateFromBasicBase(t *testing.T) (string, string) {
 
 		tableID, err := base.CreateTableWithColumns(fixtureTable.Name, "", columns)
 		if err != nil {
-			fkv.DropBase(templateBaseID)
+			kv.Drop(templateBaseID)
 			t.Fatalf("failed to create template table %s: %v", fixtureTable.Name, err)
 		}
 
 		table, err := base.GetTableByID(tableID, true, nil)
 		if err != nil {
-			fkv.DropBase(templateBaseID)
+			kv.Drop(templateBaseID)
 			t.Fatal(err)
 		}
 
@@ -210,7 +210,7 @@ func createTemplateFromBasicBase(t *testing.T) (string, string) {
 				continue
 			}
 			if err := table.CreateIndex(context.Background(), index.Unique, columnNames); err != nil {
-				fkv.DropBase(templateBaseID)
+				kv.Drop(templateBaseID)
 				t.Fatalf("failed to create template index on %s: %v", fixtureTable.Name, err)
 			}
 		}
@@ -218,7 +218,7 @@ func createTemplateFromBasicBase(t *testing.T) (string, string) {
 
 	version := base.TemplateVersion()
 	if _, err := metabase.CreateTemplateMeta(context.Background(), templateBaseID, templateName, version); err != nil {
-		fkv.DropBase(templateBaseID)
+		kv.Drop(templateBaseID)
 		t.Fatalf("failed to create template metadata: %v", err)
 	}
 	return templateName, templateBaseID
@@ -250,7 +250,7 @@ func createBasicTemplateBoundBase(t *testing.T, templateName string) string {
 	}
 
 	baseID := uuid.Must(uuid.NewUUID()).String()
-	base, err := bm.CreateBase(context.Background(), baseID, &fkv.TemplateInfo{
+	base, err := bm.CreateBase(context.Background(), baseID, &kv.TemplateInfo{
 		TemplateBaseID:  info.ID,
 		TemplateName:    info.Name,
 		TemplateVersion: info.Version,
@@ -261,7 +261,7 @@ func createBasicTemplateBoundBase(t *testing.T, templateName string) string {
 	defer base.Close()
 
 	if err := metabase.BindBaseToTemplate(context.Background(), baseID, info); err != nil {
-		fkv.DropBase(baseID)
+		kv.Drop(baseID)
 		t.Fatal(err)
 	}
 
@@ -580,7 +580,7 @@ func assertTemplateBinding(t *testing.T, baseID string, wantBound bool) {
 }
 
 func dropBase(baseID string) {
-	if err := fkv.DropBase(baseID); err != nil {
+	if err := kv.Drop(baseID); err != nil {
 		panic(err)
 	}
 	_ = metabase.RemoveBaseTemplateBinding(context.Background(), baseID)
@@ -589,7 +589,7 @@ func dropBase(baseID string) {
 
 func dropTemplate(name, baseID string) {
 	_ = metabase.Delete(context.Background(), `DELETE FROM templates WHERE name = ?`, name)
-	if err := fkv.DropBase(baseID); err != nil {
+	if err := kv.Drop(baseID); err != nil {
 		panic(err)
 	}
 }

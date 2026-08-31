@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 )
 
 // InsertRowsWithPK inserts rows using the given primary keys instead of
@@ -15,7 +15,7 @@ import (
 //
 // len(pks) must equal len(inputRows). Each row must not carry a "_pk" column:
 // the primary key is taken from pks and applied internally.
-func (table *Table) InsertRowsWithPK(ctx context.Context, pks []uint64, inputRows []sqltypes.Row, wtx *fkv.WTX) error {
+func (table *Table) InsertRowsWithPK(ctx context.Context, pks []uint64, inputRows []sqltypes.Row, wtx kv.WTX) error {
 	if len(pks) != len(inputRows) {
 		return fmt.Errorf("primary keys count %d does not match rows count %d", len(pks), len(inputRows))
 	}
