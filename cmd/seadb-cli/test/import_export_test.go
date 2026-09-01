@@ -19,7 +19,8 @@ const importExportBaseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
 func TestExportCommand(t *testing.T) {
 	const exportBody = `{"metadata":{"base_id":"` + importExportBaseID + `","export_template_name":"template1","import_template_name":"","tables":[]}}` + "\n" +
 		`{"table":"Table1"}` + "\n" +
-		`{"row":{"_pk":1,"name":"Alice"}}` + "\n"
+		`{"row":{"_pk":1,"name":"Alice"}}` + "\n" +
+		`{"done":true}` + "\n"
 
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet || request.URL.Path != "/api/v1/"+importExportBaseID+"/export" {
@@ -68,7 +69,8 @@ func TestImportCommand(t *testing.T) {
 	const newBaseID = "f4c9b7a3-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
 	const dumpBody = `{"metadata":{"base_id":"source-base","export_template_name":"template1","import_template_name":"","tables":[{"name":"Table1","template_table_name":"template_table1","columns":[],"indexes":[]}]}}` + "\n" +
 		`{"table":"Table1"}` + "\n" +
-		`{"row":{"_pk":1,"name":"Alice"}}` + "\n"
+		`{"row":{"_pk":1,"name":"Alice"}}` + "\n" +
+		`{"done":true}` + "\n"
 
 	tests := []struct {
 		name                   string
@@ -205,5 +207,56 @@ func TestImportExportUsageErrors(t *testing.T) {
 		if exitCode, _, _ := runCLI(t, binary, args); exitCode != 2 {
 			t.Fatalf("unexpected exit code %d for %v", exitCode, args)
 		}
+	}
+}
+
+func TestImportCommand_IncompleteDump(t *testing.T) {
+	binary := buildCLI(t)
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	t.Setenv("SEADB_CONFIG", configPath)
+	saveTestLogin(t, configPath, "http://127.0.0.1:9999", "encoded-key")
+
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{
+			name:    "empty file",
+			content: "",
+		},
+		{
+			name: "missing done marker",
+			content: `{"metadata":{"base_id":"source-base","export_template_name":"template1","import_template_name":"","tables":[]}}` + "\n" +
+				`{"table":"Table1"}` + "\n" +
+				`{"row":{"_pk":1,"name":"Alice"}}` + "\n",
+		},
+		{
+			name: "corrupted last line",
+			content: `{"metadata":{"base_id":"source-base","export_template_name":"template1","import_template_name":"","tables":[]}}` + "\n" +
+				`{"table":"Table1"}` + "\n" +
+				`{"row":{"_pk":1,"na`,
+		},
+		{
+			name: "done false",
+			content: `{"metadata":{"base_id":"source-base","export_template_name":"template1","import_template_name":"","tables":[]}}` + "\n" +
+				`{"done":false}` + "\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dumpPath := filepath.Join(dir, "incomplete.dump")
+			if err := os.WriteFile(dumpPath, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			exitCode, _, stderr := runCLI(t, binary, []string{"import", "--input", dumpPath})
+			if exitCode == 0 {
+				t.Fatalf("expected error for incomplete dump, but got exit code 0")
+			}
+			if !strings.Contains(stderr, "dump file is") {
+				t.Fatalf("unexpected error message: %s", stderr)
+			}
+		})
 	}
 }

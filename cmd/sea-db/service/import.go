@@ -249,6 +249,29 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 			}
 		}
 
+		templateTable, err := base.TemplateBase.GetTableByName(templateTableName, false, nil)
+		if err != nil {
+			if errors.Is(err, bm.ErrTableNotExist) {
+				msg := fmt.Sprintf("template table %s not found", templateTableName)
+				return nil, &appError{
+					Error:   err,
+					Message: msg,
+					Code:    http.StatusBadRequest,
+				}
+			}
+			return nil, &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
+
+		}
+
+		// verifyTableSchema applies to cases where the imported table was originally not using a template and is being converted to use a specified template.
+		if err := verifyTableSchema(templateTable, tableMeta); err != nil {
+			return nil, &appError{Error: err, Message: err.Error(), Code: http.StatusBadRequest}
+		}
+
 		tableID, err := base.CreateTableFromTemplate(ctx, tableMeta.Name, templateTableName)
 		if err != nil {
 			if errors.Is(err, bm.ErrTemplateTableNotAvailable) {
@@ -291,10 +314,6 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 					Code:    http.StatusInternalServerError,
 				}
 			}
-		}
-
-		if err := verifyTableSchema(table, tableMeta); err != nil {
-			return nil, &appError{Error: err, Message: err.Error(), Code: http.StatusBadRequest}
 		}
 
 		t.table = table
@@ -433,6 +452,7 @@ func importRows(ctx context.Context, scanner *bufio.Scanner, importTables map[st
 		var lineObj struct {
 			Table string         `json:"table"`
 			Row   map[string]any `json:"row"`
+			Done  *bool          `json:"done"`
 		}
 		if err := sonic.Unmarshal(line, &lineObj); err != nil {
 			return &appError{
@@ -456,6 +476,11 @@ func importRows(ctx context.Context, scanner *bufio.Scanner, importTables map[st
 			}
 			currentTable = t
 			continue
+		}
+
+		// import is done.
+		if lineObj.Done != nil && *lineObj.Done {
+			break
 		}
 
 		if currentTable == nil {

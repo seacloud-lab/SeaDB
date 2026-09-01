@@ -61,6 +61,13 @@ func runImport(ctx context.Context, output io.Writer, inputPath string, template
 	}
 	defer file.Close()
 
+	if err := checkDumpIntegrity(file); err != nil {
+		return err
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("failed to seek dump file: %w", err)
+	}
+
 	reader := bufio.NewReader(file)
 	baseMeta, err := reader.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -151,4 +158,38 @@ func readTableTemplates(path string) (map[string]*common.TableTemplateMetadata, 
 		return nil, fmt.Errorf("parse table templates file: %w", err)
 	}
 	return tableTemplates, nil
+}
+
+func checkDumpIntegrity(file *os.File) error {
+	stat, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat dump file: %w", err)
+	}
+	if stat.Size() == 0 {
+		return errors.New("dump file is empty")
+	}
+
+	bufSize := int64(128)
+	if stat.Size() < bufSize {
+		bufSize = stat.Size()
+	}
+
+	if _, err := file.Seek(-bufSize, io.SeekEnd); err != nil {
+		return fmt.Errorf("failed to seek dump file: %w", err)
+	}
+
+	buf := make([]byte, bufSize)
+	if _, err := io.ReadFull(file, buf); err != nil {
+		return fmt.Errorf("failed to read end of dump file: %w", err)
+	}
+
+	lines := bytes.Split(bytes.TrimRight(buf, "\r\n"), []byte("\n"))
+	lastLine := lines[len(lines)-1]
+
+	var doneObj common.ExportDone
+	if err := json.Unmarshal(lastLine, &doneObj); err != nil || !doneObj.Done {
+		return errors.New("dump file is incomplete: missing or invalid validation line at the end")
+	}
+
+	return nil
 }

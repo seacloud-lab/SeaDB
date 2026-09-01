@@ -449,12 +449,6 @@ func SeaTableTypeToKind(t string) Kind {
 		columnKind = KindFloat32
 	case "int64":
 		columnKind = KindInt
-	case "duration":
-		columnKind = KindDuration
-	case "long-text":
-		columnKind = KindString
-	case "image":
-		columnKind = KindSlice
 	case "single-select":
 		columnKind = KindString
 	case "multiple-select":
@@ -463,38 +457,6 @@ func SeaTableTypeToKind(t string) Kind {
 		columnKind = KindBool
 	case "datetime":
 		columnKind = KindTime
-	case "file":
-		columnKind = KindSlice
-	case "collaborator":
-		columnKind = KindSlice
-	case "url":
-		columnKind = KindString
-	case "email":
-		columnKind = KindString
-	case "formula":
-		columnKind = KindNULL
-	case "link":
-		columnKind = KindSlice
-	case "link-formula":
-		columnKind = KindNULL
-	case "geolocation":
-		columnKind = KindOther
-	case "creator":
-		columnKind = KindString
-	case "ctime":
-		columnKind = KindTime
-	case "last-modifier":
-		columnKind = KindString
-	case "mtime":
-		columnKind = KindTime
-	case "auto-number":
-		columnKind = KindString
-	case "rate":
-		columnKind = KindFloat64
-	case "digital-sign":
-		columnKind = KindOther
-	case "department-single-select":
-		columnKind = KindFloat64
 	case "list":
 		columnKind = KindSlice
 	}
@@ -502,39 +464,9 @@ func SeaTableTypeToKind(t string) Kind {
 	return columnKind
 }
 
-func IsValidSeaTableType(t string) bool {
-	switch t {
-	case
-		"text",
-		"float64",
-		"int64",
-		"image",
-		"duration",
-		"single-select",
-		"multiple-select",
-		"bool",
-		"datetime",
-		"file",
-		"collaborator",
-		"url",
-		"email",
-		"formula",
-		"link",
-		"link-formula",
-		"geolocation",
-		"creator",
-		"ctime",
-		"last-modifier",
-		"mtime",
-		"auto-number",
-		"rate",
-		"digital-sign",
-		"department-single-select",
-		"long-text":
-		return true
-	default:
-		return false
-	}
+// VerifyColumnType checks if column type is supported.
+func VerifyColumnType(columnType string) bool {
+	return SeaTableTypeToKind(columnType) != KindDefault
 }
 
 func KindToSeaTableType(kind Kind) string {
@@ -583,15 +515,6 @@ func ResultTypeToKind(t string) Kind {
 	}
 
 	return columnKind
-}
-
-// VerifyColumnType checks if column type is supproted.
-func VerifyColumnType(columnType string) bool {
-	switch columnType {
-	case "text", "float64", "float32", "int64", "bool", "datetime", "single-select", "multiple-select", "list":
-		return true
-	}
-	return false
 }
 
 type QueryColumns struct {

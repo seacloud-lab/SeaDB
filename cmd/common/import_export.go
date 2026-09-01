@@ -54,3 +54,7 @@ type ExportTableName struct {
 type ExportRowData struct {
 	Row map[string]any `json:"row"`
 }
+
+type ExportDone struct {
+	Done bool `json:"done"`
+}
