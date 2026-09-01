@@ -230,7 +230,7 @@ func (base *Base) CreateTableWithColumns(tableName, templateTableID string, colu
 		if col.Name == "" {
 			return "", fmt.Errorf("column name is empty")
 		}
-		if !verifyColumnType(col.Type) {
+		if !sqltypes.VerifyColumnType(col.Type) {
 			return "", fmt.Errorf("column %s has unsupported type %s", col.Name, col.Type)
 		}
 	}
@@ -664,8 +664,8 @@ func initializeTable(base *Base, table *Table, data []byte, tx kv.Txn) error {
 
 // AddColumns adds new columns to a table. If some columns already exist, it returns an error.
 // Callers must set the skipCache parameter to true when getting the table by GetTable or GetTableById, ....
-func (table *Table) AddColumns(added []*sqltypes.Column) error {
-	return table.addColumns(added, false)
+func (table *Table) AddColumns(added []*sqltypes.Column, strict bool) error {
+	return table.addColumns(added, strict)
 }
 
 // addColumns appends columns and registers schema-indexable columns in the row
@@ -757,7 +757,7 @@ func (table *Table) initializeColumns() error {
 			Name: "_pk",
 			Type: "float64",
 		}
-		table.AddColumns([]*sqltypes.Column{pkColumn})
+		table.AddColumns([]*sqltypes.Column{pkColumn}, false)
 	}
 
 	if table.TemplateTableID == "" {

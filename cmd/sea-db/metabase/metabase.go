@@ -110,7 +110,7 @@ func updateColumns(table *bm.Table, columns []*sqltypes.Column) error {
 	}
 
 	if len(added) > 0 {
-		err := table.AddColumns(added)
+		err := table.AddColumns(added, true)
 		if err != nil {
 			return err
 		}
@@ -124,7 +124,7 @@ func updateColumns(table *bm.Table, columns []*sqltypes.Column) error {
 }
 
 func initTable(table *bm.Table, columns []*sqltypes.Column, indexes []metabaseIndexSpec) error {
-	if err := table.AddColumns(columns); err != nil {
+	if err := table.AddColumns(columns, true); err != nil {
 		return err
 	}
 

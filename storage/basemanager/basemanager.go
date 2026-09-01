@@ -765,7 +765,7 @@ func SetBase(uuid string, jsonData []byte) error {
 				col.Key = utils.Generator4LengthId(nil)
 			}
 		}
-		err = table.AddColumns(dt.Columns)
+		err = table.AddColumns(dt.Columns, false)
 		if err != nil {
 			return fmt.Errorf("failed to add columns: %w", err)
 		}

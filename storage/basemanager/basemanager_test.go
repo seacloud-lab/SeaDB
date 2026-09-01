@@ -147,7 +147,7 @@ func prepareDatabase(t *testing.T, filename, baseID string) {
 			t.Fatalf("failed to get table %s: %v", tableId, err)
 		}
 		for _, column := range dt.Columns {
-			if !verifyColumnType(column.Type) {
+			if !sqltypes.VerifyColumnType(column.Type) {
 				continue
 			}
 			columnData, _ := column.Data.(map[string]any)

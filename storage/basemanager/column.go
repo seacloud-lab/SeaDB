@@ -23,7 +23,7 @@ func (table *Table) CreateColumn(columnName, columnType string, columnData map[s
 		return "", ErrMetadataManagedByTemplate
 	}
 	// check if column type is supproted.
-	ok := verifyColumnType(columnType)
+	ok := sqltypes.VerifyColumnType(columnType)
 	if !ok {
 		return "", ErrColumnTypeNotSupported
 	}
@@ -79,14 +79,6 @@ func (table *Table) CreateColumn(columnName, columnType string, columnData map[s
 	}
 
 	return columnKey, nil
-}
-
-func verifyColumnType(columnType string) bool {
-	switch columnType {
-	case "text", "float64", "float32", "int64", "bool", "datetime", "single-select", "multiple-select", "list":
-		return true
-	}
-	return false
 }
 
 func (table *Table) getColumnByKeyOrName(columnKey, columnName string) (*sqltypes.Column, bool) {
@@ -572,6 +564,38 @@ func (table *Table) copyColumn(srcColumnName, dstColumnName string) (string, str
 	}
 
 	return srcColumn.Key, columnKey, nil
+}
+
+func (table *Table) AddCustomColumns(customColumns []*sqltypes.Column) error {
+	meta := table.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		return err
+	}
+
+	for _, overrideColumn := range customColumns {
+		if _, ok := t.ColumnsByName[overrideColumn.Name]; !ok {
+			return fmt.Errorf("no such column %s", overrideColumn.Name)
+		}
+	}
+
+	for _, overrideColumn := range customColumns {
+		col := t.ColumnsByName[overrideColumn.Name]
+
+		customColumn, ok := t.CustomColumnsByKey[col.Key]
+		if !ok {
+			override := *col
+			override.Data = overrideColumn.Data
+			t.CustomColumns = append(t.CustomColumns, &override)
+		} else {
+			customColumn.Data = overrideColumn.Data
+		}
+	}
+
+	return t.SaveMetadata(false)
 }
 
 // toColumnKeys converts list from Columns to column keys

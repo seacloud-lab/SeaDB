@@ -61,6 +61,16 @@ func (base *Base) TemplateVersion() int64 {
 	return 0
 }
 
+func (base *Base) TemplateName() string {
+	tplInfo := base.kv.GetTemplateInfo()
+
+	if tplInfo == nil || tplInfo.IsTemplate {
+		return ""
+	}
+
+	return tplInfo.TemplateName
+}
+
 // UpgradeBaseFromTemplate reconciles one bound base's local indexes with its template metadata.
 func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int64, error) {
 	templateBase := base.TemplateBase
