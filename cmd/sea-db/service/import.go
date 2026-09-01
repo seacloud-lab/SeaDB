@@ -478,9 +478,9 @@ func importRows(ctx context.Context, scanner *bufio.Scanner, importTables map[st
 			continue
 		}
 
-		// import is done.
+		// read done marker, just ignore this line.
 		if lineObj.Done != nil && *lineObj.Done {
-			break
+			continue
 		}
 
 		if currentTable == nil {
