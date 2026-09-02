@@ -45,7 +45,7 @@ func importBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 		},
 	}
 
-	if err := worker.EnqueueImportExportTask(task); err != nil {
+	if err := worker.EnqueueImportTask(task); err != nil {
 		if errors.Is(err, worker_pool.ErrQueueOverflow) {
 			return &appError{
 				Error:   err,

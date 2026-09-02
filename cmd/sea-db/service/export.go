@@ -26,7 +26,7 @@ func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 		},
 	}
 
-	if err := worker.EnqueueImportExportTask(task); err != nil {
+	if err := worker.EnqueueExportTask(task); err != nil {
 		if errors.Is(err, worker_pool.ErrQueueOverflow) {
 			return &appError{
 				Error:   err,

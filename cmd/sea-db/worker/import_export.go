@@ -34,6 +34,10 @@ func (w *ImportExportWorker) handle(ctx context.Context, obj worker_pool.Task) e
 	return nil
 }
 
-func EnqueueImportExportTask(task *ImportExportTask) error {
+func EnqueueImportTask(task *ImportExportTask) error {
 	return ImportWorkerPool.Enqueue(task)
+}
+
+func EnqueueExportTask(task *ImportExportTask) error {
+	return ExportWorkerPool.Enqueue(task)
 }
