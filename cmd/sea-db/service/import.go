@@ -40,7 +40,7 @@ type importTable struct {
 func importBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 	task := &worker.ImportExportTask{
 		Error: make(chan *appError, 1),
-		Run: func(ctx context.Context) *appError {
+		Run: func() *appError {
 			return doImportBase(w, r)
 		},
 	}
@@ -60,19 +60,8 @@ func importBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	select {
-	case appErr := <-task.Error:
-		if appErr != nil {
-			return appErr
-		}
-		return nil
-	case <-r.Context().Done():
-		return &appError{
-			Error:   r.Context().Err(),
-			Message: "request canceled",
-			Code:    http.StatusBadRequest,
-		}
-	}
+	appErr := <-task.Error
+	return appErr
 }
 
 func doImportBase(w http.ResponseWriter, r *http.Request) *appError {

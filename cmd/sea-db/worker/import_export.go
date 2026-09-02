@@ -3,9 +3,12 @@ package worker
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"runtime/debug"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
 	"github.com/seafileltd/sea-db/utils"
+	log "github.com/sirupsen/logrus"
 )
 
 var (
@@ -19,7 +22,7 @@ func newImportExportWorker() *ImportExportWorker {
 }
 
 type ImportExportTask struct {
-	Run   func(ctx context.Context) *utils.AppError
+	Run   func() *utils.AppError
 	Error chan *utils.AppError
 }
 
@@ -29,8 +32,22 @@ func (w *ImportExportWorker) handle(ctx context.Context, obj worker_pool.Task) e
 		return fmt.Errorf("wrong task type for import and import worker %T", obj)
 	}
 
-	appErr := task.Run(ctx)
-	task.Error <- appErr
+	var appErr *utils.AppError
+
+	defer func() {
+		if err := recover(); err != nil {
+			log.Errorf("import or export task failed: %v\n%s", err, debug.Stack())
+			// Report the recovered panic so the waiting HTTP handler can return a 500.
+			appErr = &utils.AppError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
+		}
+		task.Error <- appErr
+	}()
+
+	appErr = task.Run()
 	return nil
 }
 

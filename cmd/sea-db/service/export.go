@@ -21,7 +21,7 @@ import (
 func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 	task := &worker.ImportExportTask{
 		Error: make(chan *appError, 1),
-		Run: func(ctx context.Context) *appError {
+		Run: func() *appError {
 			return doExportBase(w, r)
 		},
 	}
@@ -41,19 +41,8 @@ func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	select {
-	case appErr := <-task.Error:
-		if appErr != nil {
-			return appErr
-		}
-		return nil
-	case <-r.Context().Done():
-		return &appError{
-			Error:   r.Context().Err(),
-			Message: "request canceled",
-			Code:    http.StatusBadRequest,
-		}
-	}
+	appErr := <-task.Error
+	return appErr
 }
 
 func doExportBase(w http.ResponseWriter, r *http.Request) *appError {
@@ -107,7 +96,7 @@ func doExportBase(w http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	if err := writeJSONL(w, exportMeta); err != nil {
+	if err := writeJSONL(r.Context(), w, exportMeta); err != nil {
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
@@ -119,17 +108,17 @@ func doExportBase(w http.ResponseWriter, r *http.Request) *appError {
 		if table.IsDeleted {
 			continue
 		}
-		if err := writeJSONL(w, common.ExportTableName{Table: table.Name}); err != nil {
+		if err := writeJSONL(r.Context(), w, common.ExportTableName{Table: table.Name}); err != nil {
 			log.Errorf("failed to export table %s: %v", table.Name, err)
 			return nil
 		}
-		if err := exportTableRows(w, table, rtx); err != nil {
+		if err := exportTableRows(r.Context(), w, table, rtx); err != nil {
 			log.Errorf("failed to export rows in table %s: %v", table.Name, err)
 			return nil
 		}
 	}
 
-	if err := writeJSONL(w, common.ExportDone{Done: true}); err != nil {
+	if err := writeJSONL(r.Context(), w, common.ExportDone{Done: true}); err != nil {
 		log.Errorf("failed to write export done: %v", err)
 		return nil
 	}
@@ -228,7 +217,7 @@ func buildExportIndexes(table *bm.Table) ([]*common.IndexMetadata, error) {
 }
 
 // exportTableRows exports all row data, including primary keys and chunk data.
-func exportTableRows(w http.ResponseWriter, table *bm.Table, rtx kv.Txn) error {
+func exportTableRows(ctx context.Context, w http.ResponseWriter, table *bm.Table, rtx kv.Txn) error {
 	chunkedColumnIndex := bm.BuildChunkedColumnIndex(table.Columns)
 	rowMeta := table.NewKVRowMeta(nil, chunkedColumnIndex)
 
@@ -254,7 +243,7 @@ func exportTableRows(w http.ResponseWriter, table *bm.Table, rtx kv.Txn) error {
 		}
 		outRow["_pk"] = row.PrimaryKey()
 
-		if err := writeJSONL(w, common.ExportRowData{Row: outRow}); err != nil {
+		if err := writeJSONL(ctx, w, common.ExportRowData{Row: outRow}); err != nil {
 			return err
 		}
 	}
@@ -262,7 +251,13 @@ func exportTableRows(w http.ResponseWriter, table *bm.Table, rtx kv.Txn) error {
 	return it.Error()
 }
 
-func writeJSONL(w http.ResponseWriter, v any) error {
+func writeJSONL(ctx context.Context, w http.ResponseWriter, v any) error {
+	select {
+	case ctx.Done():
+		return context.Canceled
+	default:
+
+	}
 	data, err := sonic.Marshal(v)
 	if err != nil {
 		return err
