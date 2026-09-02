@@ -253,7 +253,7 @@ func exportTableRows(ctx context.Context, w http.ResponseWriter, table *bm.Table
 
 func writeJSONL(ctx context.Context, w http.ResponseWriter, v any) error {
 	select {
-	case ctx.Done():
+	case <-ctx.Done():
 		return context.Canceled
 	default:
 
