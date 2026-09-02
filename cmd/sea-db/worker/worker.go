@@ -12,6 +12,8 @@ var (
 	UpdateStatisticsPool  *updateStatisticsPool
 	RestoreWorkerPool     *worker_pool.WorkerPool
 	TemplateUpgradePool   *worker_pool.WorkerPool
+	ImportWorkerPool      *worker_pool.WorkerPool
+	ExportWorkerPool      *worker_pool.WorkerPool
 	ErrTaskAlreadyRunning = errors.New("task is already running")
 )
 
@@ -22,6 +24,8 @@ func Init() {
 	UpdateStatisticsPool = newUpdateStatisticsPool()
 	RestoreWorkerPool = worker_pool.NewWorkerPool(1, restoreWorker.handle, restoreWorker.check)
 	TemplateUpgradePool = worker_pool.NewWorkerPool(3, templateUpgradeWorker.handle, templateUpgradeWorker.check)
+	ImportWorkerPool = worker_pool.NewWorkerPool(3, importExportWorker.handle, nil)
+	ExportWorkerPool = worker_pool.NewWorkerPool(3, importExportWorker.handle, nil)
 
 	IndexBuilderPool.AddRunning(1)
 	go indexBuilder.vacuum(IndexBuilderPool.Closer)
@@ -39,5 +43,7 @@ func Shutdown() {
 	UpdateStatisticsPool.Shutdown()
 	RestoreWorkerPool.Shutdown()
 	TemplateUpgradePool.Shutdown()
+	ImportWorkerPool.Shutdown()
+	ExportWorkerPool.Shutdown()
 	StopTemplateUpgradeRecovery()
 }

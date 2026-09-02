@@ -1,11 +1,14 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/seafileltd/sea-db/cmd/common"
+	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
+	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
@@ -16,6 +19,52 @@ import (
 )
 
 func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
+	task := &worker.ImportExportTask{
+		Ctx:   r.Context(),
+		Error: make(chan error, 1),
+		Run: func(ctx context.Context) error {
+			return doExportBase(w, r)
+		},
+	}
+
+	if err := worker.EnqueueImportExportTask(task); err != nil {
+		if errors.Is(err, worker_pool.ErrQueueOverflow) {
+			return &appError{
+				Error:   err,
+				Message: "too many requests, please try again later",
+				Code:    http.StatusServiceUnavailable,
+			}
+		}
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	select {
+	case err := <-task.Error:
+		if err != nil {
+			if appErr, ok := err.(*appError); ok {
+				return appErr
+			}
+			return &appError{
+				Error:   err,
+				Message: err.Error(),
+				Code:    http.StatusInternalServerError,
+			}
+		}
+		return nil
+	case <-r.Context().Done():
+		return &appError{
+			Error:   r.Context().Err(),
+			Message: "request canceled",
+			Code:    http.StatusBadRequest,
+		}
+	}
+}
+
+func doExportBase(w http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
 
 	base, err := bm.GetBase(uuid, false)
