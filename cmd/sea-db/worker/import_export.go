@@ -2,10 +2,10 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
+	"github.com/seafileltd/sea-db/utils"
 )
 
 var (
@@ -19,9 +19,8 @@ func newImportExportWorker() *ImportExportWorker {
 }
 
 type ImportExportTask struct {
-	Ctx   context.Context
-	Run   func(ctx context.Context) error
-	Error chan error
+	Run   func(ctx context.Context) *utils.AppError
+	Error chan *utils.AppError
 }
 
 func (w *ImportExportWorker) handle(ctx context.Context, obj worker_pool.Task) error {
@@ -30,14 +29,9 @@ func (w *ImportExportWorker) handle(ctx context.Context, obj worker_pool.Task) e
 		return fmt.Errorf("wrong task type for import and import worker %T", obj)
 	}
 
-	if err := task.Ctx.Err(); err != nil {
-		task.Error <- err
-		return nil
-	}
-
-	err := task.Run(ctx)
-	task.Error <- err
-	return err
+	appErr := task.Run(ctx)
+	task.Error <- appErr
+	return nil
 }
 
 func EnqueueImportExportTask(task *ImportExportTask) error {

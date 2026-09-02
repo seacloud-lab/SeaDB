@@ -20,9 +20,8 @@ import (
 
 func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 	task := &worker.ImportExportTask{
-		Ctx:   r.Context(),
-		Error: make(chan error, 1),
-		Run: func(ctx context.Context) error {
+		Error: make(chan *appError, 1),
+		Run: func(ctx context.Context) *appError {
 			return doExportBase(w, r)
 		},
 	}
@@ -43,16 +42,9 @@ func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 	}
 
 	select {
-	case err := <-task.Error:
-		if err != nil {
-			if appErr, ok := err.(*appError); ok {
-				return appErr
-			}
-			return &appError{
-				Error:   err,
-				Message: err.Error(),
-				Code:    http.StatusInternalServerError,
-			}
+	case appErr := <-task.Error:
+		if appErr != nil {
+			return appErr
 		}
 		return nil
 	case <-r.Context().Done():
