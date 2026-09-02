@@ -469,3 +469,91 @@ func updateBaseOwnerCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	return nil
 }
+
+type UpdateBaseIDRequest struct {
+	NewBaseID string `json:"base_id"`
+}
+
+type UpdateBaseIDResponse struct {
+	Success bool `json:"success"`
+}
+
+func updateBaseIDCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+	if !user.IsDBAdmin {
+		return &appError{
+			Message: "permission denied",
+			Code:    http.StatusForbidden,
+		}
+	}
+
+	uuid := mux.Vars(r)["dtable-uuid"]
+
+	req := UpdateBaseIDRequest{}
+	res := UpdateBaseIDResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	err = sonic.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	base, err := bm.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, bm.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	if base.IsTemplate() {
+		return &appError{
+			Message: "updating template base id is not supported",
+			Code:    http.StatusBadRequest,
+		}
+	}
+
+	if err := base.UpdateBaseID(req.NewBaseID); err != nil {
+		if errors.Is(err, bm.ErrBaseExist) {
+			return &appError{
+				Error:   err,
+				Message: "base already exists",
+				Code:    http.StatusNotFound,
+			}
+
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to update base id %s to %s: %w", uuid, req.NewBaseID, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	err = auth.UpdateBaseID(r.Context(), uuid, req.NewBaseID)
+	if err != nil {
+		err := fmt.Errorf("failed to update base id: %w", err)
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	res.Success = true
+	rsp.Write(encodeJSON(res))
+
+	return nil
+}

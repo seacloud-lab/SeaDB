@@ -42,6 +42,7 @@ const (
 )
 
 var (
+	ErrBaseExist          = fmt.Errorf("base exist")
 	ErrBaseNotExist       = fmt.Errorf("base not exist")
 	ErrNeedRedirectLeader = fmt.Errorf("the request should process by leader")
 	tmpDir                string
@@ -735,6 +736,18 @@ func (base *Base) removeTrashMetadata(objs *TrashObjects) error {
 	}
 
 	return nil
+}
+
+func (base *Base) UpdateBaseID(newBaseID string) error {
+	newBase, err := GetBase(newBaseID, false)
+	if err == nil {
+		newBase.Close()
+		return ErrBaseExist
+	} else if !errors.Is(err, ErrBaseNotExist) {
+		return err
+	}
+
+	return base.kv.UpdateBaseID(newBaseID)
 }
 
 // Init base with json data.

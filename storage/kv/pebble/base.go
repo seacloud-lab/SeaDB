@@ -255,6 +255,37 @@ func (base *KVBase) loadBaseInfo() error {
 	return nil
 }
 
+func (base *KVBase) UpdateBaseID(newBaseID string) error {
+	wtx, err := base.newWTX()
+	if err != nil {
+		return err
+	}
+	defer wtx.Close()
+
+	val, err := sonic.Marshal(base.info)
+	if err != nil {
+		return fmt.Errorf("failed to marshal base info: %w", err)
+	}
+
+	newKey := makeBaseInfoKey(newBaseID)
+	_, found, err := wtx.get(newKey)
+	if err != nil {
+		return err
+	} else if found {
+		return driver.ErrBaseExists
+	}
+
+	wtx.set(newKey, val)
+	wtx.delete(makeBaseInfoKey(base.id))
+
+	err = wtx.Commit()
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
 func (base *KVBase) Size() (int64, error) {
 	lower, upper := makeBounds(base.makeDataKey(nil))
 	size, err := database.EstimateDiskUsage(lower, upper)

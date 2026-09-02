@@ -306,6 +306,13 @@ func (s *Store) UpdateBaseOwner(ctx context.Context, baseID, username string) er
 	return metabase.Insert(ctx, `REPLACE INTO user_bases (base_id, username) VALUES (?, ?)`, baseID, username)
 }
 
+func (s *Store) UpdateBaseID(ctx context.Context, baseID, newBaseID string) error {
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	return metabase.Update(ctx, `UPDATE user_bases SET base_id = ? WHERE base_id = ?`, newBaseID, baseID)
+}
+
 func (s *Store) ListUserBases(ctx context.Context, username string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
