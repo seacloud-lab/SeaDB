@@ -39,7 +39,7 @@ func (w *ImportExportWorker) handle(ctx context.Context, obj worker_pool.Task) e
 			log.Errorf("import or export task failed: %v\n%s", err, debug.Stack())
 			// Report the recovered panic so the waiting HTTP handler can return a 500.
 			appErr = &utils.AppError{
-				Error:   err,
+				Error:   fmt.Errorf("task panic: %v", err),
 				Message: "internal server error",
 				Code:    http.StatusInternalServerError,
 			}
