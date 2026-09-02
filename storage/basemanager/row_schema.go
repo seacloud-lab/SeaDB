@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 
 	"github.com/DataDog/zstd"
 	"google.golang.org/protobuf/proto"
@@ -200,15 +200,17 @@ func (table *Table) NewRowSchema() error {
 	return nil
 }
 
-func (table *Table) loadRowSchema(tx fkv.Txn) error {
+func (table *Table) loadRowSchema(tx kv.Txn) error {
 	rowSchema := new(RowSchema)
 	key := new(bytes.Buffer)
 	key.WriteByte(rowSchemaFlag)
 	key.WriteString(table.Id)
 	key.WriteString("schema_next_field_number")
-	value, err := tx.Get(key.Bytes())
+	value, found, err := tx.Get(key.Bytes())
 	if err != nil {
 		return fmt.Errorf("failed to get next field number: %w", err)
+	} else if !found {
+		return fmt.Errorf("next field number not found for table %s", table.Id)
 	}
 	rowSchema.NextFieldNumber = binary.BigEndian.Uint64(value)
 
@@ -217,9 +219,11 @@ func (table *Table) loadRowSchema(tx fkv.Txn) error {
 	key.WriteByte(rowSchemaFlag)
 	key.WriteString(table.Id)
 	key.WriteString("schema_descriptor")
-	value, err = tx.Get(key.Bytes())
+	value, found, err = tx.Get(key.Bytes())
 	if err != nil {
 		return fmt.Errorf("failed to get file descriptor proto: %w", err)
+	} else if !found {
+		return fmt.Errorf("file descriptor proto not found for table %s", table.Id)
 	}
 	var fileDescProto descriptorpb.FileDescriptorProto
 	err = proto.Unmarshal(value, &fileDescProto)
@@ -283,7 +287,7 @@ func (table *Table) marshalRow(row sqltypes.SQLRow, pk uint64) ([]byte, *ChunkGr
 	return data, &group, nil
 }
 
-func (table *Table) unmarshalRow(data []byte, pkey uint64, tx fkv.Txn) (sqltypes.Row, error) {
+func (table *Table) unmarshalRow(data []byte, pkey uint64, tx kv.Txn) (sqltypes.Row, error) {
 	schema := table.rowSchema
 	columns := table.Columns
 	rowDesc := schema.Messages().ByName("Row")
@@ -305,7 +309,7 @@ func (table *Table) unmarshalRow(data []byte, pkey uint64, tx fkv.Txn) (sqltypes
 		row[column.Key] = value
 		if column.NeedChunk() && (value == nil || value == true) {
 			prefix := makeChunkPrefixKey(table.Id, column.Key, pkey)
-			valsList, err := tx.GetRangeValues([][]byte{prefix})
+			valsList, err := tx.GetPrefixValues([][]byte{prefix})
 			if err != nil {
 				return nil, err
 			}

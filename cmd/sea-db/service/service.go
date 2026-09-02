@@ -104,7 +104,8 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		token := r.Header.Get("Authorization")
 
 		switch fn.name {
-		case "CREATE BASE":
+		case "CREATE BASE",
+			"IMPORT BASE":
 			// No need to check the base owner before creating a new base,
 			// since all users are allowed to create bases.
 			user, err = auth.Verify(r.Context(), token, "", false)
@@ -282,6 +283,10 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("POST").Path(`/api/v1/templates{stash:\/?}`).Handler(newAppHandler("CREATE TEMPLATE", createTemplateCB))
 	r.Methods("GET").Path(`/api/v1/templates{stash:\/?}`).Handler(newReadOnlyAppHandler("LIST TEMPLATES", listTemplatesCB))
 	r.Methods("GET").Path(`/api/v1/templates/info{stash:\/?}`).Handler(newReadOnlyAppHandler("GET TEMPLATE INFO", getTemplateInfoCB))
+
+	// base import and export
+	r.Methods("POST").Path(`/api/v1/import{stash:\/?}`).Handler(newAppHandler("IMPORT BASE", importBaseCB))
+	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/export{stash:\/?}`).Handler(newReadOnlyAppHandler("EXPORT BASE", exportBaseCB))
 
 	r.Path(`/ping{stash:\/?}`).Handler(newAppHandler("PING", pingCB))
 

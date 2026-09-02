@@ -1,0 +1,151 @@
+package kv
+
+import (
+	"fmt"
+
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/storage/kv/driver"
+	"github.com/seafileltd/sea-db/storage/kv/fdb"
+	"github.com/seafileltd/sea-db/storage/kv/pebble"
+)
+
+var (
+	ErrBaseNotFound = driver.ErrBaseNotFound
+
+	backend driver.Driver
+)
+
+func Init() error {
+	switch option.Storage.Backend {
+	case "fdb":
+		backend = fdb.NewDriver()
+	case "pebble":
+		backend = pebble.NewDriver()
+	default:
+		return fmt.Errorf("unknown backend: %v", option.Storage.Backend)
+	}
+	err := backend.Start()
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func Shutdown() {
+	if backend != nil {
+		backend.Stop()
+	}
+}
+
+func Create(baseID string, info *TemplateInfo) (*KVBase, error) {
+	db, err := backend.CreateBase(baseID, info)
+	if err != nil {
+		return nil, err
+	}
+
+	var kv KVBase
+	kv.db = db
+	return &kv, nil
+}
+
+func Open(baseID string) (*KVBase, error) {
+	db, err := backend.OpenBase(baseID)
+	if err != nil {
+		return nil, err
+	}
+
+	var kv KVBase
+	kv.db = db
+	return &kv, nil
+}
+
+func Drop(baseID string) error {
+	return backend.DropBase(baseID)
+}
+
+func List() ([]string, error) {
+	return backend.ListBases()
+}
+
+func IsTxConflict(err error) bool {
+	return backend.IsTxConflict(err)
+}
+
+type KVBase struct {
+	db driver.KVBase
+}
+
+type TemplateInfo = driver.TemplateInfo
+
+func (base *KVBase) Close() {
+	base.db.Close()
+}
+
+func (base *KVBase) GetTemplateInfo() *TemplateInfo {
+	return base.db.GetTemplateInfo()
+}
+
+func (base *KVBase) SetTemplateVersion(version int64) error {
+	return base.db.SetTemplateVersion(version)
+}
+
+func (base *KVBase) BumpTemplateVersion() error {
+	return base.db.BumpTemplateVersion()
+}
+
+func (base *KVBase) Get(key []byte) ([]byte, bool, error) {
+	rtx, err := base.NewRTX()
+	if err != nil {
+		return nil, false, err
+	}
+	defer rtx.Close()
+	return rtx.Get(key)
+}
+
+func (base *KVBase) Set(key, val []byte) error {
+	wtx, err := base.NewWTX()
+	if err != nil {
+		return err
+	}
+	defer wtx.Close()
+	wtx.Set(key, val)
+	return wtx.Commit()
+}
+
+func (base *KVBase) Delete(key []byte) error {
+	wtx, err := base.NewWTX()
+	if err != nil {
+		return err
+	}
+	defer wtx.Close()
+	wtx.Delete(key)
+	return wtx.Commit()
+}
+
+func (base *KVBase) Add(key []byte, num int64) error {
+	return base.db.Add(key, num)
+}
+
+func (base *KVBase) Size() (int64, error) {
+	return base.db.Size()
+}
+
+type Txn driver.RTX
+
+func (base *KVBase) NewRTX() (Txn, error) {
+	return base.db.NewRTX()
+}
+
+type WTX driver.WTX
+
+func (base *KVBase) NewWTX() (WTX, error) {
+	return base.db.NewWTX()
+}
+
+func (base *KVBase) NewBatch() driver.Batch {
+	return base.db.NewBatch()
+}
+
+func (base *KVBase) NewSequence(key []byte) (driver.Sequence, error) {
+	return base.db.NewSequence(key)
+}

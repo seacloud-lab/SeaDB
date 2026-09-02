@@ -10,7 +10,7 @@ import (
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 
 	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
@@ -19,11 +19,12 @@ import (
 var base *Base
 
 func TestMain(m *testing.M) {
+	option.Storage.Backend = "fdb"
 	option.Storage.DataDir = "testdata"
 	option.Backup.BackupInterval = 24 * 3600
 	option.Others.Env = "test"
 
-	err := fkv.Init()
+	err := kv.Init()
 	if err != nil {
 		fmt.Printf("failed to init: %v\n", err)
 		os.Exit(1)
@@ -34,13 +35,13 @@ func TestMain(m *testing.M) {
 
 func TestImportDTable(t *testing.T) {
 	id1 := uuid.NewString()
-	defer fkv.DropBase(id1)
+	defer kv.Drop(id1)
 
 	prepareDatabase(t, "testdata/dtable.json", id1)
 	check(t)
 
 	id2 := uuid.NewString()
-	defer fkv.DropBase(id2)
+	defer kv.Drop(id2)
 
 	backupAndLoadDB(t, id2)
 	check(t)
@@ -71,9 +72,11 @@ func checkData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to get table: %v", err)
 	}
-	row, err := table.ReadRow(1, table.rowMeta, nil)
+	row, found, err := table.ReadRow(1, table.rowMeta, nil)
 	if err != nil {
 		t.Fatalf("failed to read row: %v", err)
+	} else if !found {
+		t.Fatalf("row not found")
 	}
 	for _, column := range table.Columns {
 		switch column.Name {
@@ -144,7 +147,7 @@ func prepareDatabase(t *testing.T, filename, baseID string) {
 			t.Fatalf("failed to get table %s: %v", tableId, err)
 		}
 		for _, column := range dt.Columns {
-			if !verifyColumnType(column.Type) {
+			if !sqltypes.VerifyColumnType(column.Type) {
 				continue
 			}
 			columnData, _ := column.Data.(map[string]any)
@@ -187,7 +190,7 @@ func backupAndLoadDB(t *testing.T, baseID string) {
 		t.Errorf("failed to open temp file: %v", err)
 	}
 	defer os.Remove(file.Name())
-	_, err = base.Backup(file)
+	err = base.Backup(file)
 	if err != nil {
 		t.Errorf("failed to backup: %v", err)
 	}

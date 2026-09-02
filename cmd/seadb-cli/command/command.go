@@ -43,6 +43,8 @@ func NewCommands(options *ConnectionOptions, input io.Reader, output io.Writer) 
 		newBaseCommand(input, output),
 		newUserCommand(input, output),
 		newAuthCommand(output),
+		newExportCommand(output),
+		newImportCommand(output),
 	}
 }
 

@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 )
 
 // init makes basemanager tests honor SEADB_FDB_CLUSTER_FILE.
@@ -34,7 +34,7 @@ func mustCreateTableWithColumns(t *testing.T, base *Base, name string, cols []*s
 
 func TestCreateTableWithColumns(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	base, err := GetBase(baseID, true)
 	if err != nil {
@@ -122,7 +122,7 @@ func TestCreateTableWithColumns(t *testing.T) {
 
 func TestBaseCreateUpdateDeleteTable(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	base, err := GetBase(baseID, true)
 	if err != nil {
@@ -172,7 +172,7 @@ func nonPKIndex(table *Table) *Index {
 
 func TestCreateIndexWithName(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	base, err := GetBase(baseID, true)
 	if err != nil {
@@ -246,7 +246,7 @@ func dropByNameOrID(base *Base, nameOrID string) error {
 
 func TestDropIndexByNameOrID(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	base, err := GetBase(baseID, true)
 	if err != nil {
@@ -323,7 +323,7 @@ func TestDropIndexByNameOrID(t *testing.T) {
 
 func TestReserveIndex(t *testing.T) {
 	baseID := uuid.NewString()
-	defer fkv.DropBase(baseID)
+	defer kv.Drop(baseID)
 
 	base, err := GetBase(baseID, true)
 	if err != nil {

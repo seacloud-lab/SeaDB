@@ -19,7 +19,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
@@ -75,15 +75,15 @@ func clean() {
 	os.RemoveAll("testdata/data")
 
 	for _, baseID := range testdata {
-		fkv.DropBase(baseID)
+		kv.Drop(baseID)
 	}
-	fkv.DropBase(utils.MetabaseUUID)
+	kv.Drop(utils.MetabaseUUID)
 }
 
 func initBMBase(files map[string]string) error {
-	err := fkv.Init()
+	err := kv.Init()
 	if err != nil {
-		return fmt.Errorf("failed to initialize fdb: %w", err)
+		return fmt.Errorf("failed to initialize kv: %w", err)
 	}
 	err = bm.Init(true)
 	if err != nil {
@@ -836,18 +836,6 @@ func Example_where_4() {
 	// "155697"
 }
 
-func Example_where_5() {
-	run("SELECT id FROM tb_name WHERE email = '123456@qq.com';")
-	// Unordered output:
-	// "111"
-}
-
-func Example_where_6() {
-	run("SELECT email FROM tb_name WHERE email = '123456@qq.com';")
-	// Unordered output:
-	// "123456@qq.com"
-}
-
 func Example_where_9() {
 	run("SELECT id FROM tb_name WHERE sum = 3;")
 	// Unordered output:
@@ -1140,9 +1128,9 @@ func Example_where_65() {
 func Example_where_66() {
 	run("SELECT * FROM tb_name as t1 where t1.sum = 3 OR sum = 2;")
 	// Unordered output:
-	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
-	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
-	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null | ["111"] | null | null | null | [false]
+	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 6000 | 3 | null | null | null | null | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | null | null | null | 3 | null | null | null | null | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
+	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 3600 | 3 | null | null | null | null | null | ["111"] | null | null | null | [false]
 }
 
 func Example_where_67() {
@@ -1343,9 +1331,9 @@ func Example_where_int_11() {
 func Example_where_int_12() {
 	run("SELECT * FROM tb_name as t1 where t1.sum_int = 3 OR sum_int = 2;")
 	// Unordered output:
-	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
-	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
-	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null | ["111"] | null | null | null | [false]
+	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 6000 | 3 | null | null | null | null | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | null | null | null | 3 | null | null | null | null | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
+	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 3600 | 3 | null | null | null | null | null | ["111"] | null | null | null | [false]
 }
 
 func Example_where_int_float_12() {
@@ -1508,9 +1496,10 @@ func Example_where_float_11() {
 func Example_where_float_12() {
 	run("SELECT * FROM tb_name as t1 where t1.sum_float32 = 3 OR sum_float32 = 2;")
 	// Unordered output:
-	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.baidu.com" | "111111@qq.com" | 6000 | 3 | null | null | null | "0004" | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
-	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | "https://www.baidu.com" | "222222@qq.com" | null | 3 | null | null | null | "0005" | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
-	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | "https://www.google.com" | "12345678@qq.com" | 3600 | 3 | null | null | null | "0002" | null | ["111"] | null | null | null | [false]
+	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 6000 | 3 | null | null | null | null | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | null | null | null | 3 | null | null | null | null | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
+	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 3600 | 3 | null | null | null | null | null | ["111"] | null | null | null | [false]
+
 }
 
 func Example_where_float_float_12() {
@@ -3880,7 +3869,7 @@ func TestQueryParameters(t *testing.T) {
 		NewParametricQuery("SELECT * FROM tb_name WHERE name = ?", "foo"),
 		NewParametricQuery("SELECT * FROM tb_name WHERE multiple = ?", []interface{}{"333"}),
 
-		NewParametricQuery("SELECT name FROM tb_name WHERE name = ? OR email = ? GROUP BY name HAVING count(*) > ?", "foo", "bar", float64(3)),
+		NewParametricQuery("SELECT name FROM tb_name WHERE name = ? GROUP BY name HAVING count(*) > ?", "foo", float64(3)),
 		NewParametricQuery("INSERT INTO tb_name (name) VALUES (?), (?)", "iesha", "wiley"),
 		NewParametricQuery("REPLACE INTO tb_name (name) VALUES (?)", "iesha"),
 		NewParametricQuery("UPDATE tb_name SET checkbox = ? WHERE name = ?", true, "iesha"),

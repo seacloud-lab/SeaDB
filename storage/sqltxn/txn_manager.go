@@ -7,7 +7,7 @@ import (
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/storage/fkv"
+	"github.com/seafileltd/sea-db/storage/kv"
 
 	"github.com/dgraph-io/ristretto/z"
 	"github.com/google/uuid"
@@ -45,7 +45,7 @@ func Shutdown() {
 
 type TxnWrap struct {
 	id        string
-	txn       fkv.Txn
+	txn       kv.Txn
 	aTime     time.Time
 	tableName map[string]struct{} // record updated tables for updating metadata
 	kvBase    *basemanager.Base
@@ -61,7 +61,7 @@ func (t *TxnWrap) SetTable(tableName string) {
 	t.tableName[tableName] = struct{}{}
 }
 
-func (t *TxnWrap) GetTxn() fkv.Txn {
+func (t *TxnWrap) GetTxn() kv.Txn {
 	return t.txn
 }
 
@@ -105,6 +105,7 @@ func Commit(txnId string) (map[string]struct{}, error) {
 		manager.lock.Unlock()
 		return nil, ErrTxnNotFound
 	}
+	defer txnWrap.txn.Close()
 
 	// lock for txnWrap.tableName memory visible
 	txnWrap.lock.RLock()

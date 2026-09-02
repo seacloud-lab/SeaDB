@@ -54,6 +54,7 @@ type Config struct {
 	}
 
 	Storage struct {
+		Backend            string `envconfig:"SEADB_STORAGE_BACKEND" default:"pebble"`
 		DataDir            string `envconfig:"SEADB_DATA_DIR"`
 		KeyPrefix          string `envconfig:"SEADB_KEY_PREFIX"`
 		FDBClusterFile     string `envconfig:"SEADB_FDB_CLUSTER_FILE"`
@@ -133,6 +134,9 @@ func Load() error {
 	}
 
 	// validate storage section
+	if Storage.Backend != "fdb" && Storage.Backend != "pebble" {
+		return fmt.Errorf("invalid configuration: SEADB_STORAGE_BACKEND must be fdb or pebble")
+	}
 	if Storage.DataDir == "" {
 		return fmt.Errorf("invalid configuration: SEADB_DATA_DIR must be specified")
 	}
