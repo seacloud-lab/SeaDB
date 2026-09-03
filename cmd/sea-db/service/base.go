@@ -16,6 +16,7 @@ import (
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
+	genuuid "github.com/google/uuid"
 	"github.com/gorilla/mux"
 )
 
@@ -429,7 +430,6 @@ func updateBaseOwnerCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
-
 	base, err := bm.GetBase(uuid, false)
 	if err != nil {
 		if errors.Is(err, bm.ErrBaseNotExist) {
@@ -500,6 +500,9 @@ func updateBaseIDCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+	if err := genuuid.Validate(req.NewBaseID); err != nil {
+		return &appError{Error: err, Message: "invalid request: invalid base id", Code: http.StatusBadRequest}
 	}
 
 	base, err := bm.GetBase(uuid, false)

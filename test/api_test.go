@@ -645,6 +645,15 @@ func testUpdateBaseID(t *testing.T, handler *mux.Router) {
 
 	apitest.New().
 		Handler(handler).
+		Post(baseURL+"/api/v1/"+baseID+"/base/update-base-id").
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]string{"base_id": "not-a-uuid"}).
+		Expect(t).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(handler).
 		Post(baseURL+"/api/v1/"+baseID+"/query").
 		Header("Authorization", basicAuths[testUser]).
 		JSON(map[string]string{"sql": "CREATE TABLE rename_test (value TEXT)"}).

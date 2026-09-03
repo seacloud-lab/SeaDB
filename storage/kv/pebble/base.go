@@ -256,6 +256,10 @@ func (base *KVBase) loadBaseInfo() error {
 }
 
 func (base *KVBase) UpdateBaseID(newBaseID string) error {
+	// Serialize with base creation to reserve the target ID until the rename commits.
+	createBaseLock.Lock()
+	defer createBaseLock.Unlock()
+
 	wtx, err := base.newWTX()
 	if err != nil {
 		return err
