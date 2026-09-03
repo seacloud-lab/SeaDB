@@ -212,7 +212,7 @@ func UpdateBaseTemplateBindingBaseID(ctx context.Context, baseID, newBaseID stri
 
 	err := Update(ctx, `UPDATE template_base_bindings SET base_id = ? WHERE base_id = ?`, newBaseID, baseID)
 	if err != nil {
-		return fmt.Errorf("failed to update template version for base %s: %w", baseID, err)
+		return fmt.Errorf("failed to update bound base id for base %s: %w", baseID, err)
 	}
 	return nil
 }

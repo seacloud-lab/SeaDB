@@ -739,6 +739,7 @@ func (base *Base) removeTrashMetadata(objs *TrashObjects) error {
 }
 
 func (base *Base) UpdateBaseID(newBaseID string) error {
+	oldBaseID := base.ID
 	newBase, err := GetBase(newBaseID, false)
 	if err == nil {
 		newBase.Close()
@@ -747,7 +748,20 @@ func (base *Base) UpdateBaseID(newBaseID string) error {
 		return err
 	}
 
-	return base.kv.UpdateBaseID(newBaseID)
+	if err := base.kv.UpdateBaseID(newBaseID); err != nil {
+		return err
+	}
+
+	baseMetaMutex.Lock()
+	defer baseMetaMutex.Unlock()
+
+	meta, ok := baseMetaMgr[oldBaseID]
+	if ok {
+		baseMetaMgr[newBaseID] = meta
+		delete(baseMetaMgr, oldBaseID)
+	}
+
+	return nil
 }
 
 // Init base with json data.
