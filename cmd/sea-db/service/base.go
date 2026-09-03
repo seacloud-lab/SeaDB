@@ -534,7 +534,7 @@ func updateBaseIDCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			return &appError{
 				Error:   err,
 				Message: "base already exists",
-				Code:    http.StatusNotFound,
+				Code:    http.StatusBadRequest,
 			}
 
 		}

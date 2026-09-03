@@ -634,6 +634,7 @@ func testUpdateUser(t *testing.T, handler *mux.Router) {
 func testUpdateBaseID(t *testing.T, handler *mux.Router) {
 	baseID := uuid.NewString()
 	newBaseID := uuid.NewString()
+	existingBaseID := uuid.NewString()
 
 	apitest.New().
 		Handler(handler).
@@ -642,6 +643,28 @@ func testUpdateBaseID(t *testing.T, handler *mux.Router) {
 		Expect(t).
 		Status(http.StatusOK).
 		End()
+
+	// A rename must not overwrite an existing base or modify the source base.
+	apitest.New().
+		Handler(handler).
+		Post(baseURL+"/api/v1/"+existingBaseID+"/base").
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+	apitest.New().
+		Handler(handler).
+		Post(baseURL+"/api/v1/"+baseID+"/base/update-base-id").
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]string{"base_id": existingBaseID}).
+		Expect(t).
+		Status(http.StatusBadRequest).
+		End()
+	base, err := basemanager.GetBase(baseID, false)
+	if err != nil {
+		t.Fatalf("source base should remain accessible after a conflicting rename: %v", err)
+	}
+	base.Close()
 
 	apitest.New().
 		Handler(handler).
@@ -682,7 +705,7 @@ func testUpdateBaseID(t *testing.T, handler *mux.Router) {
 	if _, err := basemanager.GetBase(baseID, false); !errors.Is(err, basemanager.ErrBaseNotExist) {
 		t.Fatalf("old base ID should not be accessible after rename, got: %v", err)
 	}
-	base, err := basemanager.GetBase(newBaseID, false)
+	base, err = basemanager.GetBase(newBaseID, false)
 	if err != nil {
 		t.Fatalf("failed to open renamed base: %v", err)
 	}
@@ -717,6 +740,14 @@ func testUpdateBaseID(t *testing.T, handler *mux.Router) {
 			}
 			return nil
 		}).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Delete(baseURL+"/api/v1/"+existingBaseID+"/base").
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
 		End()
 
 	apitest.New().
