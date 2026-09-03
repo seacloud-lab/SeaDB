@@ -276,3 +276,16 @@ func TestInvalidAPIKeyError(t *testing.T) {
 		t.Fatalf("expected invalid API key error, got %v", err)
 	}
 }
+
+func TestNewClientWithoutTimeout(t *testing.T) {
+	client, err := api.NewClientWithoutTimeout("http://127.0.0.1:8080")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client == nil {
+		t.Fatal("expected non-nil client")
+	}
+	if _, err := api.NewClientWithoutTimeout("ftp://seadb.example.com"); err == nil {
+		t.Fatal("expected unsupported server scheme to be rejected")
+	}
+}

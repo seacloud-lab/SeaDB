@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/seafileltd/sea-db/cmd/common"
 
@@ -19,7 +18,7 @@ import (
 
 // newImportCommand builds the import command, which creates a new base from a
 // dump file.
-func newImportCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
+func newImportCommand(output io.Writer) *cobra.Command {
 	var inputPath string
 	var templateName string
 	var tableTemplatesPath string
@@ -39,22 +38,17 @@ func newImportCommand(options *ConnectionOptions, output io.Writer) *cobra.Comma
 				return NewUsageError(errors.New("--skip-template cannot be combined with --template-name or --table-templates"))
 			}
 
-			timeout, err := ValidateTimeoutOption(command, options)
-			if err != nil {
-				return err
-			}
-			return runImport(command.Context(), output, inputPath, templateName, tableTemplatesPath, skipTemplate, timeout)
+			return runImport(command.Context(), output, inputPath, templateName, tableTemplatesPath, skipTemplate)
 		},
 	}
 	command.Flags().StringVarP(&inputPath, "input", "i", "", "dump file to import")
 	command.Flags().StringVar(&templateName, "template-name", "", "base template name to use")
 	command.Flags().StringVar(&tableTemplatesPath, "table-templates", "", "table to template-table mapping JSON file")
 	command.Flags().BoolVar(&skipTemplate, "skip-template", false, "import without using a base template")
-	AddTimeoutOption(command, options)
 	return command
 }
 
-func runImport(ctx context.Context, output io.Writer, inputPath string, templateName string, tableTemplatesPath string, skipTemplate bool, timeout *time.Duration) error {
+func runImport(ctx context.Context, output io.Writer, inputPath string, templateName string, tableTemplatesPath string, skipTemplate bool) error {
 	file, err := os.Open(inputPath)
 	if err != nil {
 		return fmt.Errorf("failed to open dump file: %w", err)
@@ -84,7 +78,7 @@ func runImport(ctx context.Context, output io.Writer, inputPath string, template
 	}
 	metadataLine = append(metadataLine, '\n')
 
-	client, err := LoadClient(timeout)
+	client, err := LoadClientWithoutTimeout()
 	if err != nil {
 		return err
 	}

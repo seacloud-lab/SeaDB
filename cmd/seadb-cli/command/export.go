@@ -7,14 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/spf13/cobra"
 )
 
 // newExportCommand builds the export command, which writes one base to a dump
 // file named after the base ID in the output directory.
-func newExportCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
+func newExportCommand(output io.Writer) *cobra.Command {
 	var baseID string
 	var outputDir string
 
@@ -35,21 +34,16 @@ func newExportCommand(options *ConnectionOptions, output io.Writer) *cobra.Comma
 			if err != nil {
 				return err
 			}
-			timeout, err := ValidateTimeoutOption(command, options)
-			if err != nil {
-				return err
-			}
-			return runExport(command.Context(), output, baseID, outputDir, timeout)
+			return runExport(command.Context(), output, baseID, outputDir)
 		},
 	}
 	command.Flags().StringVarP(&baseID, "base", "b", "", "target base UUID")
 	command.Flags().StringVarP(&outputDir, "output", "o", "", "output directory for the dump file")
-	AddTimeoutOption(command, options)
 	return command
 }
 
-func runExport(ctx context.Context, output io.Writer, baseID string, outputDir string, timeout *time.Duration) error {
-	client, err := LoadClient(timeout)
+func runExport(ctx context.Context, output io.Writer, baseID string, outputDir string) error {
+	client, err := LoadClientWithoutTimeout()
 	if err != nil {
 		return err
 	}
