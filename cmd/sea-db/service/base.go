@@ -543,7 +543,7 @@ func updateBaseIDCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 
 	if err := auth.UpdateBaseID(r.Context(), uuid, req.NewBaseID); err != nil {
-		err := fmt.Errorf("failed to update user base id: %w", err)
+		err := fmt.Errorf("base id was updated from %s to %s, but failed to update user base metadata: %w", uuid, req.NewBaseID, err)
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
@@ -552,7 +552,7 @@ func updateBaseIDCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 
 	if err := metabase.UpdateBaseTemplateBindingBaseID(r.Context(), uuid, req.NewBaseID); err != nil {
-		err := fmt.Errorf("failed to update template bound base id: %w", err)
+		err := fmt.Errorf("base id was updated from %s to %s, but failed to update template binding metadata: %w", uuid, req.NewBaseID, err)
 		return &appError{
 			Error:   err,
 			Message: "internal server error",

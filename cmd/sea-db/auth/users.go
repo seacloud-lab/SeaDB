@@ -215,5 +215,6 @@ func UpdateBaseID(ctx context.Context, baseID, newBaseID string) error {
 	}
 
 	authCache.DeleteBaseOwner(baseID)
+	authCache.DeleteBaseOwner(newBaseID)
 	return nil
 }
