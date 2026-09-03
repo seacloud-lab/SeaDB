@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -694,12 +695,15 @@ func testUpdateBaseID(t *testing.T, handler *mux.Router) {
 		Status(http.StatusOK).
 		Assert(func(res *http.Response, _ *http.Request) error {
 			var response struct {
-				Results []map[string]string `json:"results"`
+				Results  []map[string]string `json:"results"`
+				Metadata []struct {
+					Key string `json:"key"`
+				} `json:"metadata"`
 			}
 			if err := json.NewDecoder(res.Body).Decode(&response); err != nil {
 				return err
 			}
-			if len(response.Results) != 1 || response.Results[0]["0000"] != "preserved" {
+			if len(response.Metadata) != 1 || len(response.Results) != 1 || response.Results[0][response.Metadata[0].Key] != "preserved" {
 				return fmt.Errorf("renamed base returned unexpected data: %+v", response.Results)
 			}
 			return nil
