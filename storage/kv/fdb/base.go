@@ -263,6 +263,7 @@ func (base *KVBase) UpdateBaseID(newBaseID string) error {
 
 	wtx.set(fdb.Key(newKey), val)
 	wtx.clear(fdb.Key(makeBaseInfoKey(base.baseID)))
+	wtx.set(fdb.Key(makeBasePkeyKey(base.info.PKey)), []byte(newBaseID))
 
 	err = wtx.tx.Commit().Get()
 	if err != nil {

@@ -161,10 +161,6 @@ func upgradeOneBase(ctx context.Context, baseID, templateBaseID string, targetVe
 	base, err := bm.GetBase(baseID, false)
 	if err != nil {
 		if err == bm.ErrBaseNotExist {
-			if err := metabase.RemoveBaseTemplateBinding(ctx, baseID); err != nil {
-				return fmt.Errorf("failed to remove binding for missing base %s: %w", baseID, err)
-			}
-			log.Warnf("base %s not found, removed stale template binding", baseID)
 			return nil
 		}
 		return fmt.Errorf("failed to open base %s: %w", baseID, err)
