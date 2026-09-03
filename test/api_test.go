@@ -577,6 +577,7 @@ func userManagerTest(t *testing.T, handler *mux.Router) {
 
 	testListUsers(t, handler)
 	testListAPIKeys(t, handler)
+	testUpdateBaseID(t, handler)
 
 	testRequestByUser(t, handler)
 	testRequestByAPIKeys(t, handler)
@@ -626,6 +627,91 @@ func testUpdateUser(t *testing.T, handler *mux.Router) {
 		}).
 		Expect(t).
 		Status(200).
+		End()
+}
+
+func testUpdateBaseID(t *testing.T, handler *mux.Router) {
+	baseID := uuid.NewString()
+	newBaseID := uuid.NewString()
+
+	apitest.New().
+		Handler(handler).
+		Post(baseURL+"/api/v1/"+baseID+"/base").
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Post(baseURL+"/api/v1/"+baseID+"/query").
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]string{"sql": "CREATE TABLE rename_test (value TEXT)"}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+	apitest.New().
+		Handler(handler).
+		Post(baseURL+"/api/v1/"+baseID+"/query").
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]string{"sql": "INSERT INTO rename_test (value) VALUES ('preserved')"}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Post(baseURL+"/api/v1/"+baseID+"/base/update-base-id").
+		Header("Authorization", basicAuths[adminUser]).
+		JSON(map[string]string{"base_id": newBaseID}).
+		Expect(t).
+		Status(http.StatusOK).
+		Body(`{"success":true}`).
+		End()
+
+	if _, err := basemanager.GetBase(baseID, false); !errors.Is(err, basemanager.ErrBaseNotExist) {
+		t.Fatalf("old base ID should not be accessible after rename, got: %v", err)
+	}
+	base, err := basemanager.GetBase(newBaseID, false)
+	if err != nil {
+		t.Fatalf("failed to open renamed base: %v", err)
+	}
+	base.Close()
+
+	apitest.New().
+		Handler(handler).
+		Get(baseURL+"/api/v1/"+newBaseID+"/metadata").
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+	apitest.New().
+		Handler(handler).
+		Post(baseURL+"/api/v1/"+newBaseID+"/query").
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]string{"sql": "SELECT value FROM rename_test"}).
+		Expect(t).
+		Status(http.StatusOK).
+		Assert(func(res *http.Response, _ *http.Request) error {
+			var response struct {
+				Results []map[string]string `json:"results"`
+			}
+			if err := json.NewDecoder(res.Body).Decode(&response); err != nil {
+				return err
+			}
+			if len(response.Results) != 1 || response.Results[0]["0000"] != "preserved" {
+				return fmt.Errorf("renamed base returned unexpected data: %+v", response.Results)
+			}
+			return nil
+		}).
+		End()
+
+	apitest.New().
+		Handler(handler).
+		Delete(baseURL+"/api/v1/"+newBaseID+"/base").
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
 		End()
 }
 
