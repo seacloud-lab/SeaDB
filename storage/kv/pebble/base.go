@@ -255,6 +255,17 @@ func (base *KVBase) loadBaseInfo() error {
 	return nil
 }
 
+func (base *KVBase) getBaseInfoKeyForWrite(wtx *WTX) ([]byte, error) {
+	baseID, found, err := wtx.get(makeBasePkeyKey(base.info.PKey))
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, driver.ErrBaseNotFound
+	}
+	return makeBaseInfoKey(string(baseID)), nil
+}
+
 func (base *KVBase) UpdateBaseID(newBaseID string) error {
 	// Serialize with base creation to reserve the target ID until the rename commits.
 	createBaseLock.Lock()
@@ -279,8 +290,12 @@ func (base *KVBase) UpdateBaseID(newBaseID string) error {
 		return driver.ErrBaseExists
 	}
 
+	oldKey, err := base.getBaseInfoKeyForWrite(wtx)
+	if err != nil {
+		return err
+	}
 	wtx.set(newKey, val)
-	wtx.delete(makeBaseInfoKey(base.id))
+	wtx.delete(oldKey)
 	wtx.set(makeBasePkeyKey(base.info.PKey), []byte(newBaseID))
 
 	err = wtx.Commit()
@@ -309,6 +324,9 @@ func (base *KVBase) SetTemplateVersion(version int64) error {
 		return nil
 	}
 
+	createBaseLock.Lock()
+	defer createBaseLock.Unlock()
+
 	wtx, err := base.newWTX()
 	if err != nil {
 		return err
@@ -324,7 +342,12 @@ func (base *KVBase) SetTemplateVersion(version int64) error {
 		return fmt.Errorf("failed to marshal base info: %w", err)
 	}
 
-	wtx.set(makeBaseInfoKey(base.id), val)
+	key, err := base.getBaseInfoKeyForWrite(wtx)
+	if err != nil {
+		base.info.TplInfo.TemplateVersion = oldVersion
+		return err
+	}
+	wtx.set(key, val)
 	err = wtx.Commit()
 	if err != nil {
 		base.info.TplInfo.TemplateVersion = oldVersion
@@ -338,6 +361,9 @@ func (base *KVBase) BumpTemplateVersion() error {
 	if base.info.TplInfo == nil {
 		return nil
 	}
+
+	createBaseLock.Lock()
+	defer createBaseLock.Unlock()
 
 	wtx, err := base.newWTX()
 	if err != nil {
@@ -353,7 +379,12 @@ func (base *KVBase) BumpTemplateVersion() error {
 		return fmt.Errorf("failed to marshal base info: %w", err)
 	}
 
-	wtx.set(makeBaseInfoKey(base.id), val)
+	key, err := base.getBaseInfoKeyForWrite(wtx)
+	if err != nil {
+		base.info.TplInfo.TemplateVersion--
+		return err
+	}
+	wtx.set(key, val)
 	err = wtx.Commit()
 	if err != nil {
 		base.info.TplInfo.TemplateVersion--
