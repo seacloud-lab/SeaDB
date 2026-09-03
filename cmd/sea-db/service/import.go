@@ -12,6 +12,8 @@ import (
 	"github.com/seafileltd/sea-db/cmd/common"
 	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
+	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
+	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
@@ -36,6 +38,33 @@ type importTable struct {
 }
 
 func importBaseCB(w http.ResponseWriter, r *http.Request) *appError {
+	task := &worker.ImportExportTask{
+		Error: make(chan *appError, 1),
+		Run: func() *appError {
+			return doImportBase(w, r)
+		},
+	}
+
+	if err := worker.EnqueueImportTask(task); err != nil {
+		if errors.Is(err, worker_pool.ErrQueueOverflow) {
+			return &appError{
+				Error:   err,
+				Message: "too many requests, please try again later",
+				Code:    http.StatusServiceUnavailable,
+			}
+		}
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	appErr := <-task.Error
+	return appErr
+}
+
+func doImportBase(w http.ResponseWriter, r *http.Request) *appError {
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), common.ImportExportContentType) {

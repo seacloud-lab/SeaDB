@@ -86,6 +86,18 @@ func NewClient(server string, timeout time.Duration) (*Client, error) {
 	}, nil
 }
 
+// NewClientWithoutTimeout validates the endpoint and creates a client without a global HTTP timeout.
+func NewClientWithoutTimeout(server string) (*Client, error) {
+	server, err := NormalizeServer(server)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{
+		server: server,
+		http:   &http.Client{},
+	}, nil
+}
+
 // Ping verifies that the target endpoint is a responsive SeaDB server.
 func (c *Client) Ping(ctx context.Context) error {
 	response := pingResponse{}

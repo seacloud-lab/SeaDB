@@ -1,11 +1,14 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/seafileltd/sea-db/cmd/common"
+	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
+	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
@@ -16,6 +19,33 @@ import (
 )
 
 func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
+	task := &worker.ImportExportTask{
+		Error: make(chan *appError, 1),
+		Run: func() *appError {
+			return doExportBase(w, r)
+		},
+	}
+
+	if err := worker.EnqueueExportTask(task); err != nil {
+		if errors.Is(err, worker_pool.ErrQueueOverflow) {
+			return &appError{
+				Error:   err,
+				Message: "too many requests, please try again later",
+				Code:    http.StatusServiceUnavailable,
+			}
+		}
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	appErr := <-task.Error
+	return appErr
+}
+
+func doExportBase(w http.ResponseWriter, r *http.Request) *appError {
 	uuid := mux.Vars(r)["dtable-uuid"]
 
 	base, err := bm.GetBase(uuid, false)
@@ -66,7 +96,7 @@ func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	if err := writeJSONL(w, exportMeta); err != nil {
+	if err := writeJSONL(r.Context(), w, exportMeta); err != nil {
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
@@ -78,17 +108,17 @@ func exportBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 		if table.IsDeleted {
 			continue
 		}
-		if err := writeJSONL(w, common.ExportTableName{Table: table.Name}); err != nil {
+		if err := writeJSONL(r.Context(), w, common.ExportTableName{Table: table.Name}); err != nil {
 			log.Errorf("failed to export table %s: %v", table.Name, err)
 			return nil
 		}
-		if err := exportTableRows(w, table, rtx); err != nil {
+		if err := exportTableRows(r.Context(), w, table, rtx); err != nil {
 			log.Errorf("failed to export rows in table %s: %v", table.Name, err)
 			return nil
 		}
 	}
 
-	if err := writeJSONL(w, common.ExportDone{Done: true}); err != nil {
+	if err := writeJSONL(r.Context(), w, common.ExportDone{Done: true}); err != nil {
 		log.Errorf("failed to write export done: %v", err)
 		return nil
 	}
@@ -187,7 +217,7 @@ func buildExportIndexes(table *bm.Table) ([]*common.IndexMetadata, error) {
 }
 
 // exportTableRows exports all row data, including primary keys and chunk data.
-func exportTableRows(w http.ResponseWriter, table *bm.Table, rtx kv.Txn) error {
+func exportTableRows(ctx context.Context, w http.ResponseWriter, table *bm.Table, rtx kv.Txn) error {
 	chunkedColumnIndex := bm.BuildChunkedColumnIndex(table.Columns)
 	rowMeta := table.NewKVRowMeta(nil, chunkedColumnIndex)
 
@@ -213,7 +243,7 @@ func exportTableRows(w http.ResponseWriter, table *bm.Table, rtx kv.Txn) error {
 		}
 		outRow["_pk"] = row.PrimaryKey()
 
-		if err := writeJSONL(w, common.ExportRowData{Row: outRow}); err != nil {
+		if err := writeJSONL(ctx, w, common.ExportRowData{Row: outRow}); err != nil {
 			return err
 		}
 	}
@@ -221,7 +251,13 @@ func exportTableRows(w http.ResponseWriter, table *bm.Table, rtx kv.Txn) error {
 	return it.Error()
 }
 
-func writeJSONL(w http.ResponseWriter, v any) error {
+func writeJSONL(ctx context.Context, w http.ResponseWriter, v any) error {
+	select {
+	case <-ctx.Done():
+		return context.Canceled
+	default:
+
+	}
 	data, err := sonic.Marshal(v)
 	if err != nil {
 		return err
