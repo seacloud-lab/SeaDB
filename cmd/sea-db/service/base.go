@@ -16,6 +16,7 @@ import (
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
+	genuuid "github.com/google/uuid"
 	"github.com/gorilla/mux"
 )
 
@@ -429,7 +430,6 @@ func updateBaseOwnerCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
 	}
-
 	base, err := bm.GetBase(uuid, false)
 	if err != nil {
 		if errors.Is(err, bm.ErrBaseNotExist) {
@@ -462,6 +462,106 @@ func updateBaseOwnerCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
 		}
+	}
+
+	res.Success = true
+	rsp.Write(encodeJSON(res))
+
+	return nil
+}
+
+type UpdateBaseIDRequest struct {
+	NewBaseID string `json:"base_id"`
+}
+
+type UpdateBaseIDResponse struct {
+	Success bool `json:"success"`
+}
+
+func updateBaseIDCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+	if !user.IsDBAdmin {
+		return &appError{
+			Message: "permission denied",
+			Code:    http.StatusForbidden,
+		}
+	}
+
+	uuid := mux.Vars(r)["dtable-uuid"]
+
+	req := UpdateBaseIDRequest{}
+	res := UpdateBaseIDResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	err = sonic.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+	if err := genuuid.Validate(req.NewBaseID); err != nil {
+		return &appError{Error: err, Message: "invalid request: invalid base id", Code: http.StatusBadRequest}
+	}
+
+	base, err := bm.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, bm.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	if base.IsTemplate() {
+		return &appError{
+			Message: "updating template base id is not supported",
+			Code:    http.StatusBadRequest,
+		}
+	}
+
+	if err := base.UpdateBaseID(req.NewBaseID); err != nil {
+		if errors.Is(err, bm.ErrBaseExist) {
+			return &appError{
+				Error:   err,
+				Message: "base already exists",
+				Code:    http.StatusBadRequest,
+			}
+
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to update base id %s to %s: %w", uuid, req.NewBaseID, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	if err := auth.UpdateBaseID(r.Context(), uuid, req.NewBaseID); err != nil {
+		err := fmt.Errorf("base id was updated from %s to %s, but failed to update user base metadata: %w", uuid, req.NewBaseID, err)
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	if err := metabase.UpdateBaseTemplateBindingBaseID(r.Context(), uuid, req.NewBaseID); err != nil {
+		err := fmt.Errorf("base id was updated from %s to %s, but failed to update template binding metadata: %w", uuid, req.NewBaseID, err)
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+
 	}
 
 	res.Success = true

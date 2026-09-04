@@ -206,6 +206,17 @@ func UpdateBaseTemplateBindingVersion(ctx context.Context, baseID string, versio
 	return nil
 }
 
+func UpdateBaseTemplateBindingBaseID(ctx context.Context, baseID, newBaseID string) error {
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	err := Update(ctx, `UPDATE template_base_bindings SET base_id = ? WHERE base_id = ?`, newBaseID, baseID)
+	if err != nil {
+		return fmt.Errorf("failed to update bound base id for base %s: %w", baseID, err)
+	}
+	return nil
+}
+
 func UpdateTemplateVersion(ctx context.Context, templateBaseID string, version int64) error {
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()

@@ -52,6 +52,7 @@ func newBaseCommand(options *ConnectionOptions, input io.Reader, output io.Write
 		newBaseMetadataCommand(options, output),
 		newBaseDeleteCommand(options, input, output),
 		newBaseSetOwnerCommand(options, output),
+		newBaseSetIDCommand(options, output),
 	)
 	return command
 }
@@ -201,6 +202,37 @@ func newBaseSetOwnerCommand(options *ConnectionOptions, output io.Writer) *cobra
 	return command
 }
 
+func newBaseSetIDCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
+	command := &cobra.Command{
+		Use:               "set-id <uuid> <new-uuid>",
+		Short:             "Set a base id",
+		Args:              requireExactArgs(2),
+		ValidArgsFunction: cobra.NoFileCompletions,
+		RunE: func(command *cobra.Command, args []string) error {
+			baseID, err := parseBaseID(args[0])
+			if err != nil {
+				return err
+			}
+			newBaseID, err := parseBaseID(args[1])
+			if err != nil {
+				return err
+			}
+
+			if baseID == newBaseID {
+				return NewUsageError(errors.New("new base id must be different from current base id"))
+			}
+
+			timeout, err := ValidateTimeoutOption(command, options)
+			if err != nil {
+				return err
+			}
+			return runBaseSetID(command.Context(), output, baseID, newBaseID, timeout)
+		},
+	}
+	AddTimeoutOption(command, options)
+	return command
+}
+
 func runBaseCreate(ctx context.Context, output io.Writer, timeout *time.Duration) error {
 	baseID := uuid.New().String()
 	return runBaseClient(timeout, func(client *api.Client) error {
@@ -280,6 +312,21 @@ func runBaseClient(timeout *time.Duration, run func(*api.Client) error) error {
 		return err
 	}
 	return run(client)
+}
+
+func runBaseSetID(
+	ctx context.Context,
+	output io.Writer,
+	baseID string,
+	newBaseID string,
+	timeout *time.Duration,
+) error {
+	return runBaseClient(timeout, func(client *api.Client) error {
+		if err := client.SetBaseID(ctx, baseID, newBaseID); err != nil {
+			return err
+		}
+		return writeStatus(output, "OK: base id updated")
+	})
 }
 
 // listAllBases follows the paged admin endpoint until it returns an empty page.

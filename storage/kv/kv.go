@@ -130,6 +130,10 @@ func (base *KVBase) Size() (int64, error) {
 	return base.db.Size()
 }
 
+func (base *KVBase) UpdateBaseID(newBaseID string) error {
+	return base.db.UpdateBaseID(newBaseID)
+}
+
 type Txn driver.RTX
 
 func (base *KVBase) NewRTX() (Txn, error) {

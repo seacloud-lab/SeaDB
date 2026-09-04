@@ -29,6 +29,10 @@ type cliSetBaseOwnerRequest struct {
 	Username string `json:"username"`
 }
 
+type cliSetBaseIDRequest struct {
+	NewBaseID string `json:"base_id"`
+}
+
 func TestConfigPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	t.Setenv("SEADB_CONFIG", path)
@@ -615,6 +619,8 @@ func TestExecute(t *testing.T) {
 
 	t.Run("base management commands", func(t *testing.T) {
 		const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
+		const newBaseID = "a1b2c3d4-e5f6-4a1b-8c2d-3e4f5a6b7c8d"
+		const deniedBaseID = "f1e2d3c4-b5a6-4f1e-8d2c-3b4a5f6e7d8c"
 
 		// The handler runs on server goroutines, so guard the state it shares with the test.
 		var recorded sync.Mutex
@@ -684,6 +690,20 @@ func TestExecute(t *testing.T) {
 				}
 				if body.Username != "bob" {
 					t.Fatalf("unexpected owner request: %+v", body)
+				}
+				response.Write([]byte(`{"success":true}`))
+			case request.Method == http.MethodPost && request.URL.Path == "/api/v1/"+baseID+"/base/update-base-id":
+				body := cliSetBaseIDRequest{}
+				if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				if body.NewBaseID == deniedBaseID {
+					response.WriteHeader(http.StatusForbidden)
+					response.Write([]byte(`{"error_message":"permission denied"}`))
+					return
+				}
+				if body.NewBaseID != newBaseID {
+					t.Fatalf("unexpected base id request: %+v", body)
 				}
 				response.Write([]byte(`{"success":true}`))
 			default:
@@ -768,6 +788,26 @@ func TestExecute(t *testing.T) {
 			t.Fatalf("unexpected permission failure: exit=%d stderr=%s", exitCode, stderr)
 		}
 		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.LoggedIn() {
+			t.Fatalf("permission error cleared the login state: %+v", cfg)
+		}
+
+		exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "set-id", baseID, newBaseID})
+		if exitCode != 0 {
+			t.Fatalf("unexpected set-id exit code %d: %s", exitCode, stderr)
+		}
+		if stdout != "OK: base id updated\n" {
+			t.Fatalf("unexpected set-id output %q", stdout)
+		}
+
+		exitCode, _, stderr = runCLI(t, binary, []string{"base", "set-id", baseID, deniedBaseID})
+		if exitCode != 1 || !strings.Contains(stderr, "permission denied") {
+			t.Fatalf("unexpected permission failure: exit=%d stderr=%s", exitCode, stderr)
+		}
+		cfg, err = config.Load()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -955,6 +995,10 @@ func TestExecute(t *testing.T) {
 			{"base", "list", "extra"},
 			{"base", "stats", "not-a-uuid"},
 			{"base", "set-owner", baseID, ""},
+			{"base", "set-id", baseID},
+			{"base", "set-id", "not-a-uuid", baseID},
+			{"base", "set-id", baseID, "not-a-uuid"},
+			{"base", "set-id", baseID, baseID},
 		} {
 			exitCode, _, _ := runCLI(t, binary, args)
 			if exitCode != 2 {

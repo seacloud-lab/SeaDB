@@ -42,6 +42,7 @@ const (
 )
 
 var (
+	ErrBaseExist          = fmt.Errorf("base exist")
 	ErrBaseNotExist       = fmt.Errorf("base not exist")
 	ErrNeedRedirectLeader = fmt.Errorf("the request should process by leader")
 	tmpDir                string
@@ -129,6 +130,11 @@ type BaseMeta struct {
 
 	ccCache      map[string]*ConcurrencyController
 	ccCacheMutex sync.Mutex
+
+	// templateUpgradeMutex serializes a template upgrade (UpgradeBaseFromTemplate)
+	// with a base ID update (UpdateBaseID). Both mutate the base info record and
+	// must hold this mutex for their entire duration so they never overlap.
+	templateUpgradeMutex sync.Mutex
 }
 
 func (meta *BaseMeta) GetDMLLog(tableId string) *DMLLog {
@@ -732,6 +738,36 @@ func (base *Base) removeTrashMetadata(objs *TrashObjects) error {
 	err = batch.Commit()
 	if err != nil {
 		return fmt.Errorf("failed to commit: %w", err)
+	}
+
+	return nil
+}
+
+func (base *Base) UpdateBaseID(newBaseID string) error {
+	oldBaseID := base.ID
+
+	newBase, err := GetBase(newBaseID, false)
+	if err == nil {
+		newBase.Close()
+		return ErrBaseExist
+	} else if !errors.Is(err, ErrBaseNotExist) {
+		return err
+	}
+
+	base.meta.templateUpgradeMutex.Lock()
+	defer base.meta.templateUpgradeMutex.Unlock()
+
+	if err := base.kv.UpdateBaseID(newBaseID); err != nil {
+		return err
+	}
+
+	baseMetaMutex.Lock()
+	defer baseMetaMutex.Unlock()
+
+	meta, ok := baseMetaMgr[oldBaseID]
+	if ok {
+		baseMetaMgr[newBaseID] = meta
+		delete(baseMetaMgr, oldBaseID)
 	}
 
 	return nil

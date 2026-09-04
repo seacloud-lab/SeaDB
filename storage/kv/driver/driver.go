@@ -37,6 +37,8 @@ type KVBase interface {
 
 	Add([]byte, int64) error
 	Size() (int64, error)
+
+	UpdateBaseID(newBaseID string) error
 }
 
 type RTX interface {
