@@ -130,6 +130,8 @@ type BaseMeta struct {
 
 	ccCache      map[string]*ConcurrencyController
 	ccCacheMutex sync.Mutex
+
+	isUpgradingTemplate bool
 }
 
 func (meta *BaseMeta) GetDMLLog(tableId string) *DMLLog {
@@ -746,6 +748,12 @@ func (base *Base) UpdateBaseID(newBaseID string) error {
 		return ErrBaseExist
 	} else if !errors.Is(err, ErrBaseNotExist) {
 		return err
+	}
+
+	base.meta.Lock()
+	defer base.meta.Unlock()
+	if base.meta.isUpgradingTemplate {
+		return errors.New("base is upgrading template")
 	}
 
 	if err := base.kv.UpdateBaseID(newBaseID); err != nil {

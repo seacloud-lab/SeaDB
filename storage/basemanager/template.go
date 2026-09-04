@@ -78,6 +78,15 @@ func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("base is not a template-managed base")
 	}
 
+	base.meta.Lock()
+	base.meta.isUpgradingTemplate = true
+	base.meta.Unlock()
+	defer func() {
+		base.meta.Lock()
+		base.meta.isUpgradingTemplate = false
+		base.meta.Unlock()
+	}()
+
 	targetVersion := templateBase.TemplateVersion()
 
 	baseTables, err := base.GetTables(nil)
