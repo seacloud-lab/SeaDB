@@ -217,6 +217,11 @@ func newBaseSetIDCommand(options *ConnectionOptions, output io.Writer) *cobra.Co
 			if err != nil {
 				return err
 			}
+
+			if baseID == newBaseID {
+				return NewUsageError(errors.New("new base id must be different from current base id"))
+			}
+
 			timeout, err := ValidateTimeoutOption(command, options)
 			if err != nil {
 				return err
