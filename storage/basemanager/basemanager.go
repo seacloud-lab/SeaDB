@@ -131,7 +131,10 @@ type BaseMeta struct {
 	ccCache      map[string]*ConcurrencyController
 	ccCacheMutex sync.Mutex
 
-	isUpgradingTemplate bool
+	// templateUpgradeMutex serializes a template upgrade (UpgradeBaseFromTemplate)
+	// with a base ID update (UpdateBaseID). Both mutate the base info record and
+	// must hold this mutex for their entire duration so they never overlap.
+	templateUpgradeMutex sync.Mutex
 }
 
 func (meta *BaseMeta) GetDMLLog(tableId string) *DMLLog {
@@ -742,6 +745,7 @@ func (base *Base) removeTrashMetadata(objs *TrashObjects) error {
 
 func (base *Base) UpdateBaseID(newBaseID string) error {
 	oldBaseID := base.ID
+
 	newBase, err := GetBase(newBaseID, false)
 	if err == nil {
 		newBase.Close()
@@ -750,11 +754,8 @@ func (base *Base) UpdateBaseID(newBaseID string) error {
 		return err
 	}
 
-	base.meta.Lock()
-	defer base.meta.Unlock()
-	if base.meta.isUpgradingTemplate {
-		return errors.New("base is upgrading template")
-	}
+	base.meta.templateUpgradeMutex.Lock()
+	defer base.meta.templateUpgradeMutex.Unlock()
 
 	if err := base.kv.UpdateBaseID(newBaseID); err != nil {
 		return err

@@ -312,7 +312,11 @@ func (base *KVBase) SetTemplateVersion(version int64) error {
 		return fmt.Errorf("failed to marshal base info: %w", err)
 	}
 
-	key := fdb.Key(makeBaseInfoFroKey(base.baseID))
+	key, err := base.getUpdatedBaseInfoKey(wtx)
+	if err != nil {
+		base.info.TplInfo.TemplateVersion = oldVersion
+		return err
+	}
 	wtx.set(key, val)
 	err = wtx.tx.Commit().Get()
 	if err != nil {
@@ -321,6 +325,17 @@ func (base *KVBase) SetTemplateVersion(version int64) error {
 	}
 
 	return nil
+}
+
+func (base *KVBase) getUpdatedBaseInfoKey(wtx *WTX) (fdb.Key, error) {
+	baseID, found, err := wtx.get(fdb.Key(makeBasePkeyKey(base.info.PKey)))
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, driver.ErrBaseNotFound
+	}
+	return fdb.Key(makeBaseInfoKey(string(baseID))), nil
 }
 
 func (base *KVBase) BumpTemplateVersion() error {
