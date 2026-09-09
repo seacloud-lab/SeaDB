@@ -111,13 +111,22 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			}
 		}
 
-		createdTable, _ := base.GetTableByID(tableId, true, nil)
-		var version int64
-		if createdTable != nil {
-			version = createdTable.TemplateVersion
+		createdTable, err := base.GetTableByID(tableId, true, nil)
+		if err != nil {
+			return &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
 		}
-		if err := metabase.BindTableToTemplate(r.Context(), uuid, tableId, tplBaseID, version); err != nil {
-			log.Errorf("failed to bind table %s to template %s in metabase: %v", tableId, tplBaseID, err)
+
+		if err := metabase.BindTableToTemplate(r.Context(), uuid, tableId, tplBaseID, createdTable.TemplateVersion); err != nil {
+			err := fmt.Errorf("failed to bind table %s to template %s in metabase: %w", tableId, tplBaseID, err)
+			return &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
 		}
 	} else {
 		tableId, err = base.CreateTable(req.TableName)

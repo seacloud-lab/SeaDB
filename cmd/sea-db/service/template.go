@@ -169,15 +169,15 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 			return "", fmt.Errorf("failed to add columns: %w", err)
 		}
 
+		err = table.SaveMetadata(true)
+		if err != nil {
+			return "", err
+		}
+
 		for _, idxSpec := range tableSpec.Indexes {
 			if err := table.CreateIndex(ctx, idxSpec.Unique, idxSpec.Columns); err != nil {
 				return "", fmt.Errorf("failed to create index on table %s: %w", tableSpec.Name, err)
 			}
-		}
-
-		err = table.SaveMetadata(true)
-		if err != nil {
-			return "", err
 		}
 	}
 
