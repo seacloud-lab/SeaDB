@@ -121,7 +121,9 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 
 		if err := metabase.BindTableToTemplate(r.Context(), uuid, tableId, tplBaseID, createdTable.TemplateVersion); err != nil {
-			base.DeleteTable(createdTable.Id, createdTable.Name)
+			if err := base.DeleteTable(createdTable.Id, createdTable.Name); err != nil {
+				log.Errorf("failed to rollback table %s after bind failure: %v", tableId, err)
+			}
 			err := fmt.Errorf("failed to bind table %s to template %s in metabase: %w", tableId, tplBaseID, err)
 			return &appError{
 				Error:   err,
