@@ -174,19 +174,12 @@ func upgradeOneTable(ctx context.Context, baseID, tableID, templateBaseID string
 		log.Debugf("upgrading bases for template %s table %s version %d", table.TemplateBaseID, table.TemplateTableID, targetVersion)
 
 		if table.TemplateVersion >= targetVersion {
-			// The binding table can lag behind Table.TemplateVersion after an interrupted upgrade.
-			// Repair it without rebuilding indexes that this table already applied.
-			return metabase.UpdateTableTemplateBindingVersion(ctx, baseID, tableID, table.TemplateVersion)
+			return nil
 		}
 
 		version, err := base.UpgradeTableFromTemplate(ctx, tableID, targetVersion)
 		if err != nil {
 			return fmt.Errorf("failed to upgrade table %s from template: %w", tableID, err)
-		}
-
-		err = metabase.UpdateTableTemplateBindingVersion(ctx, baseID, tableID, version)
-		if err != nil {
-			return fmt.Errorf("failed to update template version for base %s table %s: %w", baseID, tableID, err)
 		}
 
 		targetVersion, err = getTemplateVersion(table.TemplateBaseID, table.TemplateTableID)

@@ -313,7 +313,7 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 			}
 		}
 
-		if err := metabase.BindTableToTemplate(ctx, base.ID, tableID, tplInfo.ID, table.TemplateVersion); err != nil {
+		if err := metabase.BindTableToTemplate(ctx, base.ID, tableID, tplInfo.ID); err != nil {
 			return nil, &appError{
 				Error:   err,
 				Message: "internal server error",

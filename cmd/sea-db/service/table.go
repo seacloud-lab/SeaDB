@@ -111,17 +111,8 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			}
 		}
 
-		createdTable, err := base.GetTableByID(tableId, true, nil)
-		if err != nil {
-			return &appError{
-				Error:   err,
-				Message: "internal server error",
-				Code:    http.StatusInternalServerError,
-			}
-		}
-
-		if err := metabase.BindTableToTemplate(r.Context(), uuid, tableId, tplBaseID, createdTable.TemplateVersion); err != nil {
-			if err := base.DeleteTable(createdTable.Id, createdTable.Name); err != nil {
+		if err := metabase.BindTableToTemplate(r.Context(), uuid, tableId, tplBaseID); err != nil {
+			if err := base.DeleteTable(tableId, req.TableName); err != nil {
 				log.Errorf("failed to rollback table %s after bind failure: %v", tableId, err)
 			}
 			err := fmt.Errorf("failed to bind table %s to template %s in metabase: %w", tableId, tplBaseID, err)

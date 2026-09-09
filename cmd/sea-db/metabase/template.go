@@ -65,7 +65,6 @@ func templateTableSpecs() []metabaseTableSpec {
 				{Key: "0000", Name: "base_id", Type: "text"},
 				{Key: "0001", Name: "table_id", Type: "text"},
 				{Key: "0002", Name: "template_base_id", Type: "text"},
-				{Key: "0003", Name: "template_version", Type: "int64"},
 			},
 			indexes: []metabaseIndexSpec{
 				{columns: []string{"base_id", "table_id"}, unique: true},
@@ -146,18 +145,17 @@ func ListTemplates(ctx context.Context, offset, limit int) ([]*TemplateInfo, err
 }
 
 type TableBinding struct {
-	BaseID          string `json:"base_id"`
-	TableID         string `json:"table_id"`
-	TemplateBaseID  string `json:"template_base_id"`
-	TemplateVersion int64  `json:"template_version"`
+	BaseID         string `json:"base_id"`
+	TableID        string `json:"table_id"`
+	TemplateBaseID string `json:"template_base_id"`
 }
 
-func BindTableToTemplate(ctx context.Context, baseID, tableID, templateBaseID string, templateVersion int64) error {
+func BindTableToTemplate(ctx context.Context, baseID, tableID, templateBaseID string) error {
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 
-	err := Insert(ctx, `REPLACE INTO template_table_bindings (base_id, table_id, template_base_id, template_version) VALUES (?, ?, ?, ?)`,
-		baseID, tableID, templateBaseID, templateVersion)
+	err := Insert(ctx, `REPLACE INTO template_table_bindings (base_id, table_id, template_base_id) VALUES (?, ?, ?)`,
+		baseID, tableID, templateBaseID)
 	if err != nil {
 		return err
 	}
@@ -195,7 +193,7 @@ func GetTemplateTablesForUpgrade(ctx context.Context, templateBaseID string, off
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 
-	query := fmt.Sprintf(`SELECT base_id, table_id, template_version FROM template_table_bindings WHERE template_base_id = ? ORDER BY _pk LIMIT %d OFFSET %d`, limit, offset)
+	query := fmt.Sprintf(`SELECT base_id, table_id FROM template_table_bindings WHERE template_base_id = ? ORDER BY _pk LIMIT %d OFFSET %d`, limit, offset)
 	rows, err := Query(ctx, query, templateBaseID)
 	if err != nil {
 		return nil, err
@@ -205,28 +203,15 @@ func GetTemplateTablesForUpgrade(ctx context.Context, templateBaseID string, off
 	for _, row := range rows {
 		baseID, _ := row["base_id"].(string)
 		tableID, _ := row["table_id"].(string)
-		version, _ := sqltypes.ToInt64(row["template_version"])
 		if baseID != "" && tableID != "" {
 			bindings = append(bindings, &TableBinding{
-				BaseID:          baseID,
-				TableID:         tableID,
-				TemplateBaseID:  templateBaseID,
-				TemplateVersion: version,
+				BaseID:         baseID,
+				TableID:        tableID,
+				TemplateBaseID: templateBaseID,
 			})
 		}
 	}
 	return bindings, nil
-}
-
-func UpdateTableTemplateBindingVersion(ctx context.Context, baseID, tableID string, version int64) error {
-	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
-	defer cancel()
-
-	err := Update(ctx, `UPDATE template_table_bindings SET template_version = ? WHERE base_id = ? AND table_id = ?`, version, baseID, tableID)
-	if err != nil {
-		return fmt.Errorf("failed to update template version for base %s table %s: %w", baseID, tableID, err)
-	}
-	return nil
 }
 
 func UpdateTableTemplateBindingBaseID(ctx context.Context, baseID, newBaseID string) error {

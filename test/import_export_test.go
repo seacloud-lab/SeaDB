@@ -272,11 +272,7 @@ func createBasicTemplateBoundBase(t *testing.T, templateName string) string {
 		if err != nil {
 			t.Fatalf("failed to create template-bound table %s: %v", table.Name, err)
 		}
-		newTable, err := base.GetTableByID(tableID, true, nil)
-		if err != nil {
-			t.Fatalf("failed to get table %s: %v", tableID, err)
-		}
-		if err := metabase.BindTableToTemplate(context.Background(), baseID, tableID, info.ID, newTable.TemplateVersion); err != nil {
+		if err := metabase.BindTableToTemplate(context.Background(), baseID, tableID, info.ID); err != nil {
 			t.Fatalf("failed to bind table %s to template: %v", table.Name, err)
 		}
 	}
