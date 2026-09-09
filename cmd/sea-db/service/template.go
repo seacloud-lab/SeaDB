@@ -20,9 +20,15 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+type TemplateTableIndexSpec struct {
+	Columns []string `json:"columns"`
+	Unique  bool     `json:"unique"`
+}
+
 type TemplateTableSpec struct {
-	Name    string             `json:"name"`
-	Columns []*sqltypes.Column `json:"columns"`
+	Name    string                    `json:"name"`
+	Columns []*sqltypes.Column        `json:"columns"`
+	Indexes []*TemplateTableIndexSpec `json:"indexes"`
 }
 
 type TemplateIndexSpec struct {
@@ -128,9 +134,8 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 	}
 
 	tplInfo := &kv.TemplateInfo{
-		IsTemplate:      true,
-		TemplateName:    name,
-		TemplateVersion: 1,
+		IsTemplate:   true,
+		TemplateName: name,
 	}
 
 	base, err := bm.CreateBase(ctx, baseID, tplInfo)
@@ -160,9 +165,14 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 		}
 
 		err = table.AddColumns(tableSpec.Columns, true)
-
 		if err != nil {
 			return "", fmt.Errorf("failed to add columns: %w", err)
+		}
+
+		for _, idxSpec := range tableSpec.Indexes {
+			if err := table.CreateIndex(ctx, idxSpec.Unique, idxSpec.Columns); err != nil {
+				return "", fmt.Errorf("failed to create index on table %s: %w", tableSpec.Name, err)
+			}
 		}
 
 		err = table.SaveMetadata(true)
@@ -181,7 +191,7 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 		}
 	}
 
-	if _, err := metabase.CreateTemplateMeta(ctx, baseID, name, base.TemplateVersion()); err != nil {
+	if _, err := metabase.CreateTemplateMeta(ctx, baseID, name); err != nil {
 		return "", err
 	}
 
@@ -265,10 +275,9 @@ func getTemplateInfoCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 
 	res := GetTemplateResponse{
-		ID:      info.ID,
-		Name:    info.Name,
-		Version: info.Version,
-		Tables:  metadataRes.Tables,
+		ID:     info.ID,
+		Name:   info.Name,
+		Tables: metadataRes.Tables,
 	}
 	rsp.Write(encodeJSON(res))
 	return nil

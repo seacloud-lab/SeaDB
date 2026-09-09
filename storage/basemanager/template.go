@@ -15,147 +15,103 @@ var (
 	ErrTemplateBaseTableCannotBeDeleted = fmt.Errorf("tables in template base cannot be deleted")
 )
 
-// loadBaseTemplate opens the referenced template base so metadata reads can be redirected there.
-func (base *Base) loadTemplateBase() error {
-	tplInfo := base.kv.GetTemplateInfo()
-	if tplInfo == nil {
-		return nil
-	}
-
-	if tplInfo.IsTemplate {
-		return nil
-	}
-
-	templateBase, err := GetBase(tplInfo.TemplateBaseID, false)
-	if err != nil {
-		return fmt.Errorf("failed to open template base %s for base %s: %w", tplInfo.TemplateBaseID, base.ID, err)
-	}
-	base.TemplateBase = templateBase
-
-	return nil
-}
-
 func (base *Base) IsTemplate() bool {
 	tplInfo := base.kv.GetTemplateInfo()
-
 	return tplInfo != nil && tplInfo.IsTemplate
-}
-
-func (base *Base) TemplateBaseID() string {
-	tplInfo := base.kv.GetTemplateInfo()
-
-	if tplInfo != nil {
-		return tplInfo.TemplateBaseID
-	}
-
-	return ""
-}
-
-func (base *Base) TemplateVersion() int64 {
-	tplInfo := base.kv.GetTemplateInfo()
-
-	if tplInfo != nil {
-		return tplInfo.TemplateVersion
-	}
-
-	return 0
 }
 
 func (base *Base) TemplateName() string {
 	tplInfo := base.kv.GetTemplateInfo()
-
-	if tplInfo == nil || tplInfo.IsTemplate {
+	if tplInfo == nil {
 		return ""
 	}
-
 	return tplInfo.TemplateName
 }
 
-// UpgradeBaseFromTemplate reconciles one bound base's local indexes with its template metadata.
-func (base *Base) UpgradeBaseFromTemplate(ctx context.Context) (int64, error) {
-	templateBase := base.TemplateBase
-	if templateBase == nil {
-		return 0, fmt.Errorf("base is not a template-managed base")
-	}
-
+// UpgradeTableFromTemplate reconciles one bound table's local indexes and custom columns with its template table metadata.
+func (base *Base) UpgradeTableFromTemplate(ctx context.Context, tableID string, targetVersion int64) (int64, error) {
 	base.meta.templateUpgradeMutex.Lock()
 	defer base.meta.templateUpgradeMutex.Unlock()
 
-	targetVersion := templateBase.TemplateVersion()
-
-	baseTables, err := base.GetTables(nil)
+	table, err := base.GetTableByID(tableID, true, nil)
 	if err != nil {
-		return 0, fmt.Errorf("failed to get base tables: %w", err)
+		return 0, err
+	}
+	if !table.IsBoundTable() {
+		return 0, fmt.Errorf("table %s is not a template bound table", tableID)
 	}
 
-	for _, baseTable := range baseTables {
-		if baseTable.TemplateTableID == "" {
+	templateBase, err := base.getTemplateBase(table.TemplateBaseID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to open template base %s: %w", table.TemplateBaseID, err)
+	}
+
+	if table.TemplateVersion >= targetVersion {
+		return table.TemplateVersion, nil
+	}
+
+	templateTable, err := templateBase.GetTableByID(table.TemplateTableID, true, nil)
+	if errors.Is(err, ErrTableNotExist) {
+		log.Warnf("template table %s no longer exists for base %s table %s", table.TemplateTableID, base.ID, table.Name)
+		return table.TemplateVersion, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("failed to get template table %s: %w", table.TemplateTableID, err)
+	}
+
+	templateIndexByKey := make(map[string]*Index)
+	for _, idx := range templateTable.Indexes {
+		if idx.IsPrimaryKey() {
 			continue
 		}
-		templateTable, err := templateBase.GetTableByID(baseTable.TemplateTableID, true, nil)
-		if errors.Is(err, ErrTableNotExist) {
-			log.Warnf("template table %s no longer exists for base %s table %s", baseTable.TemplateTableID, base.ID, baseTable.Name)
+		templateIndexByKey[indexColumnKey(idx)] = idx
+	}
+
+	baseIndexByKey := make(map[string]*Index)
+	for _, idx := range table.Indexes {
+		if idx.IsPrimaryKey() {
 			continue
 		}
+		baseIndexByKey[indexColumnKey(idx)] = idx
+	}
+
+	for key, idx := range templateIndexByKey {
+		if _, exists := baseIndexByKey[key]; exists {
+			continue
+		}
+
+		columnNames := indexColumnNames(idx, templateTable)
+		err := table.CreateIndexForUpgrade(ctx, idx.Unique, columnNames)
 		if err != nil {
-			return 0, fmt.Errorf("failed to get template table %s: %w", baseTable.TemplateTableID, err)
-		}
-
-		templateIndexByKey := make(map[string]*Index)
-		for _, idx := range templateTable.Indexes {
-			if idx.IsPrimaryKey() {
-				continue
+			if errors.Is(err, ErrIndexDuplicated) {
+				log.Warnf("skipping duplicated index creation during template upgrade for base %s table %s columns [%v]: %v",
+					base.ID, table.Name, columnNames, err)
+			} else if errors.Is(err, ErrIndexEntryDuplicated) {
+				log.Warnf("skipping unique index creation during template upgrade for base %s table %s columns [%v]: %v",
+					base.ID, table.Name, columnNames, err)
+			} else {
+				return 0, fmt.Errorf("failed to create index [%v] on table %s: %w", columnNames, table.Name, err)
 			}
-			templateIndexByKey[indexColumnKey(idx)] = idx
-		}
-
-		baseIndexByKey := make(map[string]*Index)
-		for _, idx := range baseTable.Indexes {
-			if idx.IsPrimaryKey() {
-				continue
-			}
-			baseIndexByKey[indexColumnKey(idx)] = idx
-		}
-
-		for key, idx := range templateIndexByKey {
-			if _, exists := baseIndexByKey[key]; exists {
-				continue
-			}
-
-			columnNames := indexColumnNames(idx, templateTable)
-			err := baseTable.CreateIndexForUpgrade(ctx, idx.Unique, columnNames)
-			if err != nil {
-				if errors.Is(err, ErrIndexDuplicated) {
-					log.Warnf("skipping duplicated index creation during template upgrade for base %s table %s columns [%v]: %v",
-						base.ID, baseTable.Name, columnNames, err)
-				} else if errors.Is(err, ErrIndexEntryDuplicated) {
-					log.Warnf("skipping unique index creation during template upgrade for base %s table %s columns [%v]: %v",
-						base.ID, baseTable.Name, columnNames, err)
-
-				} else {
-					return 0, fmt.Errorf("failed to create index [%v] on table %s: %w", columnNames, baseTable.Name, err)
-				}
-			}
-		}
-
-		for key, idx := range baseIndexByKey {
-			if _, exists := templateIndexByKey[key]; exists {
-				continue
-			}
-
-			err := baseTable.DeleteIndexForUpgrade(idx.Id)
-			if err != nil {
-				return 0, fmt.Errorf("failed to delete index %s on table %s: %w", idx.Id, baseTable.Name, err)
-			}
-		}
-
-		if err := checkAndDeleteCustomColumn(templateTable, baseTable); err != nil {
-			return 0, fmt.Errorf("failed to delete custom column on table %s: %w", baseTable.Name, err)
 		}
 	}
 
-	if err := base.kv.SetTemplateVersion(targetVersion); err != nil {
-		return 0, fmt.Errorf("failed to update base template version: %w", err)
+	for key, idx := range baseIndexByKey {
+		if _, exists := templateIndexByKey[key]; exists {
+			continue
+		}
+
+		err := table.DeleteIndexForUpgrade(idx.Id)
+		if err != nil {
+			return 0, fmt.Errorf("failed to delete index %s on table %s: %w", idx.Id, table.Name, err)
+		}
+	}
+
+	if err := checkAndDeleteCustomColumn(templateTable, table); err != nil {
+		return 0, fmt.Errorf("failed to delete custom column on table %s: %w", table.Name, err)
+	}
+
+	if err := table.SetTemplateVersion(targetVersion); err != nil {
+		return 0, fmt.Errorf("failed to set template version on table %s: %w", table.Name, err)
 	}
 
 	return targetVersion, nil

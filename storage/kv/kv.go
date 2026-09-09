@@ -85,14 +85,6 @@ func (base *KVBase) GetTemplateInfo() *TemplateInfo {
 	return base.db.GetTemplateInfo()
 }
 
-func (base *KVBase) SetTemplateVersion(version int64) error {
-	return base.db.SetTemplateVersion(version)
-}
-
-func (base *KVBase) BumpTemplateVersion() error {
-	return base.db.BumpTemplateVersion()
-}
-
 func (base *KVBase) Get(key []byte) ([]byte, bool, error) {
 	rtx, err := base.NewRTX()
 	if err != nil {

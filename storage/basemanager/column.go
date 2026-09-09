@@ -19,7 +19,7 @@ var (
 
 // CreateColumn creates a new column named columnname in table.
 func (table *Table) CreateColumn(columnName, columnType string, columnData map[string]any) (string, error) {
-	if table.TemplateTableID != "" {
+	if table.IsBoundTable() {
 		return "", ErrMetadataManagedByTemplate
 	}
 	// check if column type is supproted.
@@ -94,7 +94,7 @@ func (table *Table) getColumnByKeyOrName(columnKey, columnName string) (*sqltype
 
 // DeleteColumn deletes an existing column in table.
 func (table *Table) DeleteColumn(columnKey, columnName string) error {
-	if table.TemplateTableID != "" {
+	if table.IsBoundTable() {
 		return ErrMetadataManagedByTemplate
 	}
 	meta := table.Base.meta
@@ -181,7 +181,7 @@ func (table *Table) deleteCustomColumns(columnKeys map[string]struct{}) error {
 
 // UpdateColumn updates an existing column's name in table.
 func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, updatedColumnData map[string]any) error {
-	if table.TemplateTableID != "" && newColumnName != "" {
+	if table.IsBoundTable() && newColumnName != "" {
 		return ErrMetadataManagedByTemplate
 	}
 	meta := table.Base.meta
@@ -214,7 +214,7 @@ func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, up
 		}
 		column.Data = columnData
 
-		if t.TemplateTableID != "" {
+		if t.IsBoundTable() {
 			return t.saveColumnDataOverride(column)
 		}
 	}
@@ -289,7 +289,7 @@ func (table *Table) CreateColumnOption(columnKey, columnName, optionName string,
 	columnData["options"] = options
 	column.Data = columnData
 
-	if t.TemplateTableID != "" {
+	if t.IsBoundTable() {
 		return optionId, t.saveColumnDataOverride(column)
 	}
 
@@ -349,7 +349,7 @@ func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, 
 
 	columnData["options"] = newOptions
 
-	if t.TemplateTableID != "" {
+	if t.IsBoundTable() {
 		return t.saveColumnDataOverride(column)
 	}
 
@@ -420,7 +420,7 @@ func (table *Table) UpdateColumnOption(columnKey, columnName, optionId, optionNa
 		return ErrOptionNotExist
 	}
 
-	if t.TemplateTableID != "" {
+	if t.IsBoundTable() {
 		return t.saveColumnDataOverride(column)
 	}
 
@@ -454,7 +454,7 @@ func (table *Table) saveColumnDataOverride(column *sqltypes.Column) error {
 }
 
 func (table *Table) CopyColumn(srcColumnName, dstColumnName string) (string, error) {
-	if table.TemplateTableID != "" {
+	if table.IsBoundTable() {
 		return "", ErrMetadataManagedByTemplate
 	}
 	srcColumnKey, dstColumnKey, err := table.copyColumn(srcColumnName, dstColumnName)

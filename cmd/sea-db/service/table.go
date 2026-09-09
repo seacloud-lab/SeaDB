@@ -7,15 +7,18 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
+	log "github.com/sirupsen/logrus"
 )
 
 type CreateTableRequest struct {
 	TableName         string `json:"table_name"`
+	TemplateName      string `json:"template_name"`
 	TemplateTableName string `json:"template_table_name"`
 }
 
@@ -38,6 +41,18 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	if err != nil {
 		err = fmt.Errorf("failed to unmarshal json: %w", err)
 		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	if req.TableName == "" {
+		return &appError{Message: "empty table name", Code: http.StatusBadRequest}
+	}
+
+	if req.TemplateName == "" && req.TemplateTableName != "" {
+		return &appError{Message: "empty template name", Code: http.StatusBadRequest}
+	}
+
+	if req.TemplateName != "" && req.TemplateTableName == "" {
+		return &appError{Message: "empty template table name", Code: http.StatusBadRequest}
 	}
 
 	if strings.Contains(req.TableName, "*") {
@@ -66,26 +81,59 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	defer base.Close()
 
 	var tableId string
-	if req.TemplateTableName != "" {
-		tableId, err = base.CreateTableFromTemplate(r.Context(), req.TableName, req.TemplateTableName)
-	} else {
-		tableId, err = base.CreateTable(req.TableName)
-	}
-	if err != nil {
-		if errors.Is(err, basemanager.ErrTableExist) {
+	if req.TemplateName != "" && req.TemplateTableName != "" {
+		info, err := metabase.GetTemplateByName(r.Context(), req.TemplateName)
+		if err != nil {
+			if errors.Is(err, metabase.ErrTemplateNotFound) {
+				return &appError{Message: "template not found", Code: http.StatusBadRequest}
+			}
+			return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+		}
+
+		tplBaseID := info.ID
+
+		tableId, err = base.CreateTableFromTemplate(r.Context(), req.TableName, tplBaseID, req.TemplateTableName)
+		if err != nil {
+			if errors.Is(err, basemanager.ErrTableExist) {
+				return &appError{
+					Error:   err,
+					Message: "table already exists",
+					Code:    http.StatusBadRequest,
+				}
+			}
+			if errors.Is(err, basemanager.ErrTemplateTableNotAvailable) {
+				return &appError{Error: err, Message: "template table not found", Code: http.StatusBadRequest}
+			}
 			return &appError{
 				Error:   err,
-				Message: "table already exists",
-				Code:    http.StatusBadRequest,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
 			}
 		}
-		if errors.Is(err, basemanager.ErrTemplateTableNotAvailable) {
-			return &appError{Error: err, Message: "template table not found", Code: http.StatusBadRequest}
+
+		createdTable, _ := base.GetTableByID(tableId, true, nil)
+		var version int64
+		if createdTable != nil {
+			version = createdTable.TemplateVersion
 		}
-		return &appError{
-			Error:   err,
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
+		if err := metabase.BindTableToTemplate(r.Context(), uuid, tableId, tplBaseID, version); err != nil {
+			log.Errorf("failed to bind table %s to template %s in metabase: %v", tableId, tplBaseID, err)
+		}
+	} else {
+		tableId, err = base.CreateTable(req.TableName)
+		if err != nil {
+			if errors.Is(err, basemanager.ErrTableExist) {
+				return &appError{
+					Error:   err,
+					Message: "table already exists",
+					Code:    http.StatusBadRequest,
+				}
+			}
+			return &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
 		}
 	}
 
@@ -149,6 +197,9 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
+	tableID := table.Id
+	isBound := table.IsBoundTable()
+
 	err = base.DeleteTable(req.TableId, req.TableName)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrTemplateBaseTableCannotBeDeleted) {
@@ -162,6 +213,12 @@ func deleteTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Error:   err,
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	if isBound {
+		if err := metabase.RemoveTableTemplateBinding(r.Context(), uuid, tableID); err != nil {
+			log.Errorf("failed to remove table template binding for base %s table %s: %v", uuid, tableID, err)
 		}
 	}
 

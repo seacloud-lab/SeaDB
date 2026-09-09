@@ -77,74 +77,58 @@ func (w *TemplateUpgradeWorker) handle(ctx context.Context, task worker_pool.Tas
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, templateUpgradeConcurrency)
 
+	offset := 0
 	for {
-		targetVersion, err := getTemplateVersion(upgradeTask.TemplateBaseID)
+		// Do not filter bindings by version here. In a cluster, the first page
+		// may contain only bases assigned to other nodes; _pk pagination must
+		// still advance so this node can reach its own bases.
+		bindings, err := metabase.GetTemplateTablesForUpgrade(ctx, upgradeTask.TemplateBaseID, offset, pageSize)
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to get tables for template upgrade %s: %v", upgradeTask.TemplateBaseID, err)
 		}
-
-		log.Debugf("upgrading bases for template %s version %d", upgradeTask.TemplateBaseID, targetVersion)
-
-		offset := 0
-		for {
-			// Do not filter bindings by version here. In a cluster, the first page
-			// may contain only bases assigned to other nodes; _pk pagination must
-			// still advance so this node can reach its own bases.
-			bases, err := metabase.GetTemplateBasesForUpgrade(ctx, upgradeTask.TemplateBaseID, offset, pageSize)
-			if err != nil {
-				return fmt.Errorf("failed to get bases for template upgrade %s: %v", upgradeTask.TemplateBaseID, err)
+		for _, binding := range bindings {
+			if !cluster.BaseAssigned(binding.BaseID) {
+				continue
 			}
-			for _, baseID := range bases {
-				if !cluster.BaseAssigned(baseID) {
-					continue
-				}
 
-				select {
-				case sem <- struct{}{}:
-				case <-ctx.Done():
-					wg.Wait()
-					return ctx.Err()
-				}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				wg.Wait()
+				return ctx.Err()
+			}
 
-				wg.Add(1)
-				go func(boundBaseID string) {
-					defer func() {
-						<-sem
-						if err := recover(); err != nil {
-							log.Errorf("bound base upgrade goroutine crashed: %v\n%s", err, debug.Stack())
-						}
-						wg.Done()
-					}()
-
-					err := upgradeOneBase(ctx, boundBaseID, upgradeTask.TemplateBaseID, targetVersion)
-					if err != nil {
-						log.Errorf("failed to upgrade base %s: %v", boundBaseID, err)
+			wg.Add(1)
+			go func(b *metabase.TableBinding) {
+				defer func() {
+					<-sem
+					if err := recover(); err != nil {
+						log.Errorf("bound table upgrade goroutine crashed: %v\n%s", err, debug.Stack())
 					}
-				}(baseID)
-			}
+					wg.Done()
+				}()
 
-			wg.Wait()
-
-			if len(bases) < pageSize {
-				break
-			}
-			offset += pageSize
+				err := upgradeOneTable(ctx, b.BaseID, b.TableID, upgradeTask.TemplateBaseID)
+				if err != nil {
+					log.Errorf("failed to upgrade table %s in base %s: %v", b.TableID, b.BaseID, err)
+				}
+			}(binding)
 		}
 
-		latestVersion, err := getTemplateVersion(upgradeTask.TemplateBaseID)
-		if err != nil {
-			return err
+		wg.Wait()
+
+		if len(bindings) < pageSize {
+			break
 		}
-		if latestVersion <= targetVersion {
-			log.Debugf("finished upgrading bases for template %s", upgradeTask.TemplateBaseID)
-			return nil
-		}
+		offset += pageSize
 	}
+
+	return nil
 }
 
-// getTemplateVersion reads the source-of-truth version from the template base.
+// getTemplateVersion reads the source-of-truth version from the template table.
 // A running upgrade rechecks it after each pass to detect concurrent metadata changes.
-func getTemplateVersion(templateBaseID string) (int64, error) {
+func getTemplateVersion(templateBaseID, templateTableID string) (int64, error) {
 	templateBase, err := bm.GetBase(templateBaseID, false)
 	if err != nil {
 		return 0, fmt.Errorf("failed to open template base %s: %w", templateBaseID, err)
@@ -154,37 +138,67 @@ func getTemplateVersion(templateBaseID string) (int64, error) {
 	if !templateBase.IsTemplate() {
 		return 0, fmt.Errorf("base %s is not a template", templateBaseID)
 	}
-	return templateBase.TemplateVersion(), nil
+
+	table, err := templateBase.GetTableByID(templateTableID, true, nil)
+	if err != nil {
+		return 0, fmt.Errorf("failed to get template table %s in base %s", templateTableID, templateBaseID)
+	}
+
+	return table.TemplateVersion, nil
 }
 
-func upgradeOneBase(ctx context.Context, baseID, templateBaseID string, targetVersion int64) error {
+func upgradeOneTable(ctx context.Context, baseID, tableID, templateBaseID string) error {
 	base, err := bm.GetBase(baseID, false)
 	if err != nil {
-		if err == bm.ErrBaseNotExist {
+		if errors.Is(err, bm.ErrBaseNotExist) {
 			return nil
 		}
 		return fmt.Errorf("failed to open base %s: %w", baseID, err)
 	}
 	defer base.Close()
 
-	if base.TemplateVersion() >= targetVersion {
-		// The binding table can lag behind BaseInfo after an interrupted upgrade.
-		// Repair it without rebuilding indexes that this base already applied.
-		return metabase.UpdateBaseTemplateBindingVersion(ctx, baseID, base.TemplateVersion())
-	}
+	for {
+		table, err := base.GetTableByID(tableID, true, nil)
+		if err != nil {
+			if errors.Is(err, bm.ErrTableNotExist) {
+				return nil
+			}
+			return fmt.Errorf("failed to get table %s: %w", tableID, err)
+		}
 
-	version, err := base.UpgradeBaseFromTemplate(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to upgrade base %s from template: %w", baseID, err)
-	}
+		targetVersion, err := getTemplateVersion(table.TemplateBaseID, table.TemplateTableID)
+		if err != nil {
+			return err
+		}
 
-	err = metabase.UpdateBaseTemplateBindingVersion(ctx, baseID, version)
-	if err != nil {
-		return fmt.Errorf("failed to update template version for base %s: %w", baseID, err)
-	}
+		log.Debugf("upgrading bases for template %s table %s version %d", table.TemplateBaseID, table.TemplateTableID, targetVersion)
 
-	log.Debugf("upgraded base %s to template %s version %d", baseID, templateBaseID, version)
-	return nil
+		if table.TemplateVersion >= targetVersion {
+			// The binding table can lag behind Table.TemplateVersion after an interrupted upgrade.
+			// Repair it without rebuilding indexes that this table already applied.
+			return metabase.UpdateTableTemplateBindingVersion(ctx, baseID, tableID, table.TemplateVersion)
+		}
+
+		version, err := base.UpgradeTableFromTemplate(ctx, tableID, targetVersion)
+		if err != nil {
+			return fmt.Errorf("failed to upgrade table %s from template: %w", tableID, err)
+		}
+
+		err = metabase.UpdateTableTemplateBindingVersion(ctx, baseID, tableID, version)
+		if err != nil {
+			return fmt.Errorf("failed to update template version for base %s table %s: %w", baseID, tableID, err)
+		}
+
+		targetVersion, err = getTemplateVersion(table.TemplateBaseID, table.TemplateTableID)
+		if err != nil {
+			return err
+		}
+
+		if version >= targetVersion {
+			log.Debugf("upgraded base %s table %s to template %s version %d", baseID, tableID, templateBaseID, version)
+			return nil
+		}
+	}
 }
 
 func enqueueTemplateUpgrade(templateBaseID string) {

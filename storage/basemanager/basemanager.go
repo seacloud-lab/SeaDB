@@ -131,7 +131,7 @@ type BaseMeta struct {
 	ccCache      map[string]*ConcurrencyController
 	ccCacheMutex sync.Mutex
 
-	// templateUpgradeMutex serializes a template upgrade (UpgradeBaseFromTemplate)
+	// templateUpgradeMutex serializes a template upgrade (UpgradeTableFromTemplate)
 	// with a base ID update (UpdateBaseID). Both mutate the base info record and
 	// must hold this mutex for their entire duration so they never overlap.
 	templateUpgradeMutex sync.Mutex
@@ -169,13 +169,10 @@ type Base struct {
 
 	ID string
 
-	// TemplateBase is the template base that this base is bound to. For a
-	// template-bound base, shared metadata (columns, row schema, and index
-	// definitions) is read from TemplateBase, while the bound base persists only
-	// its local state (table name, table id, template table id, indexes, and CustomColumns).
-	// It is nil for a template base itself and for an ordinary base without a
-	// template. use base.IsTemplate() to tell those two apart.
-	TemplateBase *Base
+	// templateBases caches opened template bases referenced by bound tables in
+	// this base, keyed by template base ID. Guarded by templateBasesLock.
+	templateBases     map[string]*Base
+	templateBasesLock sync.Mutex
 
 	// tableCacheByName and tableCacheByID cache loaded tables keyed by name and
 	// id respectively. Table metadata changes rarely, so this avoids repeated
@@ -208,10 +205,6 @@ func GetBase(dtable_uuid string, create bool) (*Base, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	if err := base.loadTemplateBase(); err != nil {
-		base.Close()
-		return nil, err
-	}
 	return base, nil
 }
 
@@ -223,6 +216,7 @@ func getBase(uuid string, create bool) (*Base, error) {
 	base := &Base{ID: uuid}
 	base.tableCacheByName = make(map[string]*Table)
 	base.tableCacheByID = make(map[string]*Table)
+	base.templateBases = make(map[string]*Base)
 
 	if create {
 		base.kv, err = kv.Create(uuid, nil)
@@ -258,12 +252,36 @@ func getBase(uuid string, create bool) (*Base, error) {
 	return base, nil
 }
 
+func (base *Base) getTemplateBase(templateBaseID string) (*Base, error) {
+	if templateBaseID == "" {
+		return nil, fmt.Errorf("template base id is empty")
+	}
+
+	base.templateBasesLock.Lock()
+	defer base.templateBasesLock.Unlock()
+
+	if tb, ok := base.templateBases[templateBaseID]; ok {
+		return tb, nil
+	}
+
+	tb, err := GetBase(templateBaseID, false)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open template base %s: %w", templateBaseID, err)
+	}
+	base.templateBases[templateBaseID] = tb
+	return tb, nil
+}
+
 func (base *Base) Close() {
 	log.Debugf("[%v] closing bm base %v", utils.GoID(), base.ID)
 
-	if base.TemplateBase != nil {
-		base.TemplateBase.Close()
+	base.templateBasesLock.Lock()
+	for _, tb := range base.templateBases {
+		if tb != nil {
+			tb.Close()
+		}
 	}
+	base.templateBasesLock.Unlock()
 
 	base.kv.Close()
 
