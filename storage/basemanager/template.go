@@ -17,7 +17,7 @@ var (
 
 func (base *Base) IsTemplate() bool {
 	tplInfo := base.kv.GetTemplateInfo()
-	return tplInfo != nil && tplInfo.IsTemplate
+	return tplInfo != nil
 }
 
 func (base *Base) TemplateName() string {

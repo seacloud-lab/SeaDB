@@ -148,7 +148,6 @@ func createTemplateFromBasicBase(t *testing.T) (string, string) {
 	templateName := "import-export-" + uuid.NewString()
 	templateBaseID := uuid.Must(uuid.NewUUID()).String()
 	base, err := bm.CreateBase(context.Background(), templateBaseID, &kv.TemplateInfo{
-		IsTemplate:   true,
 		TemplateName: templateName,
 	})
 	if err != nil {

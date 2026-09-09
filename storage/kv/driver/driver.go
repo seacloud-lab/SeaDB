@@ -85,5 +85,4 @@ type BaseInfo struct {
 
 type TemplateInfo struct {
 	TemplateName string `json:"template_name"`
-	IsTemplate   bool   `json:"is_template"`
 }
