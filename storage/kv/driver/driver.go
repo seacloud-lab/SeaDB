@@ -84,5 +84,5 @@ type BaseInfo struct {
 }
 
 type TemplateInfo struct {
-	TemplateName string `json:"template_name"`
+	TemplateBaseName string `json:"template_base_name"`
 }

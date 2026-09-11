@@ -16,6 +16,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type TableTemplateMetadata struct {
+	TemplateBaseName  string   `json:"template_base_name"`
+	TemplateTableName string   `json:"template_table_name"`
+	CustomColumns     []string `json:"custom_columns"`
+}
+
 // newImportCommand builds the import command, which creates a new base from a
 // dump file.
 func newImportCommand(output io.Writer) *cobra.Command {
@@ -108,8 +114,8 @@ func rewriteMetadata(baseMeta, tableTemplatesPath string, skipTemplate bool) (*c
 	}
 
 	metadata := transferMeta.Meta
-	for i := range metadata.Tables {
-		metadata.Tables[i].ImportTemplateName = metadata.Tables[i].ExportTemplateName
+	for _, table := range metadata.Tables {
+		table.ImportTemplateBaseName = table.ExportTemplateBaseName
 	}
 
 	if tableTemplatesPath != "" {
@@ -117,14 +123,20 @@ func rewriteMetadata(baseMeta, tableTemplatesPath string, skipTemplate bool) (*c
 		if err != nil {
 			return nil, err
 		}
-		metadata.TableTemplates = tableTemplates
+		for _, table := range metadata.Tables {
+			tableTemplateMeta, ok := tableTemplates[table.Name]
+			if ok {
+				table.ImportTemplateBaseName = tableTemplateMeta.TemplateBaseName
+				table.TemplateTableName = tableTemplateMeta.TemplateTableName
+				table.CustomColumnNames = tableTemplateMeta.CustomColumns
+			}
+		}
 	}
 
 	if skipTemplate {
-		metadata.TableTemplates = nil
-		for i := range metadata.Tables {
-			metadata.Tables[i].ImportTemplateName = ""
-			metadata.Tables[i].TemplateTableName = ""
+		for _, table := range metadata.Tables {
+			table.ImportTemplateBaseName = ""
+			table.TemplateTableName = ""
 		}
 		return &transferMeta, nil
 	}
@@ -132,13 +144,13 @@ func rewriteMetadata(baseMeta, tableTemplatesPath string, skipTemplate bool) (*c
 	return &transferMeta, nil
 }
 
-func readTableTemplates(path string) (map[string]*common.TableTemplateMetadata, error) {
+func readTableTemplates(path string) (map[string]*TableTemplateMetadata, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read table templates file: %w", err)
 	}
 
-	var tableTemplates map[string]*common.TableTemplateMetadata
+	var tableTemplates map[string]*TableTemplateMetadata
 	if err := json.Unmarshal(data, &tableTemplates); err != nil {
 		return nil, fmt.Errorf("parse table templates file: %w", err)
 	}

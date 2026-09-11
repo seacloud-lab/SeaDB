@@ -1264,7 +1264,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, boundBaseID)).
 		Header("Authorization", basicAuths[testUser]).
-		JSON(map[string]any{"table_name": "table1_local", "template_name": "tpl-test-1", "template_table_name": "table1"}).
+		JSON(map[string]any{"table_name": "table1_local", "template_base_name": "tpl-test-1", "template_table_name": "table1"}).
 		Expect(t).
 		Status(http.StatusOK).
 		End()

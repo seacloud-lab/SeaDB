@@ -49,23 +49,23 @@ func importExportTest(t *testing.T, handler *mux.Router) {
 		})
 
 		t.Run("with same-schema template", func(t *testing.T) {
-			templateName, templateBaseID := createTemplateFromBasicBase(t)
-			defer dropTemplate(templateName, templateBaseID)
+			templateBaseName, templateBaseID := createTemplateFromBasicBase(t)
+			defer dropTemplate(templateBaseName, templateBaseID)
 
-			importedBaseID := importDumpBase(t, handler, adminAuth, withTableTemplates(t, dumpBaseData, templateName))
+			importedBaseID := importDumpBase(t, handler, adminAuth, withTableTemplates(t, dumpBaseData, templateBaseName))
 			defer dropBase(importedBaseID)
 
 			assertBaseDataEqual(t, srcBaseID, importedBaseID)
-			assertBaseUseTemplate(t, importedBaseID, templateName)
+			assertBaseUseTemplate(t, importedBaseID, templateBaseName)
 			assertTemplateBinding(t, importedBaseID, true)
 		})
 	})
 
 	t.Run("template-bound base", func(t *testing.T) {
-		templateName, templateBaseID := createTemplateFromBasicBase(t)
-		defer dropTemplate(templateName, templateBaseID)
+		templateBaseName, templateBaseID := createTemplateFromBasicBase(t)
+		defer dropTemplate(templateBaseName, templateBaseID)
 
-		srcBaseID := createBasicTemplateBoundBase(t, templateName)
+		srcBaseID := createBasicTemplateBoundBase(t, templateBaseName)
 		defer dropBase(srcBaseID)
 		customTableName, customColumnName := addCustomColumnData(t, srcBaseID)
 
@@ -76,7 +76,7 @@ func importExportTest(t *testing.T, handler *mux.Router) {
 			defer dropBase(importedBaseID)
 
 			assertBaseDataEqual(t, srcBaseID, importedBaseID)
-			assertBaseUseTemplate(t, importedBaseID, templateName)
+			assertBaseUseTemplate(t, importedBaseID, templateBaseName)
 			assertTemplateBinding(t, importedBaseID, true)
 			assertCustomColumnData(t, importedBaseID, customTableName, customColumnName)
 		})
@@ -145,10 +145,10 @@ func assertCustomColumnData(t *testing.T, baseID, tableName, columnName string) 
 // createTemplateFromBasicBase initializes a template base from the exact basic
 // fixture. This gives every source table a same-schema template table.
 func createTemplateFromBasicBase(t *testing.T) (string, string) {
-	templateName := "import-export-" + uuid.NewString()
+	templateBaseName := "import-export-" + uuid.NewString()
 	templateBaseID := uuid.Must(uuid.NewUUID()).String()
 	base, err := bm.CreateBase(context.Background(), templateBaseID, &kv.TemplateInfo{
-		TemplateName: templateName,
+		TemplateBaseName: templateBaseName,
 	})
 	if err != nil {
 		t.Fatalf("failed to create template base: %v", err)
@@ -214,11 +214,11 @@ func createTemplateFromBasicBase(t *testing.T) (string, string) {
 		}
 	}
 
-	if _, err := metabase.CreateTemplateMeta(context.Background(), templateBaseID, templateName); err != nil {
+	if _, err := metabase.CreateTemplateMeta(context.Background(), templateBaseID, templateBaseName); err != nil {
 		kv.Drop(templateBaseID)
 		t.Fatalf("failed to create template metadata: %v", err)
 	}
-	return templateName, templateBaseID
+	return templateBaseName, templateBaseID
 }
 
 func createBasicNonBoundBase(t *testing.T) string {
@@ -240,8 +240,8 @@ func createBasicNonBoundBase(t *testing.T) string {
 	return baseID
 }
 
-func createBasicTemplateBoundBase(t *testing.T, templateName string) string {
-	info, err := metabase.GetTemplateByName(context.Background(), templateName)
+func createBasicTemplateBoundBase(t *testing.T, templateBaseName string) string {
+	info, err := metabase.GetTemplateByName(context.Background(), templateBaseName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,11 @@ func createBasicTemplateBoundBase(t *testing.T, templateName string) string {
 		if err != nil {
 			t.Fatalf("failed to create template-bound table %s: %v", table.Name, err)
 		}
-		if err := metabase.BindTableToTemplate(context.Background(), baseID, tableID, info.ID); err != nil {
+		newTable, err := base.GetTableByID(tableID, true, nil)
+		if err != nil {
+			t.Fatalf("failed to get table %s: %v", table.Name, err)
+		}
+		if err := metabase.BindTableToTemplate(context.Background(), baseID, tableID, info.ID, newTable.TemplateTableID); err != nil {
 			t.Fatalf("failed to bind table %s to template: %v", table.Name, err)
 		}
 	}
@@ -444,29 +448,25 @@ func importDumpBase(t *testing.T, handler http.Handler, authorization, dumpBaseD
 func withDefaultTemplate(t *testing.T, dumpBaseData string) string {
 	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *common.BaseMetadata) {
 		for _, table := range metadata.Tables {
-			table.ImportTemplateName = table.ExportTemplateName
+			table.ImportTemplateBaseName = table.ExportTemplateBaseName
 		}
 	})
 }
 
-func withTableTemplates(t *testing.T, dumpBaseData, templateName string) string {
+func withTableTemplates(t *testing.T, dumpBaseData, templateBaseName string) string {
 	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *common.BaseMetadata) {
-		metadata.TableTemplates = make(map[string]*common.TableTemplateMetadata, len(metadata.Tables))
 		for _, table := range metadata.Tables {
-			metadata.TableTemplates[table.Name] = &common.TableTemplateMetadata{
-				TemplateName: templateName,
-				Name:         table.Name,
-			}
+			table.ImportTemplateBaseName = templateBaseName
+			table.TemplateTableName = table.Name
 		}
 	})
 }
 
 func withoutTemplate(t *testing.T, dumpBaseData string) string {
 	return rewriteDumpMetadata(t, dumpBaseData, func(metadata *common.BaseMetadata) {
-		metadata.TableTemplates = nil
 		for i := range metadata.Tables {
-			metadata.Tables[i].ExportTemplateName = ""
-			metadata.Tables[i].ImportTemplateName = ""
+			metadata.Tables[i].ExportTemplateBaseName = ""
+			metadata.Tables[i].ImportTemplateBaseName = ""
 			metadata.Tables[i].TemplateTableName = ""
 		}
 	})
@@ -535,7 +535,7 @@ func baseRowCounts(t *testing.T, baseID string) map[string]int {
 	return counts
 }
 
-func assertBaseUseTemplate(t *testing.T, baseID, templateName string) {
+func assertBaseUseTemplate(t *testing.T, baseID, templateBaseName string) {
 	base, err := bm.GetBase(baseID, false)
 	if err != nil {
 		t.Fatal(err)

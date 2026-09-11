@@ -17,7 +17,7 @@ func TestBoundTableReceivesTemplateIndexes(t *testing.T) {
 	defer kv.Drop(templateBaseID)
 	defer kv.Drop(boundBaseID)
 
-	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{TemplateName: "template1"})
+	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{TemplateBaseName: "template1"})
 	if err != nil {
 		t.Fatalf("failed to create template base: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestBoundTableRemovesCustomColumnForDeletedTemplateColumn(t *testing.T) {
 	defer kv.Drop(templateBaseID)
 	defer kv.Drop(boundBaseID)
 
-	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{TemplateName: "template1"})
+	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{TemplateBaseName: "template1"})
 	if err != nil {
 		t.Fatalf("failed to create template base: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestBoundBaseSupportsLocalAndTemplateBoundTables(t *testing.T) {
 	defer kv.Drop(templateBaseID)
 	defer kv.Drop(boundBaseID)
 
-	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{TemplateName: "template1"})
+	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{TemplateBaseName: "template1"})
 	if err != nil {
 		t.Fatalf("failed to create template base: %v", err)
 	}

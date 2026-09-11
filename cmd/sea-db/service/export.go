@@ -150,12 +150,12 @@ func buildExportMetadata(base *bm.Base, tables []*bm.Table) (*common.TransferMet
 			return nil, err
 		}
 		metadata.Tables = append(metadata.Tables, &common.TableMetadata{
-			Name:               table.Name,
-			ExportTemplateName: templateName,
-			TemplateTableName:  templateTableName,
-			Columns:            buildExportColumns(table),
-			CustomColumns:      buildExportCustomColumns(table),
-			Indexes:            indexes,
+			Name:                   table.Name,
+			ExportTemplateBaseName: templateName,
+			TemplateTableName:      templateTableName,
+			Columns:                buildExportColumns(table),
+			CustomColumns:          buildExportCustomColumns(table),
+			Indexes:                indexes,
 		})
 	}
 

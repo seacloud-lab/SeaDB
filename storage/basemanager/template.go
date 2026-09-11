@@ -25,7 +25,7 @@ func (base *Base) TemplateName() string {
 	if tplInfo == nil {
 		return ""
 	}
-	return tplInfo.TemplateName
+	return tplInfo.TemplateBaseName
 }
 
 // UpgradeTableFromTemplate reconciles one bound table's local indexes and custom columns with its template table metadata.
@@ -41,13 +41,13 @@ func (base *Base) UpgradeTableFromTemplate(ctx context.Context, tableID string, 
 		return 0, fmt.Errorf("table %s is not a template bound table", tableID)
 	}
 
+	if table.TemplateVersion >= targetVersion {
+		return table.TemplateVersion, nil
+	}
+
 	templateBase, err := base.getTemplateBase(table.TemplateBaseID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to open template base %s: %w", table.TemplateBaseID, err)
-	}
-
-	if table.TemplateVersion >= targetVersion {
-		return table.TemplateVersion, nil
 	}
 
 	templateTable, err := templateBase.GetTableByID(table.TemplateTableID, true, nil)

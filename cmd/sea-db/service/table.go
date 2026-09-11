@@ -18,7 +18,7 @@ import (
 
 type CreateTableRequest struct {
 	TableName         string `json:"table_name"`
-	TemplateName      string `json:"template_name"`
+	TemplateBaseName  string `json:"template_base_name"`
 	TemplateTableName string `json:"template_table_name"`
 }
 
@@ -47,11 +47,11 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Message: "empty table name", Code: http.StatusBadRequest}
 	}
 
-	if req.TemplateName == "" && req.TemplateTableName != "" {
+	if req.TemplateBaseName == "" && req.TemplateTableName != "" {
 		return &appError{Message: "empty template name", Code: http.StatusBadRequest}
 	}
 
-	if req.TemplateName != "" && req.TemplateTableName == "" {
+	if req.TemplateBaseName != "" && req.TemplateTableName == "" {
 		return &appError{Message: "empty template table name", Code: http.StatusBadRequest}
 	}
 
@@ -81,8 +81,8 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	defer base.Close()
 
 	var tableId string
-	if req.TemplateName != "" && req.TemplateTableName != "" {
-		info, err := metabase.GetTemplateByName(r.Context(), req.TemplateName)
+	if req.TemplateBaseName != "" && req.TemplateTableName != "" {
+		info, err := metabase.GetTemplateByName(r.Context(), req.TemplateBaseName)
 		if err != nil {
 			if errors.Is(err, metabase.ErrTemplateNotFound) {
 				return &appError{Message: "template not found", Code: http.StatusBadRequest}
@@ -111,7 +111,16 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			}
 		}
 
-		if err := metabase.BindTableToTemplate(r.Context(), uuid, tableId, tplBaseID); err != nil {
+		table, err := base.GetTableByID(tableId, true, nil)
+		if err != nil {
+			return &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
+		}
+
+		if err := metabase.BindTableToTemplate(r.Context(), uuid, tableId, tplBaseID, table.TemplateTableID); err != nil {
 			if err := base.DeleteTable(tableId, req.TableName); err != nil {
 				log.Errorf("failed to rollback table %s after bind failure: %v", tableId, err)
 			}

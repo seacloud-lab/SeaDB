@@ -171,11 +171,11 @@ func upgradeOneTable(ctx context.Context, baseID, tableID, templateBaseID string
 			return err
 		}
 
-		log.Debugf("upgrading bases for template %s table %s version %d", table.TemplateBaseID, table.TemplateTableID, targetVersion)
-
 		if table.TemplateVersion >= targetVersion {
 			return nil
 		}
+
+		log.Debugf("upgrading bound table %s in base %s from version %d to %d", tableID, baseID, table.TemplateVersion, targetVersion)
 
 		version, err := base.UpgradeTableFromTemplate(ctx, tableID, targetVersion)
 		if err != nil {
@@ -188,7 +188,7 @@ func upgradeOneTable(ctx context.Context, baseID, tableID, templateBaseID string
 		}
 
 		if version >= targetVersion {
-			log.Debugf("upgraded base %s table %s to template %s version %d", baseID, tableID, templateBaseID, version)
+			log.Debugf("upgraded bound table %s in base %s to template version %d", tableID, baseID, version)
 			return nil
 		}
 	}

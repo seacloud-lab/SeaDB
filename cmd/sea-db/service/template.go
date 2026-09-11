@@ -134,7 +134,7 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 	}
 
 	tplInfo := &kv.TemplateInfo{
-		TemplateName: name,
+		TemplateBaseName: name,
 	}
 
 	base, err := bm.CreateBase(ctx, baseID, tplInfo)

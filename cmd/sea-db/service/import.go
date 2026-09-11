@@ -155,7 +155,7 @@ func importBase(ctx context.Context, user *utils.UserInfo, metadata *common.Base
 
 	importTables := make(map[string]*importTable, len(metadata.Tables))
 	for _, table := range metadata.Tables {
-		t, appErr := createImportTable(ctx, base, table, metadata.TableTemplates)
+		t, appErr := createImportTable(ctx, base, table)
 		if appErr != nil {
 			return "", appErr
 		}
@@ -212,18 +212,9 @@ func dropBase(ctx context.Context, baseID string) error {
 	return nil
 }
 
-func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.TableMetadata, tableTemplates map[string]*common.TableTemplateMetadata) (*importTable, *appError) {
-	templateName := tableMeta.ImportTemplateName
+func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.TableMetadata) (*importTable, *appError) {
+	templateName := tableMeta.ImportTemplateBaseName
 	templateTableName := tableMeta.TemplateTableName
-	var tableTemplateMeta *common.TableTemplateMetadata
-
-	if tableTemplates != nil {
-		tableTemplateMeta = tableTemplates[tableMeta.Name]
-		if tableTemplateMeta != nil {
-			templateName = tableTemplateMeta.TemplateName
-			templateTableName = tableTemplateMeta.Name
-		}
-	}
 
 	t := &importTable{}
 
@@ -313,7 +304,7 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 			}
 		}
 
-		if err := metabase.BindTableToTemplate(ctx, base.ID, tableID, tplInfo.ID); err != nil {
+		if err := metabase.BindTableToTemplate(ctx, base.ID, tableID, tplInfo.ID, table.TemplateTableID); err != nil {
 			return nil, &appError{
 				Error:   err,
 				Message: "internal server error",
@@ -321,7 +312,7 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 			}
 		}
 
-		customColumns, err := getCustomColumns(tableMeta, tableTemplateMeta)
+		customColumns, err := getCustomColumns(tableMeta)
 		if err != nil {
 			return nil, &appError{
 				Error:   err,
@@ -386,7 +377,7 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 	return t, nil
 }
 
-func getCustomColumns(tableMeta *common.TableMetadata, tableTemplateMeta *common.TableTemplateMetadata) ([]*sqltypes.Column, error) {
+func getCustomColumns(tableMeta *common.TableMetadata) ([]*sqltypes.Column, error) {
 	customColumnsByName := make(map[string]*sqltypes.Column)
 	columnsByName := make(map[string]*sqltypes.Column)
 	for _, col := range tableMeta.Columns {
@@ -399,17 +390,15 @@ func getCustomColumns(tableMeta *common.TableMetadata, tableTemplateMeta *common
 		columns = append(columns, col)
 	}
 
-	if tableTemplateMeta != nil {
-		for _, colName := range tableTemplateMeta.CustomColumns {
-			if _, ok := customColumnsByName[colName]; ok {
-				continue
-			}
-			col, ok := columnsByName[colName]
-			if !ok {
-				return nil, fmt.Errorf("no such column %s", colName)
-			}
-			columns = append(columns, col)
+	for _, colName := range tableMeta.CustomColumnNames {
+		if _, ok := customColumnsByName[colName]; ok {
+			continue
 		}
+		col, ok := columnsByName[colName]
+		if !ok {
+			return nil, fmt.Errorf("no such column %s", colName)
+		}
+		columns = append(columns, col)
 	}
 
 	return columns, nil
