@@ -16,11 +16,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type TableTemplateMetadata struct {
+	TemplateBaseName  string   `json:"template_base_name"`
+	TemplateTableName string   `json:"template_table_name"`
+	CustomColumns     []string `json:"custom_columns"`
+}
+
 // newImportCommand builds the import command, which creates a new base from a
 // dump file.
 func newImportCommand(output io.Writer) *cobra.Command {
 	var inputPath string
-	var templateName string
 	var tableTemplatesPath string
 	var skipTemplate bool
 
@@ -34,21 +39,20 @@ func newImportCommand(output io.Writer) *cobra.Command {
 				return NewUsageError(errors.New("--input is required"))
 			}
 
-			if skipTemplate && (templateName != "" || tableTemplatesPath != "") {
-				return NewUsageError(errors.New("--skip-template cannot be combined with --template-name or --table-templates"))
+			if skipTemplate && tableTemplatesPath != "" {
+				return NewUsageError(errors.New("--skip-template cannot be combined with --table-templates"))
 			}
 
-			return runImport(command.Context(), output, inputPath, templateName, tableTemplatesPath, skipTemplate)
+			return runImport(command.Context(), output, inputPath, tableTemplatesPath, skipTemplate)
 		},
 	}
 	command.Flags().StringVarP(&inputPath, "input", "i", "", "dump file to import")
-	command.Flags().StringVar(&templateName, "template-name", "", "base template name to use")
 	command.Flags().StringVar(&tableTemplatesPath, "table-templates", "", "table to template-table mapping JSON file")
 	command.Flags().BoolVar(&skipTemplate, "skip-template", false, "import without using a base template")
 	return command
 }
 
-func runImport(ctx context.Context, output io.Writer, inputPath string, templateName string, tableTemplatesPath string, skipTemplate bool) error {
+func runImport(ctx context.Context, output io.Writer, inputPath string, tableTemplatesPath string, skipTemplate bool) error {
 	file, err := os.Open(inputPath)
 	if err != nil {
 		return fmt.Errorf("failed to open dump file: %w", err)
@@ -68,7 +72,7 @@ func runImport(ctx context.Context, output io.Writer, inputPath string, template
 		return fmt.Errorf("failed to read dump file: %w", err)
 	}
 
-	transferMeta, err := rewriteMetadata(baseMeta, templateName, tableTemplatesPath, skipTemplate)
+	transferMeta, err := rewriteMetadata(baseMeta, tableTemplatesPath, skipTemplate)
 	if err != nil {
 		return err
 	}
@@ -95,7 +99,7 @@ func runImport(ctx context.Context, output io.Writer, inputPath string, template
 }
 
 // rewriteMetadata parses the dump's first line applies the template options.
-func rewriteMetadata(baseMeta, templateName, tableTemplatesPath string, skipTemplate bool) (*common.TransferMeta, error) {
+func rewriteMetadata(baseMeta, tableTemplatesPath string, skipTemplate bool) (*common.TransferMeta, error) {
 	metadataLine := strings.TrimSpace(baseMeta)
 	if metadataLine == "" {
 		return nil, errors.New("dump file has no metadata line")
@@ -110,24 +114,8 @@ func rewriteMetadata(baseMeta, templateName, tableTemplatesPath string, skipTemp
 	}
 
 	metadata := transferMeta.Meta
-	metadata.ImportTemplateName = metadata.ExportTemplateName
-
-	if skipTemplate {
-		metadata.ExportTemplateName = ""
-		metadata.ImportTemplateName = ""
-		metadata.TableTemplates = nil
-		for i := range metadata.Tables {
-			metadata.Tables[i].TemplateTableName = ""
-		}
-		return &transferMeta, nil
-	}
-
-	if templateName != "" {
-		if metadata.ExportTemplateName == "" || metadata.ExportTemplateName == templateName {
-			metadata.ImportTemplateName = templateName
-		} else {
-			return nil, fmt.Errorf("imported and exported template names do not match")
-		}
+	for _, table := range metadata.Tables {
+		table.ImportTemplateBaseName = table.ExportTemplateBaseName
 	}
 
 	if tableTemplatesPath != "" {
@@ -135,19 +123,34 @@ func rewriteMetadata(baseMeta, templateName, tableTemplatesPath string, skipTemp
 		if err != nil {
 			return nil, err
 		}
-		metadata.TableTemplates = tableTemplates
+		for _, table := range metadata.Tables {
+			tableTemplateMeta, ok := tableTemplates[table.Name]
+			if ok {
+				table.ImportTemplateBaseName = tableTemplateMeta.TemplateBaseName
+				table.TemplateTableName = tableTemplateMeta.TemplateTableName
+				table.CustomColumnNames = tableTemplateMeta.CustomColumns
+			}
+		}
+	}
+
+	if skipTemplate {
+		for _, table := range metadata.Tables {
+			table.ImportTemplateBaseName = ""
+			table.TemplateTableName = ""
+		}
+		return &transferMeta, nil
 	}
 
 	return &transferMeta, nil
 }
 
-func readTableTemplates(path string) (map[string]*common.TableTemplateMetadata, error) {
+func readTableTemplates(path string) (map[string]*TableTemplateMetadata, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read table templates file: %w", err)
 	}
 
-	var tableTemplates map[string]*common.TableTemplateMetadata
+	var tableTemplates map[string]*TableTemplateMetadata
 	if err := json.Unmarshal(data, &tableTemplates); err != nil {
 		return nil, fmt.Errorf("parse table templates file: %w", err)
 	}

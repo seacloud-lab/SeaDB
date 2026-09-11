@@ -56,7 +56,9 @@ type Table struct {
 	FormatVersion       int       `json:"format_version"`
 	Id                  string    `json:"id"`
 	Name                string    `json:"name"`
+	TemplateBaseID      string    `json:"template_base_id,omitempty"`
 	TemplateTableID     string    `json:"template_table_id,omitempty"`
+	TemplateVersion     int64     `json:"template_version,omitempty"`
 	IsDeleted           bool      `json:"is_deleted"` // only accessed within basemanager
 	DeletedTime         time.Time `json:"del_time"`   // only accessed within basemanager
 
@@ -95,6 +97,11 @@ type Table struct {
 	pkCache *PKCache
 
 	rowMeta *sqltypes.KVRowMeta
+}
+
+// IsBoundTable returns true if this table references a template table.
+func (table *Table) IsBoundTable() bool {
+	return table.TemplateBaseID != "" && table.TemplateTableID != ""
 }
 
 type PKCache struct {
@@ -182,20 +189,21 @@ func (pkCache *PKCache) getPrimaryKey() (uint64, error) {
 
 // CreateTable creates a new table named tableName in base.
 func (base *Base) CreateTable(tableName string) (string, error) {
-	return base.CreateTableWithColumns(tableName, "", nil)
+	return base.CreateTableWithColumns(tableName, nil, nil)
 }
 
 // CreateTableFromTemplate creates a local table whose shared column metadata
-// is sourced from a table in this base's configured template.
-func (base *Base) CreateTableFromTemplate(ctx context.Context, tableName, templateTableName string) (string, error) {
-	if base.TemplateBase == nil {
+// is sourced from a table in the specified template base.
+func (base *Base) CreateTableFromTemplate(ctx context.Context, tableName, templateBaseID, templateTableName string) (string, error) {
+	if templateBaseID == "" || templateTableName == "" {
 		return "", ErrTemplateTableNotAvailable
 	}
-	if templateTableName == "" {
-		return "", ErrTemplateTableNotAvailable
+	templateBase, err := base.getTemplateBase(templateBaseID)
+	if err != nil {
+		return "", fmt.Errorf("failed to open template base %s: %w", templateBaseID, err)
 	}
 
-	templateTable, err := base.TemplateBase.GetTableByName(templateTableName, false, nil)
+	templateTable, err := templateBase.GetTableByName(templateTableName, false, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return "", ErrTemplateTableNotAvailable
@@ -203,12 +211,12 @@ func (base *Base) CreateTableFromTemplate(ctx context.Context, tableName, templa
 		return "", err
 	}
 
-	tableID, err := base.CreateTableWithColumns(tableName, templateTable.Id, nil)
+	tableID, err := base.CreateTableWithColumns(tableName, templateTable, nil)
 	if err != nil {
 		return "", err
 	}
 
-	_, err = base.UpgradeBaseFromTemplate(ctx)
+	_, err = base.UpgradeTableFromTemplate(ctx, tableID, templateTable.TemplateVersion)
 	if err != nil {
 		log.Errorf("failed to upgrade table %s in base %s", tableName, base.ID)
 	}
@@ -218,7 +226,7 @@ func (base *Base) CreateTableFromTemplate(ctx context.Context, tableName, templa
 
 // CreateTableWithColumns creates a table and its initial columns atomically.
 // Empty columns create a table with only built-in columns.
-func (base *Base) CreateTableWithColumns(tableName, templateTableID string, columns []*sqltypes.Column) (string, error) {
+func (base *Base) CreateTableWithColumns(tableName string, templateTable *Table, columns []*sqltypes.Column) (string, error) {
 	_, err := base.GetTableByName(tableName, false, nil)
 	if err == nil {
 		return "", ErrTableExist
@@ -247,7 +255,10 @@ func (base *Base) CreateTableWithColumns(tableName, templateTableID string, colu
 		return "", err
 	}
 
-	table.TemplateTableID = templateTableID
+	if templateTable != nil {
+		table.TemplateBaseID = templateTable.Base.ID
+		table.TemplateTableID = templateTable.Id
+	}
 
 	// Assign a unique key to each column and reject duplicate names before
 	// anything is persisted.
@@ -382,6 +393,11 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	batch := table.Base.NewBatch()
 	defer batch.Close()
 
+	if table.Base.IsTemplate() {
+		// Metadata changes on a template table must increment its version.
+		table.TemplateVersion++
+	}
+
 	key := append([]byte{tableKeyFlag}, []byte(table.Id)...)
 
 	value, err := sonic.Marshal(table)
@@ -390,7 +406,7 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 	}
 	batch.Set(key, value)
 
-	if table.TemplateTableID == "" && saveRowSchema {
+	if !table.IsBoundTable() && saveRowSchema {
 		buf := make([]byte, 8)
 		binary.BigEndian.PutUint64(buf, table.rowSchema.NextFieldNumber)
 		key := new(bytes.Buffer)
@@ -417,14 +433,6 @@ func (table *Table) SaveMetadata(saveRowSchema bool) error {
 
 	if err := batch.Commit(); err != nil {
 		return fmt.Errorf("failed to update table: %w", err)
-	}
-
-	if table.Base.IsTemplate() {
-		// Metadata changes on a template base must increment its version.
-		err := table.Base.kv.BumpTemplateVersion()
-		if err != nil {
-			return fmt.Errorf("failed to bump template version: %w", err)
-		}
 	}
 
 	return nil
@@ -649,7 +657,7 @@ func initializeTable(base *Base, table *Table, data []byte, tx kv.Txn) error {
 
 	table.initialzePrimaryKeyIndex()
 
-	if table.TemplateTableID == "" {
+	if !table.IsBoundTable() {
 		err = table.loadRowSchema(tx)
 		if err != nil {
 			return fmt.Errorf("failed to load table %s row schema: %w", table.Id, err)
@@ -760,7 +768,7 @@ func (table *Table) initializeColumns() error {
 		table.AddColumns([]*sqltypes.Column{pkColumn}, false)
 	}
 
-	if table.TemplateTableID == "" {
+	if !table.IsBoundTable() {
 		for _, index := range table.Indexes {
 			index.columns = nil
 			for _, key := range index.ColumnKeys {
@@ -1062,14 +1070,15 @@ func (base *Base) GetTables(tx kv.Txn) ([]*Table, error) {
 // applyTemplateMetadata overlays a bound table's shared metadata while
 // retaining its local identity, data, indexes, and column data overrides.
 func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
-	if table.TemplateTableID == "" {
+	if !table.IsBoundTable() {
 		return table, nil
 	}
-	if base.TemplateBase == nil {
+	templateBase, err := base.getTemplateBase(table.TemplateBaseID)
+	if err != nil {
 		return nil, ErrTemplateTableNotAvailable
 	}
 
-	templateTable, err := base.TemplateBase.GetTableByID(table.TemplateTableID, false, nil)
+	templateTable, err := templateBase.GetTableByID(table.TemplateTableID, false, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return nil, ErrTemplateTableNotAvailable
@@ -1643,6 +1652,26 @@ func (table *Table) replaceRow(newPK uint64, newRow sqltypes.Row, wtx kv.WTX) (s
 		}
 		return nil, item, nil
 	}
+}
+
+func (table *Table) SetTemplateVersion(version int64) error {
+	meta := table.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
+	}
+
+	t.TemplateVersion = version
+
+	err = t.SaveMetadata(false)
+	if err != nil {
+		return err
+	}
+
+	return nil
 }
 
 /*

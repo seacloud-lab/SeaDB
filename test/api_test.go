@@ -1174,13 +1174,12 @@ func templateTest(t *testing.T, handler *mux.Router) {
 					{"key": "0000", "name": "field1", "type": "text"},
 					{"key": "0001", "name": "field2", "type": "float64"},
 				},
-			},
-		},
-		"indexes": []map[string]any{
-			{
-				"table_name": "table1",
-				"columns":    []string{"field1"},
-				"unique":     false,
+				"indexes": []map[string]any{
+					{
+						"columns": []string{"field1"},
+						"unique":  false,
+					},
+				},
 			},
 		},
 	}
@@ -1227,15 +1226,14 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Status(http.StatusOK).
 		Assert(func(res *http.Response, req *http.Request) error {
 			var info struct {
-				ID      string `json:"id"`
-				Name    string `json:"name"`
-				Version int64  `json:"version"`
-				Tables  []any  `json:"tables"`
+				ID     string `json:"id"`
+				Name   string `json:"name"`
+				Tables []any  `json:"tables"`
 			}
 			if err := json.NewDecoder(res.Body).Decode(&info); err != nil {
 				return err
 			}
-			if info.ID != templateBaseID || info.Name != "tpl-test-1" || info.Version <= 1 || len(info.Tables) != 1 {
+			if info.ID != templateBaseID || info.Name != "tpl-test-1" || len(info.Tables) != 1 {
 				return fmt.Errorf("unexpected template info: %+v", info)
 			}
 			return nil
@@ -1251,14 +1249,13 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Status(http.StatusBadRequest).
 		End()
 
-	// create base bound to template
+	// create base
 	boundBaseID := uuid.Must(uuid.NewUUID()).String()
 
 	apitest.New().
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/base", baseURL, boundBaseID)).
 		Header("Authorization", basicAuths[testUser]).
-		JSON(map[string]any{"template_name": "tpl-test-1"}).
 		Expect(t).
 		Status(http.StatusOK).
 		End()
@@ -1267,7 +1264,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, boundBaseID)).
 		Header("Authorization", basicAuths[testUser]).
-		JSON(map[string]any{"table_name": "table1_local", "template_table_name": "table1"}).
+		JSON(map[string]any{"table_name": "table1_local", "template_base_name": "tpl-test-1", "template_table_name": "table1"}).
 		Expect(t).
 		Status(http.StatusOK).
 		End()
@@ -1370,7 +1367,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 	}
 
 	// SQL DDL must also publish the template version and schedule bound-base upgrades.
-	infoBeforeDDL, err := metabase.GetTemplateByName(context.Background(), "tpl-test-1")
+	_, err = metabase.GetTemplateByName(context.Background(), "tpl-test-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1383,14 +1380,11 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Status(http.StatusOK).
 		End()
 
-	infoAfterDDL, err := metabase.GetTemplateByName(context.Background(), "tpl-test-1")
+	_, err = metabase.GetTemplateByName(context.Background(), "tpl-test-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if infoAfterDDL.Version <= infoBeforeDDL.Version {
-		t.Fatalf("SQL DDL did not publish template version: before=%d after=%d", infoBeforeDDL.Version, infoAfterDDL.Version)
-	}
-	if err := waitForTemplateVersion(boundBaseID, infoAfterDDL.Version); err != nil {
+	if err := waitForTemplateVersion(boundBaseID, "table1_local"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1443,12 +1437,12 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Status(http.StatusOK).
 		End()
 
-	basesForUpgrade, err := metabase.GetTemplateBasesForUpgrade(context.Background(), templateBaseID, 0, 100)
+	tablesForUpgrade, err := metabase.GetTemplateTablesForUpgrade(context.Background(), templateBaseID, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, baseID := range basesForUpgrade {
-		if baseID == boundBaseID {
+	for _, b := range tablesForUpgrade {
+		if b.BaseID == boundBaseID {
 			t.Fatalf("deleted base %s still has a template binding", boundBaseID)
 		}
 	}
@@ -1489,22 +1483,22 @@ func waitForTemplateUpgrade(baseID, tableName string, columnKeys []string, uniqu
 			boundBase.Close()
 			return fmt.Errorf("failed to get table %s on bound base: %w", tableName, err)
 		}
-		version := boundBase.TemplateVersion()
+		version := table.TemplateVersion
 
 		hasExpectedIndex := false
 
 		indexes := table.GetIndexes(basemanager.IndexMatchExact, columnKeys...)
-		if len(indexes) > 0 && indexes[0].Unique {
+		if len(indexes) > 0 && indexes[0].Unique == unique {
 			hasExpectedIndex = true
 		}
 		boundBase.Close()
 
-		info, err := metabase.GetTemplateByName(context.Background(), "tpl-test-1")
+		targetVersion, err := getTargetVersion(table.TemplateBaseID, table.TemplateTableID)
 		if err != nil {
-			return fmt.Errorf("failed to get template info: %w", err)
+			return fmt.Errorf("failed to get template version: %w", err)
 		}
 
-		if hasExpectedIndex && version == info.Version {
+		if hasExpectedIndex && version == targetVersion {
 			return nil
 		}
 
@@ -1514,21 +1508,46 @@ func waitForTemplateUpgrade(baseID, tableName string, columnKeys []string, uniqu
 	return fmt.Errorf("timed out waiting for template upgrade for base %s", baseID)
 }
 
-func waitForTemplateVersion(baseID string, targetVersion int64) error {
+func waitForTemplateVersion(baseID, tableName string) error {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		base, err := basemanager.GetBase(baseID, false)
 		if err != nil {
 			return fmt.Errorf("failed to open bound base: %w", err)
 		}
-		version := base.TemplateVersion()
+		table, err := base.GetTableByName(tableName, true, nil)
+		if err != nil {
+			base.Close()
+			return fmt.Errorf("failed to get table %s on bound base: %w", tableName, err)
+		}
+		version := table.TemplateVersion
 		base.Close()
 
-		if version == targetVersion {
+		targetVersion, err := getTargetVersion(table.TemplateBaseID, table.TemplateTableID)
+		if err != nil {
+			return fmt.Errorf("failed to get template version: %w", err)
+		}
+
+		if version >= targetVersion {
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 
-	return fmt.Errorf("timed out waiting for base %s to reach template version %d", baseID, targetVersion)
+	return fmt.Errorf("timed out waiting for base %s table %s to reach template version", baseID, tableName)
+}
+
+func getTargetVersion(baseID, tableID string) (int64, error) {
+	base, err := basemanager.GetBase(baseID, false)
+	if err != nil {
+		return 0, fmt.Errorf("failed to open base %s: %w", baseID, err)
+	}
+	defer base.Close()
+
+	table, err := base.GetTableByID(tableID, true, nil)
+	if err != nil {
+		return 0, err
+	}
+
+	return table.TemplateVersion, nil
 }

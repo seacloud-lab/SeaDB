@@ -6,11 +6,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-
-	log "github.com/sirupsen/logrus"
 )
 
 func getTableByIdOrName(base *basemanager.Base, tableId, tableName string, skipCache bool) (*basemanager.Table, *appError) {
@@ -54,11 +51,6 @@ func getTableByIdOrName(base *basemanager.Base, tableId, tableName string, skipC
 
 func syncTemplateVersionAndScheduleUpgrade(ctx context.Context, base *basemanager.Base) {
 	if !base.IsTemplate() {
-		return
-	}
-
-	if err := metabase.UpdateTemplateVersion(context.Background(), base.ID, base.TemplateVersion()); err != nil {
-		log.Errorf("%v", err.Error())
 		return
 	}
 
