@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
@@ -113,7 +112,7 @@ func initDefaultTemplateBase() error {
 }
 
 func GetBaseIDByName(ctx context.Context, baseName string) (string, error) {
-	if strings.EqualFold(baseName, "template") {
+	if baseName == "template" {
 		return utils.DefaultTemplateBaseUUID, nil
 	}
 
@@ -187,7 +186,7 @@ func GetBaseNameByID(ctx context.Context, baseID string) (string, error) {
 }
 
 func AddBaseName(ctx context.Context, baseName, baseID string) error {
-	if strings.EqualFold(baseName, "template") {
+	if baseName == "template" {
 		return ErrReservedBaseName
 	}
 

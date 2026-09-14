@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"runtime/debug"
 	"sync/atomic"
 	"time"
@@ -135,22 +134,15 @@ func resolveBaseNameMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		baseName, err := url.PathUnescape(baseIDOrName)
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			w.Write([]byte(`{"error_message":"invalid base name"}`))
-			return
-		}
-
 		// Resolve base name to base ID
-		baseID, err := metabase.GetBaseIDByName(r.Context(), baseName)
+		baseID, err := metabase.GetBaseIDByName(r.Context(), baseIDOrName)
 		if err != nil {
 			if errors.Is(err, metabase.ErrBaseNameNotFound) {
 				w.WriteHeader(http.StatusNotFound)
 				w.Write([]byte(`{"error_message":"base not found"}`))
 				return
 			}
-			log.Errorf("failed to get base id by name %s: %v", baseName, err)
+			log.Errorf("failed to get base id by name %s: %v", baseIDOrName, err)
 			w.WriteHeader(http.StatusInternalServerError)
 			w.Write([]byte(`{"error_message":"internal server error"}`))
 			return

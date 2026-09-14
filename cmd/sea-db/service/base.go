@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
@@ -274,7 +273,7 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 	baseName := createReq.Name
 
 	if baseName != "" {
-		if strings.EqualFold(baseName, "template") {
+		if baseName == "template" {
 			return &appError{
 				Message: "template is a reserved name",
 				Code:    http.StatusBadRequest,
@@ -319,16 +318,18 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 			Code:    http.StatusInternalServerError,
 		}
 	}
-	defer kvBase.Close()
 
-	err = auth.BindBase(req.Context(), uuid, user.UserName)
-	if err != nil {
-		return &appError{
-			Error:   err,
-			Message: "internal server error",
-			Code:    http.StatusInternalServerError,
+	success := false
+	defer func() {
+		kvBase.Close()
+		if success {
+			return
 		}
-	}
+
+		if err := kv.Drop(uuid); err != nil {
+			log.Errorf("failed to remove base %s after creation failure: %v", uuid, err)
+		}
+	}()
 
 	if baseName != "" {
 		err = metabase.AddBaseName(req.Context(), baseName, uuid)
@@ -340,6 +341,17 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 			}
 		}
 	}
+
+	err = auth.BindBase(req.Context(), uuid, user.UserName)
+	if err != nil {
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	success = true
 
 	return nil
 }

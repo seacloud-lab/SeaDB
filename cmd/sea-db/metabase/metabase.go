@@ -43,7 +43,6 @@ func Init() error {
 
 		templateBase, err := bm.GetBase(utils.DefaultTemplateBaseUUID, false)
 		if err != nil {
-			base.Close()
 			log.Warnf("failed to get default template base: %v", err)
 			return nil
 		}
