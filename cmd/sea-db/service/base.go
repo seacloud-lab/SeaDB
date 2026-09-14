@@ -344,6 +344,11 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 
 	err = auth.BindBase(req.Context(), uuid, user.UserName)
 	if err != nil {
+		if baseName != "" {
+			if err := metabase.RemoveBaseNameByID(req.Context(), uuid); err != nil {
+				log.Errorf("failed to delete base name by id %s: %v", uuid, err)
+			}
+		}
 		return &appError{
 			Error:   err,
 			Message: "internal server error",
