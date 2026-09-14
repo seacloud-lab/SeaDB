@@ -41,6 +41,14 @@ func Init() error {
 		}
 		kvMetaBase = base
 
+		templateBase, err := bm.GetBase(utils.DefaultTemplateBaseUUID, false)
+		if err != nil {
+			base.Close()
+			log.Warnf("failed to get default template base: %v", err)
+			return nil
+		}
+		templateBase.Close()
+
 		updateStatsCloser.AddRunning(1)
 		go updateStatsWorker()
 
@@ -62,6 +70,10 @@ func Init() error {
 		err = TemplateInit()
 		if err != nil {
 			return fmt.Errorf("failed to init template meta: %w", err)
+		}
+		err = BaseNameInit()
+		if err != nil {
+			return fmt.Errorf("failed to init base name meta: %w", err)
 		}
 
 		updateStatsCloser.AddRunning(1)
@@ -89,6 +101,10 @@ func SetupMetabase() error {
 	err = TemplateInit()
 	if err != nil {
 		return fmt.Errorf("failed to init template meta: %w", err)
+	}
+	err = BaseNameInit()
+	if err != nil {
+		return fmt.Errorf("failed to init base name meta: %w", err)
 	}
 
 	return nil

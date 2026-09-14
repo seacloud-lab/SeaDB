@@ -2,12 +2,15 @@ package service
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"sync/atomic"
 	"time"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/cluster"
+	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/utils"
 
@@ -115,5 +118,45 @@ func checkClusterMiddleware(next http.Handler) http.Handler {
 		log.Errorf("base not assigned: %v", baseID)
 		w.WriteHeader(http.StatusServiceUnavailable)
 		w.Write([]byte(`{"error_message":"base not assigned"}`))
+	})
+}
+
+func resolveBaseNameMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		baseIDOrName := mux.Vars(r)["dtable-uuid"]
+		if baseIDOrName == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// It is already a valid UUID
+		if uuid.Validate(baseIDOrName) == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		baseName, err := url.PathUnescape(baseIDOrName)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error_message":"invalid base name"}`))
+			return
+		}
+
+		// Resolve base name to base ID
+		baseID, err := metabase.GetBaseIDByName(r.Context(), baseName)
+		if err != nil {
+			if errors.Is(err, metabase.ErrBaseNameNotFound) {
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"error_message":"base not found"}`))
+				return
+			}
+			log.Errorf("failed to get base id by name %s: %v", baseName, err)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error_message":"internal server error"}`))
+			return
+		}
+
+		mux.Vars(r)["dtable-uuid"] = baseID
+		next.ServeHTTP(w, r)
 	})
 }

@@ -1,0 +1,259 @@
+package metabase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/seafileltd/sea-db/engine/sqltypes"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/kv"
+	"github.com/seafileltd/sea-db/utils"
+)
+
+var (
+	ErrBaseNameNotFound      = errors.New("base name not found")
+	ErrReservedBaseName      = errors.New("template is a reserved name")
+	ErrBaseNameAlreadyExists = errors.New("base name already exists")
+)
+
+var (
+	baseNameLock   sync.RWMutex
+	baseNamesCache = make(map[string]string)
+	baseIDsCache   = make(map[string]string)
+)
+
+func BaseNameInit() error {
+	for _, spec := range baseNameTableSpecs() {
+		table, err := kvMetaBase.GetTableByName(spec.name, false, nil)
+		if err != nil {
+			if !errors.Is(err, bm.ErrTableNotExist) {
+				return err
+			}
+			table, err = kvMetaBase.NewTable(spec.id, spec.name, 0)
+			if err != nil {
+				return err
+			}
+			if err := initTable(table, spec.columns, spec.indexes); err != nil {
+				return err
+			}
+			if _, err := kvMetaBase.GetTableByName(spec.name, true, nil); err != nil {
+				return err
+			}
+		}
+		if err := updateColumns(table, spec.columns); err != nil {
+			return err
+		}
+	}
+
+	if err := initDefaultTemplateBase(); err != nil {
+		return fmt.Errorf("failed to init default template: %w", err)
+	}
+
+	return nil
+}
+
+func baseNameTableSpecs() []metabaseTableSpec {
+	return []metabaseTableSpec{
+		{
+			id:   "0009",
+			name: "base_names",
+			columns: []*sqltypes.Column{
+				{Key: "0000", Name: "base_name", Type: "text"},
+				{Key: "0001", Name: "base_id", Type: "text"},
+			},
+			indexes: []metabaseIndexSpec{
+				{columns: []string{"base_name"}, unique: true},
+				{columns: []string{"base_id"}},
+			},
+		},
+	}
+}
+
+func initDefaultTemplateBase() error {
+	ctx := context.Background()
+
+	base, err := bm.GetBase(utils.DefaultTemplateBaseUUID, false)
+	if err != nil {
+		if errors.Is(err, bm.ErrBaseNotExist) {
+			tplInfo := &kv.TemplateInfo{
+				TemplateBaseName: "template",
+			}
+			newBase, err := bm.CreateBase(ctx, utils.DefaultTemplateBaseUUID, tplInfo)
+			if err != nil {
+				return fmt.Errorf("failed to create default template base: %w", err)
+			}
+			newBase.Close()
+		} else {
+			return fmt.Errorf("failed to get default template base: %w", err)
+		}
+	} else {
+		base.Close()
+	}
+
+	_, err = GetTemplateByName(ctx, "template")
+	if errors.Is(err, ErrTemplateNotFound) {
+		_, err = CreateTemplateMeta(ctx, utils.DefaultTemplateBaseUUID, "template")
+		if err != nil {
+			return fmt.Errorf("failed to create default template meta: %w", err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("failed to get default template meta: %w", err)
+	}
+
+	baseNameLock.Lock()
+	defer baseNameLock.Unlock()
+
+	baseNamesCache["template"] = utils.DefaultTemplateBaseUUID
+	baseIDsCache[utils.DefaultTemplateBaseUUID] = "template"
+
+	return nil
+}
+
+func GetBaseIDByName(ctx context.Context, baseName string) (string, error) {
+	if strings.EqualFold(baseName, "template") {
+		return utils.DefaultTemplateBaseUUID, nil
+	}
+
+	baseNameLock.RLock()
+	id, ok := baseNamesCache[baseName]
+	baseNameLock.RUnlock()
+	if ok {
+		return id, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	rows, err := Query(ctx, "SELECT base_id FROM base_names WHERE base_name = ?", baseName)
+	if err != nil {
+		return "", err
+	}
+	if len(rows) == 0 {
+		return "", ErrBaseNameNotFound
+	}
+
+	baseID, ok := rows[0]["base_id"].(string)
+	if !ok || baseID == "" {
+		return "", ErrBaseNameNotFound
+	}
+
+	baseNameLock.Lock()
+	defer baseNameLock.Unlock()
+
+	baseNamesCache[baseName] = baseID
+	baseIDsCache[baseID] = baseName
+
+	return baseID, nil
+}
+
+func GetBaseNameByID(ctx context.Context, baseID string) (string, error) {
+	if baseID == utils.DefaultTemplateBaseUUID {
+		return "template", nil
+	}
+
+	baseNameLock.RLock()
+	name, ok := baseIDsCache[baseID]
+	baseNameLock.RUnlock()
+	if ok {
+		return name, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	rows, err := Query(ctx, "SELECT base_name FROM base_names WHERE base_id = ?", baseID)
+	if err != nil {
+		return "", err
+	}
+	if len(rows) == 0 {
+		return "", ErrBaseNameNotFound
+	}
+
+	baseName, ok := rows[0]["base_name"].(string)
+	if !ok || baseName == "" {
+		return "", ErrBaseNameNotFound
+	}
+
+	baseNameLock.Lock()
+	defer baseNameLock.Unlock()
+
+	baseNamesCache[baseName] = baseID
+	baseIDsCache[baseID] = baseName
+
+	return baseName, nil
+}
+
+func AddBaseName(ctx context.Context, baseName, baseID string) error {
+	if strings.EqualFold(baseName, "template") {
+		return ErrReservedBaseName
+	}
+
+	if baseName == "" {
+		return errors.New("empty base name")
+	}
+	if baseID == "" {
+		return errors.New("empty base id")
+	}
+
+	baseNameLock.RLock()
+	if _, ok := baseNamesCache[baseName]; ok {
+		baseNameLock.RUnlock()
+		return ErrBaseNameAlreadyExists
+	}
+	baseNameLock.RUnlock()
+
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	if err := Insert(ctx, "INSERT INTO base_names (base_name, base_id) VALUES (?, ?)", baseName, baseID); err != nil {
+		return err
+	}
+
+	baseNameLock.Lock()
+	defer baseNameLock.Unlock()
+
+	baseNamesCache[baseName] = baseID
+	baseIDsCache[baseID] = baseName
+
+	return nil
+}
+
+func RemoveBaseNameByID(ctx context.Context, baseID string) error {
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	if err := Delete(ctx, "DELETE FROM base_names WHERE base_id = ?", baseID); err != nil {
+		return err
+	}
+
+	baseNameLock.Lock()
+	defer baseNameLock.Unlock()
+
+	name := baseIDsCache[baseID]
+	delete(baseIDsCache, baseID)
+	delete(baseNamesCache, name)
+
+	return nil
+}
+
+func UpdateBaseNameBaseID(ctx context.Context, baseID, newBaseID string) error {
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	if err := Update(ctx, "UPDATE base_names SET base_id = ? WHERE base_id = ?", newBaseID, baseID); err != nil {
+		return err
+	}
+
+	baseNameLock.Lock()
+	defer baseNameLock.Unlock()
+
+	name := baseIDsCache[baseID]
+	delete(baseIDsCache, baseID)
+	baseNamesCache[name] = newBaseID
+	baseIDsCache[newBaseID] = name
+
+	return nil
+}

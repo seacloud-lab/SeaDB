@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
@@ -211,6 +212,10 @@ func removeBaseLocal(ctx context.Context, rsp http.ResponseWriter, uuid string) 
 		log.Errorf("failed to remove template binding for base %s: %v", uuid, err)
 	}
 
+	if err := metabase.RemoveBaseNameByID(ctx, uuid); err != nil {
+		log.Errorf("failed to remove base name for base %s: %v", uuid, err)
+	}
+
 	err = metabase.RemoveBase(uuid)
 	if err != nil {
 		err := fmt.Errorf("failed to delete record for base %s in metabase: %w", uuid, err)
@@ -243,10 +248,55 @@ func removeBaseLocal(ctx context.Context, rsp http.ResponseWriter, uuid string) 
 	return nil
 }
 
+type CreateBaseRequest struct {
+	Name string `json:"name"`
+}
+
 func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 	uuid := mux.Vars(req)["dtable-uuid"]
-
 	user := req.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+
+	var createReq CreateBaseRequest
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+
+	if len(body) > 0 {
+		err = sonic.Unmarshal(body, &createReq)
+		if err != nil {
+			err = fmt.Errorf("failed to unmarshal json: %w", err)
+			return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+		}
+	}
+
+	baseName := createReq.Name
+
+	if baseName != "" {
+		if strings.EqualFold(baseName, "template") {
+			return &appError{
+				Message: "template is a reserved name",
+				Code:    http.StatusBadRequest,
+			}
+		}
+
+		existingID, err := metabase.GetBaseIDByName(req.Context(), baseName)
+		if err != nil && !errors.Is(err, metabase.ErrBaseNameNotFound) {
+			return &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
+		}
+
+		if existingID != "" {
+			return &appError{
+				Message: "base name already exists",
+				Code:    http.StatusBadRequest,
+			}
+		}
+	}
 
 	kvBase, err := bm.GetBase(uuid, false)
 	if err == nil {
@@ -277,6 +327,17 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 			Error:   err,
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	if baseName != "" {
+		err = metabase.AddBaseName(req.Context(), baseName, uuid)
+		if err != nil {
+			return &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
 		}
 	}
 
@@ -485,6 +546,15 @@ func updateBaseIDCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	if err := metabase.UpdateTableTemplateBindingBaseID(r.Context(), uuid, req.NewBaseID); err != nil {
 		err := fmt.Errorf("base id was updated from %s to %s, but failed to update template binding metadata: %w", uuid, req.NewBaseID, err)
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	if err := metabase.UpdateBaseNameBaseID(r.Context(), uuid, req.NewBaseID); err != nil {
+		err := fmt.Errorf("base id was updated from %s to %s, but failed to update base name metadata: %w", uuid, req.NewBaseID, err)
 		return &appError{
 			Error:   err,
 			Message: "internal server error",

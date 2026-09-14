@@ -48,7 +48,7 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 
 	if req.TemplateBaseName == "" && req.TemplateTableName != "" {
-		return &appError{Message: "empty template name", Code: http.StatusBadRequest}
+		req.TemplateBaseName = "template"
 	}
 
 	if req.TemplateBaseName != "" && req.TemplateTableName == "" {

@@ -221,14 +221,14 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func NewHTTPRouter() *mux.Router {
 	r := mux.NewRouter()
 
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/query{stash:\/?}`).Handler(newAppHandler("EXEC SQL", queryBaseCB))
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/rows{stash:\/?}`).Handler(newAppHandler("INSERT ROWS", insertRowsCB))
-	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/rows{stash:\/?}`).Handler(newAppHandler("UPDATE ROWS", updateRowsCB))
-	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/rows{stash:\/?}`).Handler(newAppHandler("DELETE ROWS", deleteRowsCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/query{stash:\/?}`).Handler(newAppHandler("EXEC SQL", queryBaseCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/rows{stash:\/?}`).Handler(newAppHandler("INSERT ROWS", insertRowsCB))
+	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[^/]+}/rows{stash:\/?}`).Handler(newAppHandler("UPDATE ROWS", updateRowsCB))
+	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[^/]+}/rows{stash:\/?}`).Handler(newAppHandler("DELETE ROWS", deleteRowsCB))
 	r.Methods("POST").Path(`/api/v1/query-multi-bases{stash:\/?}`).Handler(newAppHandler("QUERY MULTI BASE", queryMultiBasesCB))
 
 	// for transaction APIs
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/begin{stash:\/?}`).Handler(newAppHandler("BEGIN TXN", beginTxnCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/txn/begin{stash:\/?}`).Handler(newAppHandler("BEGIN TXN", beginTxnCB))
 	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/exec{stash:\/?}`).Handler(newAppHandler("EXEC SQL", execTxnCB))
 	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/commit{stash:\/?}`).Handler(newAppHandler("COMMIT TXN", commitTxnCB))
 	r.Methods("POST").Path(`/api/v1/{txn-id:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/txn/rollback{stash:\/?}`).Handler(newAppHandler("ROLLBACK TXN", rollBackTxnCB))
@@ -237,32 +237,32 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("GET").Path(`/api/v1/stats{stash:\/?}`).Handler(newReadOnlyAppHandler("GET TOTAL STATS", statsCB))
 	r.Methods("GET").Path(`/api/v1/bases{stash:\/?}`).Handler(newReadOnlyAppHandler("LIST BASE STATS", statsBaseCB))
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base{stash:\/?}`).Handler(newAppHandler("CREATE BASE", createBaseCB))
-	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base-info{stash:\/?}`).Handler(newReadOnlyAppHandler("GET BASE INFO", statsOneBaseCB))
-	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/metadata{stash:\/?}`).Handler(newReadOnlyAppHandler("GET BASE METADATA", getMetadataCB))
-	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base{stash:\/?}`).Handler(newAppHandler("DELETE BASE", deleteBaseCB))
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base/update-row-count{stash:\/?}`).Handler(newAppHandler("UPDATE BASE ROW COUNT", updateBaseRowCountCB))
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base/update-base-owner{stash:\/?}`).Handler(newAppHandler("UPDATE BASE OWNER", updateBaseOwnerCB))
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/base/update-base-id{stash:\/?}`).Handler(newAppHandler("UPDATE BASE ID", updateBaseIDCB))
+	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[^/]+}/base-info{stash:\/?}`).Handler(newReadOnlyAppHandler("GET BASE INFO", statsOneBaseCB))
+	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[^/]+}/metadata{stash:\/?}`).Handler(newReadOnlyAppHandler("GET BASE METADATA", getMetadataCB))
+	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[^/]+}/base{stash:\/?}`).Handler(newAppHandler("DELETE BASE", deleteBaseCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/base/update-row-count{stash:\/?}`).Handler(newAppHandler("UPDATE BASE ROW COUNT", updateBaseRowCountCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/base/update-base-owner{stash:\/?}`).Handler(newAppHandler("UPDATE BASE OWNER", updateBaseOwnerCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/base/update-base-id{stash:\/?}`).Handler(newAppHandler("UPDATE BASE ID", updateBaseIDCB))
 
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/tables{stash:\/?}`).Handler(newAppHandler("CREATE TABLE", createTableCB))
-	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/tables{stash:\/?}`).Handler(newAppHandler("DELETE TABLE", deleteTableCB))
-	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/tables{stash:\/?}`).Handler(newAppHandler("UPDATE TABLE", updateTableCB))
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/tables/update-row-count{stash:\/?}`).Handler(newAppHandler("UPDATE TABLE ROW COUNT", updateRowCountCB))
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/columns{stash:\/?}`).Handler(newAppHandler("CREATE COLUMN", createColumnCB))
-	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/columns{stash:\/?}`).Handler(newAppHandler("DELETE COLUMN", deleteColumnCB))
-	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/columns{stash:\/?}`).Handler(newAppHandler("UPDATE COLUMN", updateColumnCB))
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/columns/copy{stash:\/?}`).Handler(newAppHandler("COPY COLUMN", copyColumnCB))
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/column-options{stash:\/?}`).Handler(newAppHandler("CREATE COLUMN OPTION", createColumnOptionCB))
-	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/column-options{stash:\/?}`).Handler(newAppHandler("DELETE COLUMN OPTION", deleteColumnOptionCB))
-	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/column-options{stash:\/?}`).Handler(newAppHandler("UPDATE COLUMN OPTION", updateColumnOptionCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/tables{stash:\/?}`).Handler(newAppHandler("CREATE TABLE", createTableCB))
+	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[^/]+}/tables{stash:\/?}`).Handler(newAppHandler("DELETE TABLE", deleteTableCB))
+	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[^/]+}/tables{stash:\/?}`).Handler(newAppHandler("UPDATE TABLE", updateTableCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/tables/update-row-count{stash:\/?}`).Handler(newAppHandler("UPDATE TABLE ROW COUNT", updateRowCountCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/columns{stash:\/?}`).Handler(newAppHandler("CREATE COLUMN", createColumnCB))
+	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[^/]+}/columns{stash:\/?}`).Handler(newAppHandler("DELETE COLUMN", deleteColumnCB))
+	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[^/]+}/columns{stash:\/?}`).Handler(newAppHandler("UPDATE COLUMN", updateColumnCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/columns/copy{stash:\/?}`).Handler(newAppHandler("COPY COLUMN", copyColumnCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/column-options{stash:\/?}`).Handler(newAppHandler("CREATE COLUMN OPTION", createColumnOptionCB))
+	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[^/]+}/column-options{stash:\/?}`).Handler(newAppHandler("DELETE COLUMN OPTION", deleteColumnOptionCB))
+	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[^/]+}/column-options{stash:\/?}`).Handler(newAppHandler("UPDATE COLUMN OPTION", updateColumnOptionCB))
 
 	r.Methods("Get").Path(`/api/v1/requests{stash:\/?}`).Handler(newReadOnlyAppHandler("REQUEST INFO", requestInfoCB))
 	r.Methods("POST").Path(`/api/v1/stop-requests{stash:\/?}`).Handler(newAppHandler("STOP REQUESTS", stopRequestsCB))
 
-	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/index/task{stash:\/?}`).Handler(newReadOnlyAppHandler("QUERY ADD INDEX TASK", queryAddIndexTaskCB))
-	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/index/tasks{stash:\/?}`).Handler(newReadOnlyAppHandler("LIST ALL INDEX TASKS", listAllIndexTaskCB))
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/index{stash:\/?}`).Handler(newAppHandler("ADD INDEX", addIndexCB))
-	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/index{stash:\/?}`).Handler(newAppHandler("DELETE INDEX", deleteIndexCB))
+	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[^/]+}/index/task{stash:\/?}`).Handler(newReadOnlyAppHandler("QUERY ADD INDEX TASK", queryAddIndexTaskCB))
+	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[^/]+}/index/tasks{stash:\/?}`).Handler(newReadOnlyAppHandler("LIST ALL INDEX TASKS", listAllIndexTaskCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/index{stash:\/?}`).Handler(newAppHandler("ADD INDEX", addIndexCB))
+	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[^/]+}/index{stash:\/?}`).Handler(newAppHandler("DELETE INDEX", deleteIndexCB))
 
 	r.Methods("Get").Path(`/api/v1/metrics{stash:\/?}`).Handler(newReadOnlyAppHandler("METRICS", metricsCB))
 
@@ -279,7 +279,7 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("GET").Path(`/api/v1/users/api_keys{stash:\/?}`).Handler(newAppHandler("GET API KEYS", getAPIKeysCB))
 
 	// jwt token
-	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/jwt-token{stash:\/?}`).Handler(newAppHandler("GET JWT TOKEN", getJWTTokenCB))
+	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/jwt-token{stash:\/?}`).Handler(newAppHandler("GET JWT TOKEN", getJWTTokenCB))
 
 	// template management
 	r.Methods("POST").Path(`/api/v1/templates{stash:\/?}`).Handler(newAppHandler("CREATE TEMPLATE", createTemplateCB))
@@ -288,7 +288,7 @@ func NewHTTPRouter() *mux.Router {
 
 	// base import and export
 	r.Methods("POST").Path(`/api/v1/import{stash:\/?}`).Handler(newAppHandler("IMPORT BASE", importBaseCB))
-	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[\da-z]{8}-[\da-z]{4}-[\da-z]{4}-[\da-z]{4}-[\da-z]{12}}/export{stash:\/?}`).Handler(newReadOnlyAppHandler("EXPORT BASE", exportBaseCB))
+	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[^/]+}/export{stash:\/?}`).Handler(newReadOnlyAppHandler("EXPORT BASE", exportBaseCB))
 
 	r.Path(`/ping{stash:\/?}`).Handler(newAppHandler("PING", pingCB))
 
@@ -299,7 +299,7 @@ func NewHTTPRouter() *mux.Router {
 		r.Use(qpmLimitMiddleware)
 	}
 
-	r.Use(setHeaderMiddleware, reqIDMiddleware, checkClusterMiddleware)
+	r.Use(setHeaderMiddleware, reqIDMiddleware, resolveBaseNameMiddleware, checkClusterMiddleware)
 
 	utils.RegisterProf(option.Profile.EnableProfiling, option.Profile.ProfPassword, r)
 

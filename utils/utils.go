@@ -18,6 +18,7 @@ import (
 )
 
 var MetabaseUUID = "f5a24a4e-a5bf-463a-b878-13b0a3a509c8"
+var DefaultTemplateBaseUUID = "F430619F-DB79-4D13-B5CD-15A3E04F068E"
 
 // ParseTime convert timeStr into time struct.
 // The time string should be in "2020-08-09 12:00:01" format or "2019-10-12T07:20:50.52Z" format.

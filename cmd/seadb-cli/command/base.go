@@ -58,6 +58,7 @@ func newBaseCommand(options *ConnectionOptions, input io.Reader, output io.Write
 }
 
 func newBaseCreateCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
+	var baseName string
 	command := &cobra.Command{
 		Use:               "create",
 		Short:             "Create a SeaDB base",
@@ -68,9 +69,10 @@ func newBaseCreateCommand(options *ConnectionOptions, output io.Writer) *cobra.C
 			if err != nil {
 				return err
 			}
-			return runBaseCreate(command.Context(), output, timeout)
+			return runBaseCreate(command.Context(), output, baseName, timeout)
 		},
 	}
+	command.Flags().StringVarP(&baseName, "name", "n", "", "base name")
 	AddTimeoutOption(command, options)
 	return command
 }
@@ -233,9 +235,17 @@ func newBaseSetIDCommand(options *ConnectionOptions, output io.Writer) *cobra.Co
 	return command
 }
 
-func runBaseCreate(ctx context.Context, output io.Writer, timeout *time.Duration) error {
+func runBaseCreate(ctx context.Context, output io.Writer, baseName string, timeout *time.Duration) error {
 	baseID := uuid.New().String()
 	return runBaseClient(timeout, func(client *api.Client) error {
+		if baseName != "" {
+			err := client.CreateBaseWithName(ctx, baseID, baseName)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(output, baseID)
+			return err
+		}
 		if err := client.CreateBase(ctx, baseID); err != nil {
 			return err
 		}
