@@ -148,6 +148,7 @@ func TestSQLQueryAPI(t *testing.T) {
 
 func TestBaseManagementAPI(t *testing.T) {
 	const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
+	const newBaseID = "a1b2c3d4-e5f6-4a1b-8c2d-3e4f5a6b7c8d"
 
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") != "ApiKey encoded-key" {
@@ -193,6 +194,21 @@ func TestBaseManagementAPI(t *testing.T) {
 				response.Write([]byte(`{"success":false}`))
 			default:
 				t.Fatalf("unexpected owner request: %+v", body)
+			}
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/"+baseID+"/base/update-base-id":
+			body := struct {
+				NewBaseID string `json:"base_id"`
+			}{}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			switch body.NewBaseID {
+			case newBaseID:
+				response.Write([]byte(`{"success":true}`))
+			case "rejected":
+				response.Write([]byte(`{"success":false}`))
+			default:
+				t.Fatalf("unexpected base id request: %+v", body)
 			}
 		default:
 			http.NotFound(response, request)
@@ -248,6 +264,12 @@ func TestBaseManagementAPI(t *testing.T) {
 	}
 	if err := client.SetBaseOwner(context.Background(), baseID, "rejected"); err == nil {
 		t.Fatal("expected unsuccessful owner response to fail")
+	}
+	if err := client.SetBaseID(context.Background(), baseID, newBaseID); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetBaseID(context.Background(), baseID, "rejected"); err == nil {
+		t.Fatal("expected unsuccessful set base id response to fail")
 	}
 	if err := client.DeleteBase(context.Background(), baseID); err != nil {
 		t.Fatal(err)
@@ -406,5 +428,18 @@ func TestInvalidAPIKeyError(t *testing.T) {
 	err = api.DeleteAPIKey(context.Background(), client)
 	if !api.IsInvalidAPIKey(err) {
 		t.Fatalf("expected invalid API key error, got %v", err)
+	}
+}
+
+func TestNewClientWithoutTimeout(t *testing.T) {
+	client, err := api.NewClientWithoutTimeout("http://127.0.0.1:8080")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client == nil {
+		t.Fatal("expected non-nil client")
+	}
+	if _, err := api.NewClientWithoutTimeout("ftp://seadb.example.com"); err == nil {
+		t.Fatal("expected unsupported server scheme to be rejected")
 	}
 }

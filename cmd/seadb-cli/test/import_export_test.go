@@ -67,7 +67,7 @@ func TestExportCommand(t *testing.T) {
 
 func TestImportCommand(t *testing.T) {
 	const newBaseID = "f4c9b7a3-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
-	const dumpBody = `{"metadata":{"base_id":"source-base","export_template_name":"template1","import_template_name":"","tables":[{"name":"Table1","template_table_name":"template_table1","columns":[],"indexes":[]}]}}` + "\n" +
+	const dumpBody = `{"metadata":{"base_id":"source-base","tables":[{"name":"Table1","export_template_base_name":"template1","template_table_name":"template_table1","columns":[],"indexes":[]}]}}` + "\n" +
 		`{"table":"Table1"}` + "\n" +
 		`{"row":{"_pk":1,"name":"Alice"}}` + "\n" +
 		`{"done":true}` + "\n"
@@ -85,12 +85,6 @@ func TestImportCommand(t *testing.T) {
 			wantTableTmpl:          "template_table1",
 		},
 		{
-			name:                   "set matching template name",
-			extraArgs:              []string{"--template-name", "template1"},
-			wantImportTemplateName: "template1",
-			wantTableTmpl:          "template_table1",
-		},
-		{
 			name:          "skip template",
 			extraArgs:     []string{"--skip-template"},
 			wantTableTmpl: "",
@@ -98,7 +92,7 @@ func TestImportCommand(t *testing.T) {
 		{
 			name:                   "table templates mapping",
 			extraArgs:              []string{"--table-templates"},
-			wantImportTemplateName: "template1",
+			wantImportTemplateName: "template2",
 			wantTableTmpl:          "template_table1",
 			wantMapping:            true,
 		},
@@ -109,7 +103,7 @@ func TestImportCommand(t *testing.T) {
 			dir := t.TempDir()
 
 			mappingPath := filepath.Join(dir, "templates.json")
-			if err := os.WriteFile(mappingPath, []byte(`{"Table1":{"name":"template_table1"}}`), 0o600); err != nil {
+			if err := os.WriteFile(mappingPath, []byte(`{"Table1":{"template_base_name":"template2","template_table_name":"template_table1"}}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
 
@@ -178,17 +172,14 @@ func TestImportCommand(t *testing.T) {
 
 			receivedMu.Lock()
 			defer receivedMu.Unlock()
-			if received.ImportTemplateName != test.wantImportTemplateName {
-				t.Fatalf("unexpected imported template name %q, want %q", received.ImportTemplateName, test.wantImportTemplateName)
-			}
 			if len(received.Tables) != 1 || received.Tables[0].TemplateTableName != test.wantTableTmpl {
 				t.Fatalf("unexpected table template %+v, want %q", received.Tables, test.wantTableTmpl)
 			}
-			if test.wantMapping && received.TableTemplates["Table1"].Name != "template_table1" {
-				t.Fatalf("unexpected table templates mapping %+v", received.TableTemplates)
+			if received.Tables[0].ImportTemplateBaseName != test.wantImportTemplateName {
+				t.Fatalf("unexpected table template %+v, want %q", received.Tables[0].ImportTemplateBaseName, test.wantImportTemplateName)
 			}
-			if !test.wantMapping && len(received.TableTemplates) != 0 {
-				t.Fatalf("unexpected table templates mapping %+v", received.TableTemplates)
+			if test.wantMapping && received.Tables[0].TemplateTableName != "template_table1" {
+				t.Fatalf("unexpected table templates mapping %+v", received.Tables[0].TemplateTableName)
 			}
 		})
 	}

@@ -27,6 +27,14 @@ type updateBaseOwnerResponse struct {
 	Success bool `json:"success"`
 }
 
+type updateBaseIDRequest struct {
+	NewBaseID string `json:"base_id"`
+}
+
+type updateBaseIDResponse struct {
+	Success bool `json:"success"`
+}
+
 // CreateBase creates a base with a caller-provided UUID.
 func (c *Client) CreateBase(ctx context.Context, baseID string) error {
 	path := fmt.Sprintf("/api/v1/%s/base", url.PathEscape(baseID))
@@ -125,4 +133,27 @@ func (c *Client) getRawJSON(ctx context.Context, path string) (json.RawMessage, 
 		return nil, err
 	}
 	return data, nil
+}
+
+// SetBaseID changes a base id.
+func (c *Client) SetBaseID(ctx context.Context, baseID, newBaseID string) error {
+	request := updateBaseIDRequest{
+		NewBaseID: newBaseID,
+	}
+	response := updateBaseIDResponse{}
+	path := fmt.Sprintf("/api/v1/%s/base/update-base-id", url.PathEscape(baseID))
+	if err := c.DoJSON(
+		ctx,
+		http.MethodPost,
+		path,
+		apiKeyAuthorization(c.Encoded),
+		request,
+		&response,
+	); err != nil {
+		return fmt.Errorf("set base %s id: %w", baseID, err)
+	}
+	if !response.Success {
+		return fmt.Errorf("set base %s id: unsuccessful response", baseID)
+	}
+	return nil
 }

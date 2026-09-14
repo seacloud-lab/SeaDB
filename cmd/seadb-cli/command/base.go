@@ -40,6 +40,7 @@ func newBaseCommand(input io.Reader, output io.Writer) *cobra.Command {
 		newBaseMetadataCommand(output),
 		newBaseDeleteCommand(input, output),
 		newBaseSetOwnerCommand(output),
+		newBaseSetIDCommand(output),
 	)
 	return command
 }
@@ -155,6 +156,30 @@ func newBaseSetOwnerCommand(output io.Writer) *cobra.Command {
 	}
 }
 
+func newBaseSetIDCommand(output io.Writer) *cobra.Command {
+	return &cobra.Command{
+		Use:               "set-id <uuid> <new-uuid>",
+		Short:             "Set a base id",
+		Args:              requireExactArgs(2),
+		ValidArgsFunction: cobra.NoFileCompletions,
+		RunE: func(command *cobra.Command, args []string) error {
+			baseID, err := parseBaseID(args[0])
+			if err != nil {
+				return err
+			}
+			newBaseID, err := parseBaseID(args[1])
+			if err != nil {
+				return err
+			}
+
+			if baseID == newBaseID {
+				return NewUsageError(errors.New("new base id must be different from current base id"))
+			}
+			return runBaseSetID(command.Context(), output, baseID, newBaseID)
+		},
+	}
+}
+
 func runBaseCreate(ctx context.Context, output io.Writer) error {
 	baseID := uuid.New().String()
 	return runClient(func(client *api.Client) error {
@@ -219,6 +244,15 @@ func runBaseSetOwner(ctx context.Context, output io.Writer, baseID string, usern
 			return err
 		}
 		return writeStatus(output, "OK: base owner updated")
+	})
+}
+
+func runBaseSetID(ctx context.Context, output io.Writer, baseID string, newBaseID string) error {
+	return runClient(func(client *api.Client) error {
+		if err := client.SetBaseID(ctx, baseID, newBaseID); err != nil {
+			return err
+		}
+		return writeStatus(output, "OK: base id updated")
 	})
 }
 

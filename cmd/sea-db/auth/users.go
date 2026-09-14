@@ -208,3 +208,13 @@ func UpdateBaseOwner(ctx context.Context, baseID, username string) error {
 	authCache.DeleteBaseOwner(baseID)
 	return nil
 }
+
+func UpdateBaseID(ctx context.Context, baseID, newBaseID string) error {
+	if err := authStore.UpdateBaseID(ctx, baseID, newBaseID); err != nil {
+		return err
+	}
+
+	authCache.DeleteBaseOwner(baseID)
+	authCache.DeleteBaseOwner(newBaseID)
+	return nil
+}

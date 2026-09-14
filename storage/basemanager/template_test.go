@@ -17,7 +17,7 @@ func TestBoundTableReceivesTemplateIndexes(t *testing.T) {
 	defer kv.Drop(templateBaseID)
 	defer kv.Drop(boundBaseID)
 
-	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
+	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{TemplateBaseName: "template1"})
 	if err != nil {
 		t.Fatalf("failed to create template base: %v", err)
 	}
@@ -28,16 +28,13 @@ func TestBoundTableReceivesTemplateIndexes(t *testing.T) {
 	})
 	valueKey := templateTable.ColumnsByName["value"].Key
 
-	boundBase, err := CreateBase(ctx, boundBaseID, &kv.TemplateInfo{
-		TemplateBaseID:  templateBaseID,
-		TemplateVersion: templateBase.TemplateVersion(),
-	})
+	boundBase, err := CreateBase(ctx, boundBaseID, nil)
 	if err != nil {
 		t.Fatalf("failed to create bound base: %v", err)
 	}
 	defer boundBase.Close()
 
-	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_name", "template_table")
+	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_name", templateBaseID, "template_table")
 	if err != nil {
 		t.Fatalf("failed to create template-bound table: %v", err)
 	}
@@ -47,8 +44,13 @@ func TestBoundTableReceivesTemplateIndexes(t *testing.T) {
 		t.Fatalf("failed to create index on template table: %v", err)
 	}
 
+	templateTable, err = templateBase.GetTableByID(templateTable.Id, true, nil)
+	if err != nil {
+		t.Fatalf("failed to get template table: %v", err)
+	}
+
 	// Reconcile the bound base against the bumped template version.
-	if _, err := boundBase.UpgradeBaseFromTemplate(ctx); err != nil {
+	if _, err := boundBase.UpgradeTableFromTemplate(ctx, boundTableID, templateTable.TemplateVersion); err != nil {
 		t.Fatalf("failed to upgrade bound base from template: %v", err)
 	}
 
@@ -88,7 +90,7 @@ func TestBoundTableRemovesCustomColumnForDeletedTemplateColumn(t *testing.T) {
 	defer kv.Drop(templateBaseID)
 	defer kv.Drop(boundBaseID)
 
-	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
+	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{TemplateBaseName: "template1"})
 	if err != nil {
 		t.Fatalf("failed to create template base: %v", err)
 	}
@@ -101,16 +103,13 @@ func TestBoundTableRemovesCustomColumnForDeletedTemplateColumn(t *testing.T) {
 	valueKey := templateTable.ColumnsByName["value"].Key
 	statusKey := templateTable.ColumnsByName["status"].Key
 
-	boundBase, err := CreateBase(ctx, boundBaseID, &kv.TemplateInfo{
-		TemplateBaseID:  templateBaseID,
-		TemplateVersion: templateBase.TemplateVersion(),
-	})
+	boundBase, err := CreateBase(ctx, boundBaseID, nil)
 	if err != nil {
 		t.Fatalf("failed to create bound base: %v", err)
 	}
 	defer boundBase.Close()
 
-	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_name", "template_table")
+	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_name", templateBaseID, "template_table")
 	if err != nil {
 		t.Fatalf("failed to create template-bound table: %v", err)
 	}
@@ -131,7 +130,13 @@ func TestBoundTableRemovesCustomColumnForDeletedTemplateColumn(t *testing.T) {
 	if err := templateTable.DeleteColumn(statusKey, ""); err != nil {
 		t.Fatalf("failed to delete template column: %v", err)
 	}
-	if _, err := boundBase.UpgradeBaseFromTemplate(ctx); err != nil {
+
+	templateTable, err = templateBase.GetTableByID(templateTable.Id, true, nil)
+	if err != nil {
+		t.Fatalf("failed to get template table: %v", err)
+	}
+
+	if _, err := boundBase.UpgradeTableFromTemplate(ctx, boundTableID, templateTable.TemplateVersion); err != nil {
 		t.Fatalf("failed to upgrade bound base from template: %v", err)
 	}
 
@@ -156,7 +161,7 @@ func TestBoundBaseSupportsLocalAndTemplateBoundTables(t *testing.T) {
 	defer kv.Drop(templateBaseID)
 	defer kv.Drop(boundBaseID)
 
-	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
+	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{TemplateBaseName: "template1"})
 	if err != nil {
 		t.Fatalf("failed to create template base: %v", err)
 	}
@@ -166,16 +171,13 @@ func TestBoundBaseSupportsLocalAndTemplateBoundTables(t *testing.T) {
 		{Name: "value", Type: "single-select", Data: map[string]any{"options": []any{map[string]any{"id": "a", "name": "A"}}}},
 	})
 
-	boundBase, err := CreateBase(ctx, boundBaseID, &kv.TemplateInfo{
-		TemplateBaseID:  templateBaseID,
-		TemplateVersion: templateBase.TemplateVersion(),
-	})
+	boundBase, err := CreateBase(ctx, boundBaseID, nil)
 	if err != nil {
 		t.Fatalf("failed to create bound base: %v", err)
 	}
 	defer boundBase.Close()
 
-	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_name", "template_table")
+	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_name", templateBaseID, "template_table")
 	if err != nil {
 		t.Fatalf("failed to create template-bound table: %v", err)
 	}
@@ -183,7 +185,7 @@ func TestBoundBaseSupportsLocalAndTemplateBoundTables(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to load template-bound table: %v", err)
 	}
-	if boundTable.Id == templateTable.Id || boundTable.Name != "local_name" || boundTable.TemplateTableID != templateTable.Id {
+	if boundTable.Id == templateTable.Id || boundTable.Name != "local_name" || boundTable.TemplateTableID != templateTable.Id || boundTable.TemplateBaseID != templateBaseID {
 		t.Fatalf("unexpected template-bound table: %+v", boundTable)
 	}
 	if _, ok := boundTable.ColumnsByName["value"]; !ok {

@@ -12,6 +12,8 @@ import (
 	"github.com/seafileltd/sea-db/cmd/common"
 	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
+	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
+	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
@@ -25,8 +27,7 @@ import (
 const importBatchSize = 1000
 
 type importResponse struct {
-	BaseID       string `json:"base_id"`
-	TemplateName string `json:"template_name"`
+	BaseID string `json:"base_id"`
 }
 
 type importTable struct {
@@ -36,6 +37,33 @@ type importTable struct {
 }
 
 func importBaseCB(w http.ResponseWriter, r *http.Request) *appError {
+	task := &worker.ImportExportTask{
+		Error: make(chan *appError, 1),
+		Run: func() *appError {
+			return doImportBase(w, r)
+		},
+	}
+
+	if err := worker.EnqueueImportTask(task); err != nil {
+		if errors.Is(err, worker_pool.ErrQueueOverflow) {
+			return &appError{
+				Error:   err,
+				Message: "too many requests, please try again later",
+				Code:    http.StatusServiceUnavailable,
+			}
+		}
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	appErr := <-task.Error
+	return appErr
+}
+
+func doImportBase(w http.ResponseWriter, r *http.Request) *appError {
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), common.ImportExportContentType) {
@@ -82,33 +110,13 @@ func importBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 
-	res := encodeJSON(importResponse{BaseID: baseID, TemplateName: importMeta.Meta.ImportTemplateName})
+	res := encodeJSON(importResponse{BaseID: baseID})
 	w.Write(res)
 
 	return nil
 }
 
 func importBase(ctx context.Context, user *utils.UserInfo, metadata *common.BaseMetadata, scanner *bufio.Scanner) (string, *appError) {
-	var templateInfo *metabase.TemplateInfo
-	if metadata.ImportTemplateName != "" {
-		info, err := metabase.GetTemplateByName(ctx, metadata.ImportTemplateName)
-		if err != nil {
-			if errors.Is(err, metabase.ErrTemplateNotFound) {
-				return "", &appError{
-					Error:   err,
-					Message: "template not found",
-					Code:    http.StatusBadRequest,
-				}
-			}
-			return "", &appError{
-				Error:   err,
-				Message: "internal server error",
-				Code:    http.StatusInternalServerError,
-			}
-		}
-		templateInfo = info
-	}
-
 	baseID, err := newImportBaseID()
 	if err != nil {
 		return "", &appError{
@@ -119,7 +127,7 @@ func importBase(ctx context.Context, user *utils.UserInfo, metadata *common.Base
 	}
 
 	success := false
-	base, err := createImportBase(ctx, baseID, templateInfo)
+	base, err := bm.GetBase(baseID, true)
 	if err != nil {
 		return "", &appError{
 			Error:   err,
@@ -147,7 +155,7 @@ func importBase(ctx context.Context, user *utils.UserInfo, metadata *common.Base
 
 	importTables := make(map[string]*importTable, len(metadata.Tables))
 	for _, table := range metadata.Tables {
-		t, appErr := createImportTable(ctx, base, table, metadata.TableTemplates)
+		t, appErr := createImportTable(ctx, base, table)
 		if appErr != nil {
 			return "", appErr
 		}
@@ -190,35 +198,11 @@ func newImportBaseID() (string, error) {
 	}
 }
 
-func createImportBase(ctx context.Context, baseID string, info *metabase.TemplateInfo) (*bm.Base, error) {
-	if info == nil {
-		return bm.CreateBase(ctx, baseID, nil)
-	}
-
-	tplInfo := &kv.TemplateInfo{
-		TemplateBaseID:  info.ID,
-		TemplateName:    info.Name,
-		TemplateVersion: info.Version,
-	}
-	base, err := bm.CreateBase(ctx, baseID, tplInfo)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := metabase.BindBaseToTemplate(ctx, baseID, info); err != nil {
-		base.Close()
-		kv.Drop(baseID)
-		return nil, err
-	}
-
-	return base, nil
-}
-
 func dropBase(ctx context.Context, baseID string) error {
 	if err := kv.Drop(baseID); err != nil {
 		return err
 	}
-	if err := metabase.RemoveBaseTemplateBinding(ctx, baseID); err != nil {
+	if err := metabase.RemoveBaseTemplateBindings(ctx, baseID); err != nil {
 		return err
 	}
 
@@ -228,28 +212,51 @@ func dropBase(ctx context.Context, baseID string) error {
 	return nil
 }
 
-func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.TableMetadata, tableTemplates map[string]*common.TableTemplateMetadata) (*importTable, *appError) {
+func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.TableMetadata) (*importTable, *appError) {
+	templateName := tableMeta.ImportTemplateBaseName
 	templateTableName := tableMeta.TemplateTableName
-	var tableTemplateMeta *common.TableTemplateMetadata
-	if templateTableName == "" && tableTemplates != nil {
-		tableTemplateMeta = tableTemplates[tableMeta.Name]
-		if tableTemplateMeta != nil {
-			templateTableName = tableTemplateMeta.Name
-		}
-	}
 
 	t := &importTable{}
 
 	if templateTableName != "" {
-		if base.TemplateBase == nil {
-			msg := fmt.Sprintf("invalid request: table %s references template table %s but base has no template", tableMeta.Name, templateTableName)
+		var tplInfo *metabase.TemplateInfo
+		if templateName != "" {
+			info, err := metabase.GetTemplateByName(ctx, templateName)
+			if err != nil {
+				if errors.Is(err, metabase.ErrTemplateNotFound) {
+					return nil, &appError{
+						Message: fmt.Sprintf("template %s not found", templateName),
+						Code:    http.StatusBadRequest,
+					}
+				}
+				return nil, &appError{
+					Error:   err,
+					Message: "internal server error",
+					Code:    http.StatusInternalServerError,
+				}
+			}
+			tplInfo = info
+		}
+
+		if tplInfo == nil {
+			msg := fmt.Sprintf("invalid request: table %s references template table %s but no template specified", tableMeta.Name, templateTableName)
 			return nil, &appError{
 				Message: msg,
 				Code:    http.StatusBadRequest,
 			}
 		}
 
-		templateTable, err := base.TemplateBase.GetTableByName(templateTableName, false, nil)
+		templateBase, err := bm.GetBase(tplInfo.ID, false)
+		if err != nil {
+			return nil, &appError{
+				Error:   err,
+				Message: fmt.Sprintf("template base %s not found", tplInfo.ID),
+				Code:    http.StatusBadRequest,
+			}
+		}
+		defer templateBase.Close()
+
+		templateTable, err := templateBase.GetTableByName(templateTableName, false, nil)
 		if err != nil {
 			if errors.Is(err, bm.ErrTableNotExist) {
 				msg := fmt.Sprintf("template table %s not found", templateTableName)
@@ -264,7 +271,6 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 				Message: "internal server error",
 				Code:    http.StatusInternalServerError,
 			}
-
 		}
 
 		// verifyTableSchema applies to cases where the imported table was originally not using a template and is being converted to use a specified template.
@@ -272,7 +278,7 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 			return nil, &appError{Error: err, Message: err.Error(), Code: http.StatusBadRequest}
 		}
 
-		tableID, err := base.CreateTableFromTemplate(ctx, tableMeta.Name, templateTableName)
+		tableID, err := base.CreateTableFromTemplate(ctx, tableMeta.Name, tplInfo.ID, templateTableName)
 		if err != nil {
 			if errors.Is(err, bm.ErrTemplateTableNotAvailable) {
 				msg := fmt.Sprintf("template table %s not found", templateTableName)
@@ -298,7 +304,15 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 			}
 		}
 
-		customColumns, err := getCustomColumns(tableMeta, tableTemplateMeta)
+		if err := metabase.BindTableToTemplate(ctx, base.ID, tableID, tplInfo.ID, table.TemplateTableID); err != nil {
+			return nil, &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusInternalServerError,
+			}
+		}
+
+		customColumns, err := getCustomColumns(tableMeta)
 		if err != nil {
 			return nil, &appError{
 				Error:   err,
@@ -323,7 +337,7 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 	columns := make([]*sqltypes.Column, 0, len(tableMeta.Columns))
 	columns = append(columns, tableMeta.Columns...)
 
-	tableID, err := base.CreateTableWithColumns(tableMeta.Name, "", columns)
+	tableID, err := base.CreateTableWithColumns(tableMeta.Name, nil, columns)
 	if err != nil {
 		if errors.Is(err, bm.ErrTableExist) {
 			msg := fmt.Sprintf("table %s already exists", tableMeta.Name)
@@ -363,7 +377,7 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 	return t, nil
 }
 
-func getCustomColumns(tableMeta *common.TableMetadata, tableTemplateMeta *common.TableTemplateMetadata) ([]*sqltypes.Column, error) {
+func getCustomColumns(tableMeta *common.TableMetadata) ([]*sqltypes.Column, error) {
 	customColumnsByName := make(map[string]*sqltypes.Column)
 	columnsByName := make(map[string]*sqltypes.Column)
 	for _, col := range tableMeta.Columns {
@@ -376,17 +390,15 @@ func getCustomColumns(tableMeta *common.TableMetadata, tableTemplateMeta *common
 		columns = append(columns, col)
 	}
 
-	if tableTemplateMeta != nil {
-		for _, colName := range tableTemplateMeta.CustomColumns {
-			if _, ok := customColumnsByName[colName]; ok {
-				continue
-			}
-			col, ok := columnsByName[colName]
-			if !ok {
-				return nil, fmt.Errorf("no such column %s", colName)
-			}
-			columns = append(columns, col)
+	for _, colName := range tableMeta.CustomColumnNames {
+		if _, ok := customColumnsByName[colName]; ok {
+			continue
 		}
+		col, ok := columnsByName[colName]
+		if !ok {
+			return nil, fmt.Errorf("no such column %s", colName)
+		}
+		columns = append(columns, col)
 	}
 
 	return columns, nil

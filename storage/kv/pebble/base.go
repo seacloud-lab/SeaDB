@@ -255,6 +255,43 @@ func (base *KVBase) loadBaseInfo() error {
 	return nil
 }
 
+func (base *KVBase) UpdateBaseID(newBaseID string) error {
+	// Serialize with base creation to reserve the target ID until the rename commits.
+	createBaseLock.Lock()
+	defer createBaseLock.Unlock()
+
+	wtx, err := base.newWTX()
+	if err != nil {
+		return err
+	}
+	defer wtx.Close()
+
+	val, err := sonic.Marshal(base.info)
+	if err != nil {
+		return fmt.Errorf("failed to marshal base info: %w", err)
+	}
+
+	oldKey := makeBaseInfoKey(base.id)
+	newKey := makeBaseInfoKey(newBaseID)
+	_, found, err := wtx.get(newKey)
+	if err != nil {
+		return err
+	} else if found {
+		return driver.ErrBaseExists
+	}
+
+	wtx.set(newKey, val)
+	wtx.delete(oldKey)
+	wtx.set(makeBasePkeyKey(base.info.PKey), []byte(newBaseID))
+
+	err = wtx.Commit()
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
 func (base *KVBase) Size() (int64, error) {
 	lower, upper := makeBounds(base.makeDataKey(nil))
 	size, err := database.EstimateDiskUsage(lower, upper)
@@ -266,63 +303,4 @@ func (base *KVBase) Size() (int64, error) {
 
 func (base *KVBase) GetTemplateInfo() *driver.TemplateInfo {
 	return base.info.TplInfo
-}
-
-func (base *KVBase) SetTemplateVersion(version int64) error {
-	if base.info.TplInfo == nil {
-		return nil
-	}
-
-	wtx, err := base.newWTX()
-	if err != nil {
-		return err
-	}
-	defer wtx.Close()
-
-	oldVersion := base.info.TplInfo.TemplateVersion
-	base.info.TplInfo.TemplateVersion = version
-
-	val, err := sonic.Marshal(base.info)
-	if err != nil {
-		base.info.TplInfo.TemplateVersion = oldVersion
-		return fmt.Errorf("failed to marshal base info: %w", err)
-	}
-
-	wtx.set(makeBaseInfoKey(base.id), val)
-	err = wtx.Commit()
-	if err != nil {
-		base.info.TplInfo.TemplateVersion = oldVersion
-		return err
-	}
-
-	return nil
-}
-
-func (base *KVBase) BumpTemplateVersion() error {
-	if base.info.TplInfo == nil {
-		return nil
-	}
-
-	wtx, err := base.newWTX()
-	if err != nil {
-		return err
-	}
-	defer wtx.Close()
-
-	base.info.TplInfo.TemplateVersion++
-
-	val, err := sonic.Marshal(base.info)
-	if err != nil {
-		base.info.TplInfo.TemplateVersion--
-		return fmt.Errorf("failed to marshal base info: %w", err)
-	}
-
-	wtx.set(makeBaseInfoKey(base.id), val)
-	err = wtx.Commit()
-	if err != nil {
-		base.info.TplInfo.TemplateVersion--
-		return err
-	}
-
-	return nil
 }

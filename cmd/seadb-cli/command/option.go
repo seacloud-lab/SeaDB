@@ -58,8 +58,7 @@ func validateTimeoutOption(
 	return &timeout, nil
 }
 
-// LoadClient builds the authenticated API client for one command invocation.
-func LoadClient() (*api.Client, error) {
+func loadClient(withTimeout bool) (*api.Client, error) {
 	cfg, err := config.Active()
 	if err != nil {
 		return nil, err
@@ -71,11 +70,26 @@ func LoadClient() (*api.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read login credential: %w", err)
 	}
-	client, err := api.NewClient(cfg.Server, cfg.Timeout.Duration())
+	var client *api.Client
+	if withTimeout {
+		client, err = api.NewClient(cfg.Server, cfg.Timeout.Duration())
+	} else {
+		client, err = api.NewClientWithoutTimeout(cfg.Server)
+	}
 	if err != nil {
 		return nil, err
 	}
 	client.KeyID = cfg.KeyID
 	client.Encoded = encoded
 	return client, nil
+}
+
+// LoadClient builds the authenticated API client for one command invocation.
+func LoadClient() (*api.Client, error) {
+	return loadClient(true)
+}
+
+// LoadClientWithoutTimeout builds the authenticated API client without an HTTP timeout.
+func LoadClientWithoutTimeout() (*api.Client, error) {
+	return loadClient(false)
 }

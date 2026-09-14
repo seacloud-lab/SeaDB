@@ -241,6 +241,39 @@ func (base *KVBase) loadBaseInfo() error {
 	return nil
 }
 
+func (base *KVBase) UpdateBaseID(newBaseID string) error {
+	wtx, err := base.newWTX()
+	if err != nil {
+		return err
+	}
+	defer wtx.Close()
+
+	val, err := sonic.Marshal(base.info)
+	if err != nil {
+		return err
+	}
+
+	oldKey := makeBaseInfoKey(base.baseID)
+	newKey := makeBaseInfoKey(newBaseID)
+	_, found, err := wtx.get(fdb.Key(newKey))
+	if err != nil {
+		return err
+	} else if found {
+		return driver.ErrBaseExists
+	}
+
+	wtx.set(fdb.Key(newKey), val)
+	wtx.clear(fdb.Key(oldKey))
+	wtx.set(fdb.Key(makeBasePkeyKey(base.info.PKey)), []byte(newBaseID))
+
+	err = wtx.tx.Commit().Get()
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
 func (base *KVBase) Size() (int64, error) {
 	rtx, err := base.newRTX()
 	if err != nil {
@@ -257,65 +290,6 @@ func (base *KVBase) Size() (int64, error) {
 
 func (base *KVBase) GetTemplateInfo() *driver.TemplateInfo {
 	return base.info.TplInfo
-}
-
-func (base *KVBase) SetTemplateVersion(version int64) error {
-	if base.info.TplInfo == nil {
-		return nil
-	}
-
-	wtx, err := base.newWTX()
-	if err != nil {
-		return err
-	}
-	defer wtx.Close()
-
-	oldVersion := base.info.TplInfo.TemplateVersion
-	base.info.TplInfo.TemplateVersion = version
-
-	val, err := sonic.Marshal(base.info)
-	if err != nil {
-		base.info.TplInfo.TemplateVersion = oldVersion
-		return fmt.Errorf("failed to marshal base info: %w", err)
-	}
-
-	wtx.set(fdb.Key(makeBaseInfoKey(base.baseID)), val)
-	err = wtx.tx.Commit().Get()
-	if err != nil {
-		base.info.TplInfo.TemplateVersion = oldVersion
-		return err
-	}
-
-	return nil
-}
-
-func (base *KVBase) BumpTemplateVersion() error {
-	if base.info.TplInfo == nil {
-		return nil
-	}
-
-	wtx, err := base.newWTX()
-	if err != nil {
-		return err
-	}
-	defer wtx.Close()
-
-	base.info.TplInfo.TemplateVersion++
-
-	val, err := sonic.Marshal(base.info)
-	if err != nil {
-		base.info.TplInfo.TemplateVersion--
-		return fmt.Errorf("failed to marshal base info: %w", err)
-	}
-
-	wtx.set(fdb.Key(makeBaseInfoKey(base.baseID)), val)
-	err = wtx.tx.Commit().Get()
-	if err != nil {
-		base.info.TplInfo.TemplateVersion--
-		return err
-	}
-
-	return nil
 }
 
 func (base *KVBase) MaxVersion() (uint64, error) {

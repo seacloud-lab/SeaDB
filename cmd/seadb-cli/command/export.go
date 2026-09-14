@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/seafileltd/sea-db/cmd/seadb-cli/api"
 	"github.com/spf13/cobra"
 )
 
@@ -44,6 +43,11 @@ func newExportCommand(output io.Writer) *cobra.Command {
 }
 
 func runExport(ctx context.Context, output io.Writer, baseID string, outputDir string) error {
+	client, err := LoadClientWithoutTimeout()
+	if err != nil {
+		return err
+	}
+
 	if err := os.MkdirAll(outputDir, os.ModePerm); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
@@ -62,9 +66,7 @@ func runExport(ctx context.Context, output io.Writer, baseID string, outputDir s
 		}
 	}()
 
-	if err := runClient(func(client *api.Client) error {
-		return client.ExportBase(ctx, baseID, tFile)
-	}); err != nil {
+	if err := client.ExportBase(ctx, baseID, tFile); err != nil {
 		tFile.Close()
 		return err
 	}

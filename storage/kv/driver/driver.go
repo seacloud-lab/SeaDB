@@ -27,8 +27,6 @@ type KVBase interface {
 	Close()
 
 	GetTemplateInfo() *TemplateInfo
-	SetTemplateVersion(int64) error
-	BumpTemplateVersion() error
 
 	NewRTX() (RTX, error)
 	NewWTX() (WTX, error)
@@ -37,6 +35,8 @@ type KVBase interface {
 
 	Add([]byte, int64) error
 	Size() (int64, error)
+
+	UpdateBaseID(newBaseID string) error
 }
 
 type RTX interface {
@@ -84,8 +84,5 @@ type BaseInfo struct {
 }
 
 type TemplateInfo struct {
-	TemplateBaseID  string `json:"template_base_id"`
-	TemplateName    string `json:"template_name"`
-	TemplateVersion int64  `json:"template_version"`
-	IsTemplate      bool   `json:"is_template"`
+	TemplateBaseName string `json:"template_base_name"`
 }
