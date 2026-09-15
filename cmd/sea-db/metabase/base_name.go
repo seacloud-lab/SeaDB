@@ -251,8 +251,14 @@ func SetBaseName(ctx context.Context, baseID, baseName string) error {
 	}
 
 	// Check if baseName is already used by another base
-	_, err := GetBaseIDByName(ctx, baseName)
-	if err == nil || !errors.Is(err, ErrBaseNameNotFound) {
+	existingID, err := GetBaseIDByName(ctx, baseName)
+	if err == nil {
+		if existingID != baseID {
+			return ErrBaseNameAlreadyExists
+		}
+		return nil
+	}
+	if !errors.Is(err, ErrBaseNameNotFound) {
 		return err
 	}
 
