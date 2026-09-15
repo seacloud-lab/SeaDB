@@ -14,7 +14,6 @@ import (
 
 var (
 	ErrBaseNameNotFound      = errors.New("base name not found")
-	ErrReservedBaseName      = errors.New("template is a reserved name")
 	ErrBaseNameAlreadyExists = errors.New("base name already exists")
 )
 
@@ -65,7 +64,7 @@ func baseNameTableSpecs() []metabaseTableSpec {
 			},
 			indexes: []metabaseIndexSpec{
 				{columns: []string{"base_name"}, unique: true},
-				{columns: []string{"base_id"}},
+				{columns: []string{"base_id"}, unique: true},
 			},
 		},
 	}
@@ -186,17 +185,6 @@ func GetBaseNameByID(ctx context.Context, baseID string) (string, error) {
 }
 
 func AddBaseName(ctx context.Context, baseName, baseID string) error {
-	if baseName == "template" {
-		return ErrReservedBaseName
-	}
-
-	if baseName == "" {
-		return errors.New("empty base name")
-	}
-	if baseID == "" {
-		return errors.New("empty base id")
-	}
-
 	baseNameLock.RLock()
 	if _, ok := baseNamesCache[baseName]; ok {
 		baseNameLock.RUnlock()
@@ -254,5 +242,56 @@ func UpdateBaseNameBaseID(ctx context.Context, baseID, newBaseID string) error {
 	baseNamesCache[name] = newBaseID
 	baseIDsCache[newBaseID] = name
 
+	return nil
+}
+
+func SetBaseName(ctx context.Context, baseID, baseName string) error {
+	if baseID == utils.DefaultTemplateBaseUUID {
+		return errors.New("cannot set name for template base")
+	}
+
+	// Check if baseName is already used by another base
+	_, err := GetBaseIDByName(ctx, baseName)
+	if err == nil || !errors.Is(err, ErrBaseNameNotFound) {
+		return err
+	}
+
+	oldName, err := GetBaseNameByID(ctx, baseID)
+	if err != nil && !errors.Is(err, ErrBaseNameNotFound) {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	// Base did have a name
+	if err == nil {
+		if oldName == baseName {
+			return nil
+		}
+
+		if err := Update(ctx, "UPDATE base_names SET base_name = ? WHERE base_id = ?", baseName, baseID); err != nil {
+			return err
+		}
+
+		baseNameLock.Lock()
+		defer baseNameLock.Unlock()
+
+		delete(baseNamesCache, oldName)
+		baseNamesCache[baseName] = baseID
+		baseIDsCache[baseID] = baseName
+		return nil
+	}
+
+	// Base did not have a name
+	if err := Insert(ctx, "INSERT INTO base_names (base_name, base_id) VALUES (?, ?)", baseName, baseID); err != nil {
+		return err
+	}
+
+	baseNameLock.Lock()
+	defer baseNameLock.Unlock()
+
+	baseNamesCache[baseName] = baseID
+	baseIDsCache[baseID] = baseName
 	return nil
 }

@@ -279,6 +279,12 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 			}
 		}
+		if genuuid.Validate(baseName) == nil {
+			return &appError{
+				Message: "base name cannot be a uuid",
+				Code:    http.StatusBadRequest,
+			}
+		}
 
 		existingID, err := metabase.GetBaseIDByName(req.Context(), baseName)
 		if err != nil && !errors.Is(err, metabase.ErrBaseNameNotFound) {
@@ -574,6 +580,88 @@ func updateBaseIDCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		err := fmt.Errorf("base id was updated from %s to %s, but failed to update base name metadata: %w", uuid, req.NewBaseID, err)
 		return &appError{
 			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+
+	res.Success = true
+	rsp.Write(encodeJSON(res))
+
+	return nil
+}
+
+type UpdateBaseNameRequest struct {
+	NewName string `json:"name"`
+}
+
+type UpdateBaseNameResponse struct {
+	Success bool `json:"success"`
+}
+
+func updateBaseNameCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	uuid := mux.Vars(r)["dtable-uuid"]
+
+	req := UpdateBaseNameRequest{}
+	res := UpdateBaseNameResponse{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		err = fmt.Errorf("failed to read request body: %w", err)
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	err = sonic.Unmarshal(body, &req)
+	if err != nil {
+		err = fmt.Errorf("failed to unmarshal json: %w", err)
+		return &appError{Error: err, Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	baseName := req.NewName
+	if baseName == "" {
+		return &appError{
+			Message: "invalid request: empty base name",
+			Code:    http.StatusBadRequest,
+		}
+	}
+	if baseName == "template" {
+		return &appError{
+			Message: "template is a reserved name",
+			Code:    http.StatusBadRequest,
+		}
+	}
+	if genuuid.Validate(baseName) == nil {
+		return &appError{
+			Message: "base name cannot be a uuid",
+			Code:    http.StatusBadRequest,
+		}
+	}
+
+	base, err := bm.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, bm.ErrBaseNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "base not found",
+				Code:    http.StatusNotFound,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to get base %s: %w", uuid, err),
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
+	defer base.Close()
+
+	if err := metabase.SetBaseName(r.Context(), uuid, baseName); err != nil {
+		if errors.Is(err, metabase.ErrBaseNameAlreadyExists) {
+			return &appError{
+				Error:   err,
+				Message: "base name already exists",
+				Code:    http.StatusBadRequest,
+			}
+		}
+		return &appError{
+			Error:   fmt.Errorf("failed to set base name for %s: %w", uuid, err),
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
 		}

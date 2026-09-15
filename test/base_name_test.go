@@ -72,6 +72,16 @@ func baseNameTest(t *testing.T, handler *mux.Router) {
 		Status(http.StatusBadRequest).
 		End()
 
+	// Cannot create base with a name that is a UUID.
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/base", baseURL, dummyUUID)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"name": uuid.New().String()}).
+		Expect(t).
+		Status(http.StatusBadRequest).
+		End()
+
 	testBaseID := uuid.New().String()
 	apitest.New().
 		Handler(handler).
@@ -410,6 +420,94 @@ func baseNameTest(t *testing.T, handler *mux.Router) {
 	apitest.New().
 		Handler(handler).
 		Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, testBaseName)).
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	// Test update-base-name: create unnamed base, add name, update name
+	unnamedBaseID := uuid.New().String()
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/base", baseURL, unnamedBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	// Cannot set reserved name "template"
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/base/update-base-name", baseURL, unnamedBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"name": "template"}).
+		Expect(t).
+		Status(http.StatusBadRequest).
+		End()
+
+	// Cannot set base name that is a UUID
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/base/update-base-name", baseURL, unnamedBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"name": uuid.New().String()}).
+		Expect(t).
+		Status(http.StatusBadRequest).
+		End()
+
+	// Add base name to unnamed base
+	addedName := "added_test_name"
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/base/update-base-name", baseURL, unnamedBaseID)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"name": addedName}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	// Metadata via newly added base name succeeds
+	apitest.New().
+		Handler(handler).
+		Get(fmt.Sprintf("%s/api/v1/%s/metadata", baseURL, addedName)).
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	// Update base name to another name
+	updatedName := "updated_test_name"
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/base/update-base-name", baseURL, addedName)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"name": updatedName}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	// Old name returns 404
+	apitest.New().
+		Handler(handler).
+		Get(fmt.Sprintf("%s/api/v1/%s/metadata", baseURL, addedName)).
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusNotFound).
+		End()
+
+	// New name returns 200
+	apitest.New().
+		Handler(handler).
+		Get(fmt.Sprintf("%s/api/v1/%s/metadata", baseURL, updatedName)).
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	// Clean up unnamed/updated base
+	apitest.New().
+		Handler(handler).
+		Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, updatedName)).
 		Header("Authorization", basicAuths[testUser]).
 		Expect(t).
 		Status(http.StatusOK).

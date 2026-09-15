@@ -33,6 +33,10 @@ type cliSetBaseIDRequest struct {
 	NewBaseID string `json:"base_id"`
 }
 
+type cliSetBaseNameRequest struct {
+	BaseName string `json:"name"`
+}
+
 func TestConfigPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	t.Setenv("SEADB_CONFIG", path)
@@ -706,6 +710,20 @@ func TestExecute(t *testing.T) {
 					t.Fatalf("unexpected base id request: %+v", body)
 				}
 				response.Write([]byte(`{"success":true}`))
+			case request.Method == http.MethodPost && request.URL.Path == "/api/v1/"+baseID+"/base/update-base-name":
+				body := cliSetBaseNameRequest{}
+				if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				if body.BaseName == "denied" {
+					response.WriteHeader(http.StatusForbidden)
+					response.Write([]byte(`{"error_message":"permission denied"}`))
+					return
+				}
+				if body.BaseName != "new_name" {
+					t.Fatalf("unexpected base name request: %+v", body)
+				}
+				response.Write([]byte(`{"success":true}`))
 			default:
 				http.NotFound(response, request)
 			}
@@ -804,6 +822,26 @@ func TestExecute(t *testing.T) {
 		}
 
 		exitCode, _, stderr = runCLI(t, binary, []string{"base", "set-id", baseID, deniedBaseID})
+		if exitCode != 1 || !strings.Contains(stderr, "permission denied") {
+			t.Fatalf("unexpected permission failure: exit=%d stderr=%s", exitCode, stderr)
+		}
+		cfg, err = config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.LoggedIn() {
+			t.Fatalf("permission error cleared the login state: %+v", cfg)
+		}
+
+		exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "set-name", baseID, "new_name"})
+		if exitCode != 0 {
+			t.Fatalf("unexpected set-name exit code %d: %s", exitCode, stderr)
+		}
+		if stdout != "OK: base name updated\n" {
+			t.Fatalf("unexpected set-name output %q", stdout)
+		}
+
+		exitCode, _, stderr = runCLI(t, binary, []string{"base", "set-name", baseID, "denied"})
 		if exitCode != 1 || !strings.Contains(stderr, "permission denied") {
 			t.Fatalf("unexpected permission failure: exit=%d stderr=%s", exitCode, stderr)
 		}
@@ -999,6 +1037,9 @@ func TestExecute(t *testing.T) {
 			{"base", "set-id", "not-a-uuid", baseID},
 			{"base", "set-id", baseID, "not-a-uuid"},
 			{"base", "set-id", baseID, baseID},
+			{"base", "set-name", baseID},
+			{"base", "set-name", "not-a-uuid", "new_name"},
+			{"base", "set-name", baseID, ""},
 		} {
 			exitCode, _, _ := runCLI(t, binary, args)
 			if exitCode != 2 {

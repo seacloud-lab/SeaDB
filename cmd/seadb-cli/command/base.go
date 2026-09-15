@@ -53,6 +53,7 @@ func newBaseCommand(options *ConnectionOptions, input io.Reader, output io.Write
 		newBaseDeleteCommand(options, input, output),
 		newBaseSetOwnerCommand(options, output),
 		newBaseSetIDCommand(options, output),
+		newBaseSetNameCommand(options, output),
 	)
 	return command
 }
@@ -235,6 +236,38 @@ func newBaseSetIDCommand(options *ConnectionOptions, output io.Writer) *cobra.Co
 	return command
 }
 
+func newBaseSetNameCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
+	command := &cobra.Command{
+		Use:               "set-name <uuid> <name>",
+		Short:             "Set a base name",
+		Args:              requireExactArgs(2),
+		ValidArgsFunction: cobra.NoFileCompletions,
+		RunE: func(command *cobra.Command, args []string) error {
+			baseID, err := parseBaseID(args[0])
+			if err != nil {
+				return err
+			}
+			name := args[1]
+			if name == "" {
+				return NewUsageError(errors.New("base name is required"))
+			}
+			if name == "template" {
+				return NewUsageError(errors.New("template is a reserved name"))
+			}
+			if uuid.Validate(name) == nil {
+				return NewUsageError(errors.New("base name cannot be a uuid"))
+			}
+			timeout, err := ValidateTimeoutOption(command, options)
+			if err != nil {
+				return err
+			}
+			return runBaseSetName(command.Context(), output, baseID, name, timeout)
+		},
+	}
+	AddTimeoutOption(command, options)
+	return command
+}
+
 func runBaseCreate(ctx context.Context, output io.Writer, baseName string, timeout *time.Duration) error {
 	baseID := uuid.New().String()
 	return runBaseClient(timeout, func(client *api.Client) error {
@@ -336,6 +369,21 @@ func runBaseSetID(
 			return err
 		}
 		return writeStatus(output, "OK: base id updated")
+	})
+}
+
+func runBaseSetName(
+	ctx context.Context,
+	output io.Writer,
+	baseID string,
+	baseName string,
+	timeout *time.Duration,
+) error {
+	return runBaseClient(timeout, func(client *api.Client) error {
+		if err := client.SetBaseName(ctx, baseID, baseName); err != nil {
+			return err
+		}
+		return writeStatus(output, "OK: base name updated")
 	})
 }
 
