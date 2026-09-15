@@ -237,10 +237,12 @@ func UpdateBaseNameBaseID(ctx context.Context, baseID, newBaseID string) error {
 	baseNameLock.Lock()
 	defer baseNameLock.Unlock()
 
-	name := baseIDsCache[baseID]
-	delete(baseIDsCache, baseID)
-	baseNamesCache[name] = newBaseID
-	baseIDsCache[newBaseID] = name
+	name, ok := baseIDsCache[baseID]
+	if ok {
+		delete(baseIDsCache, baseID)
+		baseNamesCache[name] = newBaseID
+		baseIDsCache[newBaseID] = name
+	}
 
 	return nil
 }
