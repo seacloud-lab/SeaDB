@@ -111,7 +111,9 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			logAccessInfo(start, r, user, baseIDOrName, fn.name, requestStatus)
 			return
 		}
-		mux.Vars(r)["dtable-uuid"] = uuid
+		if uuid != "" {
+			mux.Vars(r)["dtable-uuid"] = uuid
+		}
 
 		switch fn.name {
 		case "CREATE BASE",
@@ -230,6 +232,10 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func resolveBaseName(w http.ResponseWriter, r *http.Request, token, baseIDOrName string) (string, bool) {
+	if baseIDOrName == "" {
+		return "", true
+	}
+
 	if baseIDOrName == "template" {
 		user, err := auth.Verify(r.Context(), token, "", false)
 		if err != nil {

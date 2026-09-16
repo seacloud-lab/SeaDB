@@ -102,7 +102,8 @@ func getUserList(offset, limit int) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), dbTimeout)
 	defer cancel()
 
-	rows, err := Query(ctx, "SELECT username FROM seadb_users ORDER BY _pk LIMIT %d OFFSET %d", limit, offset)
+	query := fmt.Sprintf(`SELECT username FROM seadb_users ORDER BY _pk LIMIT %d OFFSET %d`, limit, offset)
+	rows, err := Query(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +155,10 @@ func initDefaultTemplateBase(user string) error {
 		return nil
 	}
 
+	if err := bindBaseToUser(ctx, templateBaseID, user); err != nil {
+		return err
+	}
+
 	_, err = CreateTemplateMeta(ctx, templateBaseID, templateBaseName, user, true)
 	if err != nil {
 		return fmt.Errorf("failed to create default template meta: %w", err)
@@ -162,10 +167,17 @@ func initDefaultTemplateBase(user string) error {
 	baseNameLock.Lock()
 	defer baseNameLock.Unlock()
 
-	baseNamesCache["template"] = templateBaseID
-	baseIDsCache[templateBaseID] = "template"
+	baseNamesCache[templateBaseName] = templateBaseID
+	baseIDsCache[templateBaseID] = templateBaseName
 
 	return nil
+}
+
+func bindBaseToUser(ctx context.Context, baseID, user string) error {
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	return Insert(ctx, `INSERT INTO user_bases (base_id, username) VALUES (?, ?)`, baseID, user)
 }
 
 func GetBaseIDByName(ctx context.Context, baseName string) (string, error) {

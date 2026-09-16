@@ -81,7 +81,7 @@ func CreateTemplateMeta(ctx context.Context, id, name, user string, isDefault bo
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 
-	if err := Insert(ctx, `INSERT INTO templates (name, base_id, user, is_default VALUES (?, ?, ?, ?)`, name, id, user, isDefault); err != nil {
+	if err := Insert(ctx, `INSERT INTO templates (name, base_id, user, is_default) VALUES (?, ?, ?, ?)`, name, id, user, isDefault); err != nil {
 		return nil, err
 	}
 
