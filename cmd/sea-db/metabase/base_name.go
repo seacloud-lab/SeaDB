@@ -123,17 +123,17 @@ func getUserList(ctx context.Context, offset, limit int) ([]string, error) {
 }
 
 func CreateDefaultTemplateBase(ctx context.Context, user string) error {
-	tplInfo, err := GetDefaultTemplateByUser(ctx, user)
+	tInfo, err := GetDefaultTemplateByUser(ctx, user)
 	if err != nil && !errors.Is(err, ErrTemplateNotFound) {
 		return err
 	}
 
-	if tplInfo.ID != "" {
+	if tInfo != nil {
 		return nil
 	}
 
 	templateBaseName := "template_" + user
-	templateBaseID = uuid.New().String()
+	templateBaseID := uuid.New().String()
 
 	base, err := bm.GetBase(templateBaseID, false)
 	if err != nil {

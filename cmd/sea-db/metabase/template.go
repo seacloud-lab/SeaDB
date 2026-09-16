@@ -133,15 +133,15 @@ func GetDefaultTemplateByUser(ctx context.Context, user string) (*TemplateInfo, 
 
 	rows, err := Query(ctx, `SELECT name, base_id FROM templates WHERE user = ? AND is_default is TRUE`, user)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if len(rows) == 0 {
-		return "", ErrTemplateNotFound
+		return nil, ErrTemplateNotFound
 	}
 
 	baseID, ok := rows[0]["base_id"].(string)
 	if !ok {
-		return "", ErrTemplateNotFound
+		return nil, ErrTemplateNotFound
 	}
 	name, _ := rows[0]["name"].(string)
 

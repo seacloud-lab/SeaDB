@@ -252,7 +252,7 @@ func baseNameTest(t *testing.T, handler *mux.Router) {
 	apitest.New().
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, testBaseName)).
-		Header("Authorization", basicAuths[testUser]).
+		Header("Authorization", basicAuths[adminUser]).
 		JSON(map[string]any{
 			"table_name":          "user_contacts",
 			"template_table_name": "contact_info",

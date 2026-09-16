@@ -62,6 +62,10 @@ func AddUser(ctx context.Context, username, password string, roles []string) (st
 		return username, roles, err
 	}
 
+	if err := metabase.CreateDefaultTemplateBase(ctx, username); err != nil {
+		log.Errorf("failed to create default template base for user %s: %v", username, err)
+	}
+
 	return username, roles, nil
 }
 
