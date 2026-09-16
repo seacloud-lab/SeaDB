@@ -247,7 +247,7 @@ func resolveBaseName(w http.ResponseWriter, r *http.Request, token, baseIDOrName
 			w.Write([]byte(`{"error_message":"permission denied"}`))
 			return "", false
 		}
-		templateBaseID, err := metabase.GetDefaultTemplateBaseIDByUser(r.Context(), user.UserName)
+		tplInfo, err := metabase.GetDefaultTemplateByUser(r.Context(), user.UserName)
 		if err != nil {
 			log.Errorf("failed to get template base id by user %s: %v", user.UserName, err)
 			w.WriteHeader(http.StatusInternalServerError)
@@ -255,7 +255,7 @@ func resolveBaseName(w http.ResponseWriter, r *http.Request, token, baseIDOrName
 			return "", false
 		}
 
-		return templateBaseID, true
+		return tplInfo.ID, true
 	}
 
 	if genuuid.Validate(baseIDOrName) == nil {

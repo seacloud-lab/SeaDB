@@ -7,7 +7,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/utils"
+
+	log "github.com/sirupsen/logrus"
 )
 
 const (
@@ -30,6 +33,10 @@ func AddAdminUser(ctx context.Context, username, password string) (string, []str
 	roles := []string{adminRole}
 	if err := authStore.AddUser(ctx, username, passwordHash, roles); err != nil {
 		return username, roles, err
+	}
+
+	if err := metabase.CreateDefaultTemplateBase(ctx, username); err != nil {
+		log.Errorf("failed to create default template base for user %s: %v", username, err)
 	}
 
 	return username, roles, nil

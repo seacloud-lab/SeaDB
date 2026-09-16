@@ -73,11 +73,13 @@ func baseNameTableSpecs() []metabaseTableSpec {
 }
 
 func initDefaultTemplateBaseForAllUsers() error {
+	ctx := context.Background()
+
 	limit := 100
 	offset := 0
 
 	for {
-		users, err := getUserList(offset, limit)
+		users, err := getUserList(ctx, offset, limit)
 		if err != nil {
 			return err
 		}
@@ -86,7 +88,7 @@ func initDefaultTemplateBaseForAllUsers() error {
 			if user == "" {
 				continue
 			}
-			if err := initDefaultTemplateBase(user); err != nil {
+			if err := CreateDefaultTemplateBase(ctx, user); err != nil {
 				return err
 			}
 		}
@@ -98,8 +100,8 @@ func initDefaultTemplateBaseForAllUsers() error {
 	}
 }
 
-func getUserList(offset, limit int) ([]string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), dbTimeout)
+func getUserList(ctx context.Context, offset, limit int) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 
 	query := fmt.Sprintf(`SELECT username FROM seadb_users ORDER BY _pk LIMIT %d OFFSET %d`, limit, offset)
@@ -120,15 +122,13 @@ func getUserList(offset, limit int) ([]string, error) {
 	return users, nil
 }
 
-func initDefaultTemplateBase(user string) error {
-	ctx := context.Background()
-
-	templateBaseID, err := GetDefaultTemplateBaseIDByUser(ctx, user)
+func CreateDefaultTemplateBase(ctx context.Context, user string) error {
+	tplInfo, err := GetDefaultTemplateByUser(ctx, user)
 	if err != nil && !errors.Is(err, ErrTemplateNotFound) {
 		return err
 	}
 
-	if templateBaseID != "" {
+	if tplInfo.ID != "" {
 		return nil
 	}
 

@@ -48,7 +48,12 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 
 	if req.TemplateBaseName == "" && req.TemplateTableName != "" {
-		req.TemplateBaseName = "template"
+		tplInfo, err := metabase.GetDefaultTemplateByUser(req.Context().user.UserName)
+		if err != nil {
+			err = fmt.Errorf("failed to get default template: %w", err)
+			return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+		}
+		req.TemplateBaseName = tplInfo.Name
 	}
 
 	if req.TemplateBaseName != "" && req.TemplateTableName == "" {

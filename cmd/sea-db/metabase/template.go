@@ -127,11 +127,11 @@ func GetTemplateByBaseID(ctx context.Context, baseID string) (*TemplateInfo, err
 	return &TemplateInfo{ID: baseID, Name: name}, nil
 }
 
-func GetDefaultTemplateBaseIDByUser(ctx context.Context, user string) (string, error) {
+func GetDefaultTemplateByUser(ctx context.Context, user string) (*TemplateInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 
-	rows, err := Query(ctx, `SELECT base_id FROM templates WHERE user = ? AND is_default is TRUE`, user)
+	rows, err := Query(ctx, `SELECT name, base_id FROM templates WHERE user = ? AND is_default is TRUE`, user)
 	if err != nil {
 		return "", err
 	}
@@ -143,8 +143,9 @@ func GetDefaultTemplateBaseIDByUser(ctx context.Context, user string) (string, e
 	if !ok {
 		return "", ErrTemplateNotFound
 	}
+	name, _ := rows[0]["name"].(string)
 
-	return baseID, nil
+	return &TemplateInfo{ID: baseID, Name: name}, nil
 }
 
 func ListTemplates(ctx context.Context, offset, limit int) ([]*TemplateInfo, error) {
