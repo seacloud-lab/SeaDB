@@ -190,7 +190,7 @@ func TestImportExportUsageErrors(t *testing.T) {
 	t.Setenv("SEADB_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
 	for _, args := range [][]string{
 		{"export"},
-		{"export", "--base", "not-a-uuid", "--output", "dir"},
+		{"export", "--base", "", "--output", "dir"},
 		{"export", "--base", importExportBaseID},
 		{"import"},
 		{"import", "--skip-template", "--template-name", "template1", "--input", "file"},

@@ -14,7 +14,7 @@ import (
 // newExportCommand builds the export command, which writes one base to a dump
 // file named after the base ID in the output directory.
 func newExportCommand(output io.Writer) *cobra.Command {
-	var baseID string
+	var baseRef string
 	var outputDir string
 
 	command := &cobra.Command{
@@ -23,26 +23,23 @@ func newExportCommand(output io.Writer) *cobra.Command {
 		Args:              RequireNoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, _ []string) error {
-			if baseID == "" {
-				return NewUsageError(errors.New("--base is required"))
+			baseRef, err := parseBaseRef(baseRef)
+			if err != nil {
+				return err
 			}
 			if outputDir == "" {
 				return NewUsageError(errors.New("--output is required"))
 			}
 
-			baseID, err := parseBaseID(baseID)
-			if err != nil {
-				return err
-			}
-			return runExport(command.Context(), output, baseID, outputDir)
+			return runExport(command.Context(), output, baseRef, outputDir)
 		},
 	}
-	command.Flags().StringVarP(&baseID, "base", "b", "", "target base UUID")
+	command.Flags().StringVarP(&baseRef, "base", "b", "", "target base UUID or name")
 	command.Flags().StringVarP(&outputDir, "output", "o", "", "output directory for the dump file")
 	return command
 }
 
-func runExport(ctx context.Context, output io.Writer, baseID string, outputDir string) error {
+func runExport(ctx context.Context, output io.Writer, baseRef string, outputDir string) error {
 	client, err := LoadClientWithoutTimeout()
 	if err != nil {
 		return err
@@ -52,8 +49,8 @@ func runExport(ctx context.Context, output io.Writer, baseID string, outputDir s
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	path := filepath.Join(outputDir, baseID+".dump")
-	tFile, err := os.CreateTemp(outputDir, "."+baseID+".dump.*")
+	path := filepath.Join(outputDir, baseRef+".dump")
+	tFile, err := os.CreateTemp(outputDir, "."+baseRef+".dump.*")
 	if err != nil {
 		return fmt.Errorf("failed to create temporary file: %w", err)
 	}
@@ -66,7 +63,7 @@ func runExport(ctx context.Context, output io.Writer, baseID string, outputDir s
 		}
 	}()
 
-	if err := client.ExportBase(ctx, baseID, tFile); err != nil {
+	if err := client.ExportBase(ctx, baseRef, tFile); err != nil {
 		tFile.Close()
 		return err
 	}
