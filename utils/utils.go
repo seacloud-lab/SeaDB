@@ -252,19 +252,24 @@ func ValidateBaseName(name string) error {
 		return errors.New("template is a reserved name")
 	}
 	if name == "." || name == ".." {
-		return errors.New("base name cannot be . or ..")
+		return errors.New("base name cannot be dot or dot dot")
 	}
 	if uuid.Validate(name) == nil {
 		return errors.New("base name cannot be a uuid")
 	}
-	if len(name) > 128 {
+
+	runes := []rune(name)
+	if len(runes) > 128 {
 		return errors.New("base name cannot exceed 128 characters")
 	}
 
-	runes := []rune(name)
 	first := runes[0]
 	if !unicode.IsLetter(first) && !unicode.IsDigit(first) && first != '_' && first != '.' {
 		return fmt.Errorf("invalid base name %q: must start with a letter, digit, dot, or underscore", name)
+	}
+
+	if runes[len(runes)-1] == ' ' {
+		return fmt.Errorf("invalid base name %q: cannot end with a space", name)
 	}
 
 	for _, r := range runes {

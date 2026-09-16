@@ -447,6 +447,10 @@ func parseBaseRef(raw string) (string, error) {
 		return "", NewUsageError(errors.New("base reference is required"))
 	}
 
+	if raw == "template" {
+		return raw, nil
+	}
+
 	baseID, err := uuid.Parse(raw)
 	if err == nil {
 		return baseID.String(), nil

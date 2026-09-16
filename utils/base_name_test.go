@@ -83,13 +83,13 @@ func TestValidateBaseName(t *testing.T) {
 			name:    "dot only",
 			base:    ".",
 			wantErr: true,
-			errMsg:  "base name cannot be . or ..",
+			errMsg:  "base name cannot be dot or dot dot",
 		},
 		{
 			name:    "dot dot",
 			base:    "..",
 			wantErr: true,
-			errMsg:  "base name cannot be . or ..",
+			errMsg:  "base name cannot be dot or dot dot",
 		},
 		{
 			name:    "slash not allowed",
@@ -134,7 +134,8 @@ func TestValidateBaseName(t *testing.T) {
 		{
 			name:    "space at end not allowed",
 			base:    "my base ",
-			wantErr: false,
+			wantErr: true,
+			errMsg:  "cannot end with a space",
 		},
 		{
 			name:    "too long",

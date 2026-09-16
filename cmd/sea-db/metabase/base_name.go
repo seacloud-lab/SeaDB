@@ -185,6 +185,9 @@ func GetBaseNameByID(ctx context.Context, baseID string) (string, error) {
 }
 
 func AddBaseName(ctx context.Context, baseName, baseID string) error {
+	if err := utils.ValidateBaseName(baseName); err != nil {
+		return err
+	}
 	baseNameLock.RLock()
 	if _, ok := baseNamesCache[baseName]; ok {
 		baseNameLock.RUnlock()
