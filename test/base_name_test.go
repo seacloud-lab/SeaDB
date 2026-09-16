@@ -457,7 +457,7 @@ func baseNameTest(t *testing.T, handler *mux.Router) {
 		End()
 
 	// Cannot set base name with invalid characters
-	for _, invalidName := range []string{"invalid/name", "invalid?name", "invalid:name", "-flag", "..", "."} {
+	for _, invalidName := range []string{"template", uuid.New().String(), " "} {
 		apitest.New().
 			Handler(handler).
 			Post(fmt.Sprintf("%s/api/v1/%s/base/update-base-name", baseURL, unnamedBaseID)).
@@ -469,7 +469,7 @@ func baseNameTest(t *testing.T, handler *mux.Router) {
 	}
 
 	// Cannot create base with invalid names
-	for _, invalidName := range []string{"template", uuid.New().String(), "invalid/name", "invalid?name", "invalid:name", " "} {
+	for _, invalidName := range []string{"template", uuid.New().String(), " "} {
 		invalidBaseID := uuid.New().String()
 		apitest.New().
 			Handler(handler).

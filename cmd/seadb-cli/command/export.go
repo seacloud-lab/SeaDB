@@ -54,6 +54,7 @@ func runExport(ctx context.Context, output io.Writer, baseRef string, outputDir 
 	}
 
 	fileName := strings.ReplaceAll(baseRef, " ", "_")
+	fileName = strings.ReplaceAll(fileName, "/", "_")
 	path := filepath.Join(outputDir, fileName+".dump")
 	tFile, err := os.CreateTemp(outputDir, "."+fileName+".dump.*")
 	if err != nil {

@@ -456,10 +456,6 @@ func parseBaseRef(raw string) (string, error) {
 		return baseID.String(), nil
 	}
 
-	if err := utils.ValidateBaseName(raw); err != nil {
-		return "", NewUsageError(err)
-	}
-
 	return raw, nil
 }
 

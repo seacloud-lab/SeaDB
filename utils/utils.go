@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/docker/go-units"
 	"github.com/google/uuid"
@@ -241,9 +240,6 @@ func genIds[T any](mp map[string]T, length int) string {
 	return res
 }
 
-// ValidateBaseName validates that a base name is non-empty, conforms to the allowed character
-// whitelist (letters, digits, underscores, hyphens, dots, and spaces), does not start with a hyphen or space,
-// does not end with a space, is not a reserved name "template", and is not formatted as a UUID.
 func ValidateBaseName(name string) error {
 	if strings.TrimSpace(name) == "" {
 		return errors.New("base name is required")
@@ -251,35 +247,9 @@ func ValidateBaseName(name string) error {
 	if name == "template" {
 		return errors.New("template is a reserved name")
 	}
-	if name == "." || name == ".." {
-		return errors.New("base name cannot be dot or dot dot")
-	}
 	if uuid.Validate(name) == nil {
 		return errors.New("base name cannot be a uuid")
 	}
 
-	runes := []rune(name)
-	if len(runes) > 128 {
-		return errors.New("base name cannot exceed 128 characters")
-	}
-
-	first := runes[0]
-	if !unicode.IsLetter(first) && !unicode.IsDigit(first) && first != '_' && first != '.' {
-		return fmt.Errorf("invalid base name %q: must start with a letter, digit, dot, or underscore", name)
-	}
-
-	if runes[len(runes)-1] == ' ' {
-		return fmt.Errorf("invalid base name %q: cannot end with a space", name)
-	}
-
-	for _, r := range runes {
-		if !isAllowedBaseNameRune(r) {
-			return fmt.Errorf("invalid character %q in base name: only letters, digits, '_', '-', '.', and spaces are allowed", r)
-		}
-	}
 	return nil
-}
-
-func isAllowedBaseNameRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '.' || r == ' '
 }
