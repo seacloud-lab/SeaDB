@@ -214,7 +214,7 @@ func createTemplateFromBasicBase(t *testing.T) (string, string) {
 		}
 	}
 
-	if _, err := metabase.CreateTemplateMeta(context.Background(), templateBaseID, templateBaseName); err != nil {
+	if _, err := metabase.CreateTemplateMeta(context.Background(), templateBaseID, templateBaseName, adminUser, false); err != nil {
 		kv.Drop(templateBaseID)
 		t.Fatalf("failed to create template metadata: %v", err)
 	}

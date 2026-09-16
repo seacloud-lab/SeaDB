@@ -41,13 +41,6 @@ func Init() error {
 		}
 		kvMetaBase = base
 
-		templateBase, err := bm.GetBase(utils.DefaultTemplateBaseUUID, false)
-		if err != nil {
-			log.Warnf("failed to get default template base: %v", err)
-			return nil
-		}
-		templateBase.Close()
-
 		updateStatsCloser.AddRunning(1)
 		go updateStatsWorker()
 

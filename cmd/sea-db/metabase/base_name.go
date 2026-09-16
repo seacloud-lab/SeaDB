@@ -10,6 +10,8 @@ import (
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
+
+	"github.com/google/uuid"
 )
 
 var (
@@ -46,7 +48,7 @@ func BaseNameInit() error {
 		}
 	}
 
-	if err := initDefaultTemplateBase(); err != nil {
+	if err := initDefaultTemplateBaseForAllUsers(); err != nil {
 		return fmt.Errorf("failed to init default template: %w", err)
 	}
 
@@ -70,16 +72,75 @@ func baseNameTableSpecs() []metabaseTableSpec {
 	}
 }
 
-func initDefaultTemplateBase() error {
+func initDefaultTemplateBaseForAllUsers() error {
+	limit := 100
+	offset := 0
+
+	for {
+		users, err := getUserList(offset, limit)
+		if err != nil {
+			return err
+		}
+
+		for _, user := range users {
+			if user == "" {
+				continue
+			}
+			if err := initDefaultTemplateBase(user); err != nil {
+				return err
+			}
+		}
+
+		if len(users) < limit {
+			return nil
+		}
+		offset += limit
+	}
+}
+
+func getUserList(offset, limit int) ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), dbTimeout)
+	defer cancel()
+
+	rows, err := Query(ctx, "SELECT username FROM seadb_users ORDER BY _pk LIMIT %d OFFSET %d", limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+
+	users := make([]string, 0, len(rows))
+	for _, row := range rows {
+		user, _ := row["username"].(string)
+		users = append(users, user)
+	}
+
+	return users, nil
+}
+
+func initDefaultTemplateBase(user string) error {
 	ctx := context.Background()
 
-	base, err := bm.GetBase(utils.DefaultTemplateBaseUUID, false)
+	templateBaseID, err := GetDefaultTemplateBaseIDByUser(ctx, user)
+	if err != nil && !errors.Is(err, ErrTemplateNotFound) {
+		return err
+	}
+
+	if templateBaseID != "" {
+		return nil
+	}
+
+	templateBaseName := "template_" + user
+	templateBaseID = uuid.New().String()
+
+	base, err := bm.GetBase(templateBaseID, false)
 	if err != nil {
 		if errors.Is(err, bm.ErrBaseNotExist) {
 			tplInfo := &kv.TemplateInfo{
-				TemplateBaseName: "template",
+				TemplateBaseName: templateBaseName,
 			}
-			newBase, err := bm.CreateBase(ctx, utils.DefaultTemplateBaseUUID, tplInfo)
+			newBase, err := bm.CreateBase(ctx, templateBaseID, tplInfo)
 			if err != nil {
 				return fmt.Errorf("failed to create default template base: %w", err)
 			}
@@ -89,32 +150,25 @@ func initDefaultTemplateBase() error {
 		}
 	} else {
 		base.Close()
+
+		return nil
 	}
 
-	_, err = GetTemplateByName(ctx, "template")
-	if errors.Is(err, ErrTemplateNotFound) {
-		_, err = CreateTemplateMeta(ctx, utils.DefaultTemplateBaseUUID, "template")
-		if err != nil {
-			return fmt.Errorf("failed to create default template meta: %w", err)
-		}
-	} else if err != nil {
-		return fmt.Errorf("failed to get default template meta: %w", err)
+	_, err = CreateTemplateMeta(ctx, templateBaseID, templateBaseName, user, true)
+	if err != nil {
+		return fmt.Errorf("failed to create default template meta: %w", err)
 	}
 
 	baseNameLock.Lock()
 	defer baseNameLock.Unlock()
 
-	baseNamesCache["template"] = utils.DefaultTemplateBaseUUID
-	baseIDsCache[utils.DefaultTemplateBaseUUID] = "template"
+	baseNamesCache["template"] = templateBaseID
+	baseIDsCache[templateBaseID] = "template"
 
 	return nil
 }
 
 func GetBaseIDByName(ctx context.Context, baseName string) (string, error) {
-	if baseName == "template" {
-		return utils.DefaultTemplateBaseUUID, nil
-	}
-
 	baseNameLock.RLock()
 	id, ok := baseNamesCache[baseName]
 	baseNameLock.RUnlock()
@@ -148,10 +202,6 @@ func GetBaseIDByName(ctx context.Context, baseName string) (string, error) {
 }
 
 func GetBaseNameByID(ctx context.Context, baseID string) (string, error) {
-	if baseID == utils.DefaultTemplateBaseUUID {
-		return "template", nil
-	}
-
 	baseNameLock.RLock()
 	name, ok := baseIDsCache[baseID]
 	baseNameLock.RUnlock()
@@ -253,9 +303,6 @@ func UpdateBaseNameBaseID(ctx context.Context, baseID, newBaseID string) error {
 func SetBaseName(ctx context.Context, baseID, baseName string) error {
 	if err := utils.ValidateBaseName(baseName); err != nil {
 		return err
-	}
-	if baseID == utils.DefaultTemplateBaseUUID {
-		return errors.New("cannot set name for template base")
 	}
 
 	// Check if baseName is already used by another base

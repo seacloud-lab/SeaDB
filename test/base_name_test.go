@@ -15,7 +15,6 @@ import (
 	authpkg "github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
-	"github.com/seafileltd/sea-db/utils"
 )
 
 func baseNameTest(t *testing.T, handler *mux.Router) {
@@ -573,5 +572,4 @@ func baseNameTest(t *testing.T, handler *mux.Router) {
 	if err == nil {
 		t.Fatalf("expected base name %s to be removed from metabase/cache", testBaseName)
 	}
-	_ = utils.DefaultTemplateBaseUUID
 }

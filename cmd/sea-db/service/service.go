@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
+	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
+	genuuid "github.com/google/uuid"
 	"github.com/gorilla/mux"
 	log "github.com/sirupsen/logrus"
 )
@@ -100,8 +102,16 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		inFlightRequestNum.WithLabelValues(fn.name, r.Method).Inc()
 		defer inFlightRequestNum.WithLabelValues(fn.name, r.Method).Dec()
 
-		uuid := mux.Vars(r)["dtable-uuid"]
+		baseIDOrName := mux.Vars(r)["dtable-uuid"]
+
 		token := r.Header.Get("Authorization")
+
+		uuid, ok := resolveBaseName(w, r, token, baseIDOrName)
+		if !ok {
+			logAccessInfo(start, r, user, baseIDOrName, fn.name, requestStatus)
+			return
+		}
+		mux.Vars(r)["dtable-uuid"] = uuid
 
 		switch fn.name {
 		case "CREATE BASE",
@@ -219,6 +229,49 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, errMsg)
 }
 
+func resolveBaseName(w http.ResponseWriter, r *http.Request, token, baseIDOrName string) (string, bool) {
+	if baseIDOrName == "template" {
+		user, err := auth.Verify(r.Context(), token, "", false)
+		if err != nil {
+			w.WriteHeader(http.StatusForbidden)
+			if auth.IsInvalidAPIKey(err) {
+				w.Write([]byte(`{"error_message":"invalid api key"}`))
+				return "", false
+			}
+			w.Write([]byte(`{"error_message":"permission denied"}`))
+			return "", false
+		}
+		templateBaseID, err := metabase.GetDefaultTemplateBaseIDByUser(r.Context(), user.UserName)
+		if err != nil {
+			log.Errorf("failed to get template base id by user %s: %v", user.UserName, err)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error_message":"internal server error"}`))
+			return "", false
+		}
+
+		return templateBaseID, true
+	}
+
+	if genuuid.Validate(baseIDOrName) == nil {
+		return baseIDOrName, true
+	} else {
+		baseID, err := metabase.GetBaseIDByName(r.Context(), baseIDOrName)
+		if err != nil {
+			if errors.Is(err, metabase.ErrBaseNameNotFound) {
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"error_message":"base not found"}`))
+				return "", false
+			}
+			log.Errorf("failed to get base id by name %s: %v", baseIDOrName, err)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error_message":"internal server error"}`))
+			return "", false
+		}
+
+		return baseID, true
+	}
+}
+
 func NewHTTPRouter() *mux.Router {
 	r := mux.NewRouter()
 
@@ -301,7 +354,7 @@ func NewHTTPRouter() *mux.Router {
 		r.Use(qpmLimitMiddleware)
 	}
 
-	r.Use(setHeaderMiddleware, reqIDMiddleware, resolveBaseNameMiddleware, checkClusterMiddleware)
+	r.Use(setHeaderMiddleware, reqIDMiddleware, checkClusterMiddleware)
 
 	utils.RegisterProf(option.Profile.EnableProfiling, option.Profile.ProfPassword, r)
 
