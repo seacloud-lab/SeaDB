@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/api"
+	"github.com/seafileltd/sea-db/utils"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -66,6 +67,11 @@ func newBaseCreateCommand(options *ConnectionOptions, output io.Writer) *cobra.C
 		Args:              RequireNoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, _ []string) error {
+			if baseName != "" {
+				if err := utils.ValidateBaseName(baseName); err != nil {
+					return NewUsageError(err)
+				}
+			}
 			timeout, err := ValidateTimeoutOption(command, options)
 			if err != nil {
 				return err
@@ -248,14 +254,8 @@ func newBaseSetNameCommand(options *ConnectionOptions, output io.Writer) *cobra.
 				return err
 			}
 			name := args[1]
-			if name == "" {
-				return NewUsageError(errors.New("base name is required"))
-			}
-			if name == "template" {
-				return NewUsageError(errors.New("template is a reserved name"))
-			}
-			if uuid.Validate(name) == nil {
-				return NewUsageError(errors.New("base name cannot be a uuid"))
+			if err := utils.ValidateBaseName(name); err != nil {
+				return NewUsageError(err)
 			}
 			timeout, err := ValidateTimeoutOption(command, options)
 			if err != nil {
@@ -440,11 +440,22 @@ func writeStatus(writer io.Writer, message string) error {
 	return err
 }
 
-// parseBaseRef validates that the base reference is non-empty and returns it unchanged.
+// parseBaseRef normalizes valid UUID text to canonical form, or validates that the
+// base name conforms to the base name whitelist.
 func parseBaseRef(raw string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "", NewUsageError(errors.New("base reference is required"))
 	}
+
+	baseID, err := uuid.Parse(raw)
+	if err == nil {
+		return baseID.String(), nil
+	}
+
+	if err := utils.ValidateBaseName(raw); err != nil {
+		return "", NewUsageError(err)
+	}
+
 	return raw, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/google/uuid"
@@ -455,6 +456,31 @@ func baseNameTest(t *testing.T, handler *mux.Router) {
 		Status(http.StatusBadRequest).
 		End()
 
+	// Cannot set base name with invalid characters
+	for _, invalidName := range []string{"invalid/name", "invalid?name", "invalid:name", "-flag", "..", "."} {
+		apitest.New().
+			Handler(handler).
+			Post(fmt.Sprintf("%s/api/v1/%s/base/update-base-name", baseURL, unnamedBaseID)).
+			Header("Authorization", basicAuths[testUser]).
+			JSON(map[string]any{"name": invalidName}).
+			Expect(t).
+			Status(http.StatusBadRequest).
+			End()
+	}
+
+	// Cannot create base with invalid names
+	for _, invalidName := range []string{"template", uuid.New().String(), "invalid/name", "invalid?name", "invalid:name", " "} {
+		invalidBaseID := uuid.New().String()
+		apitest.New().
+			Handler(handler).
+			Post(fmt.Sprintf("%s/api/v1/%s/base", baseURL, invalidBaseID)).
+			Header("Authorization", basicAuths[testUser]).
+			JSON(map[string]any{"name": invalidName}).
+			Expect(t).
+			Status(http.StatusBadRequest).
+			End()
+	}
+
 	// Add base name to unnamed base
 	addedName := "added_test_name"
 	apitest.New().
@@ -504,10 +530,30 @@ func baseNameTest(t *testing.T, handler *mux.Router) {
 		Status(http.StatusOK).
 		End()
 
+	// Update base name to name with space in middle succeeds
+	spacedName := "updated test name"
+	apitest.New().
+		Handler(handler).
+		Post(fmt.Sprintf("%s/api/v1/%s/base/update-base-name", baseURL, updatedName)).
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"name": spacedName}).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
+	// Metadata via base name with space in URL succeeds
+	apitest.New().
+		Handler(handler).
+		Get(fmt.Sprintf("%s/api/v1/%s/metadata", baseURL, url.PathEscape(spacedName))).
+		Header("Authorization", basicAuths[testUser]).
+		Expect(t).
+		Status(http.StatusOK).
+		End()
+
 	// Clean up unnamed/updated base
 	apitest.New().
 		Handler(handler).
-		Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, updatedName)).
+		Delete(fmt.Sprintf("%s/api/v1/%s/base", baseURL, url.PathEscape(spacedName))).
 		Header("Authorization", basicAuths[testUser]).
 		Expect(t).
 		Status(http.StatusOK).

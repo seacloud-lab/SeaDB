@@ -22,8 +22,12 @@ func TestExportCommand(t *testing.T) {
 		`{"row":{"_pk":1,"name":"Alice"}}` + "\n" +
 		`{"done":true}` + "\n"
 
+	const exportBaseName = "my_base"
+	const exportBaseNameWithSpace = "my base"
+	const expectedDumpFileName = "my_base.dump"
+
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodGet || request.URL.Path != "/api/v1/"+importExportBaseID+"/export" {
+		if request.Method != http.MethodGet || (request.URL.Path != "/api/v1/"+importExportBaseID+"/export" && request.URL.Path != "/api/v1/"+exportBaseName+"/export" && request.URL.Path != "/api/v1/"+exportBaseNameWithSpace+"/export") {
 			http.NotFound(response, request)
 			return
 		}
@@ -42,26 +46,35 @@ func TestExportCommand(t *testing.T) {
 	t.Setenv("SEADB_CONFIG", path)
 	saveTestLogin(t, path, server.URL, "encoded-key")
 
-	outputDir := t.TempDir()
-	exitCode, stdout, stderr := runCLI(
-		t,
-		binary,
-		[]string{"export", "--base", importExportBaseID, "--output", outputDir},
-	)
-	if exitCode != 0 {
-		t.Fatalf("unexpected export exit code %d: %s", exitCode, stderr)
-	}
+	for _, tc := range []struct {
+		targetBase   string
+		expectedFile string
+	}{
+		{targetBase: importExportBaseID, expectedFile: importExportBaseID + ".dump"},
+		{targetBase: exportBaseName, expectedFile: expectedDumpFileName},
+		{targetBase: exportBaseNameWithSpace, expectedFile: "my_base.dump"},
+	} {
+		outputDir := t.TempDir()
+		exitCode, stdout, stderr := runCLI(
+			t,
+			binary,
+			[]string{"export", "--base", tc.targetBase, "--output", outputDir},
+		)
+		if exitCode != 0 {
+			t.Fatalf("unexpected export exit code %d for %s: %s", exitCode, tc.targetBase, stderr)
+		}
 
-	dumpPath := filepath.Join(outputDir, importExportBaseID+".dump")
-	if stdout != dumpPath+"\n" {
-		t.Fatalf("unexpected export output %q", stdout)
-	}
-	data, err := os.ReadFile(dumpPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != exportBody {
-		t.Fatalf("unexpected dump content %q", string(data))
+		dumpPath := filepath.Join(outputDir, tc.expectedFile)
+		if stdout != dumpPath+"\n" {
+			t.Fatalf("unexpected export output %q for %s", stdout, tc.targetBase)
+		}
+		data, err := os.ReadFile(dumpPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != exportBody {
+			t.Fatalf("unexpected dump content %q for %s", string(data), tc.targetBase)
+		}
 	}
 }
 
@@ -191,12 +204,14 @@ func TestImportExportUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"export"},
 		{"export", "--base", "", "--output", "dir"},
+		{"export", "--base", "invalid/name", "--output", "dir"},
+		{"export", "--base", "..", "--output", "dir"},
 		{"export", "--base", importExportBaseID},
 		{"import"},
 		{"import", "--skip-template", "--template-name", "template1", "--input", "file"},
 	} {
-		if exitCode, _, _ := runCLI(t, binary, args); exitCode != 2 {
-			t.Fatalf("unexpected exit code %d for %v", exitCode, args)
+		if exitCode, _, stderr := runCLI(t, binary, args); exitCode != 2 {
+			t.Fatalf("unexpected exit code %d for %v, stderr: %s", exitCode, args, stderr)
 		}
 	}
 }

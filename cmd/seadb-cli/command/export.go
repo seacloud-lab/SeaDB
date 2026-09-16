@@ -7,12 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
 
 // newExportCommand builds the export command, which writes one base to a dump
-// file named after the base ID in the output directory.
+// file named after the baseRef in the output directory.
 func newExportCommand(output io.Writer) *cobra.Command {
 	var baseRef string
 	var outputDir string
@@ -23,6 +24,9 @@ func newExportCommand(output io.Writer) *cobra.Command {
 		Args:              RequireNoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, _ []string) error {
+			if baseRef == "" {
+				return NewUsageError(errors.New("--base is required"))
+			}
 			baseRef, err := parseBaseRef(baseRef)
 			if err != nil {
 				return err
@@ -49,8 +53,9 @@ func runExport(ctx context.Context, output io.Writer, baseRef string, outputDir 
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	path := filepath.Join(outputDir, baseRef+".dump")
-	tFile, err := os.CreateTemp(outputDir, "."+baseRef+".dump.*")
+	fileName := strings.ReplaceAll(baseRef, " ", "_")
+	path := filepath.Join(outputDir, fileName+".dump")
+	tFile, err := os.CreateTemp(outputDir, "."+fileName+".dump.*")
 	if err != nil {
 		return fmt.Errorf("failed to create temporary file: %w", err)
 	}

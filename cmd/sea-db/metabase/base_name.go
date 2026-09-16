@@ -248,6 +248,9 @@ func UpdateBaseNameBaseID(ctx context.Context, baseID, newBaseID string) error {
 }
 
 func SetBaseName(ctx context.Context, baseID, baseName string) error {
+	if err := utils.ValidateBaseName(baseName); err != nil {
+		return err
+	}
 	if baseID == utils.DefaultTemplateBaseUUID {
 		return errors.New("cannot set name for template base")
 	}

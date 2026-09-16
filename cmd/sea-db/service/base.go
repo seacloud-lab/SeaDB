@@ -273,15 +273,9 @@ func createBaseCB(rsp http.ResponseWriter, req *http.Request) *appError {
 	baseName := createReq.Name
 
 	if baseName != "" {
-		if baseName == "template" {
+		if err := utils.ValidateBaseName(baseName); err != nil {
 			return &appError{
-				Message: "template is a reserved name",
-				Code:    http.StatusBadRequest,
-			}
-		}
-		if genuuid.Validate(baseName) == nil {
-			return &appError{
-				Message: "base name cannot be a uuid",
+				Message: err.Error(),
 				Code:    http.StatusBadRequest,
 			}
 		}
@@ -616,21 +610,9 @@ func updateBaseNameCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 
 	baseName := req.NewName
-	if baseName == "" {
+	if err := utils.ValidateBaseName(baseName); err != nil {
 		return &appError{
-			Message: "invalid request: empty base name",
-			Code:    http.StatusBadRequest,
-		}
-	}
-	if baseName == "template" {
-		return &appError{
-			Message: "template is a reserved name",
-			Code:    http.StatusBadRequest,
-		}
-	}
-	if genuuid.Validate(baseName) == nil {
-		return &appError{
-			Message: "base name cannot be a uuid",
+			Message: err.Error(),
 			Code:    http.StatusBadRequest,
 		}
 	}

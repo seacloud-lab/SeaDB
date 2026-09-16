@@ -1075,6 +1075,10 @@ func TestExecute(t *testing.T) {
 			{"base", "set-id", baseID, "not-a-uuid"},
 			{"base", "set-id", baseName, "not-a-uuid"},
 			{"base", "set-id", baseID, baseID},
+			{"base", "create", "--name", "template"},
+			{"base", "create", "--name", baseID},
+			{"base", "create", "--name", "invalid/name"},
+			{"base", "create", "--name", "-flag"},
 			{"base", "set-name", baseID},
 			{"base", "set-name", "", "new_name"},
 			{"base", "set-name", baseID, ""},
@@ -1083,10 +1087,13 @@ func TestExecute(t *testing.T) {
 			{"base", "set-name", baseName, "template"},
 			{"base", "set-name", baseID, baseID},
 			{"base", "set-name", baseName, baseID},
+			{"base", "set-name", baseID, "invalid/name"},
+			{"base", "set-name", baseName, "invalid/name"},
+			{"base", "set-name", baseID, ".."},
 		} {
-			exitCode, _, _ := runCLI(t, binary, args)
+			exitCode, _, stderr := runCLI(t, binary, args)
 			if exitCode != 2 {
-				t.Fatalf("unexpected exit code %d for %v", exitCode, args)
+				t.Fatalf("unexpected exit code %d for %v, stderr: %s", exitCode, args, stderr)
 			}
 		}
 	})
