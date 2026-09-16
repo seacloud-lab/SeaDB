@@ -51,7 +51,6 @@ func testMain(m *testing.M) int {
 	option.Storage.Backend = "fdb"
 	option.SQL.DefaultResultRows = 10000
 	utils.MetabaseUUID = "7ef06a73-d3e6-4564-9b53-759fb7aafa80"
-	utils.DefaultTemplateBaseUUID = "284F9142-9AF6-47B7-BCF1-F962A51DAC7B"
 	defer clean()
 
 	auth.Init()
@@ -79,8 +78,13 @@ func clean() {
 	for _, baseID := range testdata {
 		kv.Drop(baseID)
 	}
+
+	templates, _ := metabase.GetAllTemplates(context.Background(), 0, 100)
+	for _, template := range templates {
+		kv.Drop(template.ID)
+	}
+
 	kv.Drop(utils.MetabaseUUID)
-	kv.Drop(utils.DefaultTemplateBaseUUID)
 }
 
 func initBMBase(files map[string]string) error {
