@@ -517,7 +517,7 @@ func ListBases(orderBy string, asc, offset, limit int) (*BaseList, error) {
 		if orderBy == "storage" {
 			sql = fmt.Sprintf("select uuid, storage from bases_stats order by storage %s %s", descStr, limitStr)
 		} else {
-			sql = fmt.Sprintf("select uuid, storage from bases_stats %s", limitStr)
+			sql = fmt.Sprintf("select uuid, storage from bases_stats order by _pk ASC %s", limitStr)
 		}
 
 		rows, err := Query(context.Background(), sql)
