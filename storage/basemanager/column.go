@@ -179,8 +179,8 @@ func (table *Table) deleteCustomColumns(columnKeys map[string]struct{}) error {
 	return nil
 }
 
-// UpdateColumn updates an existing column's name in table.
-func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, updatedColumnData map[string]any) error {
+// UpdateColumn updates an existing column's name, data or frozen flag in table.
+func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, updatedColumnData map[string]any, frozen *bool) error {
 	if table.IsBoundTable() && newColumnName != "" {
 		return ErrMetadataManagedByTemplate
 	}
@@ -204,6 +204,7 @@ func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, up
 		return ErrColumnNotExist
 	}
 
+	customized := false
 	if updatedColumnData != nil {
 		columnData, ok := column.Data.(map[string]any)
 		if !ok {
@@ -213,10 +214,15 @@ func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, up
 			columnData[key] = value
 		}
 		column.Data = columnData
+		customized = true
+	}
+	if frozen != nil {
+		column.Frozen = *frozen
+		customized = true
+	}
 
-		if t.IsBoundTable() {
-			return t.saveColumnDataOverride(column)
-		}
+	if customized && t.IsBoundTable() {
+		return t.saveColumnDataOverride(column)
 	}
 
 	if newColumnName != "" {
@@ -444,6 +450,7 @@ func (table *Table) saveColumnDataOverride(column *sqltypes.Column) error {
 		if localColumn.Key == column.Key {
 			localColumn.Name = column.Name
 			localColumn.Data = column.Data
+			localColumn.Frozen = column.Frozen
 			return t.SaveMetadata(false)
 		}
 	}

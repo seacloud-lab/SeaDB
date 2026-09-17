@@ -188,6 +188,7 @@ type UpdateColumnRequest struct {
 	ColumnName    string         `json:"column_name"`
 	NewColumnName string         `json:"new_column_name"`
 	ColumnData    map[string]any `json:"update_column_data"`
+	Frozen        *bool          `json:"frozen"`
 }
 
 type UpdateColumnResponse struct {
@@ -237,7 +238,7 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
-	err = table.UpdateColumn(req.ColumnKey, req.ColumnName, req.NewColumnName, req.ColumnData)
+	err = table.UpdateColumn(req.ColumnKey, req.ColumnName, req.NewColumnName, req.ColumnData, req.Frozen)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrColumnExist) {
 			return &appError{

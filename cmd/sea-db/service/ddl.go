@@ -245,7 +245,7 @@ func handleAlterTable(kvBase *basemanager.Base, user *utils.UserInfo, stmt *ast.
 			}
 			return err
 		}
-		err = table.UpdateColumn("", action.OldName, action.NewName, nil)
+		err = table.UpdateColumn("", action.OldName, action.NewName, nil, nil)
 		if errors.Is(err, basemanager.ErrColumnNotExist) || errors.Is(err, basemanager.ErrColumnExist) {
 			return optimizer.NewCheckError(err)
 		}

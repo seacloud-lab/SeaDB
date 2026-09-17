@@ -28,11 +28,12 @@ const (
 
 // Column is metadata for a column
 type Column struct {
-	Key  string      `json:"key"`
-	Name string      `json:"name"`
-	Type string      `json:"type"`
-	Data interface{} `json:"data"`
-	Kind Kind        `json:"-"`
+	Key    string      `json:"key"`
+	Name   string      `json:"name"`
+	Type   string      `json:"type"`
+	Data   interface{} `json:"data"`
+	Frozen bool        `json:"frozen,omitempty"`
+	Kind   Kind        `json:"-"`
 	// ElmtKind is only used for Slice columns. A special case is that, when slice elements are slices,
 	// ElmtKind will be set to the ElmtKind of slices, to make Check() pass for IN, LIKE operations.
 	ElmtKind     Kind              `json:"-"`

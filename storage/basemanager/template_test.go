@@ -154,6 +154,103 @@ func TestBoundTableRemovesCustomColumnForDeletedTemplateColumn(t *testing.T) {
 	}
 }
 
+func TestUpdateColumnFrozen(t *testing.T) {
+	ctx := context.Background()
+	baseID := uuid.NewString()
+	defer kv.Drop(baseID)
+
+	base, err := CreateBase(ctx, baseID, nil)
+	if err != nil {
+		t.Fatalf("failed to create base: %v", err)
+	}
+	defer base.Close()
+
+	table := mustCreateTableWithColumns(t, base, "normal_table", []*sqltypes.Column{
+		{Name: "value", Type: "text"},
+	})
+	valueKey := table.ColumnsByName["value"].Key
+
+	frozen := true
+	if err := table.UpdateColumn(valueKey, "", "", nil, &frozen); err != nil {
+		t.Fatalf("failed to freeze column: %v", err)
+	}
+	reloaded, err := base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		t.Fatalf("failed to reload table: %v", err)
+	}
+	if !reloaded.ColumnsByKey[valueKey].Frozen {
+		t.Fatal("frozen flag was not persisted")
+	}
+
+	unfrozen := false
+	if err := reloaded.UpdateColumn(valueKey, "", "", nil, &unfrozen); err != nil {
+		t.Fatalf("failed to unfreeze column: %v", err)
+	}
+	reloaded, err = base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		t.Fatalf("failed to reload table after unfreeze: %v", err)
+	}
+	if reloaded.ColumnsByKey[valueKey].Frozen {
+		t.Fatal("frozen flag was not cleared")
+	}
+}
+
+func TestBoundTableFrozenColumnOverride(t *testing.T) {
+	ctx := context.Background()
+	templateBaseID := uuid.NewString()
+	boundBaseID := uuid.NewString()
+	defer kv.Drop(templateBaseID)
+	defer kv.Drop(boundBaseID)
+
+	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
+	if err != nil {
+		t.Fatalf("failed to create template base: %v", err)
+	}
+	defer templateBase.Close()
+
+	templateTable := mustCreateTableWithColumns(t, templateBase, "template_table", []*sqltypes.Column{
+		{Name: "value", Type: "text"},
+	})
+	valueKey := templateTable.ColumnsByName["value"].Key
+
+	boundBase, err := CreateBase(ctx, boundBaseID, &kv.TemplateInfo{
+		TemplateBaseID:  templateBaseID,
+		TemplateVersion: templateBase.TemplateVersion(),
+	})
+	if err != nil {
+		t.Fatalf("failed to create bound base: %v", err)
+	}
+	defer boundBase.Close()
+
+	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_name", "template_table")
+	if err != nil {
+		t.Fatalf("failed to create template-bound table: %v", err)
+	}
+	boundTable, err := boundBase.GetTableByID(boundTableID, true, nil)
+	if err != nil {
+		t.Fatalf("failed to load template-bound table: %v", err)
+	}
+
+	frozen := true
+	if err := boundTable.UpdateColumn(valueKey, "", "", nil, &frozen); err != nil {
+		t.Fatalf("failed to freeze bound column: %v", err)
+	}
+	if templateTable.ColumnsByKey[valueKey].Frozen {
+		t.Fatal("freezing a bound column mutated the template column")
+	}
+
+	reloaded, err := boundBase.GetTableByID(boundTableID, true, nil)
+	if err != nil {
+		t.Fatalf("failed to reload template-bound table: %v", err)
+	}
+	if !reloaded.ColumnsByKey[valueKey].Frozen {
+		t.Fatal("bound table frozen override was not applied on reload")
+	}
+	if _, ok := reloaded.CustomColumnsByKey[valueKey]; !ok {
+		t.Fatal("frozen update did not persist a custom column override")
+	}
+}
+
 func TestBoundBaseSupportsLocalAndTemplateBoundTables(t *testing.T) {
 	ctx := context.Background()
 	templateBaseID := uuid.NewString()
