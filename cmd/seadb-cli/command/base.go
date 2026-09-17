@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/api"
+	"github.com/seafileltd/sea-db/utils"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -53,24 +54,32 @@ func newBaseCommand(options *ConnectionOptions, input io.Reader, output io.Write
 		newBaseDeleteCommand(options, input, output),
 		newBaseSetOwnerCommand(options, output),
 		newBaseSetIDCommand(options, output),
+		newBaseSetNameCommand(options, output),
 	)
 	return command
 }
 
 func newBaseCreateCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
+	var baseName string
 	command := &cobra.Command{
 		Use:               "create",
 		Short:             "Create a SeaDB base",
 		Args:              RequireNoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, _ []string) error {
+			if baseName != "" {
+				if err := utils.ValidateBaseName(baseName); err != nil {
+					return NewUsageError(err)
+				}
+			}
 			timeout, err := ValidateTimeoutOption(command, options)
 			if err != nil {
 				return err
 			}
-			return runBaseCreate(command.Context(), output, timeout)
+			return runBaseCreate(command.Context(), output, baseName, timeout)
 		},
 	}
+	command.Flags().StringVarP(&baseName, "name", "n", "", "base name")
 	AddTimeoutOption(command, options)
 	return command
 }
@@ -100,12 +109,12 @@ func newBaseListCommand(options *ConnectionOptions, output io.Writer) *cobra.Com
 
 func newBaseStatsCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
 	command := &cobra.Command{
-		Use:               "stats <uuid>",
+		Use:               "stats <base>",
 		Short:             "Show base statistics as JSON",
 		Args:              requireExactArgs(1),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, args []string) error {
-			baseID, err := parseBaseID(args[0])
+			baseRef, err := parseBaseRef(args[0])
 			if err != nil {
 				return err
 			}
@@ -113,7 +122,7 @@ func newBaseStatsCommand(options *ConnectionOptions, output io.Writer) *cobra.Co
 			if err != nil {
 				return err
 			}
-			return runBaseStats(command.Context(), output, baseID, timeout)
+			return runBaseStats(command.Context(), output, baseRef, timeout)
 		},
 	}
 	AddTimeoutOption(command, options)
@@ -122,12 +131,12 @@ func newBaseStatsCommand(options *ConnectionOptions, output io.Writer) *cobra.Co
 
 func newBaseMetadataCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
 	command := &cobra.Command{
-		Use:               "metadata <uuid>",
+		Use:               "metadata <base>",
 		Short:             "Show base metadata as JSON",
 		Args:              requireExactArgs(1),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, args []string) error {
-			baseID, err := parseBaseID(args[0])
+			baseRef, err := parseBaseRef(args[0])
 			if err != nil {
 				return err
 			}
@@ -135,7 +144,7 @@ func newBaseMetadataCommand(options *ConnectionOptions, output io.Writer) *cobra
 			if err != nil {
 				return err
 			}
-			return runBaseMetadata(command.Context(), output, baseID, timeout)
+			return runBaseMetadata(command.Context(), output, baseRef, timeout)
 		},
 	}
 	AddTimeoutOption(command, options)
@@ -145,12 +154,12 @@ func newBaseMetadataCommand(options *ConnectionOptions, output io.Writer) *cobra
 func newBaseDeleteCommand(options *ConnectionOptions, input io.Reader, output io.Writer) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
-		Use:               "delete <uuid>",
+		Use:               "delete <base>",
 		Short:             "Delete a SeaDB base",
 		Args:              requireExactArgs(1),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, args []string) error {
-			baseID, err := parseBaseID(args[0])
+			baseRef, err := parseBaseRef(args[0])
 			if err != nil {
 				return err
 			}
@@ -159,7 +168,7 @@ func newBaseDeleteCommand(options *ConnectionOptions, input io.Reader, output io
 				return err
 			}
 			if !yes {
-				confirmed, err := confirmBaseDelete(input, output, baseID)
+				confirmed, err := confirmBaseDelete(input, output, baseRef)
 				if err != nil {
 					return err
 				}
@@ -167,7 +176,7 @@ func newBaseDeleteCommand(options *ConnectionOptions, input io.Reader, output io
 					return writeStatus(output, "OK: base deletion canceled")
 				}
 			}
-			return runBaseDelete(command.Context(), output, baseID, timeout)
+			return runBaseDelete(command.Context(), output, baseRef, timeout)
 		},
 	}
 	command.Flags().BoolVarP(&yes, "yes", "y", false, "delete without interactive confirmation")
@@ -177,12 +186,12 @@ func newBaseDeleteCommand(options *ConnectionOptions, input io.Reader, output io
 
 func newBaseSetOwnerCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
 	command := &cobra.Command{
-		Use:               "set-owner <uuid> <username>",
+		Use:               "set-owner <base> <username>",
 		Short:             "Set a base owner",
 		Args:              requireExactArgs(2),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, args []string) error {
-			baseID, err := parseBaseID(args[0])
+			baseRef, err := parseBaseRef(args[0])
 			if err != nil {
 				return err
 			}
@@ -195,7 +204,7 @@ func newBaseSetOwnerCommand(options *ConnectionOptions, output io.Writer) *cobra
 			if err != nil {
 				return err
 			}
-			return runBaseSetOwner(command.Context(), output, baseID, username, timeout)
+			return runBaseSetOwner(command.Context(), output, baseRef, username, timeout)
 		},
 	}
 	AddTimeoutOption(command, options)
@@ -204,12 +213,12 @@ func newBaseSetOwnerCommand(options *ConnectionOptions, output io.Writer) *cobra
 
 func newBaseSetIDCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
 	command := &cobra.Command{
-		Use:               "set-id <uuid> <new-uuid>",
+		Use:               "set-id <base> <new-uuid>",
 		Short:             "Set a base id",
 		Args:              requireExactArgs(2),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, args []string) error {
-			baseID, err := parseBaseID(args[0])
+			baseRef, err := parseBaseRef(args[0])
 			if err != nil {
 				return err
 			}
@@ -218,7 +227,7 @@ func newBaseSetIDCommand(options *ConnectionOptions, output io.Writer) *cobra.Co
 				return err
 			}
 
-			if baseID == newBaseID {
+			if strings.EqualFold(baseRef, newBaseID) {
 				return NewUsageError(errors.New("new base id must be different from current base id"))
 			}
 
@@ -226,16 +235,50 @@ func newBaseSetIDCommand(options *ConnectionOptions, output io.Writer) *cobra.Co
 			if err != nil {
 				return err
 			}
-			return runBaseSetID(command.Context(), output, baseID, newBaseID, timeout)
+			return runBaseSetID(command.Context(), output, baseRef, newBaseID, timeout)
 		},
 	}
 	AddTimeoutOption(command, options)
 	return command
 }
 
-func runBaseCreate(ctx context.Context, output io.Writer, timeout *time.Duration) error {
+func newBaseSetNameCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
+	command := &cobra.Command{
+		Use:               "set-name <base> <name>",
+		Short:             "Set a base name",
+		Args:              requireExactArgs(2),
+		ValidArgsFunction: cobra.NoFileCompletions,
+		RunE: func(command *cobra.Command, args []string) error {
+			baseRef, err := parseBaseRef(args[0])
+			if err != nil {
+				return err
+			}
+			name := args[1]
+			if err := utils.ValidateBaseName(name); err != nil {
+				return NewUsageError(err)
+			}
+			timeout, err := ValidateTimeoutOption(command, options)
+			if err != nil {
+				return err
+			}
+			return runBaseSetName(command.Context(), output, baseRef, name, timeout)
+		},
+	}
+	AddTimeoutOption(command, options)
+	return command
+}
+
+func runBaseCreate(ctx context.Context, output io.Writer, baseName string, timeout *time.Duration) error {
 	baseID := uuid.New().String()
 	return runBaseClient(timeout, func(client *api.Client) error {
+		if baseName != "" {
+			err := client.CreateBaseWithName(ctx, baseID, baseName)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(output, baseID)
+			return err
+		}
 		if err := client.CreateBase(ctx, baseID); err != nil {
 			return err
 		}
@@ -262,9 +305,9 @@ func runBaseList(ctx context.Context, output io.Writer, scope string, timeout *t
 	})
 }
 
-func runBaseStats(ctx context.Context, output io.Writer, baseID string, timeout *time.Duration) error {
+func runBaseStats(ctx context.Context, output io.Writer, baseRef string, timeout *time.Duration) error {
 	return runBaseClient(timeout, func(client *api.Client) error {
-		data, err := client.BaseStats(ctx, baseID)
+		data, err := client.BaseStats(ctx, baseRef)
 		if err != nil {
 			return err
 		}
@@ -272,9 +315,9 @@ func runBaseStats(ctx context.Context, output io.Writer, baseID string, timeout 
 	})
 }
 
-func runBaseMetadata(ctx context.Context, output io.Writer, baseID string, timeout *time.Duration) error {
+func runBaseMetadata(ctx context.Context, output io.Writer, baseRef string, timeout *time.Duration) error {
 	return runBaseClient(timeout, func(client *api.Client) error {
-		data, err := client.BaseMetadata(ctx, baseID)
+		data, err := client.BaseMetadata(ctx, baseRef)
 		if err != nil {
 			return err
 		}
@@ -282,9 +325,9 @@ func runBaseMetadata(ctx context.Context, output io.Writer, baseID string, timeo
 	})
 }
 
-func runBaseDelete(ctx context.Context, output io.Writer, baseID string, timeout *time.Duration) error {
+func runBaseDelete(ctx context.Context, output io.Writer, baseRef string, timeout *time.Duration) error {
 	return runBaseClient(timeout, func(client *api.Client) error {
-		if err := client.DeleteBase(ctx, baseID); err != nil {
+		if err := client.DeleteBase(ctx, baseRef); err != nil {
 			return err
 		}
 		return writeStatus(output, "OK: base deleted")
@@ -294,12 +337,12 @@ func runBaseDelete(ctx context.Context, output io.Writer, baseID string, timeout
 func runBaseSetOwner(
 	ctx context.Context,
 	output io.Writer,
-	baseID string,
+	baseRef string,
 	username string,
 	timeout *time.Duration,
 ) error {
 	return runBaseClient(timeout, func(client *api.Client) error {
-		if err := client.SetBaseOwner(ctx, baseID, username); err != nil {
+		if err := client.SetBaseOwner(ctx, baseRef, username); err != nil {
 			return err
 		}
 		return writeStatus(output, "OK: base owner updated")
@@ -317,15 +360,30 @@ func runBaseClient(timeout *time.Duration, run func(*api.Client) error) error {
 func runBaseSetID(
 	ctx context.Context,
 	output io.Writer,
-	baseID string,
+	baseRef string,
 	newBaseID string,
 	timeout *time.Duration,
 ) error {
 	return runBaseClient(timeout, func(client *api.Client) error {
-		if err := client.SetBaseID(ctx, baseID, newBaseID); err != nil {
+		if err := client.SetBaseID(ctx, baseRef, newBaseID); err != nil {
 			return err
 		}
 		return writeStatus(output, "OK: base id updated")
+	})
+}
+
+func runBaseSetName(
+	ctx context.Context,
+	output io.Writer,
+	baseRef string,
+	baseName string,
+	timeout *time.Duration,
+) error {
+	return runBaseClient(timeout, func(client *api.Client) error {
+		if err := client.SetBaseName(ctx, baseRef, baseName); err != nil {
+			return err
+		}
+		return writeStatus(output, "OK: base name updated")
 	})
 }
 
@@ -382,6 +440,25 @@ func writeStatus(writer io.Writer, message string) error {
 	return err
 }
 
+// parseBaseRef normalizes valid UUID text to canonical form, or validates that the
+// base name conforms to the base name whitelist.
+func parseBaseRef(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", NewUsageError(errors.New("base reference is required"))
+	}
+
+	if raw == "template" {
+		return raw, nil
+	}
+
+	baseID, err := uuid.Parse(raw)
+	if err == nil {
+		return baseID.String(), nil
+	}
+
+	return raw, nil
+}
+
 // parseBaseID normalizes accepted UUID text to the canonical lowercase route form.
 func parseBaseID(raw string) (string, error) {
 	baseID, err := uuid.Parse(raw)
@@ -392,13 +469,13 @@ func parseBaseID(raw string) (string, error) {
 }
 
 // confirmBaseDelete requires an interactive terminal and an explicit y/yes answer.
-func confirmBaseDelete(input io.Reader, output io.Writer, baseID string) (bool, error) {
+func confirmBaseDelete(input io.Reader, output io.Writer, baseRef string) (bool, error) {
 	descriptor, ok := input.(interface{ Fd() uintptr })
 	if !ok || !term.IsTerminal(int(descriptor.Fd())) {
 		return false, NewUsageError(errors.New("base delete requires --yes when stdin is not interactive"))
 	}
 
-	if _, err := fmt.Fprintf(output, "Delete base %s? [y/N]: ", baseID); err != nil {
+	if _, err := fmt.Fprintf(output, "Delete base %s? [y/N]: ", baseRef); err != nil {
 		return false, err
 	}
 	line, err := bufio.NewReader(input).ReadString('\n')

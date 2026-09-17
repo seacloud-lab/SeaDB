@@ -3,6 +3,7 @@ package utils
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/docker/go-units"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"gopkg.in/ini.v1"
 )
@@ -235,4 +237,18 @@ func genIds[T any](mp map[string]T, length int) string {
 		}
 	}
 	return res
+}
+
+func ValidateBaseName(name string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("base name is required")
+	}
+	if name == "template" {
+		return errors.New("template is a reserved name")
+	}
+	if uuid.Validate(name) == nil {
+		return errors.New("base name cannot be a uuid")
+	}
+
+	return nil
 }

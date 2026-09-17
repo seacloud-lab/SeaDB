@@ -78,6 +78,12 @@ func clean() {
 	for _, baseID := range testdata {
 		kv.Drop(baseID)
 	}
+
+	templates, _ := metabase.GetAllTemplates(context.Background(), 0, 100)
+	for _, template := range templates {
+		kv.Drop(template.ID)
+	}
+
 	kv.Drop(utils.MetabaseUUID)
 }
 

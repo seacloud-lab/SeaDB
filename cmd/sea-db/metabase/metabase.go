@@ -63,6 +63,10 @@ func Init() error {
 		if err != nil {
 			return fmt.Errorf("failed to init template meta: %w", err)
 		}
+		err = BaseNameInit()
+		if err != nil {
+			return fmt.Errorf("failed to init base name meta: %w", err)
+		}
 
 		updateStatsCloser.AddRunning(1)
 		go updateStatsWorker()
@@ -89,6 +93,10 @@ func SetupMetabase() error {
 	err = TemplateInit()
 	if err != nil {
 		return fmt.Errorf("failed to init template meta: %w", err)
+	}
+	err = BaseNameInit()
+	if err != nil {
+		return fmt.Errorf("failed to init base name meta: %w", err)
 	}
 
 	return nil

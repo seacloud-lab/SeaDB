@@ -95,6 +95,8 @@ func TestAPI(t *testing.T) {
 	templateTest(t, handler)
 
 	importExportTest(t, handler)
+
+	baseNameTest(t, handler)
 }
 
 func updateRowsPOSTTest(t *testing.T, handler *mux.Router) error {
