@@ -20,18 +20,12 @@ type BaseMetadata struct {
 
 // TableMetadata describes one table before its exported rows are read.
 type TableMetadata struct {
-	Name string `json:"name"`
-	// ExportTemplateBaseName identifies the template currently bound to the source table.
-	// The CLI uses it as the default template to bind when importing the dump.
-	ExportTemplateBaseName string `json:"export_template_base_name"`
-	// ImportTemplateBaseName identifies the template to bind to the new table during import.
-	// It is normally derived from ExportTemplateBaseName, but can be replaced by an import option.
-	ImportTemplateBaseName string             `json:"import_template_base_name"`
-	TemplateTableName      string             `json:"template_table_name"`
-	Columns                []*sqltypes.Column `json:"columns"`
-	CustomColumns          []*sqltypes.Column `json:"custom_columns"`
-	Indexes                []*IndexMetadata   `json:"indexes"`
-	CustomColumnNames      []string           `json:"custom_column_names"`
+	Name              string             `json:"name"`
+	TemplateTableName string             `json:"template_table_name"`
+	Columns           []*sqltypes.Column `json:"columns"`
+	CustomColumns     []*sqltypes.Column `json:"custom_columns"`
+	Indexes           []*IndexMetadata   `json:"indexes"`
+	CustomColumnNames []string           `json:"custom_column_names"`
 }
 
 type IndexMetadata struct {

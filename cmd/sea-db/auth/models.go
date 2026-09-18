@@ -165,6 +165,10 @@ func (s *Store) DeleteUser(ctx context.Context, username string) error {
 		return err
 	}
 
+	if err := metabase.Delete(ctx, `DELETE FROM templates WHERE user = ?`, username); err != nil {
+		return err
+	}
+
 	return nil
 }
 

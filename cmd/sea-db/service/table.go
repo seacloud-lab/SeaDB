@@ -18,7 +18,6 @@ import (
 
 type CreateTableRequest struct {
 	TableName         string `json:"table_name"`
-	TemplateBaseName  string `json:"template_base_name"`
 	TemplateTableName string `json:"template_table_name"`
 }
 
@@ -47,19 +46,6 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Message: "empty table name", Code: http.StatusBadRequest}
 	}
 
-	if req.TemplateBaseName == "" && req.TemplateTableName != "" {
-		tplInfo, err := metabase.GetDefaultTemplateByUser(r.Context(), user.UserName)
-		if err != nil {
-			err = fmt.Errorf("failed to get default template: %w", err)
-			return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
-		}
-		req.TemplateBaseName = tplInfo.Name
-	}
-
-	if req.TemplateBaseName != "" && req.TemplateTableName == "" {
-		return &appError{Message: "empty template table name", Code: http.StatusBadRequest}
-	}
-
 	if strings.Contains(req.TableName, "*") {
 		return &appError{Message: "table names must not contain *", Code: http.StatusBadRequest}
 	}
@@ -86,8 +72,8 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	defer base.Close()
 
 	var tableId string
-	if req.TemplateBaseName != "" && req.TemplateTableName != "" {
-		info, err := metabase.GetTemplateByName(r.Context(), req.TemplateBaseName)
+	if req.TemplateTableName != "" {
+		tplInfo, err := metabase.GetDefaultTemplateByUser(r.Context(), user.UserName)
 		if err != nil {
 			if errors.Is(err, metabase.ErrTemplateNotFound) {
 				return &appError{Message: "template not found", Code: http.StatusBadRequest}
@@ -95,7 +81,7 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 		}
 
-		tplBaseID := info.ID
+		tplBaseID := tplInfo.ID
 
 		tableId, err = base.CreateTableFromTemplate(r.Context(), req.TableName, tplBaseID, req.TemplateTableName)
 		if err != nil {

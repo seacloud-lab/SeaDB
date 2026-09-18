@@ -213,49 +213,21 @@ func dropBase(ctx context.Context, baseID string) error {
 }
 
 func createImportTable(ctx context.Context, username string, base *bm.Base, tableMeta *common.TableMetadata) (*importTable, *appError) {
-	templateName := tableMeta.ImportTemplateBaseName
 	templateTableName := tableMeta.TemplateTableName
 
 	t := &importTable{}
 
 	if templateTableName != "" {
-		var tplInfo *metabase.TemplateInfo
-		var err error
-		if templateName == "" {
-			tplInfo, err = metabase.GetDefaultTemplateByUser(ctx, username)
-			if err != nil {
-				if errors.Is(err, metabase.ErrTemplateNotFound) {
-					return nil, &appError{
-						Message: fmt.Sprintf("no default template set for user %s", username),
-						Code:    http.StatusBadRequest,
-					}
-				}
-				err = fmt.Errorf("failed to get default template: %w", err)
-				return nil, &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
-			}
-		} else {
-			tplInfo, err = metabase.GetTemplateByName(ctx, templateName)
-			if err != nil {
-				if errors.Is(err, metabase.ErrTemplateNotFound) {
-					return nil, &appError{
-						Message: fmt.Sprintf("template %s not found", templateName),
-						Code:    http.StatusBadRequest,
-					}
-				}
+		tplInfo, err := metabase.GetDefaultTemplateByUser(ctx, username)
+		if err != nil {
+			if errors.Is(err, metabase.ErrTemplateNotFound) {
 				return nil, &appError{
-					Error:   err,
-					Message: "internal server error",
-					Code:    http.StatusInternalServerError,
+					Message: fmt.Sprintf("no default template set for user %s", username),
+					Code:    http.StatusBadRequest,
 				}
 			}
-		}
-
-		if tplInfo == nil {
-			msg := fmt.Sprintf("invalid request: table %s references template table %s but no template specified", tableMeta.Name, templateTableName)
-			return nil, &appError{
-				Message: msg,
-				Code:    http.StatusBadRequest,
-			}
+			err = fmt.Errorf("failed to get default template: %w", err)
+			return nil, &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 		}
 
 		templateBase, err := bm.GetBase(tplInfo.ID, false)

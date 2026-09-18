@@ -141,7 +141,7 @@ func buildExportMetadata(base *bm.Base, tables []*bm.Table) (*common.TransferMet
 		if table.IsDeleted {
 			continue
 		}
-		templateName, templateTableName, err := getTemplateTableInfo(base, table)
+		templateTableName, err := getTemplateTableName(base, table)
 		if err != nil {
 			return nil, err
 		}
@@ -150,12 +150,11 @@ func buildExportMetadata(base *bm.Base, tables []*bm.Table) (*common.TransferMet
 			return nil, err
 		}
 		metadata.Tables = append(metadata.Tables, &common.TableMetadata{
-			Name:                   table.Name,
-			ExportTemplateBaseName: templateName,
-			TemplateTableName:      templateTableName,
-			Columns:                buildExportColumns(table),
-			CustomColumns:          buildExportCustomColumns(table),
-			Indexes:                indexes,
+			Name:              table.Name,
+			TemplateTableName: templateTableName,
+			Columns:           buildExportColumns(table),
+			CustomColumns:     buildExportCustomColumns(table),
+			Indexes:           indexes,
 		})
 	}
 
@@ -164,28 +163,28 @@ func buildExportMetadata(base *bm.Base, tables []*bm.Table) (*common.TransferMet
 	}, nil
 }
 
-func getTemplateTableInfo(base *bm.Base, table *bm.Table) (string, string, error) {
+func getTemplateTableName(base *bm.Base, table *bm.Table) (string, error) {
 	if !table.IsBoundTable() {
-		return "", "", nil
+		return "", nil
 	}
 
 	tplBase, err := bm.GetBase(table.TemplateBaseID, false)
 	if err != nil {
 		if errors.Is(err, bm.ErrBaseNotExist) {
-			return "", "", nil
+			return "", nil
 		}
-		return "", "", err
+		return "", err
 	}
 	defer tplBase.Close()
 
 	tplTable, err := tplBase.GetTableByID(table.TemplateTableID, false, nil)
 	if err != nil {
 		if errors.Is(err, bm.ErrTableNotExist) {
-			return "", "", nil
+			return "", nil
 		}
-		return "", "", err
+		return "", err
 	}
-	return tplBase.TemplateName(), tplTable.Name, nil
+	return tplTable.Name, nil
 }
 
 func buildExportColumns(table *bm.Table) []*sqltypes.Column {

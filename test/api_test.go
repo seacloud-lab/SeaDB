@@ -1166,89 +1166,64 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Status(200).
 		End()
 
-	var createRsp map[string]any
-	tplReq := map[string]any{
-		"name": "tpl-test-1",
-		"tables": []map[string]any{
-			{
-				"name": "table1",
-				"columns": []map[string]any{
-					{"key": "0000", "name": "field1", "type": "text"},
-					{"key": "0001", "name": "field2", "type": "float64"},
-				},
-				"indexes": []map[string]any{
-					{
-						"columns": []string{"field1"},
-						"unique":  false,
-					},
-				},
-			},
-		},
+	testUserTplInfo, err := metabase.GetDefaultTemplateByUser(context.Background(), testUser)
+	if err != nil {
+		t.Fatalf("failed to get default template for testUser: %v", err)
 	}
+	templateBaseID := testUserTplInfo.ID
 
+	var createTblRsp map[string]any
 	apitest.New().
 		Handler(handler).
-		Post(baseURL+"/api/v1/templates").
-		Header("Authorization", basicAuths[adminUser]).
-		JSON(tplReq).
+		Post(baseURL+"/api/v1/template/tables").
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{"table_name": "table1"}).
 		Expect(t).
 		Status(http.StatusOK).
 		Assert(func(res *http.Response, req *http.Request) error {
-			return json.NewDecoder(res.Body).Decode(&createRsp)
+			return json.NewDecoder(res.Body).Decode(&createTblRsp)
 		}).
 		End()
 
-	templateBaseID := createRsp["id"].(string)
+	tplTableID := createTblRsp["table_id"].(string)
 
 	apitest.New().
 		Handler(handler).
-		Post(baseURL+"/api/v1/templates").
-		Header("Authorization", basicAuths[adminUser]).
-		JSON(tplReq).
-		Expect(t).
-		Status(http.StatusBadRequest).
-		End()
-
-	apitest.New().
-		Handler(handler).
-		Get(baseURL+"/api/v1/templates").
-		Query("offset", "0").
-		Query("limit", "100").
-		Header("Authorization", basicAuths[adminUser]).
+		Post(baseURL+"/api/v1/template/columns").
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{
+			"table_name":  "table1",
+			"column_name": "field1",
+			"column_type": "text",
+		}).
 		Expect(t).
 		Status(http.StatusOK).
 		End()
 
 	apitest.New().
 		Handler(handler).
-		Get(baseURL+"/api/v1/templates/info").
-		Query("name", "tpl-test-1").
-		Header("Authorization", basicAuths[adminUser]).
+		Post(baseURL+"/api/v1/template/columns").
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{
+			"table_name":  "table1",
+			"column_name": "field2",
+			"column_type": "float64",
+		}).
 		Expect(t).
 		Status(http.StatusOK).
-		Assert(func(res *http.Response, req *http.Request) error {
-			var info struct {
-				ID     string `json:"id"`
-				Name   string `json:"name"`
-				Tables []any  `json:"tables"`
-			}
-			if err := json.NewDecoder(res.Body).Decode(&info); err != nil {
-				return err
-			}
-			if info.ID != templateBaseID || info.Name != "tpl-test-1" || len(info.Tables) != 1 {
-				return fmt.Errorf("unexpected template info: %+v", info)
-			}
-			return nil
-		}).
 		End()
 
 	apitest.New().
 		Handler(handler).
-		Get(baseURL+"/api/v1/templates/info").
-		Query("name", "nonexistent").
-		Header("Authorization", basicAuths[adminUser]).
+		Post(baseURL+"/api/v1/template/index").
+		Header("Authorization", basicAuths[testUser]).
+		JSON(map[string]any{
+			"table_id": tplTableID,
+			"columns":  []string{"field1"},
+			"unique":   false,
+		}).
 		Expect(t).
-		Status(http.StatusBadRequest).
+		Status(http.StatusOK).
 		End()
 
 	// create base
@@ -1266,7 +1241,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/tables", baseURL, boundBaseID)).
 		Header("Authorization", basicAuths[testUser]).
-		JSON(map[string]any{"table_name": "table1_local", "template_base_name": "tpl-test-1", "template_table_name": "table1"}).
+		JSON(map[string]any{"table_name": "table1_local", "template_table_name": "table1"}).
 		Expect(t).
 		Status(http.StatusOK).
 		End()
@@ -1293,7 +1268,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 	apitest.New().
 		Handler(handler).
 		Get(fmt.Sprintf("%s/api/v1/%s/metadata", baseURL, templateBaseID)).
-		Header("Authorization", basicAuths[adminUser]).
+		Header("Authorization", basicAuths[testUser]).
 		Expect(t).
 		Status(http.StatusOK).
 		Assert(func(res *http.Response, req *http.Request) error {
@@ -1302,13 +1277,22 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		End()
 
 	tmplTables := tmplMetaRsp["tables"].([]any)
-	tableMap := tmplTables[0].(map[string]any)
-	tableID := tableMap["id"].(string)
+	var tableID string
+	for _, tbl := range tmplTables {
+		tm := tbl.(map[string]any)
+		if tm["name"] == "table1" {
+			tableID = tm["id"].(string)
+			break
+		}
+	}
+	if tableID == "" {
+		t.Fatalf("table1 not found in template tables")
+	}
 
 	apitest.New().
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/index", baseURL, templateBaseID)).
-		Header("Authorization", basicAuths[adminUser]).
+		Header("Authorization", basicAuths[testUser]).
 		JSON(map[string]any{
 			"table_id": tableID,
 			"columns":  []string{"field2"},
@@ -1323,7 +1307,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 	apitest.New().
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/columns", baseURL, templateBaseID)).
-		Header("Authorization", basicAuths[adminUser]).
+		Header("Authorization", basicAuths[testUser]).
 		JSON(map[string]any{
 			"table_name":  "table1",
 			"column_name": "field3",
@@ -1364,25 +1348,25 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		t.Errorf("bound base metadata did not propagate new column field3 from template")
 	}
 
-	if err := waitForTemplateUpgrade(boundBaseID, "table1_local", []string{"0001"}, true); err != nil {
+	if err := waitForTemplateUpgrade(boundBaseID, "table1_local", []string{"field2"}, true); err != nil {
 		t.Fatal(err)
 	}
 
 	// SQL DDL must also publish the template version and schedule bound-base upgrades.
-	_, err = metabase.GetTemplateByName(context.Background(), "tpl-test-1")
+	_, err = metabase.GetTemplateByName(context.Background(), testUserTplInfo.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	apitest.New().
 		Handler(handler).
 		Post(fmt.Sprintf("%s/api/v1/%s/query", baseURL, templateBaseID)).
-		Header("Authorization", basicAuths[adminUser]).
+		Header("Authorization", basicAuths[testUser]).
 		JSON(map[string]any{"sql": "ALTER TABLE table1 ADD COLUMN field4 INTEGER"}).
 		Expect(t).
 		Status(http.StatusOK).
 		End()
 
-	_, err = metabase.GetTemplateByName(context.Background(), "tpl-test-1")
+	_, err = metabase.GetTemplateByName(context.Background(), testUserTplInfo.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1472,7 +1456,7 @@ func templateTest(t *testing.T, handler *mux.Router) {
 		End()
 }
 
-func waitForTemplateUpgrade(baseID, tableName string, columnKeys []string, unique bool) error {
+func waitForTemplateUpgrade(baseID, tableName string, columnNames []string, unique bool) error {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		boundBase, err := basemanager.GetBase(baseID, false)
@@ -1487,11 +1471,19 @@ func waitForTemplateUpgrade(baseID, tableName string, columnKeys []string, uniqu
 		}
 		version := table.TemplateVersion
 
-		hasExpectedIndex := false
+		var columnKeys []string
+		for _, colName := range columnNames {
+			if col, ok := table.ColumnsByName[colName]; ok {
+				columnKeys = append(columnKeys, col.Key)
+			}
+		}
 
-		indexes := table.GetIndexes(basemanager.IndexMatchExact, columnKeys...)
-		if len(indexes) > 0 && indexes[0].Unique == unique {
-			hasExpectedIndex = true
+		hasExpectedIndex := false
+		if len(columnKeys) == len(columnNames) {
+			indexes := table.GetIndexes(basemanager.IndexMatchExact, columnKeys...)
+			if len(indexes) > 0 && indexes[0].Unique == unique {
+				hasExpectedIndex = true
+			}
 		}
 		boundBase.Close()
 

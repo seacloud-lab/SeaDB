@@ -17,7 +17,6 @@ import (
 )
 
 type TableTemplateMetadata struct {
-	TemplateBaseName  string   `json:"template_base_name"`
 	TemplateTableName string   `json:"template_table_name"`
 	CustomColumns     []string `json:"custom_columns"`
 }
@@ -114,9 +113,6 @@ func rewriteMetadata(baseMeta, tableTemplatesPath string, skipTemplate bool) (*c
 	}
 
 	metadata := transferMeta.Meta
-	for _, table := range metadata.Tables {
-		table.ImportTemplateBaseName = table.ExportTemplateBaseName
-	}
 
 	if tableTemplatesPath != "" {
 		tableTemplates, err := readTableTemplates(tableTemplatesPath)
@@ -126,7 +122,6 @@ func rewriteMetadata(baseMeta, tableTemplatesPath string, skipTemplate bool) (*c
 		for _, table := range metadata.Tables {
 			tableTemplateMeta, ok := tableTemplates[table.Name]
 			if ok {
-				table.ImportTemplateBaseName = tableTemplateMeta.TemplateBaseName
 				table.TemplateTableName = tableTemplateMeta.TemplateTableName
 				table.CustomColumnNames = tableTemplateMeta.CustomColumns
 			}
@@ -135,7 +130,6 @@ func rewriteMetadata(baseMeta, tableTemplatesPath string, skipTemplate bool) (*c
 
 	if skipTemplate {
 		for _, table := range metadata.Tables {
-			table.ImportTemplateBaseName = ""
 			table.TemplateTableName = ""
 		}
 		return &transferMeta, nil
