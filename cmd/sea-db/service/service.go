@@ -312,6 +312,8 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/columns{stash:\/?}`).Handler(newAppHandler("CREATE COLUMN", createColumnCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[^/]+}/columns{stash:\/?}`).Handler(newAppHandler("DELETE COLUMN", deleteColumnCB))
 	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[^/]+}/columns{stash:\/?}`).Handler(newAppHandler("UPDATE COLUMN", updateColumnCB))
+	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[^/]+}/columns/move{stash:\/?}`).Handler(newAppHandler("MOVE COLUMN", moveColumnCB))
+	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[^/]+}/columns/freeze{stash:\/?}`).Handler(newAppHandler("FREEZE COLUMNS", freezeColumnsCB))
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/columns/copy{stash:\/?}`).Handler(newAppHandler("COPY COLUMN", copyColumnCB))
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/column-options{stash:\/?}`).Handler(newAppHandler("CREATE COLUMN OPTION", createColumnOptionCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[^/]+}/column-options{stash:\/?}`).Handler(newAppHandler("DELETE COLUMN OPTION", deleteColumnOptionCB))

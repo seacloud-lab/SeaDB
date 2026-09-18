@@ -3,6 +3,7 @@ package basemanager
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -154,7 +155,7 @@ func TestBoundTableRemovesCustomColumnForDeletedTemplateColumn(t *testing.T) {
 	}
 }
 
-func TestUpdateColumnFrozen(t *testing.T) {
+func TestMoveColumn(t *testing.T) {
 	ctx := context.Background()
 	baseID := uuid.NewString()
 	defer kv.Drop(baseID)
@@ -166,32 +167,83 @@ func TestUpdateColumnFrozen(t *testing.T) {
 	defer base.Close()
 
 	table := mustCreateTableWithColumns(t, base, "normal_table", []*sqltypes.Column{
-		{Name: "value", Type: "text"},
+		{Name: "A", Type: "text"},
+		{Name: "B", Type: "text"},
+		{Name: "C", Type: "text"},
+		{Name: "D", Type: "text"},
 	})
-	valueKey := table.ColumnsByName["value"].Key
+	aKey := table.ColumnsByName["A"].Key
+	bKey := table.ColumnsByName["B"].Key
+	cKey := table.ColumnsByName["C"].Key
+	dKey := table.ColumnsByName["D"].Key
 
-	frozen := true
-	if err := table.UpdateColumn(valueKey, "", "", nil, &frozen); err != nil {
-		t.Fatalf("failed to freeze column: %v", err)
+	if err := table.MoveColumn(dKey, cKey, "before"); err != nil {
+		t.Fatalf("failed to move column: %v", err)
 	}
 	reloaded, err := base.GetTableByID(table.Id, true, nil)
 	if err != nil {
 		t.Fatalf("failed to reload table: %v", err)
 	}
-	if !reloaded.ColumnsByKey[valueKey].Frozen {
-		t.Fatal("frozen flag was not persisted")
+	columnNames := make([]string, 0, len(reloaded.Columns)-1)
+	for _, column := range reloaded.Columns {
+		if column.Key != "_pk" {
+			columnNames = append(columnNames, column.Name)
+		}
+	}
+	if !slices.Equal(columnNames, []string{"A", "B", "D", "C"}) {
+		t.Fatalf("unexpected column order: %v", columnNames)
 	}
 
-	unfrozen := false
-	if err := reloaded.UpdateColumn(valueKey, "", "", nil, &unfrozen); err != nil {
-		t.Fatalf("failed to unfreeze column: %v", err)
+	if err := reloaded.FreezeColumns([]string{aKey, bKey}); err != nil {
+		t.Fatalf("failed to freeze columns: %v", err)
 	}
-	reloaded, err = base.GetTableByID(table.Id, true, nil)
+	if err := reloaded.MoveColumn(bKey, cKey, "after"); !errors.Is(err, ErrInvalidColumnMove) {
+		t.Fatalf("moving across the frozen boundary returned %v", err)
+	}
+}
+
+func TestFreezeColumns(t *testing.T) {
+	ctx := context.Background()
+	baseID := uuid.NewString()
+	defer kv.Drop(baseID)
+
+	base, err := CreateBase(ctx, baseID, nil)
 	if err != nil {
-		t.Fatalf("failed to reload table after unfreeze: %v", err)
+		t.Fatalf("failed to create base: %v", err)
 	}
-	if reloaded.ColumnsByKey[valueKey].Frozen {
-		t.Fatal("frozen flag was not cleared")
+	defer base.Close()
+
+	table := mustCreateTableWithColumns(t, base, "normal_table", []*sqltypes.Column{
+		{Name: "A", Type: "text"},
+		{Name: "B", Type: "text"},
+		{Name: "C", Type: "text"},
+	})
+	aKey := table.ColumnsByName["A"].Key
+	bKey := table.ColumnsByName["B"].Key
+	cKey := table.ColumnsByName["C"].Key
+
+	if err := table.FreezeColumns([]string{aKey, bKey}); err != nil {
+		t.Fatalf("failed to freeze columns: %v", err)
+	}
+	reloaded, err := base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		t.Fatalf("failed to reload table: %v", err)
+	}
+	if !reloaded.ColumnsByKey[aKey].Frozen || !reloaded.ColumnsByKey[bKey].Frozen || reloaded.ColumnsByKey[cKey].Frozen {
+		t.Fatal("frozen prefix was not persisted")
+	}
+	if err := reloaded.FreezeColumns([]string{aKey, cKey}); !errors.Is(err, ErrInvalidFrozenColumns) {
+		t.Fatalf("non-prefix frozen columns returned %v", err)
+	}
+	unchanged, err := base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		t.Fatalf("failed to reload table after invalid update: %v", err)
+	}
+	if !unchanged.ColumnsByKey[aKey].Frozen || !unchanged.ColumnsByKey[bKey].Frozen || unchanged.ColumnsByKey[cKey].Frozen {
+		t.Fatal("invalid frozen prefix changed persisted flags")
+	}
+	if err := reloaded.FreezeColumns(nil); err != nil {
+		t.Fatalf("failed to unfreeze columns: %v", err)
 	}
 }
 
@@ -202,7 +254,7 @@ func TestBoundTableFrozenColumnOverride(t *testing.T) {
 	defer kv.Drop(templateBaseID)
 	defer kv.Drop(boundBaseID)
 
-	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{IsTemplate: true, TemplateVersion: 1})
+	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{TemplateBaseName: "template1"})
 	if err != nil {
 		t.Fatalf("failed to create template base: %v", err)
 	}
@@ -213,16 +265,13 @@ func TestBoundTableFrozenColumnOverride(t *testing.T) {
 	})
 	valueKey := templateTable.ColumnsByName["value"].Key
 
-	boundBase, err := CreateBase(ctx, boundBaseID, &kv.TemplateInfo{
-		TemplateBaseID:  templateBaseID,
-		TemplateVersion: templateBase.TemplateVersion(),
-	})
+	boundBase, err := CreateBase(ctx, boundBaseID, nil)
 	if err != nil {
 		t.Fatalf("failed to create bound base: %v", err)
 	}
 	defer boundBase.Close()
 
-	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_name", "template_table")
+	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_name", templateBaseID, "template_table")
 	if err != nil {
 		t.Fatalf("failed to create template-bound table: %v", err)
 	}
@@ -231,8 +280,7 @@ func TestBoundTableFrozenColumnOverride(t *testing.T) {
 		t.Fatalf("failed to load template-bound table: %v", err)
 	}
 
-	frozen := true
-	if err := boundTable.UpdateColumn(valueKey, "", "", nil, &frozen); err != nil {
+	if err := boundTable.FreezeColumns([]string{valueKey}); err != nil {
 		t.Fatalf("failed to freeze bound column: %v", err)
 	}
 	if templateTable.ColumnsByKey[valueKey].Frozen {
