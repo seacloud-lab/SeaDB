@@ -99,7 +99,7 @@ func createTemplateCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	tplID, err := createTemplateBase(r.Context(), req.Name, req.Tables, req.Indexes)
+	tplID, err := createTemplateBase(r.Context(), user.UserName, req.Name, req.Tables, req.Indexes)
 	if err != nil {
 		return &appError{
 			Error:   err,
@@ -116,7 +116,7 @@ func createTemplateCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 // createTemplateBase builds a dedicated template base from API specs.
 // tables/indexes describe the template metadata to persist.
-func createTemplateBase(ctx context.Context, name string, tables []*TemplateTableSpec, indexes []*TemplateIndexSpec) (string, error) {
+func createTemplateBase(ctx context.Context, username, name string, tables []*TemplateTableSpec, indexes []*TemplateIndexSpec) (string, error) {
 	baseID := uuid.NewString()
 
 	for {
@@ -190,7 +190,7 @@ func createTemplateBase(ctx context.Context, name string, tables []*TemplateTabl
 		}
 	}
 
-	if _, err := metabase.CreateTemplateMeta(ctx, baseID, name); err != nil {
+	if _, err := metabase.CreateTemplateMeta(ctx, baseID, name, username, false); err != nil {
 		return "", err
 	}
 

@@ -35,10 +35,32 @@ type updateBaseIDResponse struct {
 	Success bool `json:"success"`
 }
 
+type updateBaseNameRequest struct {
+	BaseName string `json:"name"`
+}
+
+type updateBaseNameResponse struct {
+	Success bool `json:"success"`
+}
+
+type CreateBaseRequest struct {
+	Name string `json:"name"`
+}
+
 // CreateBase creates a base with a caller-provided UUID.
 func (c *Client) CreateBase(ctx context.Context, baseID string) error {
 	path := fmt.Sprintf("/api/v1/%s/base", url.PathEscape(baseID))
 	if err := c.DoJSON(ctx, http.MethodPost, path, apiKeyAuthorization(c.Encoded), nil, nil); err != nil {
+		return fmt.Errorf("create base %s: %w", baseID, err)
+	}
+	return nil
+}
+
+// CreateBaseWithName creates a base with a base name.
+func (c *Client) CreateBaseWithName(ctx context.Context, baseID, baseName string) error {
+	path := fmt.Sprintf("/api/v1/%s/base", url.PathEscape(baseID))
+	req := &CreateBaseRequest{Name: baseName}
+	if err := c.DoJSON(ctx, http.MethodPost, path, apiKeyAuthorization(c.Encoded), req, nil); err != nil {
 		return fmt.Errorf("create base %s: %w", baseID, err)
 	}
 	return nil
@@ -154,6 +176,29 @@ func (c *Client) SetBaseID(ctx context.Context, baseID, newBaseID string) error 
 	}
 	if !response.Success {
 		return fmt.Errorf("set base %s id: unsuccessful response", baseID)
+	}
+	return nil
+}
+
+// SetBaseName sets or updates a base name.
+func (c *Client) SetBaseName(ctx context.Context, baseID, baseName string) error {
+	request := updateBaseNameRequest{
+		BaseName: baseName,
+	}
+	response := updateBaseNameResponse{}
+	path := fmt.Sprintf("/api/v1/%s/base/update-base-name", url.PathEscape(baseID))
+	if err := c.DoJSON(
+		ctx,
+		http.MethodPost,
+		path,
+		apiKeyAuthorization(c.Encoded),
+		request,
+		&response,
+	); err != nil {
+		return fmt.Errorf("set base %s name: %w", baseID, err)
+	}
+	if !response.Success {
+		return fmt.Errorf("set base %s name: unsuccessful response", baseID)
 	}
 	return nil
 }

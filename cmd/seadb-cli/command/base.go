@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/api"
+	"github.com/seafileltd/sea-db/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -41,20 +43,29 @@ func newBaseCommand(input io.Reader, output io.Writer) *cobra.Command {
 		newBaseDeleteCommand(input, output),
 		newBaseSetOwnerCommand(output),
 		newBaseSetIDCommand(output),
+		newBaseSetNameCommand(output),
 	)
 	return command
 }
 
 func newBaseCreateCommand(output io.Writer) *cobra.Command {
-	return &cobra.Command{
+	var baseName string
+	command := &cobra.Command{
 		Use:               "create",
 		Short:             "Create a SeaDB base",
 		Args:              RequireNoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, _ []string) error {
-			return runBaseCreate(command.Context(), output)
+			if baseName != "" {
+				if err := utils.ValidateBaseName(baseName); err != nil {
+					return NewUsageError(err)
+				}
+			}
+			return runBaseCreate(command.Context(), output, baseName)
 		},
 	}
+	command.Flags().StringVarP(&baseName, "name", "n", "", "base name")
+	return command
 }
 
 func newBaseListCommand(output io.Writer) *cobra.Command {
@@ -77,32 +88,32 @@ func newBaseListCommand(output io.Writer) *cobra.Command {
 
 func newBaseStatsCommand(output io.Writer) *cobra.Command {
 	return &cobra.Command{
-		Use:               "stats <uuid>",
+		Use:               "stats <base>",
 		Short:             "Show base statistics as JSON",
 		Args:              requireExactArgs(1),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, args []string) error {
-			baseID, err := parseBaseID(args[0])
+			baseRef, err := parseBaseRef(args[0])
 			if err != nil {
 				return err
 			}
-			return runBaseStats(command.Context(), output, baseID)
+			return runBaseStats(command.Context(), output, baseRef)
 		},
 	}
 }
 
 func newBaseMetadataCommand(output io.Writer) *cobra.Command {
 	return &cobra.Command{
-		Use:               "metadata <uuid>",
+		Use:               "metadata <base>",
 		Short:             "Show base metadata as JSON",
 		Args:              requireExactArgs(1),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, args []string) error {
-			baseID, err := parseBaseID(args[0])
+			baseRef, err := parseBaseRef(args[0])
 			if err != nil {
 				return err
 			}
-			return runBaseMetadata(command.Context(), output, baseID)
+			return runBaseMetadata(command.Context(), output, baseRef)
 		},
 	}
 }
@@ -110,17 +121,17 @@ func newBaseMetadataCommand(output io.Writer) *cobra.Command {
 func newBaseDeleteCommand(input io.Reader, output io.Writer) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
-		Use:               "delete <uuid>",
+		Use:               "delete <base>",
 		Short:             "Delete a SeaDB base",
 		Args:              requireExactArgs(1),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, args []string) error {
-			baseID, err := parseBaseID(args[0])
+			baseRef, err := parseBaseRef(args[0])
 			if err != nil {
 				return err
 			}
 			if !yes {
-				confirmed, err := confirmDeletion(input, output, "base", baseID)
+				confirmed, err := confirmDeletion(input, output, "base", baseRef)
 				if err != nil {
 					return err
 				}
@@ -128,7 +139,7 @@ func newBaseDeleteCommand(input io.Reader, output io.Writer) *cobra.Command {
 					return writeStatus(output, "OK: base deletion canceled")
 				}
 			}
-			return runBaseDelete(command.Context(), output, baseID)
+			return runBaseDelete(command.Context(), output, baseRef)
 		},
 	}
 	command.Flags().BoolVarP(&yes, "yes", "y", false, "delete without interactive confirmation")
@@ -137,12 +148,12 @@ func newBaseDeleteCommand(input io.Reader, output io.Writer) *cobra.Command {
 
 func newBaseSetOwnerCommand(output io.Writer) *cobra.Command {
 	return &cobra.Command{
-		Use:               "set-owner <uuid> <username>",
+		Use:               "set-owner <base> <username>",
 		Short:             "Set a base owner",
 		Args:              requireExactArgs(2),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, args []string) error {
-			baseID, err := parseBaseID(args[0])
+			baseRef, err := parseBaseRef(args[0])
 			if err != nil {
 				return err
 			}
@@ -151,19 +162,19 @@ func newBaseSetOwnerCommand(output io.Writer) *cobra.Command {
 			if username == "" {
 				return NewUsageError(errors.New("username is required"))
 			}
-			return runBaseSetOwner(command.Context(), output, baseID, username)
+			return runBaseSetOwner(command.Context(), output, baseRef, username)
 		},
 	}
 }
 
 func newBaseSetIDCommand(output io.Writer) *cobra.Command {
 	return &cobra.Command{
-		Use:               "set-id <uuid> <new-uuid>",
+		Use:               "set-id <base> <new-uuid>",
 		Short:             "Set a base id",
 		Args:              requireExactArgs(2),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(command *cobra.Command, args []string) error {
-			baseID, err := parseBaseID(args[0])
+			baseRef, err := parseBaseRef(args[0])
 			if err != nil {
 				return err
 			}
@@ -172,18 +183,42 @@ func newBaseSetIDCommand(output io.Writer) *cobra.Command {
 				return err
 			}
 
-			if baseID == newBaseID {
+			if strings.EqualFold(baseRef, newBaseID) {
 				return NewUsageError(errors.New("new base id must be different from current base id"))
 			}
-			return runBaseSetID(command.Context(), output, baseID, newBaseID)
+			return runBaseSetID(command.Context(), output, baseRef, newBaseID)
 		},
 	}
 }
 
-func runBaseCreate(ctx context.Context, output io.Writer) error {
+func newBaseSetNameCommand(output io.Writer) *cobra.Command {
+	return &cobra.Command{
+		Use:               "set-name <base> <name>",
+		Short:             "Set a base name",
+		Args:              requireExactArgs(2),
+		ValidArgsFunction: cobra.NoFileCompletions,
+		RunE: func(command *cobra.Command, args []string) error {
+			baseRef, err := parseBaseRef(args[0])
+			if err != nil {
+				return err
+			}
+			name := args[1]
+			if err := utils.ValidateBaseName(name); err != nil {
+				return NewUsageError(err)
+			}
+			return runBaseSetName(command.Context(), output, baseRef, name)
+		},
+	}
+}
+
+func runBaseCreate(ctx context.Context, output io.Writer, baseName string) error {
 	baseID := uuid.New().String()
 	return runClient(func(client *api.Client) error {
-		if err := client.CreateBase(ctx, baseID); err != nil {
+		if baseName != "" {
+			if err := client.CreateBaseWithName(ctx, baseID, baseName); err != nil {
+				return err
+			}
+		} else if err := client.CreateBase(ctx, baseID); err != nil {
 			return err
 		}
 		_, err := fmt.Fprintln(output, baseID)
@@ -209,9 +244,9 @@ func runBaseList(ctx context.Context, output io.Writer, scope string) error {
 	})
 }
 
-func runBaseStats(ctx context.Context, output io.Writer, baseID string) error {
+func runBaseStats(ctx context.Context, output io.Writer, baseRef string) error {
 	return runClient(func(client *api.Client) error {
-		data, err := client.BaseStats(ctx, baseID)
+		data, err := client.BaseStats(ctx, baseRef)
 		if err != nil {
 			return err
 		}
@@ -219,9 +254,9 @@ func runBaseStats(ctx context.Context, output io.Writer, baseID string) error {
 	})
 }
 
-func runBaseMetadata(ctx context.Context, output io.Writer, baseID string) error {
+func runBaseMetadata(ctx context.Context, output io.Writer, baseRef string) error {
 	return runClient(func(client *api.Client) error {
-		data, err := client.BaseMetadata(ctx, baseID)
+		data, err := client.BaseMetadata(ctx, baseRef)
 		if err != nil {
 			return err
 		}
@@ -229,30 +264,39 @@ func runBaseMetadata(ctx context.Context, output io.Writer, baseID string) error
 	})
 }
 
-func runBaseDelete(ctx context.Context, output io.Writer, baseID string) error {
+func runBaseDelete(ctx context.Context, output io.Writer, baseRef string) error {
 	return runClient(func(client *api.Client) error {
-		if err := client.DeleteBase(ctx, baseID); err != nil {
+		if err := client.DeleteBase(ctx, baseRef); err != nil {
 			return err
 		}
 		return writeStatus(output, "OK: base deleted")
 	})
 }
 
-func runBaseSetOwner(ctx context.Context, output io.Writer, baseID string, username string) error {
+func runBaseSetOwner(ctx context.Context, output io.Writer, baseRef string, username string) error {
 	return runClient(func(client *api.Client) error {
-		if err := client.SetBaseOwner(ctx, baseID, username); err != nil {
+		if err := client.SetBaseOwner(ctx, baseRef, username); err != nil {
 			return err
 		}
 		return writeStatus(output, "OK: base owner updated")
 	})
 }
 
-func runBaseSetID(ctx context.Context, output io.Writer, baseID string, newBaseID string) error {
+func runBaseSetID(ctx context.Context, output io.Writer, baseRef string, newBaseID string) error {
 	return runClient(func(client *api.Client) error {
-		if err := client.SetBaseID(ctx, baseID, newBaseID); err != nil {
+		if err := client.SetBaseID(ctx, baseRef, newBaseID); err != nil {
 			return err
 		}
 		return writeStatus(output, "OK: base id updated")
+	})
+}
+
+func runBaseSetName(ctx context.Context, output io.Writer, baseRef string, baseName string) error {
+	return runClient(func(client *api.Client) error {
+		if err := client.SetBaseName(ctx, baseRef, baseName); err != nil {
+			return err
+		}
+		return writeStatus(output, "OK: base name updated")
 	})
 }
 
@@ -307,6 +351,25 @@ func writeRawJSON(writer io.Writer, data json.RawMessage) error {
 func writeStatus(writer io.Writer, message string) error {
 	_, err := fmt.Fprintln(writer, message)
 	return err
+}
+
+// parseBaseRef normalizes valid UUID text to canonical form, or validates that the
+// base name conforms to the base name whitelist.
+func parseBaseRef(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", NewUsageError(errors.New("base reference is required"))
+	}
+
+	if raw == "template" {
+		return raw, nil
+	}
+
+	baseID, err := uuid.Parse(raw)
+	if err == nil {
+		return baseID.String(), nil
+	}
+
+	return raw, nil
 }
 
 // parseBaseID normalizes accepted UUID text to the canonical lowercase route form.

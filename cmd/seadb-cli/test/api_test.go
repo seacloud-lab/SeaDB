@@ -210,6 +210,21 @@ func TestBaseManagementAPI(t *testing.T) {
 			default:
 				t.Fatalf("unexpected base id request: %+v", body)
 			}
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/"+baseID+"/base/update-base-name":
+			body := struct {
+				BaseName string `json:"name"`
+			}{}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			switch body.BaseName {
+			case "my_base":
+				response.Write([]byte(`{"success":true}`))
+			case "rejected":
+				response.Write([]byte(`{"success":false}`))
+			default:
+				t.Fatalf("unexpected base name request: %+v", body)
+			}
 		default:
 			http.NotFound(response, request)
 		}
@@ -270,6 +285,12 @@ func TestBaseManagementAPI(t *testing.T) {
 	}
 	if err := client.SetBaseID(context.Background(), baseID, "rejected"); err == nil {
 		t.Fatal("expected unsuccessful set base id response to fail")
+	}
+	if err := client.SetBaseName(context.Background(), baseID, "my_base"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetBaseName(context.Background(), baseID, "rejected"); err == nil {
+		t.Fatal("expected unsuccessful set base name response to fail")
 	}
 	if err := client.DeleteBase(context.Background(), baseID); err != nil {
 		t.Fatal(err)

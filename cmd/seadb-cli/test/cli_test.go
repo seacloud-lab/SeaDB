@@ -44,6 +44,10 @@ type cliSetBaseIDRequest struct {
 	NewBaseID string `json:"base_id"`
 }
 
+type cliSetBaseNameRequest struct {
+	BaseName string `json:"name"`
+}
+
 func TestConfigPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	t.Setenv("SEADB_CONFIG", path)
@@ -630,17 +634,24 @@ func TestExecute(t *testing.T) {
 
 	t.Run("base management commands", func(t *testing.T) {
 		const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
+		const baseName = "my_base"
 		const newBaseID = "a1b2c3d4-e5f6-4a1b-8c2d-3e4f5a6b7c8d"
 		const deniedBaseID = "f1e2d3c4-b5a6-4f1e-8d2c-3b4a5f6e7d8c"
 
 		// The handler runs on server goroutines, so guard the state it shares with the test.
 		var recorded sync.Mutex
 		var createdBaseID string
+		var createdBaseName string
 		var allListOffsets []string
 		requestedBaseID := func() string {
 			recorded.Lock()
 			defer recorded.Unlock()
 			return createdBaseID
+		}
+		requestedBaseName := func() string {
+			recorded.Lock()
+			defer recorded.Unlock()
+			return createdBaseName
 		}
 		resetListOffsets := func() {
 			recorded.Lock()
@@ -662,8 +673,13 @@ func TestExecute(t *testing.T) {
 			case request.Method == http.MethodPost &&
 				strings.HasPrefix(request.URL.Path, "/api/v1/") &&
 				strings.HasSuffix(request.URL.Path, "/base"):
+				body := struct {
+					Name string `json:"name"`
+				}{}
+				_ = json.NewDecoder(request.Body).Decode(&body)
 				recorded.Lock()
 				createdBaseID = strings.TrimSuffix(strings.TrimPrefix(request.URL.Path, "/api/v1/"), "/base")
+				createdBaseName = body.Name
 				recorded.Unlock()
 			case request.Method == http.MethodGet && request.URL.Path == "/api/v1/users/bases":
 				response.Write([]byte(`["` + baseID + `"]`))
@@ -684,12 +700,12 @@ func TestExecute(t *testing.T) {
 					// The server marshals a nil base list as JSON null.
 					response.Write([]byte(`null`))
 				}
-			case request.Method == http.MethodGet && request.URL.Path == "/api/v1/"+baseID+"/base-info":
+			case request.Method == http.MethodGet && (request.URL.Path == "/api/v1/"+baseID+"/base-info" || request.URL.Path == "/api/v1/"+baseName+"/base-info"):
 				response.Write([]byte(`{"id":"` + baseID + `","storage":12.5,"rows":3}`))
-			case request.Method == http.MethodGet && request.URL.Path == "/api/v1/"+baseID+"/metadata":
+			case request.Method == http.MethodGet && (request.URL.Path == "/api/v1/"+baseID+"/metadata" || request.URL.Path == "/api/v1/"+baseName+"/metadata"):
 				response.Write([]byte(`{"tables":[],"storage":"12"}`))
-			case request.Method == http.MethodDelete && request.URL.Path == "/api/v1/"+baseID+"/base":
-			case request.Method == http.MethodPost && request.URL.Path == "/api/v1/"+baseID+"/base/update-base-owner":
+			case request.Method == http.MethodDelete && (request.URL.Path == "/api/v1/"+baseID+"/base" || request.URL.Path == "/api/v1/"+baseName+"/base"):
+			case request.Method == http.MethodPost && (request.URL.Path == "/api/v1/"+baseID+"/base/update-base-owner" || request.URL.Path == "/api/v1/"+baseName+"/base/update-base-owner"):
 				body := cliSetBaseOwnerRequest{}
 				if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 					t.Fatal(err)
@@ -703,7 +719,7 @@ func TestExecute(t *testing.T) {
 					t.Fatalf("unexpected owner request: %+v", body)
 				}
 				response.Write([]byte(`{"success":true}`))
-			case request.Method == http.MethodPost && request.URL.Path == "/api/v1/"+baseID+"/base/update-base-id":
+			case request.Method == http.MethodPost && (request.URL.Path == "/api/v1/"+baseID+"/base/update-base-id" || request.URL.Path == "/api/v1/"+baseName+"/base/update-base-id"):
 				body := cliSetBaseIDRequest{}
 				if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 					t.Fatal(err)
@@ -715,6 +731,20 @@ func TestExecute(t *testing.T) {
 				}
 				if body.NewBaseID != newBaseID {
 					t.Fatalf("unexpected base id request: %+v", body)
+				}
+				response.Write([]byte(`{"success":true}`))
+			case request.Method == http.MethodPost && (request.URL.Path == "/api/v1/"+baseID+"/base/update-base-name" || request.URL.Path == "/api/v1/"+baseName+"/base/update-base-name"):
+				body := cliSetBaseNameRequest{}
+				if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				if body.BaseName == "denied" {
+					response.WriteHeader(http.StatusForbidden)
+					response.Write([]byte(`{"error_message":"permission denied"}`))
+					return
+				}
+				if body.BaseName != "new_name" {
+					t.Fatalf("unexpected base name request: %+v", body)
 				}
 				response.Write([]byte(`{"success":true}`))
 			default:
@@ -737,6 +767,24 @@ func TestExecute(t *testing.T) {
 		}
 		if requested := requestedBaseID(); requested != baseIDFromOutput {
 			t.Fatalf("create requested %q but printed %q", requested, baseIDFromOutput)
+		}
+		if requestedName := requestedBaseName(); requestedName != "" {
+			t.Fatalf("create without name passed name %q", requestedName)
+		}
+
+		exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "create", "--name", baseName})
+		if exitCode != 0 {
+			t.Fatalf("unexpected create with name exit code %d: %s", exitCode, stderr)
+		}
+		namedBaseIDFromOutput := strings.TrimSpace(stdout)
+		if _, err := uuid.Parse(namedBaseIDFromOutput); err != nil {
+			t.Fatalf("create with name did not output a UUID: %q", stdout)
+		}
+		if requested := requestedBaseID(); requested != namedBaseIDFromOutput {
+			t.Fatalf("create requested %q but printed %q", requested, namedBaseIDFromOutput)
+		}
+		if requestedName := requestedBaseName(); requestedName != baseName {
+			t.Fatalf("create with name requested %q but expected %q", requestedName, baseName)
 		}
 
 		exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "list"})
@@ -770,74 +818,96 @@ func TestExecute(t *testing.T) {
 			listAllOutput = stdout
 		}
 
-		exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "stats", baseID})
-		if exitCode != 0 {
-			t.Fatalf("unexpected stats exit code %d: %s", exitCode, stderr)
-		}
-		if stdout != `{"id":"`+baseID+`","storage":12.5,"rows":3}`+"\n" {
-			t.Fatalf("unexpected stats output %q", stdout)
-		}
-
-		exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "metadata", baseID})
-		if exitCode != 0 {
-			t.Fatalf("unexpected metadata exit code %d: %s", exitCode, stderr)
-		}
-		if stdout != `{"tables":[],"storage":"12"}`+"\n" {
-			t.Fatalf("unexpected metadata output %q", stdout)
-		}
-
-		exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "set-owner", baseID, "bob"})
-		if exitCode != 0 {
-			t.Fatalf("unexpected set-owner exit code %d: %s", exitCode, stderr)
-		}
-		if stdout != "OK: base owner updated\n" {
-			t.Fatalf("unexpected set-owner output %q", stdout)
-		}
-
-		exitCode, _, stderr = runCLI(t, binary, []string{"base", "set-owner", baseID, "denied"})
-		if exitCode != 1 || !strings.Contains(stderr, "permission denied") {
-			t.Fatalf("unexpected permission failure: exit=%d stderr=%s", exitCode, stderr)
-		}
-		cfg, err := config.Load()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !cfg.LoggedIn() {
-			t.Fatalf("permission error cleared the login state: %+v", cfg)
-		}
-
-		exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "set-id", baseID, newBaseID})
-		if exitCode != 0 {
-			t.Fatalf("unexpected set-id exit code %d: %s", exitCode, stderr)
-		}
-		if stdout != "OK: base id updated\n" {
-			t.Fatalf("unexpected set-id output %q", stdout)
-		}
-
-		exitCode, _, stderr = runCLI(t, binary, []string{"base", "set-id", baseID, deniedBaseID})
-		if exitCode != 1 || !strings.Contains(stderr, "permission denied") {
-			t.Fatalf("unexpected permission failure: exit=%d stderr=%s", exitCode, stderr)
-		}
-		cfg, err = config.Load()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !cfg.LoggedIn() {
-			t.Fatalf("permission error cleared the login state: %+v", cfg)
-		}
-
-		exitCode, _, stderr = runCLI(t, binary, []string{"base", "delete", baseID})
-		if exitCode != 2 || !strings.Contains(stderr, "requires --yes") {
-			t.Fatalf("unexpected delete confirmation failure: exit=%d stderr=%s", exitCode, stderr)
-		}
-
-		for _, yesOption := range []string{"--yes", "-y"} {
-			exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "delete", baseID, yesOption})
+		for _, targetBase := range []string{baseID, baseName} {
+			exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "stats", targetBase})
 			if exitCode != 0 {
-				t.Fatalf("unexpected delete exit code %d for %s: %s", exitCode, yesOption, stderr)
+				t.Fatalf("unexpected stats exit code %d for %s: %s", exitCode, targetBase, stderr)
 			}
-			if stdout != "OK: base deleted\n" {
-				t.Fatalf("unexpected delete output for %s: %q", yesOption, stdout)
+			if stdout != `{"id":"`+baseID+`","storage":12.5,"rows":3}`+"\n" {
+				t.Fatalf("unexpected stats output for %s: %q", targetBase, stdout)
+			}
+
+			exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "metadata", targetBase})
+			if exitCode != 0 {
+				t.Fatalf("unexpected metadata exit code %d for %s: %s", exitCode, targetBase, stderr)
+			}
+			if stdout != `{"tables":[],"storage":"12"}`+"\n" {
+				t.Fatalf("unexpected metadata output for %s: %q", targetBase, stdout)
+			}
+
+			exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "set-owner", targetBase, "bob"})
+			if exitCode != 0 {
+				t.Fatalf("unexpected set-owner exit code %d for %s: %s", exitCode, targetBase, stderr)
+			}
+			if stdout != "OK: base owner updated\n" {
+				t.Fatalf("unexpected set-owner output for %s: %q", targetBase, stdout)
+			}
+
+			exitCode, _, stderr = runCLI(t, binary, []string{"base", "set-owner", targetBase, "denied"})
+			if exitCode != 1 || !strings.Contains(stderr, "permission denied") {
+				t.Fatalf("unexpected permission failure for %s: exit=%d stderr=%s", targetBase, exitCode, stderr)
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !cfg.LoggedIn() {
+				t.Fatalf("permission error cleared the login state: %+v", cfg)
+			}
+
+			exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "set-id", targetBase, newBaseID})
+			if exitCode != 0 {
+				t.Fatalf("unexpected set-id exit code %d for %s: %s", exitCode, targetBase, stderr)
+			}
+			if stdout != "OK: base id updated\n" {
+				t.Fatalf("unexpected set-id output for %s: %q", targetBase, stdout)
+			}
+
+			exitCode, _, stderr = runCLI(t, binary, []string{"base", "set-id", targetBase, deniedBaseID})
+			if exitCode != 1 || !strings.Contains(stderr, "permission denied") {
+				t.Fatalf("unexpected permission failure for %s: exit=%d stderr=%s", targetBase, exitCode, stderr)
+			}
+			cfg, err = config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !cfg.LoggedIn() {
+				t.Fatalf("permission error cleared the login state: %+v", cfg)
+			}
+
+			exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "set-name", targetBase, "new_name"})
+			if exitCode != 0 {
+				t.Fatalf("unexpected set-name exit code %d for %s: %s", exitCode, targetBase, stderr)
+			}
+			if stdout != "OK: base name updated\n" {
+				t.Fatalf("unexpected set-name output for %s: %q", targetBase, stdout)
+			}
+
+			exitCode, _, stderr = runCLI(t, binary, []string{"base", "set-name", targetBase, "denied"})
+			if exitCode != 1 || !strings.Contains(stderr, "permission denied") {
+				t.Fatalf("unexpected permission failure for %s: exit=%d stderr=%s", targetBase, exitCode, stderr)
+			}
+			cfg, err = config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !cfg.LoggedIn() {
+				t.Fatalf("permission error cleared the login state: %+v", cfg)
+			}
+
+			exitCode, _, stderr = runCLI(t, binary, []string{"base", "delete", targetBase})
+			if exitCode != 2 || !strings.Contains(stderr, "requires --yes") {
+				t.Fatalf("unexpected delete confirmation failure for %s: exit=%d stderr=%s", targetBase, exitCode, stderr)
+			}
+
+			for _, yesOption := range []string{"--yes", "-y"} {
+				exitCode, stdout, stderr = runCLI(t, binary, []string{"base", "delete", targetBase, yesOption})
+				if exitCode != 0 {
+					t.Fatalf("unexpected delete exit code %d for %s %s: %s", exitCode, targetBase, yesOption, stderr)
+				}
+				if stdout != "OK: base deleted\n" {
+					t.Fatalf("unexpected delete output for %s %s: %q", targetBase, yesOption, stdout)
+				}
 			}
 		}
 	})
@@ -1254,6 +1324,7 @@ func TestExecute(t *testing.T) {
 
 	t.Run("usage errors", func(t *testing.T) {
 		const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
+		const baseName = "my_base"
 		for _, args := range [][]string{
 			{"set-config"},
 			{"set-config", "--credential-store", "invalid"},
@@ -1267,21 +1338,36 @@ func TestExecute(t *testing.T) {
 			{"base", "bogus"},
 			{"base", "list", "--scope", "invalid"},
 			{"base", "list", "extra"},
-			{"base", "stats", "not-a-uuid"},
+			{"base", "stats", ""},
+			{"base", "metadata", ""},
+			{"base", "delete", ""},
 			{"base", "set-owner", baseID, ""},
+			{"base", "set-owner", baseName, ""},
+			{"base", "set-owner", "", "bob"},
 			{"base", "set-id", baseID},
-			{"base", "set-id", "not-a-uuid", baseID},
+			{"base", "set-id", "", "a1b2c3d4-e5f6-4a1b-8c2d-3e4f5a6b7c8d"},
 			{"base", "set-id", baseID, "not-a-uuid"},
+			{"base", "set-id", baseName, "not-a-uuid"},
 			{"base", "set-id", baseID, baseID},
+			{"base", "create", "--name", "template"},
+			{"base", "create", "--name", baseID},
+			{"base", "set-name", baseID},
+			{"base", "set-name", "", "new_name"},
+			{"base", "set-name", baseID, ""},
+			{"base", "set-name", baseName, ""},
+			{"base", "set-name", baseID, "template"},
+			{"base", "set-name", baseName, "template"},
+			{"base", "set-name", baseID, baseID},
+			{"base", "set-name", baseName, baseID},
 			{"user", "bogus"},
 			{"user", "list", "extra"},
 			{"user", "create", ""},
 			{"auth", "bogus"},
 			{"auth", "create-token", "not-a-uuid", "--table", "Tasks", "--permission", "read"},
 		} {
-			exitCode, _, _ := runCLI(t, binary, args)
+			exitCode, _, stderr := runCLI(t, binary, args)
 			if exitCode != 2 {
-				t.Fatalf("unexpected exit code %d for %v", exitCode, args)
+				t.Fatalf("unexpected exit code %d for %v, stderr: %s", exitCode, args, stderr)
 			}
 		}
 	})
@@ -1318,7 +1404,7 @@ func TestExecute(t *testing.T) {
 			{"logout", "--bogus"},
 			{"logout", "extra"},
 			{"base", "list", "--scope", "invalid"},
-			{"base", "stats", "not-a-uuid"},
+			{"base", "stats", ""},
 		} {
 			if exitCode, _, _ := runCLI(t, binary, args); exitCode != 2 {
 				t.Fatalf("unexpected exit code %d for %v", exitCode, args)

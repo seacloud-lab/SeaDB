@@ -55,8 +55,10 @@ func templateTableSpecs() []metabaseTableSpec {
 			columns: []*sqltypes.Column{
 				{Key: "0000", Name: "name", Type: "text"},
 				{Key: "0001", Name: "base_id", Type: "text"},
+				{Key: "0002", Name: "user", Type: "text"},
+				{Key: "0003", Name: "is_default", Type: "bool"},
 			},
-			indexes: []metabaseIndexSpec{{columns: []string{"name"}, unique: true}, {columns: []string{"base_id"}}},
+			indexes: []metabaseIndexSpec{{columns: []string{"name"}, unique: true}, {columns: []string{"base_id"}}, {columns: []string{"user"}}},
 		},
 		{
 			id:   "0008",
@@ -75,11 +77,11 @@ func templateTableSpecs() []metabaseTableSpec {
 	}
 }
 
-func CreateTemplateMeta(ctx context.Context, id, name string) (*TemplateInfo, error) {
+func CreateTemplateMeta(ctx context.Context, id, name, user string, isDefault bool) (*TemplateInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 
-	if err := Insert(ctx, `INSERT INTO templates (name, base_id) VALUES (?, ?)`, name, id); err != nil {
+	if err := Insert(ctx, `INSERT INTO templates (name, base_id, user, is_default) VALUES (?, ?, ?, ?)`, name, id, user, isDefault); err != nil {
 		return nil, err
 	}
 
@@ -120,6 +122,27 @@ func GetTemplateByBaseID(ctx context.Context, baseID string) (*TemplateInfo, err
 		return nil, ErrTemplateNotFound
 	}
 
+	name, _ := rows[0]["name"].(string)
+
+	return &TemplateInfo{ID: baseID, Name: name}, nil
+}
+
+func GetDefaultTemplateByUser(ctx context.Context, user string) (*TemplateInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
+	rows, err := Query(ctx, `SELECT name, base_id FROM templates WHERE user = ? AND is_default is TRUE`, user)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, ErrTemplateNotFound
+	}
+
+	baseID, ok := rows[0]["base_id"].(string)
+	if !ok {
+		return nil, ErrTemplateNotFound
+	}
 	name, _ := rows[0]["name"].(string)
 
 	return &TemplateInfo{ID: baseID, Name: name}, nil
