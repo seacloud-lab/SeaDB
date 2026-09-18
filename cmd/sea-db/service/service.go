@@ -148,10 +148,7 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"ADD API KEY",
 			"DELETE API KEY",
 			"GET API KEYS",
-			"GET JWT TOKEN",
-			"CREATE TEMPLATE",
-			"LIST TEMPLATES",
-			"GET TEMPLATE INFO":
+			"GET JWT TOKEN":
 			user, err = auth.Verify(r.Context(), token, uuid, false)
 		default:
 			user, err = auth.Verify(r.Context(), token, uuid, true)
@@ -341,11 +338,6 @@ func NewHTTPRouter() *mux.Router {
 
 	// jwt token
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/jwt-token{stash:\/?}`).Handler(newAppHandler("GET JWT TOKEN", getJWTTokenCB))
-
-	// template management
-	r.Methods("POST").Path(`/api/v1/templates{stash:\/?}`).Handler(newAppHandler("CREATE TEMPLATE", createTemplateCB))
-	r.Methods("GET").Path(`/api/v1/templates{stash:\/?}`).Handler(newReadOnlyAppHandler("LIST TEMPLATES", listTemplatesCB))
-	r.Methods("GET").Path(`/api/v1/templates/info{stash:\/?}`).Handler(newReadOnlyAppHandler("GET TEMPLATE INFO", getTemplateInfoCB))
 
 	// base import and export
 	r.Methods("POST").Path(`/api/v1/import{stash:\/?}`).Handler(newAppHandler("IMPORT BASE", importBaseCB))
