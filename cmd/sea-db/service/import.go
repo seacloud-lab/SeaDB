@@ -155,7 +155,7 @@ func importBase(ctx context.Context, user *utils.UserInfo, metadata *common.Base
 
 	importTables := make(map[string]*importTable, len(metadata.Tables))
 	for _, table := range metadata.Tables {
-		t, appErr := createImportTable(ctx, base, table)
+		t, appErr := createImportTable(ctx, user.UserName, base, table)
 		if appErr != nil {
 			return "", appErr
 		}
@@ -212,7 +212,7 @@ func dropBase(ctx context.Context, baseID string) error {
 	return nil
 }
 
-func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.TableMetadata) (*importTable, *appError) {
+func createImportTable(ctx context.Context, username string, base *bm.Base, tableMeta *common.TableMetadata) (*importTable, *appError) {
 	templateName := tableMeta.ImportTemplateBaseName
 	templateTableName := tableMeta.TemplateTableName
 
@@ -220,8 +220,21 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 
 	if templateTableName != "" {
 		var tplInfo *metabase.TemplateInfo
-		if templateName != "" {
-			info, err := metabase.GetTemplateByName(ctx, templateName)
+		var err error
+		if templateName == "" {
+			tplInfo, err = metabase.GetDefaultTemplateByUser(ctx, username)
+			if err != nil {
+				if errors.Is(err, metabase.ErrTemplateNotFound) {
+					return nil, &appError{
+						Message: fmt.Sprintf("no default template set for user %s", username),
+						Code:    http.StatusBadRequest,
+					}
+				}
+				err = fmt.Errorf("failed to get default template: %w", err)
+				return nil, &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+			}
+		} else {
+			tplInfo, err = metabase.GetTemplateByName(ctx, templateName)
 			if err != nil {
 				if errors.Is(err, metabase.ErrTemplateNotFound) {
 					return nil, &appError{
@@ -235,7 +248,6 @@ func createImportTable(ctx context.Context, base *bm.Base, tableMeta *common.Tab
 					Code:    http.StatusInternalServerError,
 				}
 			}
-			tplInfo = info
 		}
 
 		if tplInfo == nil {
