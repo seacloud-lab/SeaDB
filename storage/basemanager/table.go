@@ -498,7 +498,7 @@ func (base *Base) getTableByName(name string, skipCache bool, tx kv.Txn) (*Table
 	base.meta.pkCacheMutex.Unlock()
 	table.pkCache = pkCache
 
-	table, err = base.applyTemplateMetadata(table)
+	table, err = base.applyTemplateMetadata(table, skipCache)
 	if err != nil {
 		return nil, err
 	}
@@ -595,7 +595,7 @@ func (base *Base) getTableByID(id string, skipCache bool, tx kv.Txn) (*Table, er
 	base.meta.pkCacheMutex.Unlock()
 	table.pkCache = pkCache
 
-	table, err = base.applyTemplateMetadata(table)
+	table, err = base.applyTemplateMetadata(table, skipCache)
 	if err != nil {
 		return nil, err
 	}
@@ -1049,7 +1049,7 @@ func (base *Base) GetTables(tx kv.Txn) ([]*Table, error) {
 			tables = append(tables, &table)
 			continue
 		}
-		boundTable, err := base.applyTemplateMetadata(&table)
+		boundTable, err := base.applyTemplateMetadata(&table, false)
 		if err != nil {
 			if errors.Is(err, ErrTemplateTableNotAvailable) {
 				tables = append(tables, &table)
@@ -1069,7 +1069,7 @@ func (base *Base) GetTables(tx kv.Txn) ([]*Table, error) {
 
 // applyTemplateMetadata overlays a bound table's shared metadata while
 // retaining its local identity, data, indexes, and column data overrides.
-func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
+func (base *Base) applyTemplateMetadata(table *Table, skipCache bool) (*Table, error) {
 	if !table.IsBoundTable() {
 		return table, nil
 	}
@@ -1078,7 +1078,7 @@ func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
 		return nil, ErrTemplateTableNotAvailable
 	}
 
-	templateTable, err := templateBase.GetTableByID(table.TemplateTableID, false, nil)
+	templateTable, err := templateBase.GetTableByID(table.TemplateTableID, skipCache, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return nil, ErrTemplateTableNotAvailable
