@@ -1109,11 +1109,14 @@ func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
 	table.rowMeta = table.NewKVRowMeta(nil, BuildChunkedColumnIndex(table.Columns))
 
 	for _, index := range table.Indexes {
+		index.invalid = false
 		index.columns = nil
 		for _, key := range index.ColumnKeys {
 			column, ok := table.ColumnsByKey[key]
 			if !ok {
-				return nil, fmt.Errorf("failed to find column: %v", key)
+				index.invalid = true
+				index.columns = nil
+				break
 			}
 			index.columns = append(index.columns, column)
 		}
@@ -1616,7 +1619,7 @@ func (table *Table) replaceRow(newPK uint64, newRow sqltypes.Row, wtx kv.WTX) (s
 
 	// Check whether there are duplicate rows in the unique index.
 	for _, index := range table.Indexes {
-		if !index.Unique {
+		if !index.Unique || !index.IsValid() {
 			continue
 		}
 		var startValues []any

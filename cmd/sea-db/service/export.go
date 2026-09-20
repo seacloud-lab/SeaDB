@@ -208,7 +208,7 @@ func buildExportCustomColumns(table *bm.Table) []*sqltypes.Column {
 func buildExportIndexes(table *bm.Table) ([]*common.IndexMetadata, error) {
 	indexes := make([]*common.IndexMetadata, 0, len(table.Indexes))
 	for _, idx := range table.Indexes {
-		if idx.IsPrimaryKey() {
+		if idx.IsPrimaryKey() || !idx.IsValid() {
 			continue
 		}
 		columns := make([]string, 0, len(idx.ColumnKeys))

@@ -48,6 +48,7 @@ type Index struct {
 	Unique bool `json:"unique"`
 
 	isPrimaryKey bool
+	invalid      bool
 	table        *Table
 }
 
@@ -56,7 +57,7 @@ type IndexMatchMode int
 func (table *Table) GetIndexes(mode IndexMatchMode, columnKeys ...string) []*Index {
 	var indexes []*Index
 	for _, index := range table.Indexes {
-		if index.isObsoletePKIndex() {
+		if !index.IsValid() {
 			continue
 		}
 		if index.Match(mode, columnKeys...) {
@@ -198,7 +199,7 @@ func (base *Base) IndexNameExists(name string, tx kv.Txn) (bool, error) {
 			continue
 		}
 		for _, index := range table.Indexes {
-			if index.isObsoletePKIndex() {
+			if !index.IsValid() {
 				continue
 			}
 			if index.Name != "" && index.Name == name {
@@ -261,7 +262,7 @@ func (base *Base) FindIndexByNameOrID(nameOrID string) (owner *Table, indexID st
 			continue
 		}
 		for _, index := range table.Indexes {
-			if index.isObsoletePKIndex() {
+			if !index.IsValid() {
 				continue
 			}
 			if index.Name != "" && index.Name == nameOrID {
@@ -280,7 +281,7 @@ func (base *Base) FindIndexByNameOrID(nameOrID string) (owner *Table, indexID st
 			continue
 		}
 		for _, index := range table.Indexes {
-			if index.isObsoletePKIndex() {
+			if !index.IsValid() {
 				continue
 			}
 			if index.Id == nameOrID {
@@ -532,6 +533,13 @@ func (index *Index) IsPrimaryKey() bool {
 	return index.isPrimaryKey
 }
 
+// IsValid reports whether the index is active and valid for read/write operations.
+// An index is invalid if it references a column that was deleted from its template table,
+// or if it is an obsolete primary key index.
+func (index *Index) IsValid() bool {
+	return !index.invalid && !index.isObsoletePKIndex()
+}
+
 func (index *Index) isKindMatched() bool {
 	if len(index.ColumnKinds) != len(index.columns) {
 		return false
@@ -547,6 +555,9 @@ func (index *Index) isKindMatched() bool {
 // insert will take values from item according to index columns and write to tx.
 // Each slice column will expand recursively.
 func (index *Index) insert(row sqltypes.SQLRow, wtx kv.WTX) error {
+	if !index.IsValid() {
+		return nil
+	}
 	if index.isKindMatched() {
 		return index.updateExpanded(row, nil, wtx, addIndex)
 	}
@@ -554,6 +565,9 @@ func (index *Index) insert(row sqltypes.SQLRow, wtx kv.WTX) error {
 }
 
 func (index *Index) delete(row sqltypes.SQLRow, wtx kv.WTX) error {
+	if !index.IsValid() {
+		return nil
+	}
 	if index.isKindMatched() {
 		return index.updateExpanded(row, nil, wtx, delIndex)
 	}
@@ -780,6 +794,9 @@ type IndexItem struct {
 // Scan(["a"], true) yields: [("ab", 3), ("a", 2), (null, 1)]
 func (index *Index) Scan(startValues []any, reverse bool, tx kv.Txn) utils.Iter[*IndexItem] {
 	return utils.NewIter(func(yield func(*IndexItem) bool) error {
+		if !index.IsValid() {
+			return nil
+		}
 		prefix := append([]byte{indexKeyFlag}, index.Id...)
 
 		var start []byte
@@ -886,6 +903,9 @@ func (index *Index) ScanPrimaryKey(meta *sqltypes.KVRowMeta, startValues []any, 
 
 // ScanUniqueKey is used to query the unique key for a given prefix, rather than scanning the range of keys with that prefix.
 func (index *Index) ScanUniqueKey(startValues []any, wtx kv.WTX) (*IndexItem, error) {
+	if !index.IsValid() {
+		return nil, nil
+	}
 	if index.IsPrimaryKey() {
 		return index.scanUniquePrimaryKey(startValues, wtx)
 	}
