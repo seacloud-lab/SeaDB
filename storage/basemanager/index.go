@@ -56,6 +56,9 @@ type IndexMatchMode int
 func (table *Table) GetIndexes(mode IndexMatchMode, columnKeys ...string) []*Index {
 	var indexes []*Index
 	for _, index := range table.Indexes {
+		if index.isObsoletePKIndex() {
+			continue
+		}
 		if index.Match(mode, columnKeys...) {
 			indexes = append(indexes, index)
 		}
@@ -195,6 +198,9 @@ func (base *Base) IndexNameExists(name string, tx kv.Txn) (bool, error) {
 			continue
 		}
 		for _, index := range table.Indexes {
+			if index.isObsoletePKIndex() {
+				continue
+			}
 			if index.Name != "" && index.Name == name {
 				return true, nil
 			}
@@ -255,6 +261,9 @@ func (base *Base) FindIndexByNameOrID(nameOrID string) (owner *Table, indexID st
 			continue
 		}
 		for _, index := range table.Indexes {
+			if index.isObsoletePKIndex() {
+				continue
+			}
 			if index.Name != "" && index.Name == nameOrID {
 				matches++
 				owner = table
@@ -271,6 +280,9 @@ func (base *Base) FindIndexByNameOrID(nameOrID string) (owner *Table, indexID st
 			continue
 		}
 		for _, index := range table.Indexes {
+			if index.isObsoletePKIndex() {
+				continue
+			}
 			if index.Id == nameOrID {
 				matches++
 				owner = table

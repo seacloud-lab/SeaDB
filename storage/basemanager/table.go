@@ -1096,6 +1096,11 @@ func (base *Base) GetTableWithInvalidIndexByID(id string) (*Table, error) {
 		return nil, err
 	}
 
+	base.tableCacheLock.Lock()
+	delete(base.tableCacheByName, table.Name)
+	delete(base.tableCacheByID, id)
+	base.tableCacheLock.Unlock()
+
 	return table, nil
 }
 
