@@ -3,6 +3,7 @@ package basemanager
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -231,5 +232,151 @@ func TestBoundBaseSupportsLocalAndTemplateBoundTables(t *testing.T) {
 	}
 	if _, err := templateBase.GetTableByID(templateTable.Id, true, nil); err != nil {
 		t.Fatalf("deleting a bound table removed the template table: %v", err)
+	}
+}
+
+func TestBoundTableHandlesDeletedTemplateColumnWithIndex(t *testing.T) {
+	ctx := context.Background()
+	templateBaseID := uuid.NewString()
+	boundBaseID := uuid.NewString()
+	defer kv.Drop(templateBaseID)
+	defer kv.Drop(boundBaseID)
+
+	templateBase, err := CreateBase(ctx, templateBaseID, &kv.TemplateInfo{TemplateBaseName: "template1"})
+	if err != nil {
+		t.Fatalf("failed to create template base: %v", err)
+	}
+	defer templateBase.Close()
+
+	templateTable := mustCreateTableWithColumns(t, templateBase, "template_table", []*sqltypes.Column{
+		{Name: "name", Type: "text"},
+		{Name: "code", Type: "text"},
+		{Name: "desc", Type: "text"},
+	})
+	nameKey := templateTable.ColumnsByName["name"].Key
+	codeKey := templateTable.ColumnsByName["code"].Key
+	descKey := templateTable.ColumnsByName["desc"].Key
+
+	// Create a unique index on "code" and a normal index on "name"
+	if err := templateTable.CreateIndex(ctx, true, []string{"code"}); err != nil {
+		t.Fatalf("failed to create unique index on code: %v", err)
+	}
+	if err := templateTable.CreateIndex(ctx, false, []string{"name"}); err != nil {
+		t.Fatalf("failed to create index on name: %v", err)
+	}
+
+	boundBase, err := CreateBase(ctx, boundBaseID, nil)
+	if err != nil {
+		t.Fatalf("failed to create bound base: %v", err)
+	}
+	defer boundBase.Close()
+
+	boundTableID, err := boundBase.CreateTableFromTemplate(ctx, "local_table", templateBaseID, "template_table")
+	if err != nil {
+		t.Fatalf("failed to create template-bound table: %v", err)
+	}
+
+	templateTable, err = templateBase.GetTableByID(templateTable.Id, true, nil)
+	if err != nil {
+		t.Fatalf("failed to get template table: %v", err)
+	}
+
+	// Upgrade bound table so it receives template indexes
+	if _, err := boundBase.UpgradeTableFromTemplate(ctx, boundTableID, templateTable.TemplateVersion); err != nil {
+		t.Fatalf("failed to upgrade bound table from template: %v", err)
+	}
+
+	boundTable, err := boundBase.GetTableByID(boundTableID, true, nil)
+	if err != nil {
+		t.Fatalf("failed to load template-bound table: %v", err)
+	}
+
+	findIdx := func(tbl *Table, colKey string) *Index {
+		for _, idx := range tbl.Indexes {
+			if idx.IsPrimaryKey() {
+				continue
+			}
+			if slices.Contains(idx.ColumnKeys, colKey) {
+				return idx
+			}
+		}
+		return nil
+	}
+
+	codeIdx := findIdx(boundTable, codeKey)
+	if codeIdx == nil {
+		t.Fatalf("expected valid code index on bound table")
+	}
+	nameIdx := findIdx(boundTable, nameKey)
+	if nameIdx == nil {
+		t.Fatalf("expected valid name index on bound table")
+	}
+
+	// Insert test data
+	insertedRows := []sqltypes.Row{
+		{nameKey: "Alice", codeKey: "C01", descKey: "admin"},
+		{nameKey: "Bob", codeKey: "C02", descKey: "user"},
+	}
+	if _, err := boundTable.Insert(ctx, insertedRows, nil); err != nil {
+		t.Fatalf("failed to insert rows: %v", err)
+	}
+
+	// Now delete column "code" from template table
+	if err := templateTable.DeleteColumn(codeKey, ""); err != nil {
+		t.Fatalf("failed to delete template column: %v", err)
+	}
+
+	templateTable, err = templateBase.GetTableByID(templateTable.Id, true, nil)
+	if err != nil {
+		t.Fatalf("failed to get updated template table: %v", err)
+	}
+
+	// Loading bound table before upgrade must succeed (not fail with "failed to find column")
+	boundTable, err = boundBase.GetTableByID(boundTableID, true, nil)
+	if err != nil {
+		t.Fatalf("failed to load bound table after template column deletion: %v", err)
+	}
+
+	invalidCodeIdx := findIdx(boundTable, codeKey)
+	if invalidCodeIdx != nil {
+		t.Fatalf("unexpected code index to still be present in boundTable.Indexes before upgrade")
+	}
+
+	// GetIndexes should not return the invalid index
+	if len(boundTable.GetIndexes(IndexMatchExact, codeKey)) != 0 {
+		t.Fatalf("GetIndexes returned invalid index")
+	}
+
+	// Insert and Replace on bound table must succeed without panic
+	if _, err := boundTable.Insert(ctx, []sqltypes.Row{{nameKey: "Charlie", descKey: "guest"}}, nil); err != nil {
+		t.Fatalf("failed to insert row on bound table with invalid index: %v", err)
+	}
+	if _, err := boundTable.Replace(ctx, []sqltypes.Row{{nameKey: "Alice", descKey: "superadmin"}}, nil); err != nil {
+		t.Fatalf("failed to replace row on bound table with invalid index: %v", err)
+	}
+
+	// Upgrade bound table to delete the invalid index
+	targetVersion, err := boundBase.UpgradeTableFromTemplate(ctx, boundTableID, templateTable.TemplateVersion)
+	if err != nil {
+		t.Fatalf("failed to upgrade bound table after column deletion: %v", err)
+	}
+	if targetVersion != templateTable.TemplateVersion {
+		t.Fatalf("expected target version %d, got %d", templateTable.TemplateVersion, targetVersion)
+	}
+
+	// Reload bound table and verify invalid index is cleaned up
+	boundTable, err = boundBase.GetTableByID(boundTableID, true, nil)
+	if err != nil {
+		t.Fatalf("failed to reload bound table: %v", err)
+	}
+	if idx := findIdx(boundTable, codeKey); idx != nil {
+		t.Fatalf("expected code index to be removed from boundTable.Indexes, but found: %+v", idx)
+	}
+	if !slices.Contains(boundTable.DeletedIndexes, codeIdx.Id) {
+		t.Fatalf("expected code index %s to be in DeletedIndexes: %v", codeIdx.Id, boundTable.DeletedIndexes)
+	}
+	nameIdx = findIdx(boundTable, nameKey)
+	if nameIdx == nil {
+		t.Fatalf("expected name index to still exist and be valid")
 	}
 }

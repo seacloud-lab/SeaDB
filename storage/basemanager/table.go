@@ -498,7 +498,7 @@ func (base *Base) getTableByName(name string, skipCache bool, tx kv.Txn) (*Table
 	base.meta.pkCacheMutex.Unlock()
 	table.pkCache = pkCache
 
-	table, err = base.applyTemplateMetadata(table)
+	table, err = base.applyTemplateMetadata(table, skipCache, true)
 	if err != nil {
 		return nil, err
 	}
@@ -595,7 +595,7 @@ func (base *Base) getTableByID(id string, skipCache bool, tx kv.Txn) (*Table, er
 	base.meta.pkCacheMutex.Unlock()
 	table.pkCache = pkCache
 
-	table, err = base.applyTemplateMetadata(table)
+	table, err = base.applyTemplateMetadata(table, skipCache, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1049,7 +1049,7 @@ func (base *Base) GetTables(tx kv.Txn) ([]*Table, error) {
 			tables = append(tables, &table)
 			continue
 		}
-		boundTable, err := base.applyTemplateMetadata(&table)
+		boundTable, err := base.applyTemplateMetadata(&table, false, true)
 		if err != nil {
 			if errors.Is(err, ErrTemplateTableNotAvailable) {
 				tables = append(tables, &table)
@@ -1067,9 +1067,45 @@ func (base *Base) GetTables(tx kv.Txn) ([]*Table, error) {
 	return tables, nil
 }
 
+// GetTableWithInvalidIndexByID looks up a table by its id and retains indexes
+// whose columns were deleted from the template table (invalid indexes), unlike
+// the normal load paths which drop them. It is used by the template upgrade and
+// index deletion flows, which need those indexes still present so they can be
+// moved to DeletedIndexes.
+// If a table is not found, ErrTableNotExist is returned.
+func (base *Base) GetTableWithInvalidIndexByID(id string) (*Table, error) {
+	var table *Table
+	var err error
+
+	table, err = base.readTableByID(id, nil)
+	if err != nil {
+		return nil, err
+	}
+	if table.IsDeleted {
+		return nil, ErrTableNotExist
+	}
+
+	base.meta.pkCacheMutex.Lock()
+	pkCache := base.meta.pkCacheById[id]
+	if pkCache == nil {
+		pkCache = newPKCache(id, true)
+		base.meta.pkCacheById[id] = pkCache
+		go base.genPrimaryKey(pkCache)
+	}
+	base.meta.pkCacheMutex.Unlock()
+	table.pkCache = pkCache
+
+	table, err = base.applyTemplateMetadata(table, true, false)
+	if err != nil {
+		return nil, err
+	}
+
+	return table, nil
+}
+
 // applyTemplateMetadata overlays a bound table's shared metadata while
 // retaining its local identity, data, indexes, and column data overrides.
-func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
+func (base *Base) applyTemplateMetadata(table *Table, skipCache, skipInvalidIndex bool) (*Table, error) {
 	if !table.IsBoundTable() {
 		return table, nil
 	}
@@ -1078,7 +1114,7 @@ func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
 		return nil, ErrTemplateTableNotAvailable
 	}
 
-	templateTable, err := templateBase.GetTableByID(table.TemplateTableID, false, nil)
+	templateTable, err := templateBase.GetTableByID(table.TemplateTableID, skipCache, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return nil, ErrTemplateTableNotAvailable
@@ -1108,12 +1144,16 @@ func (base *Base) applyTemplateMetadata(table *Table) (*Table, error) {
 	table.rowSchema = templateTable.rowSchema
 	table.rowMeta = table.NewKVRowMeta(nil, BuildChunkedColumnIndex(table.Columns))
 
-	for _, index := range table.Indexes {
+	for indexId, index := range table.Indexes {
 		index.columns = nil
 		for _, key := range index.ColumnKeys {
 			column, ok := table.ColumnsByKey[key]
 			if !ok {
-				return nil, fmt.Errorf("failed to find column: %v", key)
+				index.columns = nil
+				if skipInvalidIndex {
+					delete(table.Indexes, indexId)
+				}
+				break
 			}
 			index.columns = append(index.columns, column)
 		}

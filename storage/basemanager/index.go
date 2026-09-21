@@ -167,7 +167,7 @@ func (table *Table) deleteIndexInternal(indexID string) error {
 	meta.Lock()
 	defer meta.Unlock()
 
-	t, err := table.Base.GetTableByID(table.Id, true, nil)
+	t, err := table.Base.GetTableWithInvalidIndexByID(table.Id)
 	if err != nil {
 		return fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}

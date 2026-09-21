@@ -33,7 +33,7 @@ func (base *Base) UpgradeTableFromTemplate(ctx context.Context, tableID string, 
 	base.meta.templateUpgradeMutex.Lock()
 	defer base.meta.templateUpgradeMutex.Unlock()
 
-	table, err := base.GetTableByID(tableID, true, nil)
+	table, err := base.GetTableWithInvalidIndexByID(tableID)
 	if err != nil {
 		return 0, err
 	}
