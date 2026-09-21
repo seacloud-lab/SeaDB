@@ -304,11 +304,11 @@ func TestBoundTableHandlesDeletedTemplateColumnWithIndex(t *testing.T) {
 	}
 
 	codeIdx := findIdx(boundTable, codeKey)
-	if codeIdx == nil || !codeIdx.IsValid() {
+	if codeIdx == nil {
 		t.Fatalf("expected valid code index on bound table")
 	}
 	nameIdx := findIdx(boundTable, nameKey)
-	if nameIdx == nil || !nameIdx.IsValid() {
+	if nameIdx == nil {
 		t.Fatalf("expected valid name index on bound table")
 	}
 
@@ -337,13 +337,9 @@ func TestBoundTableHandlesDeletedTemplateColumnWithIndex(t *testing.T) {
 		t.Fatalf("failed to load bound table after template column deletion: %v", err)
 	}
 
-	// Code index must be marked invalid
-	codeIdx = findIdx(boundTable, codeKey)
-	if codeIdx == nil {
-		t.Fatalf("expected code index to still be present in boundTable.Indexes before upgrade")
-	}
-	if codeIdx.IsValid() {
-		t.Fatalf("expected code index to be invalid after its column was deleted")
+	invalidCodeIdx := findIdx(boundTable, codeKey)
+	if invalidCodeIdx != nil {
+		t.Fatalf("unexpected code index to still be present in boundTable.Indexes before upgrade")
 	}
 
 	// GetIndexes should not return the invalid index
@@ -380,7 +376,7 @@ func TestBoundTableHandlesDeletedTemplateColumnWithIndex(t *testing.T) {
 		t.Fatalf("expected code index %s to be in DeletedIndexes: %v", codeIdx.Id, boundTable.DeletedIndexes)
 	}
 	nameIdx = findIdx(boundTable, nameKey)
-	if nameIdx == nil || !nameIdx.IsValid() {
+	if nameIdx == nil {
 		t.Fatalf("expected name index to still exist and be valid")
 	}
 }

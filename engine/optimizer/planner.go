@@ -760,9 +760,6 @@ func (planner *SelectPlanner) searchConditionalPlans(ts *TableSet, table *bm.Tab
 	}
 
 	for _, index := range table.Indexes {
-		if !index.IsValid() {
-			continue
-		}
 		planner.matchConditionalPlans(ts, table, index, 0, conds, nil, 1)
 	}
 }
