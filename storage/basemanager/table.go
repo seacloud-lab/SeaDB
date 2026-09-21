@@ -1067,7 +1067,11 @@ func (base *Base) GetTables(tx kv.Txn) ([]*Table, error) {
 	return tables, nil
 }
 
-// GetBoundTableByID looks up a table by its id.
+// GetTableWithInvalidIndexByID looks up a table by its id and retains indexes
+// whose columns were deleted from the template table (invalid indexes), unlike
+// the normal load paths which drop them. It is used by the template upgrade and
+// index deletion flows, which need those indexes still present so they can be
+// moved to DeletedIndexes.
 // If a table is not found, ErrTableNotExist is returned.
 func (base *Base) GetTableWithInvalidIndexByID(id string) (*Table, error) {
 	var table *Table
@@ -1095,11 +1099,6 @@ func (base *Base) GetTableWithInvalidIndexByID(id string) (*Table, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	base.tableCacheLock.Lock()
-	delete(base.tableCacheByName, table.Name)
-	delete(base.tableCacheByID, id)
-	base.tableCacheLock.Unlock()
 
 	return table, nil
 }
