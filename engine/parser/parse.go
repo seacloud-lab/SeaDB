@@ -2,9 +2,9 @@
 
 package parser
 
-import __yyfmt__ "fmt"
-
 import (
+	__yyfmt__ "fmt"
+
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
@@ -2421,7 +2421,8 @@ func yySymName(c int) (s string) {
 	}
 
 	if c < 0x7f {
-		return __yyfmt__.Sprintf("%q", c)
+		// %q quotes a rune. Go 1.27 vet rejects an int argument.
+		return __yyfmt__.Sprintf("%q", rune(c))
 	}
 
 	return __yyfmt__.Sprintf("%d", c)
