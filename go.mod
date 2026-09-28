@@ -1,15 +1,14 @@
 module github.com/seafileltd/sea-db
 
-go 1.25.0
-
-// The version of fdb client library should match the version of fdb server.
-// We are using 7.3.63, which is added by `go get github.com/apple/foundationdb/bindings/go@7.3.63`.
-require github.com/apple/foundationdb/bindings/go v0.0.0-20250221231555-5140696da2df
+go 1.26
 
 require (
 	github.com/DataDog/zstd v1.5.7
 	github.com/agiledragon/gomonkey/v2 v2.11.0
-	github.com/bytedance/sonic v1.15.0
+	// The version of fdb client library should match the version of fdb server.
+	// We are using 7.3.63, which is added by `go get github.com/apple/foundationdb/bindings/go@7.3.63`.
+	github.com/apple/foundationdb/bindings/go v0.0.0-20250221231555-5140696da2df
+	github.com/bytedance/sonic v1.15.4
 	github.com/cockroachdb/pebble/v2 v2.1.6
 	github.com/dgraph-io/ristretto v0.1.1
 	github.com/docker/go-units v0.5.0
@@ -42,7 +41,7 @@ require (
 	github.com/RaduBerinde/btreemap v0.0.0-20250419174037-3d62b7205d54 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bytedance/gopkg v0.1.3 // indirect
-	github.com/bytedance/sonic/loader v0.5.0 // indirect
+	github.com/bytedance/sonic/loader v0.5.2 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cloudwego/base64x v0.1.6 // indirect
 	github.com/cockroachdb/crlib v0.0.0-20241112164430-1264a2edc35b // indirect
