@@ -86,7 +86,7 @@ func newRootCommand(
 		return command.NewUsageError(err)
 	})
 	root.AddCommand(command.NewCommands(options, stdin, stdout)...)
-	root.AddCommand(sql.NewCommand(options, stdin, stdout))
+	root.AddCommand(sql.NewCommand(stdin, stdout))
 	command.AddBuiltinCommands(root)
 	return root
 }

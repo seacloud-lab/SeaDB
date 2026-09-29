@@ -29,6 +29,17 @@ type cliSetBaseOwnerRequest struct {
 	Username string `json:"username"`
 }
 
+type cliUserRequest struct {
+	UserName string   `json:"username"`
+	Password string   `json:"password"`
+	Roles    []string `json:"roles"`
+}
+
+type cliJWTTokenRequest struct {
+	Tables      []string `json:"tables"`
+	Permissions []string `json:"permissions"`
+}
+
 type cliSetBaseIDRequest struct {
 	NewBaseID string `json:"base_id"`
 }
@@ -474,7 +485,7 @@ func TestExecute(t *testing.T) {
 		exitCode, stdout, stderr := runCLI(
 			t,
 			binary,
-			[]string{"login", "--timeout", "5s", "--username", "alice", "--password", "secret"},
+			[]string{"login", "--username", "alice", "--password", "secret"},
 		)
 		if exitCode != 0 {
 			t.Fatalf("unexpected login failure: exit=%d stderr=%s", exitCode, stderr)
@@ -487,7 +498,7 @@ func TestExecute(t *testing.T) {
 			t.Fatal(err)
 		}
 		if cfg.Timeout.Duration() != config.DefaultTimeout {
-			t.Fatalf("login persisted the timeout flag: %+v", cfg)
+			t.Fatalf("login changed the configured timeout: %+v", cfg)
 		}
 		if cfg.Username != "alice" || cfg.KeyID != "api_1" {
 			t.Fatalf("login did not persist identity: %+v", cfg)
@@ -901,6 +912,269 @@ func TestExecute(t *testing.T) {
 		}
 	})
 
+	t.Run("user management commands", func(t *testing.T) {
+		var recorded sync.Mutex
+		var listOffsets []string
+		var requests []cliUserRequest
+		server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			if request.Header.Get("Authorization") != "ApiKey encoded-key" {
+				t.Fatalf("unexpected authorization header %q", request.Header.Get("Authorization"))
+			}
+			switch {
+			case request.Method == http.MethodPost && request.URL.Path == "/api/v1/users":
+				body := cliUserRequest{}
+				if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				recorded.Lock()
+				requests = append(requests, body)
+				recorded.Unlock()
+				response.Write([]byte(`{"username":"alice","roles":["default_role"]}`))
+			case request.Method == http.MethodPut && request.URL.Path == "/api/v1/users":
+				body := cliUserRequest{}
+				if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				recorded.Lock()
+				requests = append(requests, body)
+				recorded.Unlock()
+			case request.Method == http.MethodDelete && request.URL.Path == "/api/v1/users":
+				body := cliUserRequest{}
+				if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				recorded.Lock()
+				requests = append(requests, body)
+				recorded.Unlock()
+			case request.Method == http.MethodGet && request.URL.Path == "/api/v1/users":
+				offset := request.URL.Query().Get("offset")
+				if request.URL.Query().Get("limit") != "100" {
+					t.Fatalf("unexpected user list query %q", request.URL.RawQuery)
+				}
+				recorded.Lock()
+				listOffsets = append(listOffsets, offset)
+				recorded.Unlock()
+				if offset == "0" {
+					response.Write([]byte(`[{"username":"alice","roles":["default_role"]}]`))
+					return
+				}
+				response.Write([]byte(`[]`))
+			default:
+				http.NotFound(response, request)
+			}
+		}))
+		defer server.Close()
+
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		t.Setenv("SEADB_CONFIG", path)
+		saveTestLogin(t, path, server.URL, "encoded-key")
+
+		exitCode, stdout, stderr := runCLI(
+			t,
+			binary,
+			[]string{"user", "create", "alice", "-p", "secret"},
+		)
+		if exitCode != 0 {
+			t.Fatalf("unexpected user create exit code %d: %s", exitCode, stderr)
+		}
+		assertContainsAll(t, stdout, []string{"USERNAME", "ROLES", "alice", "default_role"})
+
+		exitCode, stdout, stderr = runCLI(t, binary, []string{"user", "list"})
+		if exitCode != 0 {
+			t.Fatalf("unexpected user list exit code %d: %s", exitCode, stderr)
+		}
+		assertContainsAll(t, stdout, []string{"USERNAME", "ROLES", "alice", "default_role"})
+
+		exitCode, stdout, stderr = runCLI(
+			t,
+			binary,
+			[]string{"user", "set-password", "alice", "--pwd", "new-secret"},
+		)
+		if exitCode != 0 || stdout != "OK: user password updated\n" {
+			t.Fatalf("unexpected set-password result: exit=%d stdout=%q stderr=%s", exitCode, stdout, stderr)
+		}
+
+		exitCode, stdout, stderr = runCLI(
+			t,
+			binary,
+			[]string{"user", "set-role", "alice", "-r", "admin", "--role", "default_role"},
+		)
+		if exitCode != 0 || stdout != "OK: user roles updated\n" {
+			t.Fatalf("unexpected set-role result: exit=%d stdout=%q stderr=%s", exitCode, stdout, stderr)
+		}
+
+		exitCode, _, stderr = runCLI(t, binary, []string{"user", "delete", "alice"})
+		if exitCode != 2 || !strings.Contains(stderr, "requires --yes") {
+			t.Fatalf("unexpected user delete confirmation result: exit=%d stderr=%s", exitCode, stderr)
+		}
+		exitCode, stdout, stderr = runCLI(t, binary, []string{"user", "delete", "alice", "--yes"})
+		if exitCode != 0 || stdout != "OK: user deleted\n" {
+			t.Fatalf("unexpected user delete result: exit=%d stdout=%q stderr=%s", exitCode, stdout, stderr)
+		}
+
+		recorded.Lock()
+		defer recorded.Unlock()
+		if len(listOffsets) != 2 || listOffsets[0] != "0" || listOffsets[1] != "1" {
+			t.Fatalf("unexpected user list offsets: %v", listOffsets)
+		}
+		if len(requests) != 4 {
+			t.Fatalf("unexpected user requests: %+v", requests)
+		}
+		if requests[0].UserName != "alice" || requests[0].Password != "secret" {
+			t.Fatalf("unexpected create user request: %+v", requests[0])
+		}
+		if requests[1].UserName != "alice" || requests[1].Password != "new-secret" {
+			t.Fatalf("unexpected password request: %+v", requests[1])
+		}
+		if requests[2].UserName != "alice" ||
+			len(requests[2].Roles) != 2 ||
+			requests[2].Roles[0] != "admin" ||
+			requests[2].Roles[1] != "default_role" {
+			t.Fatalf("unexpected role request: %+v", requests[2])
+		}
+		if requests[3].UserName != "alice" {
+			t.Fatalf("unexpected delete user request: %+v", requests[3])
+		}
+	})
+
+	t.Run("user command validates input", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		t.Setenv("SEADB_CONFIG", path)
+		for _, test := range []struct {
+			args    []string
+			message string
+		}{
+			{[]string{"user", "create", "alice"}, "password is required via --pwd"},
+			{[]string{"user", "set-role", "alice"}, "at least one --role is required"},
+			{[]string{"user", "set-role", "alice", "--role", "unknown"}, "invalid user role"},
+			// Repeated flags carry one role each, so a comma stays part of the value.
+			{[]string{"user", "set-role", "alice", "--role", "admin,default_role"}, "invalid user role"},
+			{
+				[]string{"user", "set-role", "alice", "--role", "admin", "--role", "admin"},
+				"duplicate --role",
+			},
+		} {
+			exitCode, _, stderr := runCLI(t, binary, test.args)
+			if exitCode != 2 || !strings.Contains(stderr, test.message) {
+				t.Fatalf("unexpected validation result for %v: exit=%d stderr=%s", test.args, exitCode, stderr)
+			}
+		}
+	})
+
+	t.Run("user list reports an empty result", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			if request.Method != http.MethodGet || request.URL.Path != "/api/v1/users" {
+				http.NotFound(response, request)
+				return
+			}
+			// The server marshals a nil user list as JSON null.
+			response.Write([]byte(`null`))
+		}))
+		defer server.Close()
+
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		t.Setenv("SEADB_CONFIG", path)
+		saveTestLogin(t, path, server.URL, "encoded-key")
+
+		exitCode, stdout, stderr := runCLI(t, binary, []string{"user", "list"})
+		if exitCode != 0 {
+			t.Fatalf("unexpected user list exit code %d: %s", exitCode, stderr)
+		}
+		if stdout != "OK: no users\n" {
+			t.Fatalf("unexpected empty user list output %q", stdout)
+		}
+	})
+
+	t.Run("authorization token command", func(t *testing.T) {
+		const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
+		server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			if request.Method != http.MethodPost || request.URL.Path != "/api/v1/"+baseID+"/jwt-token" {
+				http.NotFound(response, request)
+				return
+			}
+			if request.Header.Get("Authorization") != "ApiKey encoded-key" {
+				t.Fatalf("unexpected authorization header %q", request.Header.Get("Authorization"))
+			}
+			body := cliJWTTokenRequest{}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			// SeaDB treats every table entry as one literal pattern, so a comma
+			// must stay inside the pattern instead of splitting it in two.
+			if len(body.Tables) != 3 || body.Tables[0] != "Tasks" ||
+				body.Tables[1] != "Archive*" || body.Tables[2] != "Q1,Q2" ||
+				len(body.Permissions) != 1 || body.Permissions[0] != "read-write" {
+				t.Fatalf("unexpected JWT request: %+v", body)
+			}
+			response.Write([]byte(`{"jwt_token":"signed-token"}`))
+		}))
+		defer server.Close()
+
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		t.Setenv("SEADB_CONFIG", path)
+		saveTestLogin(t, path, server.URL, "encoded-key")
+		exitCode, stdout, stderr := runCLI(t, binary, []string{
+			"auth", "create-token", baseID,
+			"-t", "Tasks",
+			"--table", "Archive*",
+			"--table", "Q1,Q2",
+			"-p", "read-write",
+		})
+		if exitCode != 0 || stdout != "signed-token\n" {
+			t.Fatalf("unexpected JWT command result: exit=%d stdout=%q stderr=%s", exitCode, stdout, stderr)
+		}
+	})
+
+	t.Run("authorization token command validates input", func(t *testing.T) {
+		const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		t.Setenv("SEADB_CONFIG", path)
+		for _, test := range []struct {
+			args    []string
+			message string
+		}{
+			{
+				[]string{"auth", "create-token", baseID, "--permission", "read"},
+				"at least one --table is required",
+			},
+			{
+				[]string{"auth", "create-token", baseID, "--table", "Tasks"},
+				"at least one --permission is required",
+			},
+			{
+				[]string{
+					"auth", "create-token", baseID,
+					"--table", "Tasks",
+					"--permission", "write",
+				},
+				"invalid permission",
+			},
+			{
+				[]string{
+					"auth", "create-token", baseID,
+					"--table", "Tasks",
+					"--table", "Tasks",
+					"--permission", "read",
+				},
+				"duplicate --table",
+			},
+			{
+				[]string{
+					"auth", "create-token", baseID,
+					"--table", "Tasks",
+					"--permission", "read",
+					"--permission", "read",
+				},
+				"duplicate --permission",
+			},
+		} {
+			exitCode, _, stderr := runCLI(t, binary, test.args)
+			if exitCode != 2 || !strings.Contains(stderr, test.message) {
+				t.Fatalf("unexpected validation result for %v: exit=%d stderr=%s", test.args, exitCode, stderr)
+			}
+		}
+	})
+
 	t.Run("base list reports an empty result", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.yaml")
 		server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
@@ -1085,11 +1359,36 @@ func TestExecute(t *testing.T) {
 			{"base", "set-name", baseName, "template"},
 			{"base", "set-name", baseID, baseID},
 			{"base", "set-name", baseName, baseID},
+			{"user", "bogus"},
+			{"user", "list", "extra"},
+			{"user", "create", ""},
+			{"auth", "bogus"},
+			{"auth", "create-token", "not-a-uuid", "--table", "Tasks", "--permission", "read"},
 		} {
 			exitCode, _, stderr := runCLI(t, binary, args)
 			if exitCode != 2 {
 				t.Fatalf("unexpected exit code %d for %v, stderr: %s", exitCode, args, stderr)
 			}
+		}
+	})
+
+	t.Run("only set-config accepts the timeout option", func(t *testing.T) {
+		const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
+		t.Setenv("SEADB_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
+		for _, args := range [][]string{
+			{"login", "--timeout", "5s"},
+			{"logout", "--timeout", "5s"},
+			{"sql", "--base", baseID, "-e", "SELECT 1;", "--timeout", "5s"},
+			{"base", "list", "--timeout", "5s"},
+			{"base", "set-id", baseID, baseID, "--timeout", "5s"},
+			{"user", "list", "--timeout", "5s"},
+			{"auth", "create-token", baseID, "-t", "Tasks", "-p", "read", "--timeout", "5s"},
+		} {
+			exitCode, _, stderr := runCLI(t, binary, args)
+			if exitCode != 2 {
+				t.Fatalf("unexpected exit code %d for %v: %s", exitCode, args, stderr)
+			}
+			assertContainsAll(t, stderr, []string{"unknown flag: --timeout"})
 		}
 	})
 

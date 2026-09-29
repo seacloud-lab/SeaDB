@@ -1,7 +1,6 @@
 package command
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,14 +8,12 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/seafileltd/sea-db/cmd/seadb-cli/api"
 	"github.com/seafileltd/sea-db/utils"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
 const (
@@ -27,39 +24,31 @@ const (
 	allBaseListPageSize = 100
 )
 
-func newBaseCommand(options *ConnectionOptions, input io.Reader, output io.Writer) *cobra.Command {
+func newBaseCommand(input io.Reader, output io.Writer) *cobra.Command {
 	command := &cobra.Command{
 		Use:               "base",
 		Short:             "Manage SeaDB bases",
 		ValidArgsFunction: cobra.NoFileCompletions,
-		// Cobra falls back to the parent when no subcommand matches.
-		Args: func(command *cobra.Command, args []string) error {
-			if len(args) > 0 {
-				return NewUsageError(
-					fmt.Errorf("unknown command %q for %q", args[0], command.CommandPath()),
-				)
-			}
-			return nil
-		},
+		Args:              rejectUnknownSubcommand,
 		RunE: func(command *cobra.Command, _ []string) error {
 			return command.Help()
 		},
 	}
 
 	command.AddCommand(
-		newBaseCreateCommand(options, output),
-		newBaseListCommand(options, output),
-		newBaseStatsCommand(options, output),
-		newBaseMetadataCommand(options, output),
-		newBaseDeleteCommand(options, input, output),
-		newBaseSetOwnerCommand(options, output),
-		newBaseSetIDCommand(options, output),
-		newBaseSetNameCommand(options, output),
+		newBaseCreateCommand(output),
+		newBaseListCommand(output),
+		newBaseStatsCommand(output),
+		newBaseMetadataCommand(output),
+		newBaseDeleteCommand(input, output),
+		newBaseSetOwnerCommand(output),
+		newBaseSetIDCommand(output),
+		newBaseSetNameCommand(output),
 	)
 	return command
 }
 
-func newBaseCreateCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
+func newBaseCreateCommand(output io.Writer) *cobra.Command {
 	var baseName string
 	command := &cobra.Command{
 		Use:               "create",
@@ -72,19 +61,14 @@ func newBaseCreateCommand(options *ConnectionOptions, output io.Writer) *cobra.C
 					return NewUsageError(err)
 				}
 			}
-			timeout, err := ValidateTimeoutOption(command, options)
-			if err != nil {
-				return err
-			}
-			return runBaseCreate(command.Context(), output, baseName, timeout)
+			return runBaseCreate(command.Context(), output, baseName)
 		},
 	}
 	command.Flags().StringVarP(&baseName, "name", "n", "", "base name")
-	AddTimeoutOption(command, options)
 	return command
 }
 
-func newBaseListCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
+func newBaseListCommand(output io.Writer) *cobra.Command {
 	scope := baseListScopeMine
 	command := &cobra.Command{
 		Use:               "list",
@@ -95,20 +79,15 @@ func newBaseListCommand(options *ConnectionOptions, output io.Writer) *cobra.Com
 			if scope != baseListScopeMine && scope != baseListScopeAll {
 				return NewUsageError(fmt.Errorf("invalid base list scope %q", scope))
 			}
-			timeout, err := ValidateTimeoutOption(command, options)
-			if err != nil {
-				return err
-			}
-			return runBaseList(command.Context(), output, scope, timeout)
+			return runBaseList(command.Context(), output, scope)
 		},
 	}
 	command.Flags().StringVarP(&scope, "scope", "s", baseListScopeMine, "base list scope: mine or all")
-	AddTimeoutOption(command, options)
 	return command
 }
 
-func newBaseStatsCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
-	command := &cobra.Command{
+func newBaseStatsCommand(output io.Writer) *cobra.Command {
+	return &cobra.Command{
 		Use:               "stats <base>",
 		Short:             "Show base statistics as JSON",
 		Args:              requireExactArgs(1),
@@ -118,19 +97,13 @@ func newBaseStatsCommand(options *ConnectionOptions, output io.Writer) *cobra.Co
 			if err != nil {
 				return err
 			}
-			timeout, err := ValidateTimeoutOption(command, options)
-			if err != nil {
-				return err
-			}
-			return runBaseStats(command.Context(), output, baseRef, timeout)
+			return runBaseStats(command.Context(), output, baseRef)
 		},
 	}
-	AddTimeoutOption(command, options)
-	return command
 }
 
-func newBaseMetadataCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
-	command := &cobra.Command{
+func newBaseMetadataCommand(output io.Writer) *cobra.Command {
+	return &cobra.Command{
 		Use:               "metadata <base>",
 		Short:             "Show base metadata as JSON",
 		Args:              requireExactArgs(1),
@@ -140,18 +113,12 @@ func newBaseMetadataCommand(options *ConnectionOptions, output io.Writer) *cobra
 			if err != nil {
 				return err
 			}
-			timeout, err := ValidateTimeoutOption(command, options)
-			if err != nil {
-				return err
-			}
-			return runBaseMetadata(command.Context(), output, baseRef, timeout)
+			return runBaseMetadata(command.Context(), output, baseRef)
 		},
 	}
-	AddTimeoutOption(command, options)
-	return command
 }
 
-func newBaseDeleteCommand(options *ConnectionOptions, input io.Reader, output io.Writer) *cobra.Command {
+func newBaseDeleteCommand(input io.Reader, output io.Writer) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:               "delete <base>",
@@ -163,12 +130,8 @@ func newBaseDeleteCommand(options *ConnectionOptions, input io.Reader, output io
 			if err != nil {
 				return err
 			}
-			timeout, err := ValidateTimeoutOption(command, options)
-			if err != nil {
-				return err
-			}
 			if !yes {
-				confirmed, err := confirmBaseDelete(input, output, baseRef)
+				confirmed, err := confirmDeletion(input, output, "base", baseRef)
 				if err != nil {
 					return err
 				}
@@ -176,16 +139,15 @@ func newBaseDeleteCommand(options *ConnectionOptions, input io.Reader, output io
 					return writeStatus(output, "OK: base deletion canceled")
 				}
 			}
-			return runBaseDelete(command.Context(), output, baseRef, timeout)
+			return runBaseDelete(command.Context(), output, baseRef)
 		},
 	}
 	command.Flags().BoolVarP(&yes, "yes", "y", false, "delete without interactive confirmation")
-	AddTimeoutOption(command, options)
 	return command
 }
 
-func newBaseSetOwnerCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
-	command := &cobra.Command{
+func newBaseSetOwnerCommand(output io.Writer) *cobra.Command {
+	return &cobra.Command{
 		Use:               "set-owner <base> <username>",
 		Short:             "Set a base owner",
 		Args:              requireExactArgs(2),
@@ -200,19 +162,13 @@ func newBaseSetOwnerCommand(options *ConnectionOptions, output io.Writer) *cobra
 			if username == "" {
 				return NewUsageError(errors.New("username is required"))
 			}
-			timeout, err := ValidateTimeoutOption(command, options)
-			if err != nil {
-				return err
-			}
-			return runBaseSetOwner(command.Context(), output, baseRef, username, timeout)
+			return runBaseSetOwner(command.Context(), output, baseRef, username)
 		},
 	}
-	AddTimeoutOption(command, options)
-	return command
 }
 
-func newBaseSetIDCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
-	command := &cobra.Command{
+func newBaseSetIDCommand(output io.Writer) *cobra.Command {
+	return &cobra.Command{
 		Use:               "set-id <base> <new-uuid>",
 		Short:             "Set a base id",
 		Args:              requireExactArgs(2),
@@ -230,20 +186,13 @@ func newBaseSetIDCommand(options *ConnectionOptions, output io.Writer) *cobra.Co
 			if strings.EqualFold(baseRef, newBaseID) {
 				return NewUsageError(errors.New("new base id must be different from current base id"))
 			}
-
-			timeout, err := ValidateTimeoutOption(command, options)
-			if err != nil {
-				return err
-			}
-			return runBaseSetID(command.Context(), output, baseRef, newBaseID, timeout)
+			return runBaseSetID(command.Context(), output, baseRef, newBaseID)
 		},
 	}
-	AddTimeoutOption(command, options)
-	return command
 }
 
-func newBaseSetNameCommand(options *ConnectionOptions, output io.Writer) *cobra.Command {
-	command := &cobra.Command{
+func newBaseSetNameCommand(output io.Writer) *cobra.Command {
+	return &cobra.Command{
 		Use:               "set-name <base> <name>",
 		Short:             "Set a base name",
 		Args:              requireExactArgs(2),
@@ -257,29 +206,19 @@ func newBaseSetNameCommand(options *ConnectionOptions, output io.Writer) *cobra.
 			if err := utils.ValidateBaseName(name); err != nil {
 				return NewUsageError(err)
 			}
-			timeout, err := ValidateTimeoutOption(command, options)
-			if err != nil {
-				return err
-			}
-			return runBaseSetName(command.Context(), output, baseRef, name, timeout)
+			return runBaseSetName(command.Context(), output, baseRef, name)
 		},
 	}
-	AddTimeoutOption(command, options)
-	return command
 }
 
-func runBaseCreate(ctx context.Context, output io.Writer, baseName string, timeout *time.Duration) error {
+func runBaseCreate(ctx context.Context, output io.Writer, baseName string) error {
 	baseID := uuid.New().String()
-	return runBaseClient(timeout, func(client *api.Client) error {
+	return runClient(func(client *api.Client) error {
 		if baseName != "" {
-			err := client.CreateBaseWithName(ctx, baseID, baseName)
-			if err != nil {
+			if err := client.CreateBaseWithName(ctx, baseID, baseName); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintln(output, baseID)
-			return err
-		}
-		if err := client.CreateBase(ctx, baseID); err != nil {
+		} else if err := client.CreateBase(ctx, baseID); err != nil {
 			return err
 		}
 		_, err := fmt.Fprintln(output, baseID)
@@ -287,8 +226,8 @@ func runBaseCreate(ctx context.Context, output io.Writer, baseName string, timeo
 	})
 }
 
-func runBaseList(ctx context.Context, output io.Writer, scope string, timeout *time.Duration) error {
-	return runBaseClient(timeout, func(client *api.Client) error {
+func runBaseList(ctx context.Context, output io.Writer, scope string) error {
+	return runClient(func(client *api.Client) error {
 		if scope == baseListScopeAll {
 			bases, err := listAllBases(ctx, client)
 			if err != nil {
@@ -305,8 +244,8 @@ func runBaseList(ctx context.Context, output io.Writer, scope string, timeout *t
 	})
 }
 
-func runBaseStats(ctx context.Context, output io.Writer, baseRef string, timeout *time.Duration) error {
-	return runBaseClient(timeout, func(client *api.Client) error {
+func runBaseStats(ctx context.Context, output io.Writer, baseRef string) error {
+	return runClient(func(client *api.Client) error {
 		data, err := client.BaseStats(ctx, baseRef)
 		if err != nil {
 			return err
@@ -315,8 +254,8 @@ func runBaseStats(ctx context.Context, output io.Writer, baseRef string, timeout
 	})
 }
 
-func runBaseMetadata(ctx context.Context, output io.Writer, baseRef string, timeout *time.Duration) error {
-	return runBaseClient(timeout, func(client *api.Client) error {
+func runBaseMetadata(ctx context.Context, output io.Writer, baseRef string) error {
+	return runClient(func(client *api.Client) error {
 		data, err := client.BaseMetadata(ctx, baseRef)
 		if err != nil {
 			return err
@@ -325,8 +264,8 @@ func runBaseMetadata(ctx context.Context, output io.Writer, baseRef string, time
 	})
 }
 
-func runBaseDelete(ctx context.Context, output io.Writer, baseRef string, timeout *time.Duration) error {
-	return runBaseClient(timeout, func(client *api.Client) error {
+func runBaseDelete(ctx context.Context, output io.Writer, baseRef string) error {
+	return runClient(func(client *api.Client) error {
 		if err := client.DeleteBase(ctx, baseRef); err != nil {
 			return err
 		}
@@ -334,14 +273,8 @@ func runBaseDelete(ctx context.Context, output io.Writer, baseRef string, timeou
 	})
 }
 
-func runBaseSetOwner(
-	ctx context.Context,
-	output io.Writer,
-	baseRef string,
-	username string,
-	timeout *time.Duration,
-) error {
-	return runBaseClient(timeout, func(client *api.Client) error {
+func runBaseSetOwner(ctx context.Context, output io.Writer, baseRef string, username string) error {
+	return runClient(func(client *api.Client) error {
 		if err := client.SetBaseOwner(ctx, baseRef, username); err != nil {
 			return err
 		}
@@ -349,22 +282,8 @@ func runBaseSetOwner(
 	})
 }
 
-func runBaseClient(timeout *time.Duration, run func(*api.Client) error) error {
-	client, err := LoadClient(timeout)
-	if err != nil {
-		return err
-	}
-	return run(client)
-}
-
-func runBaseSetID(
-	ctx context.Context,
-	output io.Writer,
-	baseRef string,
-	newBaseID string,
-	timeout *time.Duration,
-) error {
-	return runBaseClient(timeout, func(client *api.Client) error {
+func runBaseSetID(ctx context.Context, output io.Writer, baseRef string, newBaseID string) error {
+	return runClient(func(client *api.Client) error {
 		if err := client.SetBaseID(ctx, baseRef, newBaseID); err != nil {
 			return err
 		}
@@ -372,14 +291,8 @@ func runBaseSetID(
 	})
 }
 
-func runBaseSetName(
-	ctx context.Context,
-	output io.Writer,
-	baseRef string,
-	baseName string,
-	timeout *time.Duration,
-) error {
-	return runBaseClient(timeout, func(client *api.Client) error {
+func runBaseSetName(ctx context.Context, output io.Writer, baseRef string, baseName string) error {
+	return runClient(func(client *api.Client) error {
 		if err := client.SetBaseName(ctx, baseRef, baseName); err != nil {
 			return err
 		}
@@ -466,22 +379,4 @@ func parseBaseID(raw string) (string, error) {
 		return "", NewUsageError(fmt.Errorf("invalid base UUID %q: %w", raw, err))
 	}
 	return baseID.String(), nil
-}
-
-// confirmBaseDelete requires an interactive terminal and an explicit y/yes answer.
-func confirmBaseDelete(input io.Reader, output io.Writer, baseRef string) (bool, error) {
-	descriptor, ok := input.(interface{ Fd() uintptr })
-	if !ok || !term.IsTerminal(int(descriptor.Fd())) {
-		return false, NewUsageError(errors.New("base delete requires --yes when stdin is not interactive"))
-	}
-
-	if _, err := fmt.Fprintf(output, "Delete base %s? [y/N]: ", baseRef); err != nil {
-		return false, err
-	}
-	line, err := bufio.NewReader(input).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return false, fmt.Errorf("read confirmation: %w", err)
-	}
-	answer := strings.ToLower(strings.TrimSpace(line))
-	return answer == "y" || answer == "yes", nil
 }

@@ -40,7 +40,7 @@ func newLoginCommand(options *ConnectionOptions, input io.Reader, output io.Writ
 		Short: "Log in and save a SeaDB API key",
 		Args:  RequireNoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
-			server, timeout, err := validateConnectionOptions(command, options)
+			server, err := validateServerOption(command, options)
 			if err != nil {
 				return err
 			}
@@ -49,14 +49,12 @@ func newLoginCommand(options *ConnectionOptions, input io.Reader, output io.Writ
 				prompt,
 				output,
 				server,
-				timeout,
 				username,
 				password,
 			)
 		},
 	}
 	addServerOption(command, options)
-	AddTimeoutOption(command, options)
 	command.Flags().StringVarP(&username, "username", "u", "", "SeaDB username")
 	command.Flags().StringVarP(&password, "password", "p", "", "SeaDB password")
 	return command
@@ -68,7 +66,6 @@ func runLogin(
 	prompt prompter,
 	output io.Writer,
 	serverOption *string,
-	timeoutOption *time.Duration,
 	usernameOption string,
 	passwordOption string,
 ) error {
@@ -98,7 +95,7 @@ func runLogin(
 		return err
 	}
 
-	client, err := api.NewClient(server, configuredTimeout(*cfg, timeoutOption))
+	client, err := api.NewClient(server, cfg.Timeout.Duration())
 	if err != nil {
 		return err
 	}

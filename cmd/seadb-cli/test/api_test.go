@@ -297,6 +297,138 @@ func TestBaseManagementAPI(t *testing.T) {
 	}
 }
 
+func TestUserAndAuthorizationManagementAPI(t *testing.T) {
+	const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
+
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "ApiKey encoded-key" {
+			t.Fatalf("unexpected authorization header %q", request.Header.Get("Authorization"))
+		}
+
+		switch {
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/users":
+			body := struct {
+				UserName string   `json:"username"`
+				Password string   `json:"password"`
+				Roles    []string `json:"roles"`
+			}{}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body.UserName != "" || body.Password != "secret" || len(body.Roles) != 0 {
+				t.Fatalf("unexpected create user request: %+v", body)
+			}
+			response.Write([]byte(`{"username":"user_generated","roles":["default_role"]}`))
+		case request.Method == http.MethodPut && request.URL.Path == "/api/v1/users":
+			body := struct {
+				UserName string   `json:"username"`
+				Password string   `json:"password"`
+				Roles    []string `json:"roles"`
+			}{}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body.UserName != "alice" || body.Password != "new-secret" ||
+				len(body.Roles) != 1 || body.Roles[0] != "admin" {
+				t.Fatalf("unexpected update user request: %+v", body)
+			}
+			// SeaDB answers successful user updates with HTTP 200 and no body.
+		case request.Method == http.MethodDelete && request.URL.Path == "/api/v1/users":
+			body := struct {
+				UserName string `json:"username"`
+			}{}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body.UserName != "alice" {
+				t.Fatalf("unexpected delete user request: %+v", body)
+			}
+		case request.Method == http.MethodGet && request.URL.Path == "/api/v1/users":
+			if request.URL.Query().Get("offset") != "7" || request.URL.Query().Get("limit") != "5" {
+				t.Fatalf("unexpected list users query %q", request.URL.RawQuery)
+			}
+			response.Write([]byte(`[{"username":"alice","roles":["admin"]}]`))
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/"+baseID+"/jwt-token":
+			body := struct {
+				Tables      []string `json:"tables"`
+				Permissions []string `json:"permissions"`
+			}{}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if len(body.Tables) != 1 || body.Tables[0] != "Tasks" ||
+				len(body.Permissions) != 1 || body.Permissions[0] != api.PermissionReadWrite {
+				t.Fatalf("unexpected JWT token request: %+v", body)
+			}
+			response.Write([]byte(`{"jwt_token":"signed-token"}`))
+		default:
+			http.NotFound(response, request)
+		}
+	}))
+	defer server.Close()
+
+	client, err := api.NewClient(server.URL, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Encoded = "encoded-key"
+
+	user, err := client.CreateUser(context.Background(), "", "secret", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user.UserName != "user_generated" || len(user.Roles) != 1 || user.Roles[0] != "default_role" {
+		t.Fatalf("unexpected created user: %+v", user)
+	}
+	if err := client.UpdateUser(context.Background(), "alice", "new-secret", []string{"admin"}); err != nil {
+		t.Fatal(err)
+	}
+	users, err := client.ListUsersPage(context.Background(), 7, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users) != 1 || users[0].UserName != "alice" ||
+		len(users[0].Roles) != 1 || users[0].Roles[0] != "admin" {
+		t.Fatalf("unexpected user list: %+v", users)
+	}
+	token, err := client.CreateJWTToken(
+		context.Background(),
+		baseID,
+		[]string{"Tasks"},
+		[]string{api.PermissionReadWrite},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "signed-token" {
+		t.Fatalf("unexpected JWT token %q", token)
+	}
+	if err := client.DeleteUser(context.Background(), "alice"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateJWTTokenRejectsMissingToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.Write([]byte(`{"jwt_token":""}`))
+	}))
+	defer server.Close()
+
+	client, err := api.NewClient(server.URL, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Encoded = "encoded-key"
+	if _, err := client.CreateJWTToken(
+		context.Background(),
+		"2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b",
+		[]string{"Tasks"},
+		[]string{api.PermissionRead},
+	); err == nil {
+		t.Fatal("expected missing JWT token to fail")
+	}
+}
+
 func TestInvalidAPIKeyError(t *testing.T) {
 	if _, err := api.NewClient("ftp://seadb.example.com", time.Second); err == nil {
 		t.Fatal("expected unsupported server scheme to be rejected")

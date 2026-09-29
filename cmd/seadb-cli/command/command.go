@@ -1,11 +1,15 @@
 package command
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 
+	"github.com/seafileltd/sea-db/cmd/seadb-cli/api"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 const completionCommandName = "completion"
@@ -33,13 +37,52 @@ func NewCommands(options *ConnectionOptions, input io.Reader, output io.Writer) 
 	return []*cobra.Command{
 		newSetConfigCommand(options, output),
 		newLoginCommand(options, input, output),
-		newLogoutCommand(options, output),
+		newLogoutCommand(output),
 		newInstallCommand(output),
 		newUninstallCommand(output),
-		newBaseCommand(options, input, output),
+		newBaseCommand(input, output),
+		newUserCommand(input, output),
+		newAuthCommand(output),
 		newExportCommand(output),
 		newImportCommand(output),
 	}
+}
+
+func runClient(run func(*api.Client) error) error {
+	client, err := LoadClient()
+	if err != nil {
+		return err
+	}
+	return run(client)
+}
+
+// rejectUnknownSubcommand reports the parent path, because Cobra falls back to
+// the parent command when no subcommand matches.
+func rejectUnknownSubcommand(command *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return NewUsageError(fmt.Errorf("unknown command %q for %q", args[0], command.CommandPath()))
+	}
+	return nil
+}
+
+// confirmDeletion requires an interactive terminal and an explicit y/yes answer.
+func confirmDeletion(input io.Reader, output io.Writer, subject, name string) (bool, error) {
+	descriptor, ok := input.(interface{ Fd() uintptr })
+	if !ok || !term.IsTerminal(int(descriptor.Fd())) {
+		return false, NewUsageError(
+			fmt.Errorf("%s delete requires --yes when stdin is not interactive", subject),
+		)
+	}
+
+	if _, err := fmt.Fprintf(output, "Delete %s %s? [y/N]: ", subject, name); err != nil {
+		return false, err
+	}
+	line, err := bufio.NewReader(input).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, fmt.Errorf("read confirmation: %w", err)
+	}
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "y" || answer == "yes", nil
 }
 
 // AddBuiltinCommands registers help and completion with usage validation.
