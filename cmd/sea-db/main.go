@@ -34,7 +34,7 @@ var (
 
 	initCmd = &cobra.Command{
 		Use:   "init",
-		Short: "Initialize metabase and create the root user",
+		Short: "Initialize SeaDB and create the root user",
 		Args:  cobra.NoArgs,
 		RunE:  initialize,
 	}
@@ -204,6 +204,6 @@ func initialize(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create root user: %w", err)
 	}
-	log.Infof("Initialized metabase and created the root user successfully")
+	log.Infof("Initialized SeaDB and created the root user successfully")
 	return nil
 }
