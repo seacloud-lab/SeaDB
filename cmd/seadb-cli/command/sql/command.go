@@ -17,26 +17,35 @@ import (
 func NewCommand(input io.Reader, output io.Writer) *cobra.Command {
 	var baseID string
 	var statement string
+	var template bool
 	command := &cobra.Command{
 		Use:   "sql",
 		Short: "Execute one SQL statement against a SeaDB base",
 		Args:  clicommand.RequireNoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
-			if baseID == "" {
-				return clicommand.NewUsageError(errors.New("--base is required"))
+			if command.Flags().Changed("base") && command.Flags().Changed("template") {
+				return clicommand.NewUsageError(errors.New("--base and --template cannot be used together"))
 			}
-			parsedBaseID, err := uuid.Parse(baseID)
-			if err != nil {
-				return clicommand.NewUsageError(fmt.Errorf("invalid base UUID %q: %w", baseID, err))
+			targetBaseID := "template"
+			if !template {
+				if baseID == "" {
+					return clicommand.NewUsageError(errors.New("--base or --template is required"))
+				}
+				parsedBaseID, err := uuid.Parse(baseID)
+				if err != nil {
+					return clicommand.NewUsageError(fmt.Errorf("invalid base UUID %q: %w", baseID, err))
+				}
+				targetBaseID = parsedBaseID.String()
 			}
 			statement, err := readSQL(input, statement, command.Flags().Changed("execute"))
 			if err != nil {
 				return clicommand.NewUsageError(err)
 			}
-			return runSQL(command.Context(), output, parsedBaseID.String(), statement)
+			return runSQL(command.Context(), output, targetBaseID, statement)
 		},
 	}
 	command.Flags().StringVarP(&baseID, "base", "b", "", "target base UUID")
+	command.Flags().BoolVar(&template, "template", false, "manage template tables (mutually exclusive with --base)")
 	command.Flags().StringVarP(&statement, "execute", "e", "", "SQL statement to execute")
 	return command
 }
