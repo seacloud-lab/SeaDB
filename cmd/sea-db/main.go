@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/signal"
@@ -33,23 +32,19 @@ var (
 		Run:   runRoot,
 	}
 
-	addAdminCmd = &cobra.Command{
-		Use:   "add-admin",
-		Short: "Add a new admin user",
-		Run:   addAdmin,
+	initCmd = &cobra.Command{
+		Use:   "init",
+		Short: "Initialize metabase and create the root user",
+		Args:  cobra.NoArgs,
+		RunE:  initialize,
 	}
-	adminUser     string
-	adminPassword string
 )
 
 func init() {
 	cobra.EnableCommandSorting = false
 	rootCmd.CompletionOptions.DisableDefaultCmd = true
 
-	rootCmd.AddCommand(addAdminCmd)
-
-	addAdminCmd.Flags().StringVarP(&adminUser, "user", "u", "", "Admin username")
-	addAdminCmd.Flags().StringVarP(&adminPassword, "password", "p", "", "Admin password")
+	rootCmd.AddCommand(initCmd)
 }
 
 func main() {
@@ -165,47 +160,50 @@ func stop() {
 	}
 }
 
-func addAdmin(cmd *cobra.Command, args []string) {
-	if adminUser == "" {
-		log.Fatalf("username is required")
-	}
-	if adminPassword == "" {
-		log.Fatalf("password is required")
+func initialize(cmd *cobra.Command, args []string) error {
+	password := os.Getenv("SEADB_ROOT_PASSWORD")
+	if password == "" {
+		return fmt.Errorf("SEADB_ROOT_PASSWORD must be specified")
 	}
 
 	err := option.Load()
 	if err != nil {
-		log.Fatalf("Failed to load options: %v", err)
+		return fmt.Errorf("failed to load options: %w", err)
 	}
 	optimizer.Init(*option.SQL)
 	err = execute.Init(option.Storage.DataDir)
 	if err != nil {
-		log.Fatalf("failed to initialize execute: %v", err)
+		return fmt.Errorf("failed to initialize execute: %w", err)
 	}
+	defer execute.Shutdown()
 
 	err = kv.Init()
 	if err != nil {
-		log.Fatalf("failed to initialize kv: %v", err)
+		return fmt.Errorf("failed to initialize kv: %w", err)
 	}
+	defer kv.Shutdown()
 
 	err = basemanager.Init(false)
 	if err != nil {
-		log.Fatalf("failed to initialize basemanager: %v", err)
+		return fmt.Errorf("failed to initialize basemanager: %w", err)
 	}
+	defer basemanager.Shutdown()
 
-	err = metabase.Init()
+	err = metabase.SetupMetabase()
 	if err != nil {
-		log.Fatalf("failed to initialize metabase: %v", err)
+		return fmt.Errorf("failed to initialize metabase: %w", err)
 	}
+	defer metabase.Shutdown()
 
 	err = auth.Init()
 	if err != nil {
-		log.Fatalf("Failed to initialize auth: %v", err)
+		return fmt.Errorf("failed to initialize auth: %w", err)
 	}
 
-	username, _, err := auth.AddAdminUser(context.Background(), adminUser, adminPassword)
+	_, _, err = auth.AddAdminUser(cmd.Context(), "root", password)
 	if err != nil {
-		log.Fatalf("Failed to add admin user: %v", err)
+		return fmt.Errorf("failed to create root user: %w", err)
 	}
-	log.Infof("Create admin user %s successful", username)
+	log.Infof("Initialized metabase and created the root user successfully")
+	return nil
 }

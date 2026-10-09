@@ -76,6 +76,8 @@ func Init() error {
 }
 
 func SetupMetabase() error {
+	metabaseUUID = utils.MetabaseUUID
+
 	base, err := bm.GetBase(metabaseUUID, true)
 	if err != nil {
 		return err
