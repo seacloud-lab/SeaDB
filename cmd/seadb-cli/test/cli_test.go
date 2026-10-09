@@ -655,13 +655,35 @@ func TestExecute(t *testing.T) {
 
 		for _, args := range [][]string{
 			{"sql", "--template", "-e", "SELECT 1;"},
-			{"sql", "--template", "--base", "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b", "-e", "SELECT 1;"},
-			{"sql", "--template", "--base", "not-a-uuid", "-e", "SELECT 1;"},
 			{"sql", "--template"},
 		} {
 			exitCode, stdout, stderr := runCLIWithInput(t, binary, "SELECT 1;\n", args)
 			if exitCode != 0 || stdout != "OK: query executed\n" {
 				t.Fatalf("unexpected template query result for %v: exit=%d stdout=%q stderr=%s", args, exitCode, stdout, stderr)
+			}
+		}
+	})
+
+	t.Run("sql rejects base and template together", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			t.Error("conflicting SQL flags must not send an HTTP request")
+			http.Error(response, "unexpected request", http.StatusInternalServerError)
+		}))
+		defer server.Close()
+
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		t.Setenv("SEADB_CONFIG", path)
+		saveTestLogin(t, path, server.URL, "encoded-key")
+
+		for _, args := range [][]string{
+			{"sql", "--template", "--base", "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b", "-e", "UPDATE Tasks SET done = true;"},
+			{"sql", "-b", "not-a-uuid", "--template", "-e", "SELECT 1;"},
+			{"sql", "--base", "", "--template", "-e", "SELECT 1;"},
+			{"sql", "--base", "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b", "--template=false", "-e", "SELECT 1;"},
+		} {
+			exitCode, stdout, stderr := runCLI(t, binary, args)
+			if exitCode != 2 || stdout != "" || !strings.Contains(stderr, "--base and --template cannot be used together") {
+				t.Fatalf("unexpected conflicting flags result for %v: exit=%d stdout=%q stderr=%s", args, exitCode, stdout, stderr)
 			}
 		}
 	})

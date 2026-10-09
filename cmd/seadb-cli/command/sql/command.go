@@ -23,6 +23,9 @@ func NewCommand(input io.Reader, output io.Writer) *cobra.Command {
 		Short: "Execute one SQL statement against a SeaDB base",
 		Args:  clicommand.RequireNoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
+			if command.Flags().Changed("base") && command.Flags().Changed("template") {
+				return clicommand.NewUsageError(errors.New("--base and --template cannot be used together"))
+			}
 			targetBaseID := "template"
 			if !template {
 				if baseID == "" {
@@ -42,7 +45,7 @@ func NewCommand(input io.Reader, output io.Writer) *cobra.Command {
 		},
 	}
 	command.Flags().StringVarP(&baseID, "base", "b", "", "target base UUID")
-	command.Flags().BoolVar(&template, "template", false, "use the user's default template instead of --base")
+	command.Flags().BoolVar(&template, "template", false, "use the user's default template (mutually exclusive with --base)")
 	command.Flags().StringVarP(&statement, "execute", "e", "", "SQL statement to execute")
 	return command
 }
