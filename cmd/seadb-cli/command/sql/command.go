@@ -45,7 +45,7 @@ func NewCommand(input io.Reader, output io.Writer) *cobra.Command {
 		},
 	}
 	command.Flags().StringVarP(&baseID, "base", "b", "", "target base UUID")
-	command.Flags().BoolVar(&template, "template", false, "use the user's default template (mutually exclusive with --base)")
+	command.Flags().BoolVar(&template, "template", false, "manage template tables (mutually exclusive with --base)")
 	command.Flags().StringVarP(&statement, "execute", "e", "", "SQL statement to execute")
 	return command
 }
