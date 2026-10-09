@@ -632,6 +632,40 @@ func TestExecute(t *testing.T) {
 		}
 	})
 
+	t.Run("sql default template", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			if request.Method != http.MethodPost || request.URL.Path != "/api/v1/template/query" {
+				http.NotFound(response, request)
+				return
+			}
+			body := cliQueryRequest{}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body.SQL != "SELECT 1;" {
+				t.Fatalf("unexpected SQL %q", body.SQL)
+			}
+			response.Write([]byte(`{"success":true,"results":null,"metadata":null}`))
+		}))
+		defer server.Close()
+
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		t.Setenv("SEADB_CONFIG", path)
+		saveTestLogin(t, path, server.URL, "encoded-key")
+
+		for _, args := range [][]string{
+			{"sql", "--template", "-e", "SELECT 1;"},
+			{"sql", "--template", "--base", "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b", "-e", "SELECT 1;"},
+			{"sql", "--template", "--base", "not-a-uuid", "-e", "SELECT 1;"},
+			{"sql", "--template"},
+		} {
+			exitCode, stdout, stderr := runCLIWithInput(t, binary, "SELECT 1;\n", args)
+			if exitCode != 0 || stdout != "OK: query executed\n" {
+				t.Fatalf("unexpected template query result for %v: exit=%d stdout=%q stderr=%s", args, exitCode, stdout, stderr)
+			}
+		}
+	})
+
 	t.Run("base management commands", func(t *testing.T) {
 		const baseID = "2b5d1e7a-5ca1-4e61-b236-c4f0c50cf65b"
 		const baseName = "my_base"
