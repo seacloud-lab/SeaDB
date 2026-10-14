@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	clicommand "github.com/seafileltd/sea-db/cmd/seadb-cli/command"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
 // NewCommand builds the SQL command.
@@ -20,8 +19,12 @@ func NewCommand(input io.Reader, output io.Writer) *cobra.Command {
 	var template bool
 	command := &cobra.Command{
 		Use:   "sql",
-		Short: "Execute one SQL statement against a SeaDB base",
-		Args:  clicommand.RequireNoArgs,
+		Short: "Execute SQL or open an interactive SQL terminal",
+		Long: "Execute SQL against a SeaDB base. Without --execute, terminal input opens an\n" +
+			"interactive prompt; piped input is read until EOF and executed once.\n" +
+			"At the prompt, end each statement with ';'; a statement may span lines.\n" +
+			"Use exit, quit, or Ctrl+D to leave.",
+		Args: clicommand.RequireNoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			if command.Flags().Changed("base") && command.Flags().Changed("template") {
 				return clicommand.NewUsageError(errors.New("--base and --template cannot be used together"))
@@ -37,7 +40,15 @@ func NewCommand(input io.Reader, output io.Writer) *cobra.Command {
 				}
 				targetBaseID = parsedBaseID.String()
 			}
-			statement, err := readSQL(input, statement, command.Flags().Changed("execute"))
+			statementChanged := command.Flags().Changed("execute")
+			if !statementChanged && isTerminalInput(input) {
+				client, err := clicommand.LoadClient()
+				if err != nil {
+					return err
+				}
+				return runInteractiveSQL(command.Context(), input, output, command.ErrOrStderr(), client, targetBaseID)
+			}
+			statement, err := readSQL(input, statement, statementChanged)
 			if err != nil {
 				return clicommand.NewUsageError(err)
 			}
@@ -72,10 +83,6 @@ func readSQL(input io.Reader, statement string, statementChanged bool) (string, 
 		return statement, nil
 	}
 
-	if descriptor, ok := input.(interface{ Fd() uintptr }); ok &&
-		term.IsTerminal(int(descriptor.Fd())) {
-		return "", errors.New("SQL statement is required via --execute/-e or stdin")
-	}
 	data, err := io.ReadAll(input)
 	if err != nil {
 		return "", fmt.Errorf("read SQL from stdin: %w", err)
