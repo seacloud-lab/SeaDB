@@ -5,10 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -106,6 +110,11 @@ func TestRunInteractiveSQL(t *testing.T) {
 			input:      longStatement + "\nexit\n",
 			statements: []string{longStatement},
 			output:     []string{"OK: query executed"},
+		},
+		{
+			name:       "formula escapes and column references are sent",
+			input:      `SELECT CONCATENATE('it\'s', ' ok') FROM Tasks;` + "\n" + `SELECT LEN({Owner's name}) FROM Tasks;` + "\nquit\nSELECT ignored;\n",
+			statements: []string{`SELECT CONCATENATE('it\'s', ' ok') FROM Tasks;`, `SELECT LEN({Owner's name}) FROM Tasks;`},
 		},
 		{
 			name:       "template queries use the template endpoint",
@@ -288,6 +297,30 @@ func TestStatementSplitter(t *testing.T) {
 			prompts:    []string{"seadb> "},
 		},
 		{
+			name:       "formula strings take backslash escapes",
+			lines:      []string{`SELECT CONCATENATE('it\'s', "say \"hi\"", '\\') FROM Tasks;` + "\n"},
+			statements: []string{`SELECT CONCATENATE('it\'s', "say \"hi\"", '\\') FROM Tasks;`},
+			prompts:    []string{"seadb> "},
+		},
+		{
+			name:       "formula column references may contain quotes",
+			lines:      []string{"SELECT LEN({Owner's name}) FROM Tasks WHERE (and(len({a\"b`c}) > 1, 1 = 1));\n"},
+			statements: []string{"SELECT LEN({Owner's name}) FROM Tasks WHERE (and(len({a\"b`c}) > 1, 1 = 1));"},
+			prompts:    []string{"seadb> "},
+		},
+		{
+			name:       "formula literals span lines",
+			lines:      []string{`SELECT CONCATENATE('a\'` + "\n", ";b', {Owner\n", "'s name}) FROM Tasks;\n"},
+			statements: []string{`SELECT CONCATENATE('a\'` + "\n;b', {Owner\n's name}) FROM Tasks;"},
+			prompts:    []string{"    '> ", "    {> ", "seadb> "},
+		},
+		{
+			name:       "backslash is literal outside formula arguments",
+			lines:      []string{`SELECT * FROM Tasks WHERE title IN ('C:\', abs ('\'), {'\'}); SELECT 2;` + "\n"},
+			statements: []string{`SELECT * FROM Tasks WHERE title IN ('C:\', abs ('\'), {'\'});`, "SELECT 2;"},
+			prompts:    []string{"seadb> "},
+		},
+		{
 			name:       "unmatched close parenthesis",
 			lines:      []string{"SELECT 1); SELECT 2;\n"},
 			statements: []string{"SELECT 1);", "SELECT 2;"},
@@ -314,6 +347,32 @@ func TestStatementSplitter(t *testing.T) {
 				t.Errorf("got prompts %q, want %q", prompts, test.prompts)
 			}
 		})
+	}
+}
+
+func TestFormulaFunctionsMatchSQLLexer(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "../../../../engine/parser/sql_parser.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	ast.Inspect(file, func(node ast.Node) bool {
+		spec, ok := node.(*ast.ValueSpec)
+		if !ok || spec.Names[0].Name != "formulaMap" {
+			return true
+		}
+		for _, element := range spec.Values[0].(*ast.CompositeLit).Elts {
+			name, err := strconv.Unquote(element.(*ast.KeyValueExpr).Key.(*ast.BasicLit).Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			names = append(names, name)
+		}
+		return false
+	})
+	slices.Sort(names)
+	if got := slices.Sorted(slices.Values(formulaFunctions)); !slices.Equal(got, names) {
+		t.Errorf("formulaFunctions %q, want formulaMap keys %q", got, names)
 	}
 }
 
