@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/seafileltd/sea-db/engine/formula"
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
@@ -89,7 +91,7 @@ func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, kvBase *bm.Base, tx k
 // Start implements operator interface.
 func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
-		var bmRows []bm.UpdatedRow
+		var candidateKeys []uint64
 
 		it := op.input
 		for row := range it.Range() {
@@ -100,9 +102,7 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 
 			switch row.(type) {
 			case *sqltypes.KVRow:
-				bmRows = append(bmRows, bm.UpdatedRow{
-					PKey: uint64(row.PrimaryKey()), Data: op.plan.Row,
-				})
+				candidateKeys = append(candidateKeys, uint64(row.PrimaryKey()))
 			}
 		}
 		if it.Error() != nil {
@@ -119,7 +119,7 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 		dmlLog.RLock()
 		defer dmlLog.RUnlock()
 
-		if len(bmRows) > 0 {
+		if len(candidateKeys) > 0 {
 			// When op.tx is nil, a write transaction (WTX) is opened automatically.
 			// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
 			// will fail, causing transaction errors. To handle high-volume row
@@ -136,6 +136,44 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 			table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
 			if err != nil {
 				return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
+			}
+
+			blocker, err := table.CC.ModifyRows(op.ctx, candidateKeys)
+			if err != nil {
+				return fmt.Errorf("failed to lock rows for update: %w", err)
+			}
+			defer blocker.Close()
+
+			rowFilter, rowMeta, err := newLockedRowFilter(op.ctx, op.kvBase, table, op.plan.TableName, op.plan.RefColumns, op.plan.FilterColumns, op.plan.ReusedColumns)
+			if err != nil {
+				return err
+			}
+			defer rowFilter.Close()
+
+			bmRows := make([]bm.UpdatedRow, 0, len(candidateKeys))
+			for _, key := range blocker.PKeys() {
+				row, found, err := table.ReadRow(key, rowMeta, op.tx)
+				if err != nil {
+					return fmt.Errorf("failed to reread row %d: %w", key, err)
+				}
+				if !found {
+					continue
+				}
+				matches, err := rowFilter.matches(row, op.plan.Filter)
+				if err != nil {
+					return fmt.Errorf("failed to reevaluate WHERE for row %d: %w", key, err)
+				}
+				if !matches {
+					continue
+				}
+				updatedRow, err := evaluateUpdatedRow(row, op.plan.SetColumnKeys, op.plan.SetValues)
+				if err != nil {
+					return fmt.Errorf("failed to evaluate SET for row %d: %w", key, err)
+				}
+				bmRows = append(bmRows, bm.UpdatedRow{PKey: key, Data: updatedRow})
+			}
+			if len(bmRows) == 0 {
+				return nil
 			}
 
 			err = table.Update(op.ctx, bmRows, wtx)
@@ -213,6 +251,36 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 				return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 			}
 
+			blocker, err := table.CC.ModifyRows(op.ctx, keys)
+			if err != nil {
+				return fmt.Errorf("failed to lock rows for delete: %w", err)
+			}
+			defer blocker.Close()
+
+			rowFilter, rowMeta, err := newLockedRowFilter(op.ctx, op.kvBase, table, op.plan.TableName, op.plan.RefColumns, op.plan.FilterColumns, op.plan.ReusedColumns)
+			if err != nil {
+				return err
+			}
+			defer rowFilter.Close()
+
+			keys = keys[:0]
+			for _, key := range blocker.PKeys() {
+				row, found, err := table.ReadRow(key, rowMeta, op.tx)
+				if err != nil {
+					return fmt.Errorf("failed to reread row %d: %w", key, err)
+				}
+				if !found {
+					continue
+				}
+				matches, err := rowFilter.matches(row, op.plan.Filter)
+				if err != nil {
+					return fmt.Errorf("failed to reevaluate WHERE for row %d: %w", key, err)
+				}
+				if matches {
+					keys = append(keys, key)
+				}
+			}
+
 			err = table.Delete(op.ctx, keys, wtx)
 			if err != nil {
 				return err
@@ -221,4 +289,52 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 
 		return nil
 	})
+}
+
+type lockedRowFilter struct {
+	basicOperator
+	calculator *formula.Calculator
+}
+
+func newLockedRowFilter(ctx context.Context, kvBase *bm.Base, table *bm.Table, tableName string, refColumns, filterColumns []string, reusedColumns map[string]int) (*lockedRowFilter, *sqltypes.KVRowMeta, error) {
+	filter := new(lockedRowFilter)
+	filter.initBasicOperator(ctx)
+
+	user, _ := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
+	calculator, err := formula.NewCalculator(kvBase, tableName, refColumns, filterColumns, user)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create formula calculator: %w", err)
+	}
+	filter.calculator = calculator
+
+	chunkedColumnIndex := buildChunkedColumnIndex(table, refColumns)
+	rowMeta := table.NewKVRowMeta(reusedColumns, chunkedColumnIndex)
+	return filter, rowMeta, nil
+}
+
+func (filter *lockedRowFilter) Close() {
+	filter.calculator.Close()
+}
+
+func (filter *lockedRowFilter) matches(row sqltypes.SQLRow, condition ast.ExprNode) (bool, error) {
+	if err := filter.calculator.Calc(row, nil, formula.FilterMode); err != nil {
+		return false, fmt.Errorf("failed to calculate filter formula: %w", err)
+	}
+	return filter.satisfyWithError(condition, row)
+}
+
+func evaluateUpdatedRow(row sqltypes.SQLRow, columnKeys []string, values []*ast.ValueExpr) (sqltypes.Row, error) {
+	if len(columnKeys) != len(values) {
+		return nil, fmt.Errorf("update SET columns and values length mismatch")
+	}
+
+	updatedRow := make(sqltypes.Row, len(columnKeys))
+	for i, valueExpr := range values {
+		_, value, err := valueExpr.Eval(row)
+		if err != nil {
+			return nil, fmt.Errorf("failed to evaluate SET expression for column %s: %w", columnKeys[i], err)
+		}
+		updatedRow.Set(columnKeys[i], value)
+	}
+	return updatedRow, nil
 }

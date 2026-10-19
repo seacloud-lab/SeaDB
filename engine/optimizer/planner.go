@@ -484,6 +484,11 @@ func (planner *SelectPlanner) preprocessPredicates() {
 	if planner.stmt.Where != nil {
 		node := eliminateParenthesesExpr(planner.stmt.Where)
 		node = distributeNotOp(node)
+		// Both normalization steps may return a different root expression.
+		// Keep that root on the statement so UPDATE and DELETE revalidate rows
+		// with the same normalized WHERE expression used for predicate
+		// pushdown.
+		planner.stmt.Where = node
 		planner.pushdownPredicates(node)
 	}
 
@@ -2190,12 +2195,8 @@ func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) 
 		hjMemTracker.Release(planner.totalMemSize)
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
-	row := make(sqltypes.Row)
-	for i, key := range stmt.Set.ColumnKeys {
-		row.Set(key, stmt.Set.Values[i].V)
-	}
-
-	plan = plans.NewUpdatePlan(kvTable.Id, row, uid, token).AddChild(plan)
+	key := MakeTableKey(qc.kvBase.ID, stmt.Table.Name.Name)
+	plan = plans.NewUpdatePlan(kvTable.Id, subquery.Where, stmt.Table.Name.Name, qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key], stmt.Set.ColumnKeys, stmt.Set.Values, uid, token).AddChild(plan)
 	plan.MemSize = planner.totalMemSize
 	return plan, nil
 }
@@ -2216,7 +2217,8 @@ func buildDeletePlan(qc *queryContext, stmt *ast.DeleteStmt, token string) (*pla
 		hjMemTracker.Release(planner.totalMemSize)
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
-	plan = plans.NewDeletePlan(kvTable.Id, token).AddChild(plan)
+	key := MakeTableKey(qc.kvBase.ID, stmt.Table.Name.Name)
+	plan = plans.NewDeletePlan(kvTable.Id, subquery.Where, stmt.Table.Name.Name, qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key], token).AddChild(plan)
 	plan.MemSize = planner.totalMemSize
 	return plan, nil
 }

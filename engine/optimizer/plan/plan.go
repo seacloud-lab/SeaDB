@@ -678,16 +678,28 @@ func (op *InsertOp) explain(buf *bytes.Buffer) {
 }
 
 type UpdateOp struct {
-	TableID string
-	Row     sqltypes.Row
-	UID     string
-	Token   string
+	TableID       string
+	TableName     string
+	Filter        ast.ExprNode
+	RefColumns    []string
+	FilterColumns []string
+	ReusedColumns map[string]int
+	SetColumnKeys []string
+	SetValues     []*ast.ValueExpr
+	UID           string
+	Token         string
 }
 
-func NewUpdatePlan(tableID string, row sqltypes.Row, uid, token string) *PlanNode {
+func NewUpdatePlan(tableID string, filter ast.ExprNode, tableName string, refColumns, filterColumns []string, reusedColumns map[string]int, setColumnKeys []string, setValues []*ast.ValueExpr, uid, token string) *PlanNode {
 	op := new(UpdateOp)
 	op.TableID = tableID
-	op.Row = row
+	op.TableName = tableName
+	op.Filter = filter
+	op.RefColumns = refColumns
+	op.FilterColumns = filterColumns
+	op.ReusedColumns = reusedColumns
+	op.SetColumnKeys = setColumnKeys
+	op.SetValues = setValues
 	op.UID = uid
 	op.Token = token
 	return newPlanNode(op)
@@ -698,13 +710,23 @@ func (op *UpdateOp) explain(buf *bytes.Buffer) {
 }
 
 type DeleteOp struct {
-	TableID string
-	Token   string
+	TableID       string
+	TableName     string
+	Filter        ast.ExprNode
+	RefColumns    []string
+	FilterColumns []string
+	ReusedColumns map[string]int
+	Token         string
 }
 
-func NewDeletePlan(tableID string, token string) *PlanNode {
+func NewDeletePlan(tableID string, filter ast.ExprNode, tableName string, refColumns, filterColumns []string, reusedColumns map[string]int, token string) *PlanNode {
 	op := new(DeleteOp)
 	op.TableID = tableID
+	op.TableName = tableName
+	op.Filter = filter
+	op.RefColumns = refColumns
+	op.FilterColumns = filterColumns
+	op.ReusedColumns = reusedColumns
 	op.Token = token
 	return newPlanNode(op)
 }
