@@ -10,7 +10,7 @@ import (
 func TestAutoLinkTypeValidation(t *testing.T) {
 	for _, pair := range [][2]string{{"text", "text"}, {"text", "single-select"}, {"float64", "float64"},
 		{"float32", "float32"}, {"int64", "int64"}, {"bool", "bool"}, {"datetime", "datetime"},
-		{"float64", "int64"}, {"float32", "float64"}, {"list", "list"}, {"multiple-select", "multiple-select"}} {
+		{"single-select", "single-select"}, {"single-select", "text"}, {"float64", "int64"}, {"float32", "float64"}, {"list", "list"}, {"multiple-select", "multiple-select"}} {
 		t.Run(pair[0]+"/"+pair[1], func(t *testing.T) {
 			left := &sqltypes.Column{Key: "left", Type: pair[0]}
 			right := &sqltypes.Column{Key: "right", Type: pair[1]}
@@ -19,7 +19,7 @@ func TestAutoLinkTypeValidation(t *testing.T) {
 			table := &Table{Id: "self", ColumnsByKey: map[string]*sqltypes.Column{"left": left, "right": right}}
 			column := &sqltypes.Column{Type: "auto-link", Data: map[string]any{"other_table_id": "self", "table1_key": "left", "table2_key": "right", "display_column_key": "right"}}
 			_, err := table.ResolveAutoLink(column)
-			valid := pair[0] == pair[1] && pair[0] != "list" && pair[0] != "multiple-select" || pair == [2]string{"text", "single-select"}
+			valid := pair[0] == pair[1] && pair[0] != "list" && pair[0] != "multiple-select"
 			if valid {
 				require.NoError(t, err)
 			} else {

@@ -707,7 +707,9 @@ func (index *Index) decodeIndexKey(indexKey *bytes.Reader) (*IndexItem, error) {
 	if n, _ := indexKey.Read(buf); n != len(buf) {
 		return nil, fmt.Errorf("index id corrupted")
 	}
-	index.Id = string(buf[1:])
+	if decodedID := string(buf[1:]); decodedID != index.Id {
+		return nil, fmt.Errorf("index id mismatch")
+	}
 	item := IndexItem{}
 	item.Value = make(map[string]interface{})
 	for _, col := range index.columns {

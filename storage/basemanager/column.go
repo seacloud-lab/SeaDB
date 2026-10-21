@@ -19,6 +19,9 @@ var (
 
 // CreateColumn creates a new column named columnname in table.
 func (table *Table) CreateColumn(columnName, columnType string, columnData map[string]any) (string, error) {
+	if columnType == "auto-link" && table.Base.IsTemplate() {
+		return "", ErrAutoLinkInTemplate
+	}
 	if table.IsBoundTable() {
 		return "", ErrMetadataManagedByTemplate
 	}

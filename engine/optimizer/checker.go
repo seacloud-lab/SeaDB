@@ -1494,6 +1494,7 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 	}
 	qc.kvTable = table
 	qc.TableName = name
+	qc.tblRefs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, ID: table.Id, Name: name}
 
 	err = stmt.Set.Check(table.ColumnsByName)
 	if err != nil {
@@ -1519,7 +1520,7 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
 	}
 
-	return nil
+	return prepareAutoLinks(qc, user)
 }
 
 func fillParamsInUpdateStmt(stmt *ast.UpdateStmt, params []interface{}) error {
@@ -1561,6 +1562,7 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 	}
 	qc.kvTable = table
 	qc.TableName = name
+	qc.tblRefs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, ID: table.Id, Name: name}
 
 	if stmt.Where != nil {
 		refs := make(map[string]*ast.TableNameRef)
@@ -1581,7 +1583,7 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
 	}
 
-	return nil
+	return prepareAutoLinks(qc, user)
 }
 
 func fillParamsInDeleteStmt(stmt *ast.DeleteStmt, params []interface{}) error {

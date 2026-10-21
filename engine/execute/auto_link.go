@@ -57,16 +57,22 @@ type autoLinkBatchProcessor struct {
 	operators             []*AutoLinkOperator
 	sourceMatchColumnKeys []string
 	pool                  *worker_pool.WorkerPool
+	concurrency           int
 }
 
 func newAutoLinkBatchProcessor(operators []*AutoLinkOperator) *autoLinkBatchProcessor {
 	processor := &autoLinkBatchProcessor{
-		operators: operators,
+		operators:   operators,
+		concurrency: min(3, len(operators)),
 	}
 	matchColumns := make(map[string]struct{}, len(operators))
 	scanItems := make(map[string]*autoLinkItem)
 
 	for _, op := range operators {
+		// Keep reads on the same transaction when tx is not nil.
+		if op.tx != nil {
+			processor.concurrency = 1
+		}
 		columnKey := op.Plan.SrcMatchColumnKey
 		if _, exists := matchColumns[columnKey]; !exists {
 			matchColumns[columnKey] = struct{}{}
@@ -174,7 +180,7 @@ func (processor *autoLinkBatchProcessor) fillAutoLinks(ctx context.Context, rows
 	defer cancel()
 
 	if processor.pool == nil {
-		processor.pool = worker_pool.NewWorkerPool(min(3, len(autoLinkOperators)), func(_ context.Context, task worker_pool.Task) error {
+		processor.pool = worker_pool.NewWorkerPool(processor.concurrency, func(_ context.Context, task worker_pool.Task) error {
 			task.(autoLinkTask).run()
 			return nil
 		}, nil)
@@ -188,7 +194,8 @@ func (processor *autoLinkBatchProcessor) fillAutoLinks(ctx context.Context, rows
 
 	results := make(chan result, len(autoLinkOperators))
 
-	for i, autoLinkOperator := range autoLinkOperators {
+	submit := func(i int) {
+		autoLinkOperator := autoLinkOperators[i]
 		task := autoLinkTask{run: func() {
 			taskResult := result{index: i}
 			defer func() {
@@ -213,6 +220,14 @@ func (processor *autoLinkBatchProcessor) fillAutoLinks(ctx context.Context, rows
 	}
 
 	values := make([][]*sqltypes.SQLSlice, len(autoLinkOperators))
+	// Keep only a bounded window in flight rather than filling the pool's
+	// fixed-size queue with every auto-link column of a wide table.
+	next := 0
+	for next < processor.concurrency {
+		submit(next)
+		next++
+	}
+
 	var err error
 	for range autoLinkOperators {
 		result := <-results
@@ -220,6 +235,10 @@ func (processor *autoLinkBatchProcessor) fillAutoLinks(ctx context.Context, rows
 			err = result.err
 		}
 		values[result.index] = result.values
+		if next < len(autoLinkOperators) {
+			submit(next)
+			next++
+		}
 	}
 	if err != nil {
 		return err

@@ -20,7 +20,8 @@ var (
 	BufferCost    float64
 	HashGroupCost float64
 
-	ErrExecCostExceeded = errors.New("execution cost exceeded")
+	ErrExecCostExceeded       = errors.New("execution cost exceeded")
+	ErrHashJoinMemoryExceeded = errors.New("hash join memory limit exceeded")
 
 	// When the table is small, FoundationDB may estimate the table size randomly(tableSize = 0 or tableSize != 0), which can lead to different execution plans being chosen in the ci environment.
 	// Therefore, in the ci environment, EstimateRowSize is set to true so that the row size is estimated only based on columns.
@@ -111,6 +112,7 @@ func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.Plan
 		hjMemTracker.Release(planner.totalMemSize)
 		return nil, fmt.Errorf("failed to build auto-link plans: %w", err)
 	}
+	plan.MemSize = planner.totalMemSize
 
 	return plan, nil
 }
@@ -127,6 +129,9 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 
 	var baseID, tableName string
 	var autoLinkPlans *[]*plans.AutoLinkPlan
+	// Scan results are shared by links on the same target within this operator;
+	// each link still owns its own hash table.
+	sharedScanMemory := make(map[string]bool)
 
 	switch x := node.Op.(type) {
 	case *plans.TableScanOp:
@@ -182,14 +187,40 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		joinPlan.Cost.OutputRows = outputRows
 
 		// build loop join plan for auto-link.
+		var cheapestLoopPlan *plans.PlanNode
 		for _, index := range otherTable.GetIndexes(bm.IndexMatchExact, dstMatchColumn.Key) {
 			loopJoinPlan := plans.NewLoopJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
 				baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, index.Id, nil, nil, ast.LeftJoin, nil, plans.JoinOpEqual)
 			loopJoinPlan.Cost.OverallCost = costLoopJoins(planner.qc, outerInputPlan, index.Id, index.IsPrimaryKey(), joinCondition, planner.tableStats)
 			loopJoinPlan.Cost.StartUpCost = loopJoinPlan.Cost.OverallCost
 			loopJoinPlan.Cost.OutputRows = outputRows
+			if cheapestLoopPlan == nil || loopJoinPlan.Cost.OverallCost < cheapestLoopPlan.Cost.OverallCost {
+				cheapestLoopPlan = loopJoinPlan
+			}
 			if loopJoinPlan.Cost.OverallCost < joinPlan.Cost.OverallCost {
 				joinPlan = loopJoinPlan
+			}
+		}
+		if _, usesHash := joinPlan.Op.(*plans.HashJoinOp); usesHash {
+			// Retained KV rows include raw bytes and decoded/cache storage. Use
+			// the same conservative factor as ordinary hash joins, plus row refs.
+			cacheBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2)
+			hashBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2)
+			reservedBytes := hashBytes
+			if !sharedScanMemory[otherTable.Id] {
+				reservedBytes += cacheBytes
+			}
+
+			if hjMemTracker.CheckExceed(reservedBytes) {
+				if cheapestLoopPlan == nil {
+					return ErrHashJoinMemoryExceeded
+				}
+				joinPlan = cheapestLoopPlan
+			} else {
+				hjMemTracker.Consume(reservedBytes)
+				planner.totalMemSize += reservedBytes
+				joinPlan.MemSize = hashBytes
+				sharedScanMemory[otherTable.Id] = true
 			}
 		}
 		if _, ok := joinPlan.Op.(*plans.HashJoinOp); !ok {

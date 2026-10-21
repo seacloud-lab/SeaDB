@@ -235,6 +235,9 @@ func (base *Base) CreateTableWithColumns(tableName string, templateTable *Table,
 	}
 
 	for _, col := range columns {
+		if col.Type == "auto-link" && base.IsTemplate() {
+			return "", ErrAutoLinkInTemplate
+		}
 		if col.Name == "" {
 			return "", fmt.Errorf("column name is empty")
 		}
@@ -679,6 +682,11 @@ func (table *Table) AddColumns(added []*sqltypes.Column, strict bool) error {
 // addColumns appends columns and registers schema-indexable columns in the row
 // schema. Strict mode keeps table creation atomic.
 func (table *Table) addColumns(added []*sqltypes.Column, strict bool) error {
+	for _, column := range added {
+		if column.Type == "auto-link" && table.Base.IsTemplate() {
+			return ErrAutoLinkInTemplate
+		}
+	}
 	// addColumns may add an auto-link column and the column it references at the same time, so we need to know all the columns in the table in advance.
 	tmpTable := *table
 	tmpTable.ColumnsByKey = make(map[string]*sqltypes.Column, len(table.ColumnsByKey)+len(added))

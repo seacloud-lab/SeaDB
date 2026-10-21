@@ -70,6 +70,13 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	columnKey, err := table.CreateColumn(req.ColumnName, req.ColumnType, req.ColumnData)
 	if err != nil {
+		if errors.Is(err, basemanager.ErrAutoLinkInTemplate) {
+			return &appError{
+				Error:   err,
+				Message: err.Error(),
+				Code:    http.StatusBadRequest,
+			}
+		}
 		if errors.Is(err, basemanager.ErrColumnTypeNotSupported) {
 			return &appError{
 				Error:   err,

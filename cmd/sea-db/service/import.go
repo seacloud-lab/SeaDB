@@ -216,7 +216,32 @@ func dropBase(ctx context.Context, baseID string) error {
 func createImportTable(ctx context.Context, username string, base *bm.Base, tableMeta *common.TableMetadata) (*importTable, *appError) {
 	templateTableName := tableMeta.TemplateTableName
 
-	t := &importTable{}
+	t := &importTable{ignoredColumns: make(map[string]struct{})}
+	// Auto-link columns contain table ids or column keys from the exported base. Import
+	// does not remap these references.
+	// Just skip the auto-link columns when importing table.
+	filteredMeta := *tableMeta
+	filteredMeta.Columns = make([]*sqltypes.Column, 0, len(tableMeta.Columns))
+	for _, column := range tableMeta.Columns {
+		if column.Type == "auto-link" {
+			t.ignoredColumns[column.Name] = struct{}{}
+			continue
+		}
+		filteredMeta.Columns = append(filteredMeta.Columns, column)
+	}
+	filteredMeta.CustomColumns = nil
+	for _, column := range tableMeta.CustomColumns {
+		if _, ignored := t.ignoredColumns[column.Name]; !ignored && column.Type != "auto-link" {
+			filteredMeta.CustomColumns = append(filteredMeta.CustomColumns, column)
+		}
+	}
+	filteredMeta.CustomColumnNames = nil
+	for _, name := range tableMeta.CustomColumnNames {
+		if _, ignored := t.ignoredColumns[name]; !ignored {
+			filteredMeta.CustomColumnNames = append(filteredMeta.CustomColumnNames, name)
+		}
+	}
+	tableMeta = &filteredMeta
 
 	if templateTableName != "" {
 		tplInfo, err := metabase.GetDefaultTemplateByUser(ctx, username)
@@ -320,16 +345,7 @@ func createImportTable(ctx context.Context, username string, base *bm.Base, tabl
 	}
 
 	columns := make([]*sqltypes.Column, 0, len(tableMeta.Columns))
-	// Standalone tables receive new table IDs and column keys, so exported
-	// auto-link references cannot be reused without remapping their metadata.
-	t.ignoredColumns = make(map[string]struct{})
-	for _, column := range tableMeta.Columns {
-		if column.Type == "auto-link" {
-			t.ignoredColumns[column.Name] = struct{}{}
-			continue
-		}
-		columns = append(columns, column)
-	}
+	columns = append(columns, tableMeta.Columns...)
 
 	tableID, err := base.CreateTableWithColumns(tableMeta.Name, nil, columns)
 	if err != nil {

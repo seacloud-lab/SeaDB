@@ -1,10 +1,13 @@
 package basemanager
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
+
+var ErrAutoLinkInTemplate = errors.New("auto-link columns are not supported in template tables")
 
 type AutoLinkInfo struct {
 	Column         *sqltypes.Column
@@ -37,7 +40,7 @@ func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*AutoLinkInfo, err
 		return nil, fmt.Errorf("auto-link %s: matching or display column does not exist", column.Name)
 	}
 
-	if !srcMatchColumn.CanMatchAutoLink() || !dstMatchColumn.CanMatchAutoLink() || srcMatchColumn.Kind != dstMatchColumn.Kind {
+	if !srcMatchColumn.CanMatchAutoLink() || !dstMatchColumn.CanMatchAutoLink() || srcMatchColumn.Type != dstMatchColumn.Type {
 		return nil, fmt.Errorf("auto-link %s: incompatible matching column types", column.Name)
 	}
 
