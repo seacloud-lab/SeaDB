@@ -10,10 +10,10 @@ import (
 	"strings"
 
 	"github.com/seafileltd/sea-db/cmd/common"
+	"github.com/seafileltd/sea-db/cmd/common/worker_pool"
 	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
-	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
@@ -31,9 +31,10 @@ type importResponse struct {
 }
 
 type importTable struct {
-	table    *bm.Table
-	rowCount int
-	maxPK    uint64
+	ignoredColumns map[string]struct{}
+	table          *bm.Table
+	rowCount       int
+	maxPK          uint64
 }
 
 func importBaseCB(w http.ResponseWriter, r *http.Request) *appError {
@@ -319,7 +320,16 @@ func createImportTable(ctx context.Context, username string, base *bm.Base, tabl
 	}
 
 	columns := make([]*sqltypes.Column, 0, len(tableMeta.Columns))
-	columns = append(columns, tableMeta.Columns...)
+	// Standalone tables receive new table IDs and column keys, so exported
+	// auto-link references cannot be reused without remapping their metadata.
+	t.ignoredColumns = make(map[string]struct{})
+	for _, column := range tableMeta.Columns {
+		if column.Type == "auto-link" {
+			t.ignoredColumns[column.Name] = struct{}{}
+			continue
+		}
+		columns = append(columns, column)
+	}
 
 	tableID, err := base.CreateTableWithColumns(tableMeta.Name, nil, columns)
 	if err != nil {
@@ -494,6 +504,9 @@ func importRows(ctx context.Context, scanner *bufio.Scanner, importTables map[st
 			}
 		}
 
+		for columnName := range currentTable.ignoredColumns {
+			delete(lineObj.Row, columnName)
+		}
 		row, pk, appErr := parseImportRow(currentTable.table, lineObj.Row)
 		if appErr != nil {
 			return appErr

@@ -254,6 +254,9 @@ func (table *Table) marshalRow(row sqltypes.SQLRow, pk uint64) ([]byte, *ChunkGr
 
 	var group ChunkGroup
 	for _, column := range columns {
+		if column.Type == "auto-link" {
+			continue
+		}
 		fieldName := protoreflect.Name("_" + column.Key)
 		value := row.Get(column.Key)
 		if value == nil {
@@ -304,6 +307,9 @@ func (table *Table) unmarshalRow(data []byte, pkey uint64, tx kv.Txn) (sqltypes.
 
 	row := make(sqltypes.Row)
 	for _, column := range columns {
+		if column.Type == "auto-link" {
+			continue
+		}
 		fieldName := protoreflect.Name("_" + column.Key)
 		value := sqltypes.UnmarshalPbField(data, rowDesc, fieldName)
 		row[column.Key] = value
@@ -398,6 +404,9 @@ func toMessageValue(compressedDesc, msg protoreflect.MessageDescriptor, value an
 }
 
 func (schema *RowSchema) addColumn(column *sqltypes.Column) error {
+	if column.Type == "auto-link" {
+		return nil
+	}
 	fieldLabel, fieldType := getFieldLabelAndType(column)
 	if fieldType == nil {
 		return fmt.Errorf("unsupproted column kind: %v", column.Kind)

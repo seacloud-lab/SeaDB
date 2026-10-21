@@ -30,9 +30,18 @@ type LinkedRow struct {
 	Ctime        int64       `json:"-" bson:"ctime"`
 }
 
+type AutoLinkedRow struct {
+	PrimaryKey   int64 `json:"_pk" bson:"_pk"`
+	DisplayValue any   `json:"display_value" bson:"display_value"`
+}
+
 // String
 // used to calculate the hash code when hashing groups
 func (l *LinkedRow) EncodeHashKey() []byte {
+	return EncodeValue(l.DisplayValue)
+}
+
+func (l *AutoLinkedRow) EncodeHashKey() []byte {
 	return EncodeValue(l.DisplayValue)
 }
 
@@ -86,6 +95,12 @@ func (s *SQLSlice) DisplayValue() (Kind, interface{}) {
 			return slice.DisplayValue()
 		}
 		return kind, v.DisplayValue
+	case *AutoLinkedRow:
+		slice, ok := v.DisplayValue.(*SQLSlice)
+		if ok {
+			return slice.DisplayValue()
+		}
+		return kind, v.DisplayValue
 	}
 	return kind, element
 }
@@ -102,11 +117,21 @@ func (s *SQLSlice) FirstDisplayValue() (Kind, interface{}) {
 		}
 		return s.DisplayValKind, v.DisplayValue
 	}
+	if v, ok := s.Elements[0].(*AutoLinkedRow); ok {
+		slice, ok := v.DisplayValue.(*SQLSlice)
+		if ok {
+			return slice.FirstDisplayValue()
+		}
+		return s.DisplayValKind, v.DisplayValue
+	}
 	return s.ElmtKind, s.Elements[0]
 }
 
 func (s *SQLSlice) Has(v interface{}) (bool, error) {
 	for _, e := range s.Elements {
+		if linkedRow, ok := e.(*AutoLinkedRow); ok {
+			e = linkedRow.DisplayValue
+		}
 		if CompareAscNF(e, v) == 0 {
 			return true, nil
 		}
@@ -441,6 +466,12 @@ func compare(v1, v2 interface{}) int {
 			return +1
 		}
 		return compare(x.DisplayValue, y.DisplayValue)
+	case *AutoLinkedRow:
+		y, _ := v2.(*AutoLinkedRow)
+		if y == nil {
+			return +1
+		}
+		return compare(x.DisplayValue, y.DisplayValue)
 	default:
 		return 0
 	}
@@ -533,17 +564,18 @@ func IsNullValue(value interface{}, kind Kind, colType string) bool {
 }
 
 const (
-	sizeOfPKey      = int(unsafe.Sizeof(uint64(0)))
-	sizeOfBool      = int(unsafe.Sizeof(bool(false)))
-	sizeOfFloat     = int(unsafe.Sizeof(float64(0)))
-	sizeOfFloat32   = int(unsafe.Sizeof(float32(0)))
-	sizeOfInt       = int(unsafe.Sizeof(int64(0)))
-	sizeOfString    = int(unsafe.Sizeof(string("")))
-	sizeOfTime      = int(unsafe.Sizeof(time.Time{}))
-	sizeOfSlice     = int(unsafe.Sizeof([]string{}))
-	sizeOfPointer   = int(unsafe.Sizeof(uintptr(0)))
-	sizeOfSQLSlice  = int(unsafe.Sizeof(SQLSlice{}))
-	sizeOfLinkedRow = int(unsafe.Sizeof(LinkedRow{}))
+	sizeOfPKey          = int(unsafe.Sizeof(uint64(0)))
+	sizeOfBool          = int(unsafe.Sizeof(bool(false)))
+	sizeOfFloat         = int(unsafe.Sizeof(float64(0)))
+	sizeOfFloat32       = int(unsafe.Sizeof(float32(0)))
+	sizeOfInt           = int(unsafe.Sizeof(int64(0)))
+	sizeOfString        = int(unsafe.Sizeof(string("")))
+	sizeOfTime          = int(unsafe.Sizeof(time.Time{}))
+	sizeOfSlice         = int(unsafe.Sizeof([]string{}))
+	sizeOfPointer       = int(unsafe.Sizeof(uintptr(0)))
+	sizeOfSQLSlice      = int(unsafe.Sizeof(SQLSlice{}))
+	sizeOfLinkedRow     = int(unsafe.Sizeof(LinkedRow{}))
+	sizeOfAutoLinkedRow = int(unsafe.Sizeof(AutoLinkedRow{}))
 )
 
 func SizeOf(a interface{}) int {
@@ -582,6 +614,14 @@ func SizeOf(a interface{}) int {
 			return size
 		}
 		size += sizeOfLinkedRow
+		size += SizeOf(x.DisplayValue)
+		return size
+	case *AutoLinkedRow:
+		size := sizeOfPointer
+		if x == nil {
+			return size
+		}
+		size += sizeOfAutoLinkedRow
 		size += SizeOf(x.DisplayValue)
 		return size
 	}

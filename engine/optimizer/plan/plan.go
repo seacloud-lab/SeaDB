@@ -13,6 +13,8 @@ type JoinOpType string
 const (
 	JoinOpEqual JoinOpType = "equal"
 	JoinOpIn    JoinOpType = "in"
+
+	AutoLinkBatchSize = 1000
 )
 
 // PlanNode is the node of a logical plan tree.
@@ -100,6 +102,7 @@ func (op *ResultOp) explain(buf *bytes.Buffer) {
 }
 
 type TableScanOp struct {
+	AutoLinks []*AutoLinkPlan
 	BaseID    string
 	TableID   string
 	TableName string
@@ -114,6 +117,19 @@ type TableScanOp struct {
 	// the offset can be processed directly by scan_op, which avoids calculate too many useless rows (formula).
 	// When scan_op's offset is greater than 0, the optimization will be enabled.
 	Offset int64
+}
+
+type AutoLinkPlan struct {
+	JoinPlan          *PlanNode
+	DstScanPlan       *PlanNode
+	ColumnKey         string
+	SrcMatchColumnKey string
+	OtherTableID      string
+	OtherTableName    string
+	DstMatchColumnKey string
+	DisplayColumnKey  string
+	DisplayColumnName string
+	DisplayColumnKind sqltypes.Kind
 }
 
 func NewTableScanPlan(joinIndex int, baseID, tableID, name string,
@@ -132,6 +148,7 @@ func (op *TableScanOp) explain(buf *bytes.Buffer) {
 }
 
 type IndexScanOp struct {
+	AutoLinks   []*AutoLinkPlan
 	BaseID      string
 	TableID     string
 	TableName   string
@@ -207,6 +224,7 @@ type TableStats struct {
 }
 
 type LoopJoinOp struct {
+	AutoLinks       []*AutoLinkPlan
 	OuterBaseID     string
 	OuterTableID    string
 	OuterTableName  string

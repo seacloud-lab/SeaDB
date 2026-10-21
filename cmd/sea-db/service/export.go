@@ -7,8 +7,8 @@ import (
 	"net/http"
 
 	"github.com/seafileltd/sea-db/cmd/common"
+	"github.com/seafileltd/sea-db/cmd/common/worker_pool"
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
-	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"

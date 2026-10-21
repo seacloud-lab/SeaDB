@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/seafileltd/sea-db/cmd/common/worker_pool"
 	"github.com/seafileltd/sea-db/cmd/sea-db/cluster"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
-	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 
 	"github.com/dgraph-io/ristretto/z"

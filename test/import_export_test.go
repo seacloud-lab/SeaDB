@@ -142,8 +142,9 @@ func assertCustomColumnData(t *testing.T, baseID, tableName, columnName string) 
 	}
 }
 
-// createTemplateFromBasicBase initializes a template base from the exact basic
-// fixture. This gives every source table a same-schema template table.
+// createTemplateFromBasicBase copies the portable columns of the basic fixture.
+// Auto-links reference table IDs belonging to the fixture base and are omitted
+// just as they are when constructing the non-template export source below.
 func createTemplateFromBasicBase(t *testing.T, username string) (string, string) {
 	tplInfo, err := metabase.GetDefaultTemplateByUser(context.Background(), username)
 	if err != nil {
@@ -178,11 +179,11 @@ func createTemplateFromBasicBase(t *testing.T, username string) (string, string)
 		}
 		columns := make([]*sqltypes.Column, 0, len(fixtureTable.Columns))
 		for _, col := range fixtureTable.Columns {
-			if col.Key == "_pk" {
+			if col.Key == "_pk" || col.Type == "auto-link" {
 				continue
 			}
 			if sqltypes.VerifyColumnType(col.Type) {
-				columns = append(columns, col)
+				columns = append(columns, col.Copy())
 			}
 		}
 
@@ -311,11 +312,11 @@ func copyBasicTablesIntoBase(baseID string) error {
 
 		columns := make([]*sqltypes.Column, 0, len(fixtureTable.Columns))
 		for _, col := range fixtureTable.Columns {
-			if col.Key == "_pk" {
+			if col.Key == "_pk" || col.Type == "auto-link" {
 				continue
 			}
 			if sqltypes.VerifyColumnType(col.Type) {
-				columns = append(columns, col)
+				columns = append(columns, col.Copy())
 			}
 		}
 

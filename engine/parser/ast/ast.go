@@ -2,9 +2,11 @@ package ast
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -2985,6 +2987,77 @@ func (expr *AggAvgFuncExpr) Walk(walker parser.Walker) {
 		return
 	}
 	if expr.Expr != nil {
+		expr.Expr.Walk(walker)
+	}
+}
+
+type AggListFuncExpr struct {
+	Expr   ExprNode
+	Values []sqltypes.AutoLinkedRow
+}
+
+func (expr *AggListFuncExpr) Text() string {
+	return "LIST_AGG(" + expr.Expr.Text() + ")"
+}
+
+func (expr *AggListFuncExpr) Translate(info *parser.TranslationInfo, buf *bytes.Buffer) (sqltypes.Kind, error) {
+	return sqltypes.KindError, parser.ErrNotSupported
+}
+
+func (expr *AggListFuncExpr) Check(refs map[string]*TableNameRef, columns map[string]sqltypes.Columns, alias map[string]AliasInfo) (sqltypes.Kind, sqltypes.Kind, error) {
+	if _, ok := expr.Expr.(*ColumnNameExpr); !ok {
+		return sqltypes.KindError, sqltypes.KindError, fmt.Errorf("LIST_AGG requires a column")
+	}
+
+	kind, _, err := expr.Expr.Check(refs, columns, alias)
+	if err != nil {
+		return sqltypes.KindError, sqltypes.KindError, err
+
+	}
+	if kind == sqltypes.KindSlice {
+		err := fmt.Errorf("type mismatch: %v", expr.Text())
+		return sqltypes.KindError, sqltypes.KindError, err
+	}
+
+	return sqltypes.KindSlice, kind, err
+}
+
+func (expr *AggListFuncExpr) Update(row sqltypes.SQLRow) error {
+	column := expr.Expr.(*ColumnNameExpr)
+	pk := row.Gets(column.JoinIndex, "_pk")
+	if sqltypes.IsNull(pk) {
+		return nil
+	}
+
+	_, value, err := column.Eval(row)
+	if err != nil {
+		return err
+	}
+
+	key, _ := sqltypes.ToInt64(pk)
+	expr.Values = append(expr.Values, sqltypes.AutoLinkedRow{PrimaryKey: key, DisplayValue: value})
+
+	return nil
+}
+
+func (expr *AggListFuncExpr) Result() *sqltypes.SQLSlice {
+	slices.SortStableFunc(expr.Values, func(a, b sqltypes.AutoLinkedRow) int {
+		return cmp.Compare(a.PrimaryKey, b.PrimaryKey)
+	})
+
+	result := sqltypes.NewSQLSlice(sqltypes.KindOther)
+	for _, value := range expr.Values {
+		result.Elements = append(result.Elements, &value)
+	}
+	return result
+}
+
+func (expr *AggListFuncExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}, error) {
+	return sqltypes.KindSlice, row.Get(expr.Text()), nil
+}
+
+func (expr *AggListFuncExpr) Walk(walker parser.Walker) {
+	if walker(expr) {
 		expr.Expr.Walk(walker)
 	}
 }

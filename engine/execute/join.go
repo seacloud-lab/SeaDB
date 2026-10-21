@@ -16,6 +16,8 @@ import (
 // LoopJoinOp implements the loop join algorithm. For each input row, it scans
 // the inner table and outputs a joint row that matches the join condition.
 type LoopJoinOp struct {
+	AutoLinks         []*AutoLinkOperator
+	autoLinkProcessor *autoLinkBatchProcessor
 	basicOperator
 	plan *plan.LoopJoinOp
 
@@ -58,6 +60,9 @@ func (op *LoopJoinOp) SetInput(i int, it utils.Iter[sqltypes.SQLRow]) {
 
 func (op *LoopJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		op.autoLinkProcessor = newAutoLinkBatchProcessor(op.AutoLinks)
+		defer op.autoLinkProcessor.close()
+
 		err := op.initIndexIter()
 		if err != nil {
 			return fmt.Errorf("loop join operator: %w", err)
@@ -124,6 +129,7 @@ func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow, yield func(sqltypes.S
 
 func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any, yield func(sqltypes.SQLRow) bool) (bool, error) {
 	if op.kvIndex.IsPrimaryKey() {
+		rows := make([]*sqltypes.KVRow, 0, vectorizedFetchRows)
 		it := op.kvIndex.ScanPrimaryKey(op.rowMeta, []any{v}, false, op.tx)
 		it = utils.Interrupt(it, op.ctx)
 		for row := range it.Range() {
@@ -131,11 +137,34 @@ func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any, yield f
 			if op.cmp(v1, v) != 0 {
 				break
 			}
-			stop := op.writeInnerRow(outerRow, row, yield)
-			if stop {
-				return true, nil
+
+			rows = append(rows, row)
+			if len(rows) >= vectorizedFetchRows {
+				if err := op.fillInnerAutoLinks(rows); err != nil {
+					return false, err
+				}
+				for _, newRow := range rows {
+					stop := op.writeInnerRow(outerRow, newRow, yield)
+					if stop {
+						return true, nil
+					}
+				}
+				rows = rows[:0]
 			}
 		}
+
+		if len(rows) > 0 {
+			if err := op.fillInnerAutoLinks(rows); err != nil {
+				return false, err
+			}
+			for _, newRow := range rows {
+				stop := op.writeInnerRow(outerRow, newRow, yield)
+				if stop {
+					return true, nil
+				}
+			}
+		}
+
 		if it.Error() != nil {
 			return false, fmt.Errorf("failed to scan index values: %w", it.Error())
 		}
@@ -183,6 +212,9 @@ func (op *LoopJoinOp) fetchRows(outerRow sqltypes.SQLRow, pkeys []uint64, yield 
 	innerRows, err := op.kvTable.ReadRows(pkeys, op.rowMeta, op.tx)
 	if err != nil {
 		return false, fmt.Errorf("failed to read rows: %w", err)
+	}
+	if err := op.fillInnerAutoLinks(innerRows); err != nil {
+		return false, err
 	}
 
 	for _, innerRow := range innerRows {
@@ -287,6 +319,7 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow, yield func(sq
 func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any, yield func(sqltypes.SQLRow) bool) (bool, bool, error) {
 	matched := false
 	if op.kvIndex.IsPrimaryKey() {
+		rows := make([]*sqltypes.KVRow, 0, vectorizedFetchRows)
 		it := op.kvIndex.ScanPrimaryKey(op.rowMeta, []any{v}, false, op.tx)
 		it = utils.Interrupt(it, op.ctx)
 		for row := range it.Range() {
@@ -294,14 +327,41 @@ func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any,
 			if op.cmp(v1, v) != 0 {
 				break
 			}
-			n, stop := op.writeLeftJoinInnerRow(outerRow, row, yield)
-			if stop {
-				return matched, true, nil
-			}
-			if n > 0 {
-				matched = true
+			rows = append(rows, row)
+			if len(rows) >= vectorizedFetchRows {
+				if err := op.fillInnerAutoLinks(rows); err != nil {
+					return matched, false, err
+				}
+
+				for _, newRow := range rows {
+					n, stop := op.writeLeftJoinInnerRow(outerRow, newRow, yield)
+					if stop {
+						return matched, true, nil
+					}
+					if n > 0 {
+						matched = true
+					}
+				}
+				rows = rows[:0]
 			}
 		}
+
+		if len(rows) > 0 {
+			if err := op.fillInnerAutoLinks(rows); err != nil {
+				return matched, false, err
+			}
+			for _, newRow := range rows {
+				n, stop := op.writeLeftJoinInnerRow(outerRow, newRow, yield)
+				if stop {
+					return matched, true, nil
+				}
+				if n > 0 {
+					matched = true
+				}
+
+			}
+		}
+
 		if it.Error() != nil {
 			return matched, false, fmt.Errorf("failed to scan index values: %w", it.Error())
 		}
@@ -354,6 +414,9 @@ func (op *LoopJoinOp) fetchLeftJoinRows(outerRow sqltypes.SQLRow, pkeys []uint64
 	if err != nil {
 		return 0, false, fmt.Errorf("failed to read rows: %w", err)
 	}
+	if err := op.fillInnerAutoLinks(innerRows); err != nil {
+		return 0, false, err
+	}
 
 	matched := 0
 	for _, innerRow := range innerRows {
@@ -365,6 +428,21 @@ func (op *LoopJoinOp) fetchLeftJoinRows(outerRow sqltypes.SQLRow, pkeys []uint64
 	}
 
 	return matched, false, nil
+}
+
+// fillInnerAutoLinks runs before inner-table filters and JOIN predicates, just
+// as ScanOp computes columns before filtering its output.
+func (op *LoopJoinOp) fillInnerAutoLinks(innerRows []*sqltypes.KVRow) error {
+	if len(op.AutoLinks) == 0 {
+		return nil
+	}
+	rows := make([]sqltypes.SQLRow, 0, len(innerRows))
+	for _, innerRow := range innerRows {
+		if innerRow != nil {
+			rows = append(rows, innerRow)
+		}
+	}
+	return op.autoLinkProcessor.fillAutoLinks(op.ctx, rows)
 }
 
 func (op *LoopJoinOp) writeLeftJoinInnerRow(outerRow sqltypes.SQLRow, innerRow *sqltypes.KVRow, yield func(sqltypes.SQLRow) bool) (int, bool) {
@@ -665,6 +743,7 @@ func NewHashJoinOp(plan *plan.HashJoinOp, ctx context.Context, base *bm.Base, tx
 	op.initBasicOperator(ctx)
 	op.plan = plan
 	op.base = base
+	op.tx = tx
 	return op
 }
 

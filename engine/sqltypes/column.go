@@ -160,19 +160,25 @@ func (column *Column) OptionNameToID(name string) (string, error) {
 }
 
 func (column *Column) CanUpdate() bool {
-	return column.Key != "_pk"
+	return column.Key != "_pk" && column.Type != "auto-link"
+}
+
+func (column *Column) CanMatchAutoLink() bool {
+	switch column.Type {
+	case "text", "single-select", "float64", "float32", "int64", "bool", "datetime":
+		return true
+	}
+	return false
 }
 
 func (column *Column) CanInsert(allowCompositeColumn bool) bool {
 	switch column.Key {
-	case "_creator", "_ctime", "_last_modifier", "_mtime":
+	case "_pk":
 		return false
 	}
 	switch column.Type {
-	case "formula", "link-formula", "button":
+	case "auto-link":
 		return false
-	case "image", "file", "geolocation":
-		return allowCompositeColumn
 	}
 	return true
 }
@@ -196,6 +202,9 @@ func (col *Column) NeedCompress() bool {
 }
 
 func (col *Column) NeedChunk() bool {
+	if col.Type == "auto-link" {
+		return false
+	}
 	if col.Kind == KindString || col.Kind == KindSlice {
 		return true
 	}
@@ -284,7 +293,10 @@ func (column *Column) Copy() *Column {
 // FillColumnKind fills Kind and Element Kind for "easy" column types.
 // Element kind for more complex column types, including formula, link-formula and link are filled later.
 func (column *Column) FillColumnKind() {
-	if column.Type == "multiple-select" {
+	if column.Type == "auto-link" {
+		column.Kind = KindSlice
+		column.ElmtKind = KindOther
+	} else if column.Type == "multiple-select" {
 		column.Kind = KindSlice
 		column.ElmtKind = KindString
 		column.OptionsByKey = column.OptionIDNameMap()
@@ -457,7 +469,7 @@ func SeaTableTypeToKind(t string) Kind {
 		columnKind = KindBool
 	case "datetime":
 		columnKind = KindTime
-	case "list":
+	case "list", "auto-link":
 		columnKind = KindSlice
 	}
 

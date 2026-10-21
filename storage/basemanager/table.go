@@ -679,10 +679,26 @@ func (table *Table) AddColumns(added []*sqltypes.Column, strict bool) error {
 // addColumns appends columns and registers schema-indexable columns in the row
 // schema. Strict mode keeps table creation atomic.
 func (table *Table) addColumns(added []*sqltypes.Column, strict bool) error {
-	for _, column := range added {
-		column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
-		column.FillColumnKind()
+	// addColumns may add an auto-link column and the column it references at the same time, so we need to know all the columns in the table in advance.
+	tmpTable := *table
+	tmpTable.ColumnsByKey = make(map[string]*sqltypes.Column, len(table.ColumnsByKey)+len(added))
+	for key, col := range table.ColumnsByKey {
+		tmpTable.ColumnsByKey[key] = col
+	}
+	for _, col := range added {
+		col.Kind = sqltypes.SeaTableTypeToKind(col.Type)
+		col.FillColumnKind()
+		tmpTable.ColumnsByKey[col.Key] = col
+	}
+	for _, col := range added {
+		if col.Type == "auto-link" {
+			if _, err := tmpTable.ResolveAutoLink(col); err != nil {
+				return err
+			}
+		}
+	}
 
+	for _, column := range added {
 		if _, ok := table.ColumnsByKey[column.Key]; ok {
 			return fmt.Errorf("columns %s already exist in table %s", column.Name, table.Name)
 		}
@@ -1373,7 +1389,10 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 
 	// Fill the newRow with values from the oldRow for marshalRow.
 	newRow := make(sqltypes.Row)
-	for columnKey := range table.ColumnsByKey {
+	for columnKey, column := range table.ColumnsByKey {
+		if column.Type == "auto-link" {
+			continue
+		}
 		newRow.Set(columnKey, row.Get(columnKey))
 	}
 

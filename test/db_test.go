@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -4191,4 +4192,78 @@ func TestFormulaFunctionsInSQLSelect(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestAutoLinkQueries(t *testing.T) {
+	const namesA = `[{"_pk":1,"display_value":"alpha"},{"_pk":2,"display_value":"replica"}]`
+	const namesB = `[{"_pk":3,"display_value":"beta"}]`
+	const numbersA = `[{"_pk":1,"display_value":10},{"_pk":2,"display_value":20}]`
+
+	for _, test := range []struct {
+		name string
+		sql  string
+		want string
+	}{
+		{"single", "SELECT linked_names AS links FROM auto_link_source ORDER BY _pk",
+			`[{"links":` + namesA + `},{"links":` + namesB + `},{"links":[]}]`},
+		{"multiple_with_regular_columns", "SELECT name, code, linked_names AS links, linked_numbers AS numbers FROM auto_link_source WHERE _pk = 1",
+			`[{"name":"first","code":"a","links":` + namesA + `,"numbers":` + numbersA + `}]`},
+		{"filter_any", "SELECT name FROM auto_link_source WHERE linked_names HAS ANY OF ('alpha','beta') ORDER BY _pk",
+			`[{"name":"first"},{"name":"second"}]`},
+		{"filter_all_with_projection", "SELECT linked_names AS links FROM auto_link_source WHERE linked_numbers HAS ALL OF (10,20)",
+			`[{"links":` + namesA + `}]`},
+		{"filter_none", "SELECT name FROM auto_link_source WHERE linked_names HAS NONE OF ('alpha','replica') ORDER BY _pk",
+			`[{"name":"second"},{"name":"unmatched"}]`},
+		{"filter_empty", "SELECT name FROM auto_link_source WHERE linked_names IS NULL",
+			`[{"name":"unmatched"}]`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rows, _, err := execOnBase("basic", test.sql, nil, optimizer.Flags{ConvertKeys: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := sonic.Marshal(rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var actual, expected any
+			if err := sonic.Unmarshal(got, &actual); err != nil {
+				t.Fatal(err)
+			}
+			if err := sonic.UnmarshalString(test.want, &expected); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(actual, expected) {
+				t.Fatalf("query: %s\nwant: %s\ngot: %s", test.sql, test.want, got)
+			}
+		})
+	}
+
+	// Both sides have auto-links and the inner table has a different _pk.
+	// Exercise the index-read path as well as the scan-based hash-join path.
+	for _, loopJoin := range []bool{false, true} {
+		t.Run(fmt.Sprintf("join_both_tables_loop=%v", loopJoin), func(t *testing.T) {
+			rows, metadata, err := execOnBase("basic", "SELECT s.name, s.linked_names, t.name, t.linked_sources FROM auto_link_source s LEFT JOIN auto_link_target t ON s.code = t.code ORDER BY s._pk, t._pk", nil,
+				optimizer.Flags{OnlyLoopJoin: loopJoin, OnlyHashJoin: !loopJoin})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := [][]string{
+				{`"first"`, namesA, `"alpha"`, `[{"_pk":1,"display_value":"first"}]`},
+				{`"first"`, namesA, `"replica"`, `[{"_pk":1,"display_value":"first"}]`},
+				{`"second"`, namesB, `"beta"`, `[{"_pk":2,"display_value":"second"}]`},
+				{`"unmatched"`, `[]`, `null`, `null`},
+			}
+			if len(rows) != len(want) {
+				t.Fatalf("want %d rows, got %d", len(want), len(rows))
+			}
+			for i, row := range rows {
+				for j, column := range metadata.Columns {
+					if got := string(row[column.ID]); got != want[i][j] {
+						t.Errorf("row %d column %s: want %s, got %s", i, column.Name, want[i][j], got)
+					}
+				}
+			}
+		})
+	}
 }
