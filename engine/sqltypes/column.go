@@ -172,10 +172,6 @@ func (column *Column) CanMatchAutoLink() bool {
 }
 
 func (column *Column) CanInsert(allowCompositeColumn bool) bool {
-	switch column.Key {
-	case "_pk":
-		return false
-	}
 	switch column.Type {
 	case "auto-link":
 		return false

@@ -31,8 +31,8 @@ type LinkedRow struct {
 }
 
 type AutoLinkedRow struct {
-	PrimaryKey   int64 `json:"_pk" bson:"_pk"`
-	DisplayValue any   `json:"display_value" bson:"display_value"`
+	PrimaryKey   int64 `json:"_pk" bson:"pk"`
+	DisplayValue any   `json:"display_value" bson:"displayvalue"`
 }
 
 // String

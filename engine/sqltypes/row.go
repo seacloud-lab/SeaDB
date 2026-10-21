@@ -650,6 +650,7 @@ func UnmarshalSQLRow(metas map[int]*KVRowMeta, data []byte) (SQLRow, error) {
 		row.meta = metas[-1]
 		if row.meta != nil {
 			row.Values = make([]KVValue, len(row.meta.ReusedColumnIndex))
+			row.ChunkValues = make([]KVValue, len(row.meta.ChunkedColumnIndex))
 		}
 		return row, err
 	}
@@ -685,6 +686,7 @@ func UnmarshalSQLRow(metas map[int]*KVRowMeta, data []byte) (SQLRow, error) {
 		child.meta = metas[int(index)]
 		if child.meta != nil {
 			child.Values = make([]KVValue, len(child.meta.ReusedColumnIndex))
+			child.ChunkValues = make([]KVValue, len(child.meta.ChunkedColumnIndex))
 		}
 		row.children[int(index)] = child
 	}
@@ -812,6 +814,20 @@ func fixUnmarshalledMaps(value map[string]any) any {
 func fixUnmarshalledLinkedRow(value map[string]any) any {
 	if _, ok := value["displayvalue"]; !ok {
 		return value
+	}
+
+	if _, ok := value["pk"]; ok {
+		autoLinkedRow := new(AutoLinkedRow)
+
+		autoLinkedRow.PrimaryKey, _ = value["pk"].(int64)
+
+		displayValue := value["displayvalue"]
+		if d, ok := displayValue.(map[string]any); ok {
+			displayValue = fixUnmarshalledMaps(d)
+		}
+		autoLinkedRow.DisplayValue = displayValue
+
+		return autoLinkedRow
 	}
 
 	linkedRow := new(LinkedRow)
