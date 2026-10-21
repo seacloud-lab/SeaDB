@@ -2992,8 +2992,9 @@ func (expr *AggAvgFuncExpr) Walk(walker parser.Walker) {
 }
 
 type AggListFuncExpr struct {
-	Expr   ExprNode
-	Values []sqltypes.AutoLinkedRow
+	Expr             ExprNode
+	displayValueKind sqltypes.Kind
+	Values           []sqltypes.AutoLinkedRow
 }
 
 func (expr *AggListFuncExpr) Text() string {
@@ -3018,6 +3019,8 @@ func (expr *AggListFuncExpr) Check(refs map[string]*TableNameRef, columns map[st
 		err := fmt.Errorf("type mismatch: %v", expr.Text())
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
+
+	expr.displayValueKind = kind
 
 	return sqltypes.KindSlice, kind, err
 }
@@ -3045,7 +3048,7 @@ func (expr *AggListFuncExpr) Result() *sqltypes.SQLSlice {
 		return cmp.Compare(a.PrimaryKey, b.PrimaryKey)
 	})
 
-	result := sqltypes.NewSQLSlice(sqltypes.KindOther)
+	result := sqltypes.NewSQLSlice(expr.displayValueKind)
 	for _, value := range expr.Values {
 		result.Elements = append(result.Elements, &value)
 	}

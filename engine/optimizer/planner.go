@@ -144,6 +144,8 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		return nil
 	}
 
+	uniqueScanPlans := make(map[string]*plans.PlanNode)
+
 	for _, linkInfo := range planner.qc.autoLinks[MakeTableKey(baseID, tableName)] {
 		table, otherTable := linkInfo.Table, linkInfo.OtherTable
 		srcMatchColumn, dstMatchColumn := linkInfo.SrcMatchColumn, linkInfo.DstMatchColumn
@@ -227,6 +229,10 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 			dstScanPlan = nil
 		}
 
+		if dstScanPlan != nil {
+			uniqueScanPlans[otherTable.Id] = dstScanPlan
+		}
+
 		autoLinkPlan := plans.AutoLinkPlan{
 			JoinPlan:          joinPlan,
 			DstScanPlan:       dstScanPlan,
@@ -239,8 +245,14 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 			DisplayColumnName: linkInfo.DisplayColumn.Name,
 			DisplayColumnKind: linkInfo.DisplayColumn.Kind,
 		}
+		node.Cost.OverallCost += joinPlan.Cost.OverallCost
 		*autoLinkPlans = append(*autoLinkPlans, &autoLinkPlan)
 	}
+
+	for _, scanPlan := range uniqueScanPlans {
+		node.Cost.OverallCost += scanPlan.Cost.OverallCost
+	}
+
 	return nil
 }
 
