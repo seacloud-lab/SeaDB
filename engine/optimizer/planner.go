@@ -122,9 +122,11 @@ func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.Plan
 // so its cost does not include scanning the source table again.
 func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 	for _, child := range node.Children {
+		overallCost := child.Cost.OverallCost
 		if err := planner.buildAutoLinkPlans(child); err != nil {
 			return err
 		}
+		node.Cost.OverallCost = node.Cost.OverallCost + child.Cost.OverallCost - overallCost
 	}
 
 	var baseID, tableName string

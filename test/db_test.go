@@ -4214,6 +4214,8 @@ func TestAutoLinkQueries(t *testing.T) {
 			`[{"links":` + namesA + `}]`},
 		{"filter_none", "SELECT name FROM auto_link_source WHERE linked_names HAS NONE OF ('alpha','replica') ORDER BY _pk",
 			`[{"name":"second"},{"name":"unmatched"}]`},
+		{"filter_exactly", "SELECT name FROM auto_link_source WHERE linked_names IS EXACTLY ('alpha','replica') ORDER BY _pk",
+			`[{"name":"first"}]`},
 		{"filter_empty", "SELECT name FROM auto_link_source WHERE linked_names IS NULL",
 			`[{"name":"unmatched"}]`},
 	} {

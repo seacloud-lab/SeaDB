@@ -2992,9 +2992,8 @@ func (expr *AggAvgFuncExpr) Walk(walker parser.Walker) {
 }
 
 type AggListFuncExpr struct {
-	Expr             ExprNode
-	displayValueKind sqltypes.Kind
-	Values           []sqltypes.AutoLinkedRow
+	Expr   ExprNode
+	Values []sqltypes.AutoLinkedRow
 }
 
 func (expr *AggListFuncExpr) Text() string {
@@ -3019,8 +3018,6 @@ func (expr *AggListFuncExpr) Check(refs map[string]*TableNameRef, columns map[st
 		err := fmt.Errorf("type mismatch: %v", expr.Text())
 		return sqltypes.KindError, sqltypes.KindError, err
 	}
-
-	expr.displayValueKind = kind
 
 	return sqltypes.KindSlice, kind, err
 }
@@ -3048,7 +3045,7 @@ func (expr *AggListFuncExpr) Result() *sqltypes.SQLSlice {
 		return cmp.Compare(a.PrimaryKey, b.PrimaryKey)
 	})
 
-	result := sqltypes.NewSQLSlice(expr.displayValueKind)
+	result := sqltypes.NewSQLSlice(sqltypes.KindOther)
 	for _, value := range expr.Values {
 		result.Elements = append(result.Elements, &value)
 	}
@@ -3160,6 +3157,10 @@ func (expr *ExtendedSliceExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interfa
 				v2 = r.DisplayValue
 			}
 
+			if r, ok := v2.(*sqltypes.AutoLinkedRow); ok {
+				v2 = r.DisplayValue
+			}
+
 			if sqltypes.Compare(v1, v2) != 0 {
 				return sqltypes.KindBool, false, nil
 			}
@@ -3213,6 +3214,8 @@ func sortSlice(sqlSlice *sqltypes.SQLSlice) error {
 			t2, _ := sqltypes.GetRealTime(sqlSlice.Elements[j])
 			return t1.Unix() < t2.Unix()
 		})
+		return nil
+	case sqltypes.KindOther:
 		return nil
 	}
 
