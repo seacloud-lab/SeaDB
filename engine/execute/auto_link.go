@@ -327,6 +327,12 @@ func executeAutoLink(ctx context.Context, autoLinkOperator *AutoLinkOperator, ro
 		if err := agg.Update(row); err != nil {
 			return nil, err
 		}
+
+		select {
+		case <-ctx.Done():
+			return nil, context.Canceled
+		default:
+		}
 	}
 	if it.Error() != nil {
 		return nil, fmt.Errorf("auto-link operator: %w", it.Error())

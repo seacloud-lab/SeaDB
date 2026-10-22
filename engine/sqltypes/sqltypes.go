@@ -465,13 +465,13 @@ func compare(v1, v2 interface{}) int {
 		if y == nil {
 			return +1
 		}
-		return compare(x.DisplayValue, y.DisplayValue)
+		return CompareAscNF(x.DisplayValue, y.DisplayValue)
 	case *AutoLinkedRow:
 		y, _ := v2.(*AutoLinkedRow)
 		if y == nil {
 			return +1
 		}
-		return compare(x.DisplayValue, y.DisplayValue)
+		return CompareAscNF(x.DisplayValue, y.DisplayValue)
 	default:
 		return 0
 	}
