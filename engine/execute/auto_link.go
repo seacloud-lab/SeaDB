@@ -330,7 +330,7 @@ func executeAutoLink(ctx context.Context, autoLinkOperator *AutoLinkOperator, ro
 
 		select {
 		case <-ctx.Done():
-			return nil, context.Canceled
+			return nil, ctx.Err()
 		default:
 		}
 	}
