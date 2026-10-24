@@ -21,6 +21,7 @@ type Driver interface {
 
 	ListBases() ([]string, error)
 	IsTxConflict(error) bool
+	Backup(string) error
 }
 
 type KVBase interface {

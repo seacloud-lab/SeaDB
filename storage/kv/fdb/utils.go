@@ -2,6 +2,7 @@ package fdb
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/seafileltd/sea-db/storage/kv/driver"
 
@@ -24,6 +25,10 @@ func (d *Driver) IsTxConflict(err error) bool {
 		return e.Code == 1020
 	}
 	return false
+}
+
+func (d *Driver) Backup(string) error {
+	return fmt.Errorf("backup not implemented")
 }
 
 func (rtx *RTX) Commit() error {

@@ -15,15 +15,16 @@ import (
 var (
 	config Config
 
-	General = &config.General
-	Profile = &config.Profile
-	Storage = &config.Storage
-	SQL     = &config.SQL
-	Backup  = &config.Backup
-	Metrics = &config.Metrics
-	Cluster = &config.Cluster
-	Testing = &config.Testing
-	Auth    = &config.Auth
+	General      = &config.General
+	Profile      = &config.Profile
+	Storage      = &config.Storage
+	SQL          = &config.SQL
+	Backup       = &config.Backup
+	PebbleBackup = &config.PebbleBackup
+	Metrics      = &config.Metrics
+	Cluster      = &config.Cluster
+	Testing      = &config.Testing
+	Auth         = &config.Auth
 
 	Others OtherConfig
 )
@@ -72,6 +73,26 @@ type Config struct {
 		KeepFrequencyDays      int    `envconfig:"SEADB_KEEP_FREQUENCY_DAYS"`
 		NumOfBackup            int    `envconfig:"SEADB_KEEP_BACKUP_NUM"`
 		BackupAt               string `envconfig:"SEADB_BACKUP_AT"`
+	}
+
+	PebbleBackup struct {
+		Enable             bool   `envconfig:"SEADB_PEBBLE_BACKUP_ENABLE"`
+		BackupAt           string `envconfig:"SEADB_PEBBLE_BACKUP_AT"`
+		KeepNum            int    `envconfig:"SEADB_PEBBLE_BACKUP_KEEP_NUM"`
+		KeepDays           int    `envconfig:"SEADB_PEBBLE_BACKUP_KEEP_DAYS"`
+		Storage            string `envconfig:"SEADB_PEBBLE_BACKUP_STORAGE" default:"local"`
+		LocalDir           string `envconfig:"SEADB_PEBBLE_BACKUP_LOCAL_DIR"`
+		S3Prefix           string `envconfig:"SEADB_PEBBLE_BACKUP_S3_PREFIX"`
+		S3Host             string `envconfig:"SEADB_PEBBLE_BACKUP_S3_HOST"`
+		S3AWSRegion        string `envconfig:"SEADB_PEBBLE_BACKUP_S3_AWS_REGION"`
+		S3UseHTTPS         string `envconfig:"SEADB_PEBBLE_BACKUP_S3_USE_HTTPS"`
+		S3Bucket           string `envconfig:"SEADB_PEBBLE_BACKUP_S3_BUCKET"`
+		S3PathStyleRequest string `envconfig:"SEADB_PEBBLE_BACKUP_S3_PATH_STYLE_REQUEST"`
+		S3KeyID            string `envconfig:"SEADB_PEBBLE_BACKUP_S3_KEY_ID"`
+		S3Key              string `envconfig:"SEADB_PEBBLE_BACKUP_S3_KEY"`
+		S3UseV4Signature   string `envconfig:"SEADB_PEBBLE_BACKUP_S3_USE_V4_SIGNATURE"`
+		S3SSECKey          string `envconfig:"SEADB_PEBBLE_BACKUP_S3_SSE_C_KEY"`
+		S3PartSize         uint64 `envconfig:"SEADB_PEBBLE_BACKUP_S3_PART_SIZE"`
 	}
 
 	Metrics struct {
@@ -182,6 +203,49 @@ func Load() error {
 	_, err = time.Parse("15:04", config.Backup.BackupAt)
 	if err != nil {
 		config.Backup.BackupAt = "02:00"
+	}
+
+	// validate Pebble backup section
+	if config.PebbleBackup.Enable {
+		if config.Storage.Backend != "pebble" {
+			return errors.New("option error: Pebble backup requires SEADB_STORAGE_BACKEND=pebble")
+		}
+		if config.PebbleBackup.BackupAt == "" {
+			return errors.New("option error: SEADB_PEBBLE_BACKUP_AT must be specified when Pebble backup is enabled")
+		}
+		if _, err := time.Parse("15:04", config.PebbleBackup.BackupAt); err != nil {
+			return fmt.Errorf("option error: invalid SEADB_PEBBLE_BACKUP_AT: %w", err)
+		}
+		if config.PebbleBackup.KeepNum < 0 || config.PebbleBackup.KeepDays < 0 {
+			return errors.New("option error: Pebble backup retention values must not be negative")
+		}
+		if config.PebbleBackup.KeepNum > 0 && config.PebbleBackup.KeepDays > 0 {
+			return errors.New("option error: SEADB_PEBBLE_BACKUP_KEEP_NUM and SEADB_PEBBLE_BACKUP_KEEP_DAYS are mutually exclusive")
+		}
+		if config.PebbleBackup.KeepNum == 0 && config.PebbleBackup.KeepDays == 0 {
+			config.PebbleBackup.KeepNum = 3
+		}
+		switch config.PebbleBackup.Storage {
+		case "local":
+			if config.PebbleBackup.LocalDir == "" {
+				return errors.New("option error: SEADB_PEBBLE_BACKUP_LOCAL_DIR must be specified for local Pebble backups")
+			}
+		case "s3":
+			if config.PebbleBackup.S3Bucket == "" {
+				return errors.New("option error: SEADB_PEBBLE_BACKUP_S3_BUCKET must be specified for S3 Pebble backups")
+			}
+			if config.PebbleBackup.S3KeyID == "" {
+				return errors.New("option error: SEADB_PEBBLE_BACKUP_S3_KEY_ID must be specified for S3 Pebble backups")
+			}
+			if config.PebbleBackup.S3Key == "" {
+				return errors.New("option error: SEADB_PEBBLE_BACKUP_S3_KEY must be specified for S3 Pebble backups")
+			}
+			if config.PebbleBackup.S3PartSize > 0 {
+				config.PebbleBackup.S3PartSize = config.PebbleBackup.S3PartSize * 1024 * 1024
+			}
+		default:
+			return errors.New("option error: SEADB_PEBBLE_BACKUP_STORAGE must be local or s3")
+		}
 	}
 
 	// validate profile section

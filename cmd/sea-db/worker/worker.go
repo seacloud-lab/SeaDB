@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/seafileltd/sea-db/cmd/common/worker_pool"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 )
 
 var (
@@ -14,6 +15,7 @@ var (
 	TemplateUpgradePool   *worker_pool.WorkerPool
 	ImportWorkerPool      *worker_pool.WorkerPool
 	ExportWorkerPool      *worker_pool.WorkerPool
+	PebbleBackupWorker    *pebbleBackupWorker
 	ErrTaskAlreadyRunning = errors.New("task is already running")
 )
 
@@ -26,6 +28,10 @@ func Init() {
 	TemplateUpgradePool = worker_pool.NewWorkerPool(3, templateUpgradeWorker.handle, templateUpgradeWorker.check)
 	ImportWorkerPool = worker_pool.NewWorkerPool(3, importExportWorker.handle, nil)
 	ExportWorkerPool = worker_pool.NewWorkerPool(3, importExportWorker.handle, nil)
+	if option.PebbleBackup.Enable {
+		PebbleBackupWorker = newPebbleBackupWorker(option.PebbleBackup.BackupAt)
+		go PebbleBackupWorker.run()
+	}
 
 	IndexBuilderPool.AddRunning(1)
 	go indexBuilder.vacuum(IndexBuilderPool.Closer)
@@ -45,5 +51,9 @@ func Shutdown() {
 	TemplateUpgradePool.Shutdown()
 	ImportWorkerPool.Shutdown()
 	ExportWorkerPool.Shutdown()
+	if PebbleBackupWorker != nil {
+		PebbleBackupWorker.Shutdown()
+		PebbleBackupWorker = nil
+	}
 	StopTemplateUpgradeRecovery()
 }
