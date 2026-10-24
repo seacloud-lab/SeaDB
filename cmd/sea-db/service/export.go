@@ -150,6 +150,7 @@ func buildExportMetadata(base *bm.Base, tables []*bm.Table) (*common.TransferMet
 			return nil, err
 		}
 		metadata.Tables = append(metadata.Tables, &common.TableMetadata{
+			ID:                table.Id,
 			Name:              table.Name,
 			TemplateTableName: templateTableName,
 			Columns:           buildExportColumns(table),
@@ -233,6 +234,9 @@ func exportTableRows(ctx context.Context, w http.ResponseWriter, table *bm.Table
 	columnNames := make([]string, 0, len(table.Columns))
 
 	for _, col := range table.Columns {
+		if col.Type == "auto-link" {
+			continue
+		}
 		columnKeys = append(columnKeys, col.Key)
 		columnNames = append(columnNames, col.Name)
 	}

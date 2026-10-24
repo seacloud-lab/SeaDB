@@ -227,6 +227,15 @@ func (base *Base) CreateTableFromTemplate(ctx context.Context, tableName, templa
 // CreateTableWithColumns creates a table and its initial columns atomically.
 // Empty columns create a table with only built-in columns.
 func (base *Base) CreateTableWithColumns(tableName string, templateTable *Table, columns []*sqltypes.Column) (string, error) {
+	return base.createTableWithColumns(tableName, "", templateTable, columns, false)
+}
+
+// ImportTableWithColumns preserves exported identifiers for tables.
+func (base *Base) ImportTableWithColumns(tableName, tableID string, columns []*sqltypes.Column) (string, error) {
+	return base.createTableWithColumns(tableName, tableID, nil, columns, true)
+}
+
+func (base *Base) createTableWithColumns(tableName, tableID string, templateTable *Table, columns []*sqltypes.Column, preserveKeys bool) (string, error) {
 	_, err := base.GetTableByName(tableName, false, nil)
 	if err == nil {
 		return "", ErrTableExist
@@ -251,9 +260,15 @@ func (base *Base) CreateTableWithColumns(tableName string, templateTable *Table,
 		return "", err
 	}
 
-	tableId := utils.Generator4LengthIdWithMap(tableIds)
+	if !preserveKeys || tableID == "" {
+		tableID = utils.Generator4LengthIdWithMap(tableIds)
+	} else if len(tableID) != 4 {
+		return "", fmt.Errorf("invalid table id %s: expected 4 bytes", tableID)
+	} else if _, exists := tableIds[tableID]; exists {
+		return "", fmt.Errorf("table id %s already exists: %w", tableID, ErrTableExist)
+	}
 
-	table, err := base.NewTable(tableId, tableName, 0)
+	table, err := base.NewTable(tableID, tableName, 0)
 	if err != nil {
 		return "", err
 	}
@@ -278,7 +293,11 @@ func (base *Base) CreateTableWithColumns(tableName string, templateTable *Table,
 			return "", fmt.Errorf("column %s already exist in table %s", col.Name, tableName)
 		}
 		seen[col.Name] = struct{}{}
-		col.Key = utils.Generator4LengthIdWithMap(columnIds)
+		if !preserveKeys || col.Key == "" {
+			col.Key = utils.Generator4LengthIdWithMap(columnIds)
+		} else if _, exists := columnIds[col.Key]; exists {
+			return "", fmt.Errorf("column key %s already exists in table %s", col.Key, tableName)
+		}
 		columnIds[col.Key] = struct{}{}
 	}
 
@@ -300,7 +319,7 @@ func (base *Base) CreateTableWithColumns(tableName string, templateTable *Table,
 	}
 	table.UpdateStats(true)
 
-	return tableId, nil
+	return tableID, nil
 }
 
 func getExistTableIds(base *Base) (map[string]struct{}, error) {

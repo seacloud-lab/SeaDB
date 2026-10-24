@@ -31,10 +31,11 @@ type importResponse struct {
 }
 
 type importTable struct {
-	ignoredColumns map[string]struct{}
-	table          *bm.Table
-	rowCount       int
-	maxPK          uint64
+	autoLinkColumns []*sqltypes.Column
+	ignoredColumns  map[string]struct{}
+	table           *bm.Table
+	rowCount        int
+	maxPK           uint64
 }
 
 func importBaseCB(w http.ResponseWriter, r *http.Request) *appError {
@@ -162,6 +163,31 @@ func importBase(ctx context.Context, user *utils.UserInfo, metadata *common.Base
 		}
 		importTables[table.Name] = t
 	}
+	// All stored schemas must exist before validating auto-links.
+	for _, imported := range importTables {
+		if len(imported.autoLinkColumns) == 0 {
+			continue
+		}
+		table, err := base.GetTableByID(imported.table.Id, true, nil)
+		if err != nil {
+			return "", &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusBadRequest,
+			}
+		}
+
+		err = table.AddColumns(imported.autoLinkColumns, true)
+		if err != nil {
+			return "", &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusBadRequest,
+			}
+		}
+
+		imported.table = table
+	}
 
 	if appErr := importRows(ctx, scanner, importTables); appErr != nil {
 		return "", appErr
@@ -217,17 +243,19 @@ func createImportTable(ctx context.Context, username string, base *bm.Base, tabl
 	templateTableName := tableMeta.TemplateTableName
 
 	t := &importTable{ignoredColumns: make(map[string]struct{})}
-	// Auto-link columns contain table ids or column keys from the exported base. Import
-	// does not remap these references.
-	// Just skip the auto-link columns when importing table.
+	// Standalone imports preserve table IDs/column keys and restore auto-links after all
+	// stored schemas exist. Template imports cannot inherit auto-link definitions.
 	filteredMeta := *tableMeta
 	filteredMeta.Columns = make([]*sqltypes.Column, 0, len(tableMeta.Columns))
 	for _, column := range tableMeta.Columns {
 		if column.Type == "auto-link" {
 			t.ignoredColumns[column.Name] = struct{}{}
+			if templateTableName == "" {
+				t.autoLinkColumns = append(t.autoLinkColumns, column.Copy())
+			}
 			continue
 		}
-		filteredMeta.Columns = append(filteredMeta.Columns, column)
+		filteredMeta.Columns = append(filteredMeta.Columns, column.Copy())
 	}
 	filteredMeta.CustomColumns = nil
 	for _, column := range tableMeta.CustomColumns {
@@ -347,7 +375,7 @@ func createImportTable(ctx context.Context, username string, base *bm.Base, tabl
 	columns := make([]*sqltypes.Column, 0, len(tableMeta.Columns))
 	columns = append(columns, tableMeta.Columns...)
 
-	tableID, err := base.CreateTableWithColumns(tableMeta.Name, nil, columns)
+	tableID, err := base.ImportTableWithColumns(tableMeta.Name, tableMeta.ID, columns)
 	if err != nil {
 		if errors.Is(err, bm.ErrTableExist) {
 			msg := fmt.Sprintf("table %s already exists", tableMeta.Name)
