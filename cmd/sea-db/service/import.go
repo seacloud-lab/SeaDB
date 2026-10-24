@@ -186,6 +186,15 @@ func importBase(ctx context.Context, user *utils.UserInfo, metadata *common.Base
 			}
 		}
 
+		err = table.SaveMetadata(true)
+		if err != nil {
+			return "", &appError{
+				Error:   err,
+				Message: "internal server error",
+				Code:    http.StatusBadRequest,
+			}
+		}
+
 		imported.table = table
 	}
 
