@@ -17,7 +17,9 @@ const (
 )
 
 var (
-	ErrUserNotExists = errors.New("user not exists")
+	ErrUserNotExists     = errors.New("user not exists")
+	ErrUserAlreadyExists = errors.New("user already exists")
+	ErrRoleNotExists     = errors.New("role not exists")
 )
 
 type Store struct{}
@@ -95,7 +97,7 @@ func (s *Store) AddUser(ctx context.Context, username, passwordHash string, role
 		return err
 	}
 	if len(rows) > 0 {
-		return errors.New("user already exists")
+		return ErrUserAlreadyExists
 	}
 
 	for _, role := range roles {
@@ -463,7 +465,7 @@ func (s *Store) ensureRoleExists(ctx context.Context, role string) error {
 		return err
 	}
 	if len(rows) == 0 {
-		return fmt.Errorf("invalid role: %s", role)
+		return ErrRoleNotExists
 	}
 	return nil
 }

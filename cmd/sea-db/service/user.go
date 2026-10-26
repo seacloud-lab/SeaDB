@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -57,6 +58,13 @@ func addUserCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	username, roles, err := auth.AddUser(r.Context(), req.UserName, req.Password, req.Roles)
 	if err != nil {
+		if errors.Is(err, auth.ErrUserAlreadyExists) || errors.Is(err, auth.ErrRoleNotExists) {
+			return &appError{
+				Error:   err,
+				Message: err.Error(),
+				Code:    http.StatusBadRequest,
+			}
+		}
 		err := fmt.Errorf("failed to add user: %w", err)
 		return &appError{
 			Error:   err,
