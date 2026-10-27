@@ -33,11 +33,11 @@ func Init() error {
 	if option.Cluster.Enable {
 		// In cluster mode, the metabase requires manual initialization, and it
 		// may not be available when the server starts. So we just try to get
-		// the metabase, if it fails, we print a warning and continue.
+		// the metabase, if it fails, we print a warning and exit.
 		base, err := bm.GetBase(metabaseUUID, false)
 		if err != nil {
 			log.Warnf("failed to get metabase: %v", err)
-			return nil
+			return err
 		}
 		kvMetaBase = base
 
