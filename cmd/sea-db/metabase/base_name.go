@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
+	"time"
 
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
@@ -20,10 +20,14 @@ var (
 )
 
 var (
-	baseNameLock   sync.RWMutex
-	baseNamesCache = make(map[string]string)
-	baseIDsCache   = make(map[string]string)
+	baseNamesCache = utils.NewCache[string](10 * time.Minute)
+	baseIDsCache   = utils.NewCache[string](10 * time.Minute)
 )
+
+func ClearBaseNameCache() {
+	baseNamesCache.Clear()
+	baseIDsCache.Clear()
+}
 
 func BaseNameInit() error {
 	for _, spec := range baseNameTableSpecs() {
@@ -164,12 +168,6 @@ func CreateDefaultTemplateBase(ctx context.Context, user string) error {
 		return fmt.Errorf("failed to create default template meta: %w", err)
 	}
 
-	baseNameLock.Lock()
-	defer baseNameLock.Unlock()
-
-	baseNamesCache[templateBaseName] = templateBaseID
-	baseIDsCache[templateBaseID] = templateBaseName
-
 	return nil
 }
 
@@ -181,82 +179,47 @@ func bindBaseToUser(ctx context.Context, baseID, user string) error {
 }
 
 func GetBaseIDByName(ctx context.Context, baseName string) (string, error) {
-	baseNameLock.RLock()
-	id, ok := baseNamesCache[baseName]
-	baseNameLock.RUnlock()
-	if ok {
-		return id, nil
-	}
-
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
-
-	rows, err := Query(ctx, "SELECT base_id FROM base_names WHERE base_name = ?", baseName)
-	if err != nil {
-		return "", err
-	}
-	if len(rows) == 0 {
-		return "", ErrBaseNameNotFound
-	}
-
-	baseID, ok := rows[0]["base_id"].(string)
-	if !ok || baseID == "" {
-		return "", ErrBaseNameNotFound
-	}
-
-	baseNameLock.Lock()
-	defer baseNameLock.Unlock()
-
-	baseNamesCache[baseName] = baseID
-	baseIDsCache[baseID] = baseName
-
-	return baseID, nil
+	return baseNamesCache.Load(ctx, baseName, func() (string, error) {
+		rows, err := Query(ctx, "SELECT base_id FROM base_names WHERE base_name = ?", baseName)
+		if err != nil {
+			return "", err
+		}
+		if len(rows) == 0 {
+			return "", ErrBaseNameNotFound
+		}
+		baseID, ok := rows[0]["base_id"].(string)
+		if !ok || baseID == "" {
+			return "", ErrBaseNameNotFound
+		}
+		return baseID, nil
+	})
 }
 
 func GetBaseNameByID(ctx context.Context, baseID string) (string, error) {
-	baseNameLock.RLock()
-	name, ok := baseIDsCache[baseID]
-	baseNameLock.RUnlock()
-	if ok {
-		return name, nil
-	}
-
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
-
-	rows, err := Query(ctx, "SELECT base_name FROM base_names WHERE base_id = ?", baseID)
-	if err != nil {
-		return "", err
-	}
-	if len(rows) == 0 {
-		return "", ErrBaseNameNotFound
-	}
-
-	baseName, ok := rows[0]["base_name"].(string)
-	if !ok || baseName == "" {
-		return "", ErrBaseNameNotFound
-	}
-
-	baseNameLock.Lock()
-	defer baseNameLock.Unlock()
-
-	baseNamesCache[baseName] = baseID
-	baseIDsCache[baseID] = baseName
-
-	return baseName, nil
+	return baseIDsCache.Load(ctx, baseID, func() (string, error) {
+		rows, err := Query(ctx, "SELECT base_name FROM base_names WHERE base_id = ?", baseID)
+		if err != nil {
+			return "", err
+		}
+		if len(rows) == 0 {
+			return "", ErrBaseNameNotFound
+		}
+		baseName, ok := rows[0]["base_name"].(string)
+		if !ok || baseName == "" {
+			return "", ErrBaseNameNotFound
+		}
+		return baseName, nil
+	})
 }
 
 func AddBaseName(ctx context.Context, baseName, baseID string) error {
 	if err := utils.ValidateBaseName(baseName); err != nil {
 		return err
 	}
-	baseNameLock.RLock()
-	if _, ok := baseNamesCache[baseName]; ok {
-		baseNameLock.RUnlock()
-		return ErrBaseNameAlreadyExists
-	}
-	baseNameLock.RUnlock()
-
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 
@@ -264,11 +227,7 @@ func AddBaseName(ctx context.Context, baseName, baseID string) error {
 		return err
 	}
 
-	baseNameLock.Lock()
-	defer baseNameLock.Unlock()
-
-	baseNamesCache[baseName] = baseID
-	baseIDsCache[baseID] = baseName
+	ClearBaseNameCache()
 
 	return nil
 }
@@ -281,12 +240,7 @@ func RemoveBaseNameByID(ctx context.Context, baseID string) error {
 		return err
 	}
 
-	baseNameLock.Lock()
-	defer baseNameLock.Unlock()
-
-	name := baseIDsCache[baseID]
-	delete(baseIDsCache, baseID)
-	delete(baseNamesCache, name)
+	ClearBaseNameCache()
 
 	return nil
 }
@@ -299,15 +253,7 @@ func UpdateBaseNameBaseID(ctx context.Context, baseID, newBaseID string) error {
 		return err
 	}
 
-	baseNameLock.Lock()
-	defer baseNameLock.Unlock()
-
-	name, ok := baseIDsCache[baseID]
-	if ok {
-		delete(baseIDsCache, baseID)
-		baseNamesCache[name] = newBaseID
-		baseIDsCache[newBaseID] = name
-	}
+	ClearBaseNameCache()
 
 	return nil
 }
@@ -347,12 +293,7 @@ func SetBaseName(ctx context.Context, baseID, baseName string) error {
 			return err
 		}
 
-		baseNameLock.Lock()
-		defer baseNameLock.Unlock()
-
-		delete(baseNamesCache, oldName)
-		baseNamesCache[baseName] = baseID
-		baseIDsCache[baseID] = baseName
+		ClearBaseNameCache()
 		return nil
 	}
 
@@ -361,10 +302,6 @@ func SetBaseName(ctx context.Context, baseID, baseName string) error {
 		return err
 	}
 
-	baseNameLock.Lock()
-	defer baseNameLock.Unlock()
-
-	baseNamesCache[baseName] = baseID
-	baseIDsCache[baseID] = baseName
+	ClearBaseNameCache()
 	return nil
 }

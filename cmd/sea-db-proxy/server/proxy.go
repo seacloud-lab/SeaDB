@@ -59,6 +59,10 @@ func queryAPI(w http.ResponseWriter, r *http.Request) *appError {
 }
 
 func memberReadAPI(w http.ResponseWriter, r *http.Request) *appError {
+	r, appErr := resolveBaseRequest(r)
+	if appErr != nil {
+		return appErr
+	}
 	id, err := cluster.GetRandNodeID()
 	if err != nil {
 		return &appError{
@@ -87,6 +91,10 @@ func memberReadAPI(w http.ResponseWriter, r *http.Request) *appError {
 }
 
 func memberWriteAPI(w http.ResponseWriter, r *http.Request) *appError {
+	r, appErr := resolveBaseRequest(r)
+	if appErr != nil {
+		return appErr
+	}
 	baseID := mux.Vars(r)["base_id"]
 	if baseID == "" {
 		return &appError{

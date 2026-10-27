@@ -654,3 +654,38 @@ func updateBaseNameCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	return nil
 }
+
+type ResolveBaseResponse struct {
+	BaseID string `json:"base_id"`
+}
+
+func resolveBaseCB(w http.ResponseWriter, r *http.Request) *appError {
+	baseName := r.URL.Query().Get("name")
+	if baseName == "" {
+		return &appError{
+			Code:    http.StatusBadRequest,
+			Message: "base name is required",
+		}
+	}
+
+	baseID, ok := resolveBaseName(w, r, r.Header.Get("Authorization"), baseName)
+	if !ok {
+		return nil
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+
+	res := ResolveBaseResponse{
+		BaseID: baseID,
+	}
+	w.Write(encodeJSON(res))
+
+	return nil
+}
+
+func clearBaseNameCacheCB(w http.ResponseWriter, r *http.Request) *appError {
+	metabase.ClearBaseNameCache()
+
+	w.WriteHeader(http.StatusOK)
+	return nil
+}
