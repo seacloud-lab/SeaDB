@@ -1130,11 +1130,14 @@ func (base *Base) applyTemplateMetadata(table *Table, skipCache, skipInvalidInde
 		if ok {
 			column.Data = maps.Clone(columnData)
 		}
-		if customColumn, ok := customColumns[templateColumn.Key]; ok && customColumn.Data != nil {
-			columnData, ok := customColumn.Data.(map[string]any)
-			if ok {
-				column.Data = maps.Clone(columnData)
+		if customColumn, ok := customColumns[templateColumn.Key]; ok {
+			if customColumn.Data != nil {
+				columnData, ok := customColumn.Data.(map[string]any)
+				if ok {
+					column.Data = maps.Clone(columnData)
+				}
 			}
+			column.Frozen = customColumn.Frozen
 		}
 		table.Columns[i] = &column
 	}

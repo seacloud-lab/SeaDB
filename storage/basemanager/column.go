@@ -13,6 +13,8 @@ var (
 	ErrColumnTypeNotSupported = fmt.Errorf("column type not supported")
 	ErrColumnExist            = fmt.Errorf("column exist")
 	ErrColumnNotExist         = fmt.Errorf("column not exist")
+	ErrInvalidColumnMove      = fmt.Errorf("invalid column move")
+	ErrInvalidFrozenColumns   = fmt.Errorf("invalid frozen columns")
 	ErrOptionExist            = fmt.Errorf("option exist")
 	ErrOptionNotExist         = fmt.Errorf("option not exist")
 )
@@ -90,6 +92,129 @@ func (table *Table) getColumnByKeyOrName(columnKey, columnName string) (*sqltype
 		return column, ok
 	}
 	return nil, false
+}
+
+func (table *Table) MoveColumn(columnKey, targetColumnKey, position string) error {
+	if table.IsBoundTable() {
+		return ErrMetadataManagedByTemplate
+	}
+	if columnKey == "" || targetColumnKey == "" || columnKey == targetColumnKey || (position != "before" && position != "after") {
+		return ErrInvalidColumnMove
+	}
+
+	meta := table.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		return err
+	}
+
+	sourceIndex := -1
+	targetIndex := -1
+	firstColumnKey := ""
+	for index, column := range t.Columns {
+		if column.Key != "_pk" && firstColumnKey == "" {
+			firstColumnKey = column.Key
+		}
+		if column.Key == columnKey {
+			sourceIndex = index
+		}
+		if column.Key == targetColumnKey {
+			targetIndex = index
+		}
+	}
+	if sourceIndex < 0 || targetIndex < 0 {
+		return ErrColumnNotExist
+	}
+	if columnKey == "_pk" || targetColumnKey == "_pk" || columnKey == firstColumnKey || targetColumnKey == firstColumnKey {
+		return ErrInvalidColumnMove
+	}
+
+	sourceColumn := t.Columns[sourceIndex]
+	targetColumn := t.Columns[targetIndex]
+	if sourceColumn.Frozen != targetColumn.Frozen {
+		return ErrInvalidColumnMove
+	}
+
+	t.Columns = append(t.Columns[:sourceIndex], t.Columns[sourceIndex+1:]...)
+	targetIndex = -1
+	for index, column := range t.Columns {
+		if column.Key == targetColumnKey {
+			targetIndex = index
+			break
+		}
+	}
+	if position == "after" {
+		targetIndex++
+	}
+	t.Columns = append(t.Columns, nil)
+	copy(t.Columns[targetIndex+1:], t.Columns[targetIndex:])
+	t.Columns[targetIndex] = sourceColumn
+
+	return t.SaveMetadata(false)
+}
+
+func (table *Table) FreezeColumns(columnKeys []string) error {
+	meta := table.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
+	t, err := table.Base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		return err
+	}
+
+	frozenKeys := make(map[string]struct{}, len(columnKeys))
+	for _, columnKey := range columnKeys {
+		if columnKey == "" || columnKey == "_pk" {
+			return ErrInvalidFrozenColumns
+		}
+		frozenKeys[columnKey] = struct{}{}
+	}
+	if len(frozenKeys) != len(columnKeys) {
+		return ErrInvalidFrozenColumns
+	}
+
+	seenUnfrozen := false
+	matchedKeys := 0
+	for _, column := range t.Columns {
+		if column.Key == "_pk" {
+			continue
+		}
+		_, frozen := frozenKeys[column.Key]
+		if frozen {
+			matchedKeys++
+			if seenUnfrozen {
+				return ErrInvalidFrozenColumns
+			}
+		} else {
+			seenUnfrozen = true
+		}
+	}
+	if matchedKeys != len(frozenKeys) {
+		return ErrColumnNotExist
+	}
+
+	changedColumns := make([]*sqltypes.Column, 0)
+	for _, column := range t.Columns {
+		if column.Key == "_pk" {
+			continue
+		}
+		_, frozen := frozenKeys[column.Key]
+		if column.Frozen != frozen {
+			column.Frozen = frozen
+			changedColumns = append(changedColumns, column)
+		}
+	}
+	if len(changedColumns) == 0 {
+		return nil
+	}
+	if t.IsBoundTable() {
+		return t.saveColumnOverrides(changedColumns)
+	}
+	return t.SaveMetadata(false)
 }
 
 // DeleteColumn deletes an existing column in table.
@@ -179,7 +304,7 @@ func (table *Table) deleteCustomColumns(columnKeys map[string]struct{}) error {
 	return nil
 }
 
-// UpdateColumn updates an existing column's name in table.
+// UpdateColumn updates an existing column's name or data in table.
 func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, updatedColumnData map[string]any) error {
 	if table.IsBoundTable() && newColumnName != "" {
 		return ErrMetadataManagedByTemplate
@@ -204,6 +329,7 @@ func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, up
 		return ErrColumnNotExist
 	}
 
+	customized := false
 	if updatedColumnData != nil {
 		columnData, ok := column.Data.(map[string]any)
 		if !ok {
@@ -213,10 +339,11 @@ func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, up
 			columnData[key] = value
 		}
 		column.Data = columnData
+		customized = true
+	}
 
-		if t.IsBoundTable() {
-			return t.saveColumnDataOverride(column)
-		}
+	if customized && t.IsBoundTable() {
+		return t.saveColumnDataOverride(column)
 	}
 
 	if newColumnName != "" {
@@ -435,21 +562,29 @@ func (table *Table) UpdateColumnOption(columnKey, columnName, optionId, optionNa
 // saveColumnDataOverride persists only a bound table's explicitly customized
 // column data, leaving all other column definitions owned by the template.
 func (table *Table) saveColumnDataOverride(column *sqltypes.Column) error {
+	return table.saveColumnOverrides([]*sqltypes.Column{column})
+}
+
+func (table *Table) saveColumnOverrides(columns []*sqltypes.Column) error {
 	t, err := table.Base.getTableByID(table.Id, true, nil)
 	if err != nil {
 		return err
 	}
 
-	for _, localColumn := range t.CustomColumns {
-		if localColumn.Key == column.Key {
+	customColumns := make(map[string]*sqltypes.Column, len(t.CustomColumns))
+	for _, column := range t.CustomColumns {
+		customColumns[column.Key] = column
+	}
+	for _, column := range columns {
+		if localColumn, ok := customColumns[column.Key]; ok {
 			localColumn.Name = column.Name
 			localColumn.Data = column.Data
-			return t.SaveMetadata(false)
+			localColumn.Frozen = column.Frozen
+			continue
 		}
+		override := *column
+		t.CustomColumns = append(t.CustomColumns, &override)
 	}
-
-	override := *column
-	t.CustomColumns = append(t.CustomColumns, &override)
 	return t.SaveMetadata(false)
 }
 

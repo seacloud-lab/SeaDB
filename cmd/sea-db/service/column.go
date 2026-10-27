@@ -273,6 +273,104 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
+type MoveColumnRequest struct {
+	TableId         string `json:"table_id"`
+	TableName       string `json:"table_name"`
+	ColumnKey       string `json:"column_key"`
+	TargetColumnKey string `json:"target_column_key"`
+	Position        string `json:"position"`
+}
+
+func moveColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	uuid := mux.Vars(r)["dtable-uuid"]
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+
+	req := MoveColumnRequest{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return &appError{Error: fmt.Errorf("failed to read request body: %w", err), Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	if err := sonic.Unmarshal(body, &req); err != nil {
+		return &appError{Error: fmt.Errorf("failed to unmarshal json: %w", err), Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	base, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{Error: err, Message: "base not found", Code: http.StatusNotFound}
+		}
+		return &appError{Error: fmt.Errorf("failed to get base %s: %w", uuid, err), Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	defer base.Close()
+
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
+	if appErr != nil {
+		return appErr
+	}
+	if !user.CanManageTableSchema(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
+	}
+
+	if err := table.MoveColumn(req.ColumnKey, req.TargetColumnKey, req.Position); err != nil {
+		if errors.Is(err, basemanager.ErrColumnNotExist) || errors.Is(err, basemanager.ErrInvalidColumnMove) || errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+			return &appError{Error: err, Message: err.Error(), Code: http.StatusBadRequest}
+		}
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+
+	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
+	rsp.Write(encodeJSON(UpdateColumnResponse{Success: true}))
+	return nil
+}
+
+type FreezeColumnsRequest struct {
+	TableId          string   `json:"table_id"`
+	TableName        string   `json:"table_name"`
+	FrozenColumnKeys []string `json:"frozen_column_keys"`
+}
+
+func freezeColumnsCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	uuid := mux.Vars(r)["dtable-uuid"]
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+
+	req := FreezeColumnsRequest{}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return &appError{Error: fmt.Errorf("failed to read request body: %w", err), Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	if err := sonic.Unmarshal(body, &req); err != nil {
+		return &appError{Error: fmt.Errorf("failed to unmarshal json: %w", err), Message: "invalid request: failed to parse json", Code: http.StatusBadRequest}
+	}
+
+	base, err := basemanager.GetBase(uuid, false)
+	if err != nil {
+		if errors.Is(err, basemanager.ErrBaseNotExist) {
+			return &appError{Error: err, Message: "base not found", Code: http.StatusNotFound}
+		}
+		return &appError{Error: fmt.Errorf("failed to get base %s: %w", uuid, err), Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+	defer base.Close()
+
+	table, appErr := getTableByIdOrName(base, req.TableId, req.TableName, false)
+	if appErr != nil {
+		return appErr
+	}
+	if !user.CanManageTableSchema(table.Name) {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
+	}
+
+	if err := table.FreezeColumns(req.FrozenColumnKeys); err != nil {
+		if errors.Is(err, basemanager.ErrColumnNotExist) || errors.Is(err, basemanager.ErrInvalidFrozenColumns) {
+			return &appError{Error: err, Message: err.Error(), Code: http.StatusBadRequest}
+		}
+		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
+	}
+
+	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
+	rsp.Write(encodeJSON(UpdateColumnResponse{Success: true}))
+	return nil
+}
+
 type CreateColumnOptionRequest struct {
 	TableId    string         `json:"table_id"`
 	TableName  string         `json:"table_name"`
