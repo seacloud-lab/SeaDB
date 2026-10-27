@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -17,6 +18,16 @@ import (
 	"github.com/seafileltd/sea-db/utils"
 	log "github.com/sirupsen/logrus"
 )
+
+type ClientError struct {
+	StatusCode  int
+	Body        []byte
+	ContentType string
+}
+
+func (e *ClientError) Error() string {
+	return string(e.Body)
+}
 
 var (
 	baseNameCache     = utils.NewCache[string](10 * time.Minute)
@@ -37,12 +48,15 @@ func resolveBaseRequest(r *http.Request) (*http.Request, *appError) {
 	var err error
 
 	if baseRef == "template" {
-		// This alias depends on the authenticated user.
 		baseID, err = load()
 	} else {
 		baseID, err = baseNameCache.Load(r.Context(), baseRef, load)
 	}
 	if err != nil {
+		var clientErr *ClientError
+		if errors.As(err, &clientErr) {
+			return nil, &appError{Code: clientErr.StatusCode, Error: clientErr}
+		}
 		return nil, &appError{
 			Code:    http.StatusInternalServerError,
 			Message: "internal server error",
@@ -51,11 +65,15 @@ func resolveBaseRequest(r *http.Request) (*http.Request, *appError) {
 	}
 
 	req := r.Clone(r.Context())
-	prefix := "/api/v1/" + baseRef
-	if !strings.HasPrefix(req.URL.Path, prefix+"/") {
-		return nil, &appError{Code: http.StatusBadRequest, Message: "invalid base path"}
+	parts := strings.SplitN(req.URL.Path, "/", 5)
+	if len(parts) != 5 || parts[3] != baseRef {
+		return nil, &appError{
+			Code:    http.StatusBadRequest,
+			Message: "invalid base path",
+		}
 	}
-	req.URL.Path = "/api/v1/" + baseID + strings.TrimPrefix(req.URL.Path, prefix)
+	parts[3] = baseID
+	req.URL.Path = strings.Join(parts, "/")
 	req.URL.RawPath = ""
 	vars := make(map[string]string, len(mux.Vars(r)))
 	for key, value := range mux.Vars(r) {
@@ -88,7 +106,7 @@ func fetchBaseID(r *http.Request, baseRef string) (string, error) {
 		if err == nil {
 			return baseID, nil
 		}
-		if status < 500 {
+		if status >= 400 && status < 500 {
 			return "", err
 		}
 		lastErr = err
@@ -113,6 +131,13 @@ func fetchBaseIDFromServer(r *http.Request, nodeURL, baseRef string) (int, strin
 
 	if rsp.StatusCode != http.StatusOK {
 		data, _ := io.ReadAll(io.LimitReader(rsp.Body, 4096))
+		if rsp.StatusCode >= 400 && rsp.StatusCode < 500 {
+			return rsp.StatusCode, "", &ClientError{
+				StatusCode:  rsp.StatusCode,
+				Body:        data,
+				ContentType: rsp.Header.Get("Content-Type"),
+			}
+		}
 		return rsp.StatusCode, "", fmt.Errorf("%s", string(data))
 	}
 

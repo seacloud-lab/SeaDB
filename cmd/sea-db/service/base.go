@@ -668,10 +668,8 @@ func resolveBaseCB(w http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	baseID, ok := resolveBaseName(w, r, r.Header.Get("Authorization"), baseName)
-	if !ok {
-		return nil
-	}
+	// appHandler already resolves the name before authenticating.
+	baseID := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo).BaseID
 
 	w.Header().Set("Content-Type", "application/json")
 
