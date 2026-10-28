@@ -659,17 +659,25 @@ func (op *InsertOp) explain(buf *bytes.Buffer) {
 	}
 }
 
+// UpdateExpr is one SET assignment whose value is evaluated per row.
+type UpdateExpr struct {
+	Column *sqltypes.Column
+	Expr   ast.ExprNode
+}
+
 type UpdateOp struct {
 	TableID string
 	Row     sqltypes.Row
+	Exprs   []UpdateExpr
 	UID     string
 	Token   string
 }
 
-func NewUpdatePlan(tableID string, row sqltypes.Row, uid, token string) *PlanNode {
+func NewUpdatePlan(tableID string, row sqltypes.Row, exprs []UpdateExpr, uid, token string) *PlanNode {
 	op := new(UpdateOp)
 	op.TableID = tableID
 	op.Row = row
+	op.Exprs = exprs
 	op.UID = uid
 	op.Token = token
 	return newPlanNode(op)

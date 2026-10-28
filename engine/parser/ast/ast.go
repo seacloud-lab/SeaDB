@@ -350,10 +350,10 @@ type SetClause struct {
 	node
 	Columns    []string
 	ColumnKeys []string
-	Values     []*ValueExpr
+	Values     []ExprNode
 }
 
-func (set *SetClause) Check(tableCols map[string]*sqltypes.Column) error {
+func (set *SetClause) Check(refs map[string]*TableNameRef, tblCols map[string]sqltypes.Columns, tableCols map[string]*sqltypes.Column) error {
 	set.ColumnKeys = make([]string, len(set.Columns))
 	for i, columnName := range set.Columns {
 		column := tableCols[columnName]
@@ -369,26 +369,47 @@ func (set *SetClause) Check(tableCols map[string]*sqltypes.Column) error {
 
 		set.ColumnKeys[i] = column.Key
 
-		val, err := basemanager.ConvertValue(column, set.Values[i].V, true)
-		if err != nil {
-			return fmt.Errorf("failed to convert value: %w", err)
-		}
-		set.Values[i].V = val
+		switch val := set.Values[i].(type) {
+		case *ValueExpr:
+			converted, err := basemanager.ConvertValue(column, val.V, true)
+			if err != nil {
+				return fmt.Errorf("failed to convert value: %w", err)
+			}
+			val.V = converted
 
-		kind := set.Values[i].K
-		if column.Type == "single-select" && kind == sqltypes.KindString {
-			continue
-		}
-		if column.Type == "multiple-select" && kind == sqltypes.KindSlice {
-			continue
-		}
-		if column.Type == "list" && kind == sqltypes.KindSlice {
-			continue
-		}
-
-		if !checkColumnKindMatch(column.Kind, kind) {
-			err := fmt.Errorf("column %s type mismatch", columnName)
-			return err
+			kind := val.K
+			if column.Type == "single-select" && kind == sqltypes.KindString {
+				continue
+			}
+			if column.Type == "multiple-select" && kind == sqltypes.KindSlice {
+				continue
+			}
+			if column.Type == "list" && kind == sqltypes.KindSlice {
+				continue
+			}
+			if !checkColumnKindMatch(column.Kind, kind) {
+				err := fmt.Errorf("column %s type mismatch", columnName)
+				return err
+			}
+		case *ListFuncExpr:
+			kind, elmt, err := val.Check(refs, tblCols, nil)
+			if err != nil {
+				return err
+			}
+			if kind == sqltypes.KindSlice {
+				if column.Type != "list" || !checkColumnKindMatch(column.ElmtKind, elmt) {
+					return fmt.Errorf("column %s type mismatch", columnName)
+				}
+				continue
+			}
+			if column.Type == "single-select" && kind == sqltypes.KindString {
+				continue
+			}
+			if !checkColumnKindMatch(column.Kind, kind) {
+				return fmt.Errorf("column %s type mismatch", columnName)
+			}
+		default:
+			return fmt.Errorf("invalid set value")
 		}
 	}
 

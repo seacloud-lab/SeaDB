@@ -1406,6 +1406,11 @@ func fillParamsInInsertStmt(stmt *ast.InsertStmt, params []interface{}) error {
 }
 
 func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{}) error {
+	for _, expr := range stmt.Set.Values {
+		if err := parseFormulas(expr); err != nil {
+			return err
+		}
+	}
 	err := parseFormulas(stmt.Where)
 	if err != nil {
 		return err
@@ -1429,28 +1434,48 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 	qc.kvTable = table
 	qc.TableName = name
 
-	err = stmt.Set.Check(table.ColumnsByName)
+	refs := make(map[string]*ast.TableNameRef)
+	refs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
+	tblCols := make(map[string]sqltypes.Columns)
+	tblCols[MakeTableKey(qc.kvBase.ID, name)] = table.ColumnsByName
+
+	err = stmt.Set.Check(refs, tblCols, table.ColumnsByName)
 	if err != nil {
 		return err
 	}
 
 	if stmt.Where != nil {
-		refs := make(map[string]*ast.TableNameRef)
-		refs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
-		tblCols := make(map[string]sqltypes.Columns)
-		tblCols[MakeTableKey(qc.kvBase.ID, name)] = table.ColumnsByName
 		_, _, err = stmt.Where.Check(refs, tblCols, nil)
 		if err != nil {
 			return err
 		}
 	}
 
-	refColumns := make(map[TableColumn]int)
-	extractRefColumnsFromExpr(qc, refColumns, stmt.Where)
-	for tc := range refColumns {
+	whereColumns := make(map[TableColumn]int)
+	extractRefColumnsFromExpr(qc, whereColumns, stmt.Where)
+	for tc := range whereColumns {
 		key := MakeTableKey(qc.kvBase.ID, tc.TableName)
 		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
 		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
+	}
+
+	setColumns := make(map[TableColumn]int)
+	for _, expr := range stmt.Set.Values {
+		extractRefColumnsFromExpr(qc, setColumns, expr)
+	}
+	for tc := range setColumns {
+		key := MakeTableKey(qc.kvBase.ID, tc.TableName)
+		listed := false
+		for _, columnKey := range qc.RefColumns[key] {
+			if columnKey == tc.ColumnKey {
+				listed = true
+				break
+			}
+		}
+		if listed {
+			continue
+		}
+		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
 	}
 
 	return nil

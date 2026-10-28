@@ -98,12 +98,36 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 				row = jointRow.GetChild(0)
 			}
 
-			switch row.(type) {
-			case *sqltypes.KVRow:
-				bmRows = append(bmRows, bm.UpdatedRow{
-					PKey: uint64(row.PrimaryKey()), Data: op.plan.Row,
-				})
+			kvRow, ok := row.(*sqltypes.KVRow)
+			if !ok {
+				continue
 			}
+			data := op.plan.Row
+			if len(op.plan.Exprs) > 0 {
+				data = make(sqltypes.Row, len(op.plan.Row)+len(op.plan.Exprs))
+				for key, val := range op.plan.Row {
+					data[key] = val
+				}
+				for _, item := range op.plan.Exprs {
+					_, val, err := item.Expr.Eval(kvRow)
+					if err != nil {
+						return fmt.Errorf("column %s: %w", item.Column.Name, err)
+					}
+					var converted any
+					if slice, ok := val.(*sqltypes.SQLSlice); ok {
+						converted, err = bm.ConvertValue(item.Column, slice.Elements, true)
+					} else {
+						converted, err = bm.ConvertValue(item.Column, val, true)
+					}
+					if err != nil {
+						return fmt.Errorf("column %s: %w", item.Column.Name, err)
+					}
+					data[item.Column.Key] = converted
+				}
+			}
+			bmRows = append(bmRows, bm.UpdatedRow{
+				PKey: uint64(kvRow.PrimaryKey()), Data: data,
+			})
 		}
 		if it.Error() != nil {
 			return it.Error()

@@ -361,6 +361,12 @@ func ConvertValue(col *sqltypes.Column, val interface{}, convertOptions bool) (i
 	return val, nil
 }
 
+// ConvertListElement converts val to a list element of elmtKind.
+// The column type is empty because convertValue reads it only when the target kind is a slice.
+func ConvertListElement(elmtKind sqltypes.Kind, val any) (any, error) {
+	return convertValue("", elmtKind, elmtKind, val)
+}
+
 func convertValue(columnType string, columnKind, elmtKind sqltypes.Kind, val any) (any, error) {
 	switch columnKind {
 	case sqltypes.KindFloat64:

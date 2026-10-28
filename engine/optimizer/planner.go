@@ -2042,11 +2042,38 @@ func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) 
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
 	row := make(sqltypes.Row)
+	var exprs []plans.UpdateExpr
+	exprPos := make(map[string]int)
 	for i, key := range stmt.Set.ColumnKeys {
-		row.Set(key, stmt.Set.Values[i].V)
+		col := qc.kvTable.ColumnsByKey[key]
+		switch val := stmt.Set.Values[i].(type) {
+		case *ast.ValueExpr:
+			if pos, ok := exprPos[key]; ok {
+				exprs = append(exprs[:pos], exprs[pos+1:]...)
+				delete(exprPos, key)
+				for columnKey, index := range exprPos {
+					if index > pos {
+						exprPos[columnKey] = index - 1
+					}
+				}
+			}
+			row.Set(key, val.V)
+		case *ast.ListFuncExpr:
+			row.Delete(key)
+			item := plans.UpdateExpr{Column: col, Expr: val}
+			if pos, ok := exprPos[key]; ok {
+				exprs[pos] = item
+			} else {
+				exprPos[key] = len(exprs)
+				exprs = append(exprs, item)
+			}
+		default:
+			hjMemTracker.Release(planner.totalMemSize)
+			return nil, fmt.Errorf("invalid set value")
+		}
 	}
 
-	plan = plans.NewUpdatePlan(kvTable.Id, row, uid, token).AddChild(plan)
+	plan = plans.NewUpdatePlan(kvTable.Id, row, exprs, uid, token).AddChild(plan)
 	plan.MemSize = planner.totalMemSize
 	return plan, nil
 }

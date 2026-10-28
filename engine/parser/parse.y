@@ -202,6 +202,15 @@ node ast.Node
     builtinCount
     builtinSum
     builtinAverage
+    builtinArrayAppend
+    builtinArrayPrepend
+    builtinArrayCat
+    builtinArrayRemove
+    builtinArrayReplace
+    builtinCardinality
+    builtinArrayPosition
+    builtinArrayToString
+    builtinStringToArray
 
     cny "CNY"
 
@@ -218,6 +227,7 @@ node ast.Node
 %type <ident>
     FieldAsName
     Identifier
+    ListFuncName
     LikeEscapeOpt
     DataType
     SQLDataType
@@ -282,6 +292,7 @@ node ast.Node
     JoinTable
     ExpressionList
     AggFuncExpr
+    ListFuncExpr
     MathFuncExpr
     TextFuncExpr
     DateFuncExpr
@@ -471,7 +482,7 @@ SetClause:
     Identifier "="  Literal
     {
         columns := []string{$1}
-        values := []*ast.ValueExpr{$3.(*ast.ValueExpr)}
+        values := []ast.ExprNode{$3.(ast.ExprNode)}
         set := &ast.SetClause{
             Columns: columns,
             Values: values,
@@ -482,7 +493,7 @@ SetClause:
     {
         columns := []string{$1}
         value := &ast.ValueExpr{K: sqltypes.KindFloat64, V: -$4.(float64)}
-        values := []*ast.ValueExpr{value}
+        values := []ast.ExprNode{value}
         set := &ast.SetClause{
             Columns: columns,
             Values: values,
@@ -493,7 +504,7 @@ SetClause:
     {
         columns := []string{$1}
         value := &ast.ValueExpr{K: sqltypes.KindFloat64, V: -$4.(int64)}
-        values := []*ast.ValueExpr{value}
+        values := []ast.ExprNode{value}
         set := &ast.SetClause{
             Columns: columns,
             Values: values,
@@ -503,7 +514,7 @@ SetClause:
 |   Identifier "=" '(' List ')'
     {
         columns := []string{$1}
-        values := []*ast.ValueExpr{$4.(*ast.ValueExpr)}
+        values := []ast.ExprNode{$4.(ast.ExprNode)}
         set := &ast.SetClause{
             Columns: columns,
             Values: values,
@@ -513,7 +524,17 @@ SetClause:
 |   Identifier "=" '[' List ']'
     {
         columns := []string{$1}
-        values := []*ast.ValueExpr{$4.(*ast.ValueExpr)}
+        values := []ast.ExprNode{$4.(ast.ExprNode)}
+        set := &ast.SetClause{
+            Columns: columns,
+            Values: values,
+            }
+        $$ = set
+    }
+|   Identifier "=" ListFuncExpr
+    {
+        columns := []string{$1}
+        values := []ast.ExprNode{$3.(ast.ExprNode)}
         set := &ast.SetClause{
             Columns: columns,
             Values: values,
@@ -524,21 +545,28 @@ SetClause:
     {
         set := $1.(*ast.SetClause)
         set.Columns = append(set.Columns, $3)
-        set.Values = append(set.Values, $5.(*ast.ValueExpr))
+        set.Values = append(set.Values, $5.(ast.ExprNode))
         $$ = set
     }
 |   SetClause ',' Identifier "=" '(' List ')'
     {
         set := $1.(*ast.SetClause)
         set.Columns = append(set.Columns, $3)
-        set.Values = append(set.Values, $6.(*ast.ValueExpr))
+        set.Values = append(set.Values, $6.(ast.ExprNode))
         $$ = set
     }
 |   SetClause ',' Identifier "=" '[' List ']'
     {
         set := $1.(*ast.SetClause)
         set.Columns = append(set.Columns, $3)
-        set.Values = append(set.Values, $6.(*ast.ValueExpr))
+        set.Values = append(set.Values, $6.(ast.ExprNode))
+        $$ = set
+    }
+|   SetClause ',' Identifier "=" ListFuncExpr
+    {
+        set := $1.(*ast.SetClause)
+        set.Columns = append(set.Columns, $3)
+        set.Values = append(set.Values, $5.(ast.ExprNode))
         $$ = set
     }
 
@@ -1240,6 +1268,7 @@ BasicExpression:
         $$ = $2.(ast.ExprNode)
     }
 |   AggFuncExpr
+|   ListFuncExpr
 |   MathFuncExpr
 |   TextFuncExpr
 |   DateFuncExpr
@@ -1642,6 +1671,50 @@ AggFuncExpr:
 |   builtinAverage '(' DistinctKwd Expression ')'
     {
         $$ = &ast.AggAvgFuncExpr{Expr:$4.(ast.ExprNode), Distinct:$3.(bool)}
+    }
+
+ListFuncName:
+    builtinArrayAppend
+    {
+        $$ = "ARRAY_APPEND"
+    }
+|   builtinArrayPrepend
+    {
+        $$ = "ARRAY_PREPEND"
+    }
+|   builtinArrayCat
+    {
+        $$ = "ARRAY_CAT"
+    }
+|   builtinArrayRemove
+    {
+        $$ = "ARRAY_REMOVE"
+    }
+|   builtinArrayReplace
+    {
+        $$ = "ARRAY_REPLACE"
+    }
+|   builtinCardinality
+    {
+        $$ = "CARDINALITY"
+    }
+|   builtinArrayPosition
+    {
+        $$ = "ARRAY_POSITION"
+    }
+|   builtinArrayToString
+    {
+        $$ = "ARRAY_TO_STRING"
+    }
+|   builtinStringToArray
+    {
+        $$ = "STRING_TO_ARRAY"
+    }
+
+ListFuncExpr:
+    ListFuncName '(' ExpressionList ')'
+    {
+        $$ = &ast.ListFuncExpr{Name: $1, Args: $3.(*ast.ExprList).List}
     }
 
 DistinctKwd:
