@@ -161,10 +161,12 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 			}
 
 			innerStats = &plans.TableStats{BaseID: baseID, TableID: otherTable.Id, Name: otherTable.Name,
-				RowCount: rowCount, SizePerRow: estimateRowSizeByColumns(otherTable.Columns), SizePerItem: make(map[string]float64)}
+				RowCount: rowCount, SizePerItem: make(map[string]float64)}
 			if stats, err := otherTable.GetTableStats(); err == nil && stats.RowCount > 0 {
 				if !EstimateRowSize {
 					innerStats.SizePerRow = float64(stats.TableSize) / float64(stats.RowCount)
+				} else {
+					innerStats.SizePerRow = estimateRowSizeByColumns(otherTable.Columns)
 				}
 				for indexID, size := range stats.IndexSize {
 					innerStats.SizePerItem[indexID] = float64(size) / float64(stats.RowCount)
@@ -236,16 +238,16 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		}
 
 		autoLinkPlan := plans.AutoLinkPlan{
-			JoinPlan:          joinPlan,
-			DstScanPlan:       dstScanPlan,
-			ColumnKey:         linkInfo.Column.Key,
-			SrcMatchColumnKey: srcMatchColumn.Key,
-			OtherTableID:      otherTable.Id,
-			OtherTableName:    otherTable.Name,
-			DstMatchColumnKey: dstMatchColumn.Key,
-			DisplayColumnKey:  linkInfo.DisplayColumn.Key,
-			DisplayColumnName: linkInfo.DisplayColumn.Name,
-			DisplayColumnKind: linkInfo.DisplayColumn.Kind,
+			JoinPlan:              joinPlan,
+			HashJoinBuildScanPlan: dstScanPlan,
+			ColumnKey:             linkInfo.Column.Key,
+			SrcMatchColumnKey:     srcMatchColumn.Key,
+			OtherTableID:          otherTable.Id,
+			OtherTableName:        otherTable.Name,
+			DstMatchColumnKey:     dstMatchColumn.Key,
+			DisplayColumnKey:      linkInfo.DisplayColumn.Key,
+			DisplayColumnName:     linkInfo.DisplayColumn.Name,
+			DisplayColumnKind:     linkInfo.DisplayColumn.Kind,
 		}
 		node.Cost.OverallCost += joinPlan.Cost.OverallCost
 		*autoLinkPlans = append(*autoLinkPlans, &autoLinkPlan)

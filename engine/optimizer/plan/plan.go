@@ -120,16 +120,16 @@ type TableScanOp struct {
 }
 
 type AutoLinkPlan struct {
-	JoinPlan          *PlanNode
-	DstScanPlan       *PlanNode
-	ColumnKey         string
-	SrcMatchColumnKey string
-	OtherTableID      string
-	OtherTableName    string
-	DstMatchColumnKey string
-	DisplayColumnKey  string
-	DisplayColumnName string
-	DisplayColumnKind sqltypes.Kind
+	JoinPlan              *PlanNode
+	HashJoinBuildScanPlan *PlanNode
+	ColumnKey             string
+	SrcMatchColumnKey     string
+	OtherTableID          string
+	OtherTableName        string
+	DstMatchColumnKey     string
+	DisplayColumnKey      string
+	DisplayColumnName     string
+	DisplayColumnKind     sqltypes.Kind
 }
 
 func NewTableScanPlan(joinIndex int, baseID, tableID, name string,

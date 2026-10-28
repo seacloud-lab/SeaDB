@@ -61,7 +61,6 @@ func (op *LoopJoinOp) SetInput(i int, it utils.Iter[sqltypes.SQLRow]) {
 func (op *LoopJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
 		op.autoLinkProcessor = newAutoLinkBatchProcessor(op.AutoLinks)
-		defer op.autoLinkProcessor.close()
 
 		err := op.initIndexIter()
 		if err != nil {
@@ -129,7 +128,7 @@ func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow, yield func(sqltypes.S
 
 func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any, yield func(sqltypes.SQLRow) bool) (bool, error) {
 	if op.kvIndex.IsPrimaryKey() {
-		rows := make([]*sqltypes.KVRow, 0, vectorizedFetchRows)
+		rows := make([]*sqltypes.KVRow, 0, autoLinkBatchSize)
 		it := op.kvIndex.ScanPrimaryKey(op.rowMeta, []any{v}, false, op.tx)
 		it = utils.Interrupt(it, op.ctx)
 		for row := range it.Range() {
@@ -139,7 +138,7 @@ func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any, yield f
 			}
 
 			rows = append(rows, row)
-			if len(rows) >= vectorizedFetchRows {
+			if len(rows) >= autoLinkBatchSize {
 				if err := op.fillInnerAutoLinks(rows); err != nil {
 					return false, err
 				}
@@ -181,7 +180,7 @@ func (op *LoopJoinOp) scanInnersByValue(outerRow sqltypes.SQLRow, v any, yield f
 			}
 			pkeys = append(pkeys, item.Key)
 
-			if len(pkeys) >= vectorizedFetchRows {
+			if len(pkeys) >= autoLinkBatchSize {
 				stop, err := op.fetchRows(outerRow, pkeys, yield)
 				if err != nil {
 					return false, err
@@ -319,7 +318,7 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow, yield func(sq
 func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any, yield func(sqltypes.SQLRow) bool) (bool, bool, error) {
 	matched := false
 	if op.kvIndex.IsPrimaryKey() {
-		rows := make([]*sqltypes.KVRow, 0, vectorizedFetchRows)
+		rows := make([]*sqltypes.KVRow, 0, autoLinkBatchSize)
 		it := op.kvIndex.ScanPrimaryKey(op.rowMeta, []any{v}, false, op.tx)
 		it = utils.Interrupt(it, op.ctx)
 		for row := range it.Range() {
@@ -328,7 +327,7 @@ func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any,
 				break
 			}
 			rows = append(rows, row)
-			if len(rows) >= vectorizedFetchRows {
+			if len(rows) >= autoLinkBatchSize {
 				if err := op.fillInnerAutoLinks(rows); err != nil {
 					return matched, false, err
 				}
@@ -376,7 +375,7 @@ func (op *LoopJoinOp) scanLeftJoinInnersByValue(outerRow sqltypes.SQLRow, v any,
 			}
 			pkeys = append(pkeys, item.Key)
 
-			if len(pkeys) >= vectorizedFetchRows {
+			if len(pkeys) >= autoLinkBatchSize {
 				n, stop, err := op.fetchLeftJoinRows(outerRow, pkeys, yield)
 				if err != nil {
 					return matched, false, err

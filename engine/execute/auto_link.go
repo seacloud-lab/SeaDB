@@ -3,10 +3,8 @@ package execute
 import (
 	"context"
 	"fmt"
-	"runtime/debug"
 	"sync"
 
-	"github.com/seafileltd/sea-db/cmd/common/worker_pool"
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
@@ -19,21 +17,21 @@ const autoLinkBatchSize = plan.AutoLinkBatchSize
 // AutoLinkOperator holds physical operators constructed during query planning.
 // Execution only binds batch inputs and refreshes per-batch operator state.
 type AutoLinkOperator struct {
-	Plan          *plan.AutoLinkPlan
-	joinOp        Operator
-	scanOp        Operator
-	dstColumnKeys []string
-	tx            kv.Txn
-	scanItem      *autoLinkItem
+	Plan   *plan.AutoLinkPlan
+	joinOp Operator
+	// hashJoinScanOp reads the target rows used to build a hash table; nil for Loop Join.
+	hashJoinScanOp Operator
+	// hashJoinBuildRows caches target rows across batches and links to the same table.
+	hashJoinBuildRows *autoLinkHashJoinBuildRows
+	tx                kv.Txn
 }
 
-func NewAutoLinkOperator(autoLinkPlan *plan.AutoLinkPlan, joinOp, scanOp Operator, dstColumnKeys []string, tx kv.Txn) *AutoLinkOperator {
+func NewAutoLinkOperator(autoLinkPlan *plan.AutoLinkPlan, joinOp, hashJoinScanOp Operator, tx kv.Txn) *AutoLinkOperator {
 	return &AutoLinkOperator{
-		Plan:          autoLinkPlan,
-		joinOp:        joinOp,
-		scanOp:        scanOp,
-		dstColumnKeys: dstColumnKeys,
-		tx:            tx,
+		Plan:           autoLinkPlan,
+		joinOp:         joinOp,
+		hashJoinScanOp: hashJoinScanOp,
+		tx:             tx,
 	}
 }
 
@@ -44,71 +42,47 @@ func (op *AutoLinkOperator) bindNewContext(ctx context.Context) {
 	case *HashJoinOp:
 		joinOp.ctx, joinOp.tx = ctx, op.tx
 	}
-	if scanOp, ok := op.scanOp.(*TableScanOp); ok {
-		scanOp.ctx, scanOp.tx = ctx, op.tx
+	if hashJoinScanOp, ok := op.hashJoinScanOp.(*TableScanOp); ok {
+		hashJoinScanOp.ctx, hashJoinScanOp.tx = ctx, op.tx
 	}
 }
 
-type autoLinkTask struct {
-	run func()
-}
-
 type autoLinkBatchProcessor struct {
-	operators             []*AutoLinkOperator
-	sourceMatchColumnKeys []string
-	pool                  *worker_pool.WorkerPool
-	concurrency           int
+	operators []*AutoLinkOperator
 }
 
 func newAutoLinkBatchProcessor(operators []*AutoLinkOperator) *autoLinkBatchProcessor {
 	processor := &autoLinkBatchProcessor{
-		operators:   operators,
-		concurrency: min(3, len(operators)),
+		operators: operators,
 	}
-	matchColumns := make(map[string]struct{}, len(operators))
-	scanItems := make(map[string]*autoLinkItem)
+	buildRowsByTable := make(map[string]*autoLinkHashJoinBuildRows)
 
 	for _, op := range operators {
-		// Keep reads on the same transaction when tx is not nil.
-		if op.tx != nil {
-			processor.concurrency = 1
-		}
-		columnKey := op.Plan.SrcMatchColumnKey
-		if _, exists := matchColumns[columnKey]; !exists {
-			matchColumns[columnKey] = struct{}{}
-			processor.sourceMatchColumnKeys = append(processor.sourceMatchColumnKeys, columnKey)
-		}
-		if op.scanItem != nil {
-			scanItems[op.Plan.OtherTableID] = op.scanItem
-		}
-	}
-	for _, op := range operators {
-		if op.scanOp == nil {
+		if op.hashJoinScanOp == nil {
 			continue
 		}
-		scanItem := scanItems[op.Plan.OtherTableID]
-		if scanItem == nil {
-			scanItem = &autoLinkItem{keys: op.dstColumnKeys}
-			scanItems[op.Plan.OtherTableID] = scanItem
+
+		buildRows := op.hashJoinBuildRows
+		if buildRows == nil {
+			buildRows = buildRowsByTable[op.Plan.OtherTableID]
+			if buildRows == nil {
+				buildRows = &autoLinkHashJoinBuildRows{}
+			}
 		}
-		op.scanItem = scanItem
+
+		buildRowsByTable[op.Plan.OtherTableID] = buildRows
+		op.hashJoinBuildRows = buildRows
 	}
 
 	return processor
 }
 
-func (processor *autoLinkBatchProcessor) close() {
-	if processor.pool != nil {
-		processor.pool.Shutdown()
-		processor.pool = nil
-	}
-}
-
-type autoLinkItem struct {
+// autoLinkHashJoinBuildRows loads and retains shared rows once.
+// Serial joins populate reused column caches lazily when reading these rows.
+type autoLinkHashJoinBuildRows struct {
 	once sync.Once
 	rows []sqltypes.SQLRow
 	err  error
-	keys []string
 }
 
 func autoLinkOutput(ctx context.Context, autoLinkOperators []*AutoLinkOperator,
@@ -116,7 +90,6 @@ func autoLinkOutput(ctx context.Context, autoLinkOperators []*AutoLinkOperator,
 	satisfy func(sqltypes.SQLRow) bool) utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
 		processor := newAutoLinkBatchProcessor(autoLinkOperators)
-		defer processor.close()
 
 		batchRows := make([]sqltypes.SQLRow, 0, autoLinkBatchSize)
 
@@ -168,80 +141,13 @@ func (processor *autoLinkBatchProcessor) fillAutoLinks(ctx context.Context, rows
 		return nil
 	}
 
-	// The checker registers source matching columns as reused columns. Populate
-	// their cache slots on this goroutine before publishing rows to workers;
-	// tasks can then share the original rows without lazy cache writes or copies.
-	for _, row := range rows {
-		for _, columnKey := range processor.sourceMatchColumnKeys {
-			row.Get(columnKey)
-		}
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	if processor.pool == nil {
-		processor.pool = worker_pool.NewWorkerPool(processor.concurrency, func(_ context.Context, task worker_pool.Task) error {
-			task.(autoLinkTask).run()
-			return nil
-		}, nil)
-	}
-
-	type result struct {
-		index  int
-		values []*sqltypes.SQLSlice
-		err    error
-	}
-
-	results := make(chan result, len(autoLinkOperators))
-
-	submit := func(i int) {
-		autoLinkOperator := autoLinkOperators[i]
-		task := autoLinkTask{run: func() {
-			taskResult := result{index: i}
-			defer func() {
-				if err := recover(); err != nil {
-					taskResult.err = fmt.Errorf("auto-link task panicked: %v\n%s", err, debug.Stack())
-				}
-				if taskResult.err != nil {
-					cancel()
-				}
-				results <- taskResult
-			}()
-			taskResult.values, taskResult.err = executeAutoLink(ctx, autoLinkOperator, rows)
-		}}
-
-		if err := processor.pool.Enqueue(task); err != nil {
-			cancel()
-			results <- result{
-				index: i,
-				err:   err,
-			}
-		}
-	}
-
 	values := make([][]*sqltypes.SQLSlice, len(autoLinkOperators))
-	// Keep only a bounded window in flight rather than filling the pool's
-	// fixed-size queue with every auto-link column of a wide table.
-	next := 0
-	for next < processor.concurrency {
-		submit(next)
-		next++
-	}
-
-	var err error
-	for range autoLinkOperators {
-		result := <-results
-		if result.err != nil && err == nil {
-			err = result.err
+	for i, operator := range autoLinkOperators {
+		result, err := executeAutoLink(ctx, operator, rows)
+		if err != nil {
+			return err
 		}
-		values[result.index] = result.values
-		if next < len(autoLinkOperators) {
-			submit(next)
-			next++
-		}
-	}
-	if err != nil {
-		return err
+		values[i] = result
 	}
 
 	for i, autoLinkOperator := range autoLinkOperators {
@@ -271,16 +177,11 @@ func executeAutoLink(ctx context.Context, autoLinkOperator *AutoLinkOperator, ro
 	joinOp := autoLinkOperator.joinOp
 	joinOp.SetInput(0, input)
 
-	if autoLinkOperator.scanOp != nil {
-		sharedItem := autoLinkOperator.scanItem
+	if autoLinkOperator.hashJoinScanOp != nil {
+		sharedItem := autoLinkOperator.hashJoinBuildRows
 		sharedItem.once.Do(func() {
-			it := autoLinkOperator.scanOp.Output()
+			it := autoLinkOperator.hashJoinScanOp.Output()
 			for row := range it.Range() {
-				// The scan registers these columns as reused columns. Initialize
-				// their cache slots once before sharing the original row with joins.
-				for _, key := range sharedItem.keys {
-					row.Get(key)
-				}
 				sharedItem.rows = append(sharedItem.rows, row)
 			}
 			sharedItem.err = it.Error()

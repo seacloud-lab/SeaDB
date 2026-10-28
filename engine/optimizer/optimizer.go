@@ -243,15 +243,15 @@ func buildAutoLinkOps(qc *queryContext, autoLinkPlans []*plans.AutoLinkPlan, bas
 			joinOp = execute.NewHashJoinOp(joinPlan, qc.ctx, base, tx)
 		}
 
-		var scanOp execute.Operator
-		if autoLinkPlan.DstScanPlan != nil {
-			// Hash joins on the same table share scanned rows. Cache the union of
-			// referenced columns before exposing the rows to concurrent readers.
+		var hashJoinScanOp execute.Operator
+		if autoLinkPlan.HashJoinBuildScanPlan != nil {
+			// Hash joins on the same table share scanned rows. Register the union
+			// of referenced columns for lazy cache reuse by serial readers.
 			keysMap := make(map[string]struct{})
 			keysMap["_pk"] = struct{}{}
 
 			for _, otherPlan := range autoLinkPlans {
-				if otherPlan.OtherTableID == autoLinkPlan.OtherTableID && otherPlan.DstScanPlan != nil {
+				if otherPlan.OtherTableID == autoLinkPlan.OtherTableID && otherPlan.HashJoinBuildScanPlan != nil {
 					keysMap[otherPlan.DstMatchColumnKey] = struct{}{}
 					keysMap[otherPlan.DisplayColumnKey] = struct{}{}
 				}
@@ -265,9 +265,9 @@ func buildAutoLinkOps(qc *queryContext, autoLinkPlans []*plans.AutoLinkPlan, bas
 				}
 			}
 			queryColumns = sqltypes.NewQueryColumns(keys, nil, reusedColumnIndex)
-			scanOp = execute.NewTableScanOp(autoLinkPlan.DstScanPlan.Op.(*plans.TableScanOp), qc.ctx, base, queryColumns, tx)
+			hashJoinScanOp = execute.NewTableScanOp(autoLinkPlan.HashJoinBuildScanPlan.Op.(*plans.TableScanOp), qc.ctx, base, queryColumns, tx)
 		}
-		ops = append(ops, execute.NewAutoLinkOperator(autoLinkPlan, joinOp, scanOp, queryColumns.RefColumns, tx))
+		ops = append(ops, execute.NewAutoLinkOperator(autoLinkPlan, joinOp, hashJoinScanOp, tx))
 	}
 	return ops
 }
