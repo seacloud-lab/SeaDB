@@ -137,13 +137,13 @@ func (op *SelectOp) cast(value any, p *plan.Projection) []byte {
 			if x.Elements == nil {
 				value = []interface{}{}
 			} else {
-				rowIds := make([]interface{}, 0)
+				rowPKs := make([]interface{}, 0)
 				for _, link := range x.Elements {
 					if lnkRow, ok := link.(*sqltypes.LinkedRow); ok {
-						rowIds = append(rowIds, lnkRow.RowID)
+						rowPKs = append(rowPKs, lnkRow.PrimaryKey)
 					}
 				}
-				value = rowIds
+				value = rowPKs
 			}
 		}
 	}

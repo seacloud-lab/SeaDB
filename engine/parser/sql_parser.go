@@ -289,11 +289,12 @@ var tokenMap = map[string]int{
 }
 
 var aggFuncTokenMap = map[string]int{
-	"MAX":   builtinMax,
-	"MIN":   builtinMin,
-	"COUNT": builtinCount,
-	"SUM":   builtinSum,
-	"AVG":   builtinAverage,
+	"MAX":      builtinMax,
+	"MIN":      builtinMin,
+	"COUNT":    builtinCount,
+	"SUM":      builtinSum,
+	"AVG":      builtinAverage,
+	"LIST_AGG": builtinListAgg,
 }
 
 var listFuncTokenMap = map[string]int{

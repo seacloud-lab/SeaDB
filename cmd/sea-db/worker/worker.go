@@ -3,7 +3,7 @@ package worker
 import (
 	"errors"
 
-	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
+	"github.com/seafileltd/sea-db/cmd/common/worker_pool"
 )
 
 var (

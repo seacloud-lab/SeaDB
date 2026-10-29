@@ -20,7 +20,8 @@ var (
 	BufferCost    float64
 	HashGroupCost float64
 
-	ErrExecCostExceeded = errors.New("execution cost exceeded")
+	ErrExecCostExceeded       = errors.New("execution cost exceeded")
+	ErrHashJoinMemoryExceeded = errors.New("hash join memory limit exceeded")
 
 	// When the table is small, FoundationDB may estimate the table size randomly(tableSize = 0 or tableSize != 0), which can lead to different execution plans being chosen in the ci environment.
 	// Therefore, in the ci environment, EstimateRowSize is set to true so that the row size is estimated only based on columns.
@@ -107,8 +108,156 @@ func (planner *SelectPlanner) buildSelectPlan(stmt *ast.SelectStmt) (*plans.Plan
 		hjMemTracker.Release(planner.totalMemSize)
 		return nil, err
 	}
+	if err := planner.buildAutoLinkPlans(plan); err != nil {
+		hjMemTracker.Release(planner.totalMemSize)
+		return nil, fmt.Errorf("failed to build auto-link plans: %w", err)
+	}
+	plan.MemSize = planner.totalMemSize
 
 	return plan, nil
+}
+
+// buildAutoLinkPlans attaches prepared subplans to source scans and loop-join
+// inner tables. Each subplan consumes at most one batch of outer rows,
+// so its cost does not include scanning the source table again.
+func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
+	for _, child := range node.Children {
+		overallCost := child.Cost.OverallCost
+		if err := planner.buildAutoLinkPlans(child); err != nil {
+			return err
+		}
+		node.Cost.OverallCost = node.Cost.OverallCost + child.Cost.OverallCost - overallCost
+	}
+
+	var baseID, tableName string
+	var autoLinkPlans *[]*plans.AutoLinkPlan
+	// Scan results are shared by links on the same target within this operator;
+	// each link still owns its own hash table.
+	sharedScanMemory := make(map[string]bool)
+
+	switch x := node.Op.(type) {
+	case *plans.TableScanOp:
+		baseID, tableName, autoLinkPlans = x.BaseID, x.TableName, &x.AutoLinks
+	case *plans.IndexScanOp:
+		baseID, tableName, autoLinkPlans = x.BaseID, x.TableName, &x.AutoLinks
+	case *plans.LoopJoinOp:
+		baseID, tableName, autoLinkPlans = x.InnerBaseID, x.InnerTableName, &x.AutoLinks
+	default:
+		return nil
+	}
+
+	uniqueScanPlans := make(map[string]*plans.PlanNode)
+
+	for _, linkInfo := range planner.qc.autoLinks[MakeTableKey(baseID, tableName)] {
+		table, otherTable := linkInfo.Table, linkInfo.OtherTable
+		srcMatchColumn, dstMatchColumn := linkInfo.SrcMatchColumn, linkInfo.DstMatchColumn
+
+		innerStatsKey := MakeTableKey(baseID, otherTable.Id)
+		innerStats := planner.tableStats[innerStatsKey]
+		if innerStats == nil {
+			rowCount, err := otherTable.RowCount()
+			if err != nil {
+				return err
+			}
+
+			innerStats = &plans.TableStats{BaseID: baseID, TableID: otherTable.Id, Name: otherTable.Name,
+				RowCount: rowCount, SizePerItem: make(map[string]float64)}
+			if stats, err := otherTable.GetTableStats(); err == nil && stats.RowCount > 0 {
+				if !EstimateRowSize {
+					innerStats.SizePerRow = float64(stats.TableSize) / float64(stats.RowCount)
+				} else {
+					innerStats.SizePerRow = estimateRowSizeByColumns(otherTable.Columns)
+				}
+				for indexID, size := range stats.IndexSize {
+					innerStats.SizePerItem[indexID] = float64(size) / float64(stats.RowCount)
+				}
+			}
+			planner.tableStats[innerStatsKey] = innerStats
+		}
+
+		outerStats := planner.tableStats[MakeTableKey(baseID, table.Id)]
+		outputRows := min(float64(plans.AutoLinkBatchSize), float64(outerStats.RowCount), node.Cost.OutputRows)
+		outerInputPlan := plans.NewResultPlan()
+		outerInputPlan.Cost.OutputRows = outputRows
+
+		joinCondition := &JoinCondition{Base1ID: baseID, Table1ID: table.Id, Column1Key: srcMatchColumn.Key,
+			Base2ID: baseID, Table2ID: otherTable.Id, Column2Key: dstMatchColumn.Key}
+		dstScanPlan := plans.NewTableScanPlan(1, baseID, otherTable.Id, otherTable.Name, nil)
+		dstScanPlan.Cost = plans.PlanCost{OverallCost: costTableScan(innerStats), OutputRows: float64(innerStats.RowCount), SizePerRow: innerStats.SizePerRow}
+
+		// build hash join plan for auto-link.
+		joinPlan := plans.NewHashJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
+			baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, nil, ast.LeftJoin, nil, plans.JoinOpEqual)
+		joinPlan.Cost.StartUpCost = dstScanPlan.Cost.OverallCost + costHash(float64(innerStats.RowCount))
+		joinPlan.Cost.OverallCost = joinPlan.Cost.StartUpCost + costHash(outputRows)
+		joinPlan.Cost.OutputRows = outputRows
+
+		// build loop join plan for auto-link.
+		var cheapestLoopPlan *plans.PlanNode
+		for _, index := range otherTable.GetIndexes(bm.IndexMatchExact, dstMatchColumn.Key) {
+			loopJoinPlan := plans.NewLoopJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
+				baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, index.Id, nil, nil, ast.LeftJoin, nil, plans.JoinOpEqual)
+			loopJoinPlan.Cost.OverallCost = costLoopJoins(planner.qc, outerInputPlan, index.Id, index.IsPrimaryKey(), joinCondition, planner.tableStats)
+			loopJoinPlan.Cost.StartUpCost = loopJoinPlan.Cost.OverallCost
+			loopJoinPlan.Cost.OutputRows = outputRows
+			if cheapestLoopPlan == nil || loopJoinPlan.Cost.OverallCost < cheapestLoopPlan.Cost.OverallCost {
+				cheapestLoopPlan = loopJoinPlan
+			}
+			if loopJoinPlan.Cost.OverallCost < joinPlan.Cost.OverallCost {
+				joinPlan = loopJoinPlan
+			}
+		}
+		if _, usesHash := joinPlan.Op.(*plans.HashJoinOp); usesHash {
+			// Retained KV rows include raw bytes and decoded/cache storage. Use
+			// the same conservative factor as ordinary hash joins, plus row refs.
+			cacheBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2)
+			hashBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2)
+			reservedBytes := hashBytes
+			if !sharedScanMemory[otherTable.Id] {
+				reservedBytes += cacheBytes
+			}
+
+			if hjMemTracker.CheckExceed(reservedBytes) {
+				if cheapestLoopPlan == nil {
+					return ErrHashJoinMemoryExceeded
+				}
+				joinPlan = cheapestLoopPlan
+			} else {
+				hjMemTracker.Consume(reservedBytes)
+				planner.totalMemSize += reservedBytes
+				joinPlan.MemSize = hashBytes
+				sharedScanMemory[otherTable.Id] = true
+			}
+		}
+		if _, ok := joinPlan.Op.(*plans.HashJoinOp); !ok {
+			dstScanPlan = nil
+		}
+
+		if dstScanPlan != nil {
+			uniqueScanPlans[otherTable.Id] = dstScanPlan
+		}
+
+		autoLinkPlan := plans.AutoLinkPlan{
+			JoinPlan:              joinPlan,
+			HashJoinBuildScanPlan: dstScanPlan,
+			ColumnKey:             linkInfo.Column.Key,
+			SrcMatchColumnKey:     srcMatchColumn.Key,
+			OtherTableID:          otherTable.Id,
+			OtherTableName:        otherTable.Name,
+			DstMatchColumnKey:     dstMatchColumn.Key,
+			DisplayColumnKey:      linkInfo.DisplayColumn.Key,
+			DisplayColumnName:     linkInfo.DisplayColumn.Name,
+			DisplayColumnKind:     linkInfo.DisplayColumn.Kind,
+		}
+		node.Cost.OverallCost += joinPlan.Cost.OverallCost
+		*autoLinkPlans = append(*autoLinkPlans, &autoLinkPlan)
+	}
+
+	for _, scanPlan := range uniqueScanPlans {
+		node.Cost.OverallCost += scanPlan.Cost.OverallCost
+	}
+
+	return nil
 }
 
 func (planner *SelectPlanner) buildJoinPlans() error {

@@ -20,6 +20,7 @@ type BaseMetadata struct {
 
 // TableMetadata describes one table before its exported rows are read.
 type TableMetadata struct {
+	ID                string             `json:"id"`
 	Name              string             `json:"name"`
 	TemplateTableName string             `json:"template_table_name"`
 	Columns           []*sqltypes.Column `json:"columns"`

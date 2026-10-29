@@ -181,17 +181,23 @@ func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx kv.Txn) *execu
 		kvBase := qc.bases.KV[x.BaseID]
 		key := MakeTableKey(x.BaseID, x.TableName)
 		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key])
-		execNode.Op = execute.NewTableScanOp(x, qc.ctx, kvBase, queryColumns, tx)
+		scanOp := execute.NewTableScanOp(x, qc.ctx, kvBase, queryColumns, tx)
+		scanOp.AutoLinks = buildAutoLinkOps(qc, x.AutoLinks, kvBase, tx)
+		execNode.Op = scanOp
 	case *plans.IndexScanOp:
 		kvBase := qc.bases.KV[x.BaseID]
 		key := MakeTableKey(x.BaseID, x.TableName)
 		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key])
-		execNode.Op = execute.NewIndexScanOp(x, qc.ctx, kvBase, queryColumns, tx)
+		scanOp := execute.NewIndexScanOp(x, qc.ctx, kvBase, queryColumns, tx)
+		scanOp.AutoLinks = buildAutoLinkOps(qc, x.AutoLinks, kvBase, tx)
+		execNode.Op = scanOp
 	case *plans.LoopJoinOp:
 		kvBase := qc.bases.KV[x.InnerBaseID]
 		key := MakeTableKey(x.InnerBaseID, x.InnerTableName)
 		queryColumns := sqltypes.NewQueryColumns(qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key])
-		execNode.Op = execute.NewLoopJoinOp(x, qc.ctx, kvBase, queryColumns, tx)
+		join := execute.NewLoopJoinOp(x, qc.ctx, kvBase, queryColumns, tx)
+		join.AutoLinks = buildAutoLinkOps(qc, x.AutoLinks, kvBase, tx)
+		execNode.Op = join
 	case *plans.MergeJoinOp:
 		execNode.Op = execute.NewMergeJoinOp(x, qc.ctx)
 	case *plans.HashJoinOp:
@@ -222,4 +228,46 @@ func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx kv.Txn) *execu
 	}
 
 	return execNode
+}
+
+func buildAutoLinkOps(qc *queryContext, autoLinkPlans []*plans.AutoLinkPlan, base *bm.Base, tx kv.Txn) []*execute.AutoLinkOperator {
+	ops := make([]*execute.AutoLinkOperator, 0, len(autoLinkPlans))
+
+	for _, autoLinkPlan := range autoLinkPlans {
+		queryColumns := sqltypes.NewQueryColumns([]string{autoLinkPlan.DstMatchColumnKey, autoLinkPlan.DisplayColumnKey, "_pk"}, nil, nil)
+		var joinOp execute.Operator
+		switch joinPlan := autoLinkPlan.JoinPlan.Op.(type) {
+		case *plans.LoopJoinOp:
+			joinOp = execute.NewLoopJoinOp(joinPlan, qc.ctx, base, queryColumns, tx)
+		case *plans.HashJoinOp:
+			joinOp = execute.NewHashJoinOp(joinPlan, qc.ctx, base, tx)
+		}
+
+		var hashJoinScanOp execute.Operator
+		if autoLinkPlan.HashJoinBuildScanPlan != nil {
+			// Hash joins on the same table share scanned rows. Register the union
+			// of referenced columns for lazy cache reuse by serial readers.
+			keysMap := make(map[string]struct{})
+			keysMap["_pk"] = struct{}{}
+
+			for _, otherPlan := range autoLinkPlans {
+				if otherPlan.OtherTableID == autoLinkPlan.OtherTableID && otherPlan.HashJoinBuildScanPlan != nil {
+					keysMap[otherPlan.DstMatchColumnKey] = struct{}{}
+					keysMap[otherPlan.DisplayColumnKey] = struct{}{}
+				}
+			}
+			keys := make([]string, 0, len(keysMap))
+			reusedColumnIndex := make(map[string]int, len(keysMap))
+			for key := range keysMap {
+				keys = append(keys, key)
+				if key != "_pk" {
+					reusedColumnIndex[key] = len(reusedColumnIndex)
+				}
+			}
+			queryColumns = sqltypes.NewQueryColumns(keys, nil, reusedColumnIndex)
+			hashJoinScanOp = execute.NewTableScanOp(autoLinkPlan.HashJoinBuildScanPlan.Op.(*plans.TableScanOp), qc.ctx, base, queryColumns, tx)
+		}
+		ops = append(ops, execute.NewAutoLinkOperator(autoLinkPlan, joinOp, hashJoinScanOp, tx))
+	}
+	return ops
 }

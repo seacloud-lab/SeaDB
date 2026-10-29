@@ -8,9 +8,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/storage/basemanager"
-	"github.com/seafileltd/sea-db/utils"
 )
 
 var (
@@ -52,7 +52,17 @@ func (h promHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+		token := r.Header.Get("Authorization")
+		user, err := auth.Verify(r.Context(), token, "", false)
+		if err != nil {
+			w.WriteHeader(http.StatusForbidden)
+			if auth.IsInvalidAPIKey(err) {
+				w.Write([]byte(`{"error_message":"invalid api key"}`))
+				return
+			}
+			w.Write([]byte(`{"error_message":"permission denied"}`))
+			return
+		}
 		if !user.IsDBAdmin {
 			w.WriteHeader(http.StatusForbidden)
 			w.Write([]byte("{\"error_message\": \"permission denied.\"}"))

@@ -19,6 +19,9 @@ var (
 
 // CreateColumn creates a new column named columnname in table.
 func (table *Table) CreateColumn(columnName, columnType string, columnData map[string]any) (string, error) {
+	if columnType == "auto-link" && table.Base.IsTemplate() {
+		return "", ErrAutoLinkInTemplate
+	}
 	if table.IsBoundTable() {
 		return "", ErrMetadataManagedByTemplate
 	}
@@ -55,7 +58,12 @@ func (table *Table) CreateColumn(columnName, columnType string, columnData map[s
 	column.Data = columnData
 
 	column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
-	column.FillColumnKind()
+	column.FillColumnKind(nil)
+	if column.Type == "auto-link" {
+		if _, err := t.ResolveAutoLink(column); err != nil {
+			return "", err
+		}
+	}
 	t.Columns = append(t.Columns, column)
 
 	if _, ok := t.ColumnsByKey[column.Key]; ok {
@@ -205,12 +213,19 @@ func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, up
 	}
 
 	if updatedColumnData != nil {
-		columnData, ok := column.Data.(map[string]any)
+		tmpCol := column.Copy()
+		columnData, ok := tmpCol.Data.(map[string]any)
 		if !ok {
 			columnData = make(map[string]any)
 		}
 		for key, value := range updatedColumnData {
 			columnData[key] = value
+		}
+		tmpCol.Data = columnData
+		if tmpCol.Type == "auto-link" {
+			if _, err := t.ResolveAutoLink(tmpCol); err != nil {
+				return err
+			}
 		}
 		column.Data = columnData
 
@@ -467,6 +482,10 @@ func (table *Table) CopyColumn(srcColumnName, dstColumnName string) (string, err
 		return "", fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
 
+	if t.ColumnsByKey[srcColumnKey].Type == "auto-link" {
+		return dstColumnKey, nil
+	}
+
 	rtx, err := t.Base.NewReadTx()
 	if err != nil {
 		return "", fmt.Errorf("failed to start read tx: %w", err)
@@ -540,7 +559,7 @@ func (table *Table) copyColumn(srcColumnName, dstColumnName string) (string, str
 	column.Data = srcColumn.Data
 
 	column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
-	column.FillColumnKind()
+	column.FillColumnKind(nil)
 	t.Columns = append(t.Columns, column)
 
 	if _, ok := t.ColumnsByKey[column.Key]; ok {

@@ -810,8 +810,12 @@ func SetBase(uuid string, jsonData []byte) error {
 		return fmt.Errorf("failed to import from dtable: %w", err)
 	}
 
-	for i := range db.Tables {
-		dt := db.Tables[i]
+	// Create all tables and stored columns before resolving cross-table auto-link
+	// columns, including forward references and links in both directions.
+	tables := make([]*Table, len(db.Tables))
+	tableIDs := make(map[string]string, len(db.Tables))
+	autoLinkColumns := make([][]*sqltypes.Column, len(db.Tables))
+	for i, dt := range db.Tables {
 		tableId, err := base.CreateTable(dt.Name)
 		if err != nil {
 			return fmt.Errorf("failed to create table %s: %w", dt.Name, err)
@@ -820,12 +824,22 @@ func SetBase(uuid string, jsonData []byte) error {
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", tableId, err)
 		}
+		tables[i] = table
+		if dt.ID != "" {
+			tableIDs[dt.ID] = tableId
+		}
+		storedColumns := make([]*sqltypes.Column, 0, len(dt.Columns))
 		for _, col := range dt.Columns {
 			if len(col.Key) != 4 {
 				col.Key = utils.Generator4LengthId(nil)
 			}
+			if col.Type == "auto-link" {
+				autoLinkColumns[i] = append(autoLinkColumns[i], col)
+			} else {
+				storedColumns = append(storedColumns, col)
+			}
 		}
-		err = table.AddColumns(dt.Columns, false)
+		err = table.AddColumns(storedColumns, false)
 		if err != nil {
 			return fmt.Errorf("failed to add columns: %w", err)
 		}
@@ -834,8 +848,24 @@ func SetBase(uuid string, jsonData []byte) error {
 		if err != nil {
 			return err
 		}
+	}
 
-		rows, err := convertRows(table, dt.Rows, true)
+	for i, table := range tables {
+		if len(autoLinkColumns[i]) > 0 {
+			for _, column := range autoLinkColumns[i] {
+				if targetID, ok := tableIDs[column.DataString("other_table_id")]; ok {
+					column.Data.(map[string]any)["other_table_id"] = targetID
+				}
+			}
+			if err := table.AddColumns(autoLinkColumns[i], false); err != nil {
+				return fmt.Errorf("failed to add auto-link columns: %w", err)
+			}
+			if err := table.SaveMetadata(false); err != nil {
+				return err
+			}
+		}
+
+		rows, err := convertRows(table, db.Tables[i].Rows, true)
 		if err != nil {
 			return fmt.Errorf("failed to convert rows: %w", err)
 		}

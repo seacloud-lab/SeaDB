@@ -202,6 +202,7 @@ node ast.Node
     builtinCount
     builtinSum
     builtinAverage
+    builtinListAgg
     builtinArrayAppend
     builtinArrayPrepend
     builtinArrayCat
@@ -1644,6 +1645,11 @@ FinancialExpr:
     }
 
 AggFuncExpr:
+    builtinListAgg '(' Expression ')'
+    {
+        $$ = &ast.AggListFuncExpr{Expr:$3.(ast.ExprNode)}
+    }
+|
     builtinMax '(' DistinctKwd Expression ')'
     {
         $$ = &ast.AggMaxFuncExpr{Expr:$4.(ast.ExprNode), Distinct: $3.(bool)}

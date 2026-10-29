@@ -77,6 +77,8 @@ type queryContext struct {
 	skipLimit bool
 
 	planCacheItem PlanCacheItem
+
+	autoLinks map[string][]*bm.AutoLinkInfo
 }
 
 // JoinCondition stores conditions like "table1.column1 = table2.column2" or "table1.column1 in table2.list_column"
@@ -265,6 +267,10 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{
 
 	err = extractRefColumns(qc, stmt)
 	if err != nil {
+		return err
+	}
+
+	if err := prepareAutoLinks(qc, user); err != nil {
 		return err
 	}
 
@@ -511,7 +517,11 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 	qc.tableJoinIndex[MakeTableKey(baseID, table.Id)] = *joinIndex
 	(*joinIndex)++
 
-	qc.tblCols[MakeTableKey(baseID, name)] = table.ColumnsByName
+	columns, err := resolveAutoLinkColumnKinds(table)
+	if err != nil {
+		return err
+	}
+	qc.tblCols[MakeTableKey(baseID, name)] = columns
 	if ref.AsName != "" {
 		qc.tblRefs[ref.AsName] = &ast.TableNameRef{
 			BaseID: baseID, ID: table.Id, Name: table.Name,
@@ -523,6 +533,28 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 	}
 
 	return nil
+}
+
+// Resolve display types on query-owned copies before expression type checking.
+func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
+	columns := make(sqltypes.Columns, len(table.ColumnsByName))
+	for name, column := range table.ColumnsByName {
+		columns[name] = column
+		if column.Type != "auto-link" {
+			continue
+		}
+
+		linkInfo, err := table.ResolveAutoLink(column)
+		if err != nil {
+			return nil, err
+		}
+
+		copyColumn := column.Copy()
+		copyColumn.FillColumnKind(linkInfo.DisplayColumn)
+		columns[name] = copyColumn
+	}
+
+	return columns, nil
 }
 
 func tableInBase(name string, bases *Bases) (string, error) {
@@ -1165,7 +1197,7 @@ func extractRefColumnsFromExpr(qc *queryContext, tcs map[TableColumn]int, node a
 		case *ast.IsNullExpr:
 			// RefColumns is only used to determine which columns need to be cached and which chunks need to be loaded.
 			// Columns that are referenced solely by ast.IsNullExpr do not need to have their values fetched or stored, and therefore do not need to be added to RefColumns.
-			if _, ok := expr.Expr.(*ast.ColumnNameExpr); ok {
+			if column, ok := expr.Expr.(*ast.ColumnNameExpr); ok && column.Type != "auto-link" {
 				return false
 			}
 		}
@@ -1362,6 +1394,66 @@ func traverseJoinTables(qc *queryContext, baseID, tableName string, exploredTabl
 	}
 }
 
+func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
+	qc.autoLinks = make(map[string][]*bm.AutoLinkInfo)
+
+	for _, ref := range qc.tblRefs {
+		key := MakeTableKey(ref.BaseID, ref.Name)
+		if _, prepared := qc.autoLinks[key]; prepared {
+			continue
+		}
+
+		qc.autoLinks[key] = nil
+
+		base := qc.bases.KV[ref.BaseID]
+		table, err := base.GetTableByID(ref.ID, false, qc.tx)
+		if err != nil {
+			return err
+		}
+
+		for _, columnKey := range qc.RefColumns[key] {
+			column := table.ColumnsByKey[columnKey]
+			if column == nil || column.Type != "auto-link" {
+				continue
+			}
+
+			autoLinkInfo, err := table.ResolveAutoLink(column)
+			if err != nil {
+				return err
+			}
+
+			if user != nil && !user.CanReadTableData(autoLinkInfo.OtherTable.Name) {
+				return ErrTablePermissionDenied
+			}
+
+			qc.autoLinks[key] = append(qc.autoLinks[key], autoLinkInfo)
+			// Matching keys are read by independent auto-link tasks, potentially
+			// more than once even when they occur only once in the outer SQL.
+			if qc.ReusedColumns[key] == nil {
+				qc.ReusedColumns[key] = make(map[string]int)
+			}
+			matchColumnKey := autoLinkInfo.SrcMatchColumn.Key
+			if _, exists := qc.ReusedColumns[key][matchColumnKey]; !exists {
+				qc.ReusedColumns[key][matchColumnKey] = len(qc.ReusedColumns[key])
+			}
+
+			refColumns := qc.RefColumns[key]
+			found := false
+			for _, key := range refColumns {
+				if key == autoLinkInfo.SrcMatchColumn.Key {
+					found = true
+					break
+				}
+			}
+			if !found {
+				qc.RefColumns[key] = append(qc.RefColumns[key], autoLinkInfo.SrcMatchColumn.Key)
+			}
+		}
+	}
+
+	return nil
+}
+
 func checkInsertStmt(qc *queryContext, stmt *ast.InsertStmt, params []interface{}, kv bool) error {
 	err := fillParamsInInsertStmt(stmt, params)
 	if err != nil {
@@ -1433,6 +1525,7 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 	}
 	qc.kvTable = table
 	qc.TableName = name
+	qc.tblRefs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, ID: table.Id, Name: name}
 
 	refs := make(map[string]*ast.TableNameRef)
 	refs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
@@ -1445,6 +1538,11 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 	}
 
 	if stmt.Where != nil {
+		columns, err := resolveAutoLinkColumnKinds(table)
+		if err != nil {
+			return err
+		}
+		tblCols[MakeTableKey(qc.kvBase.ID, name)] = columns
 		_, _, err = stmt.Where.Check(refs, tblCols, nil)
 		if err != nil {
 			return err
@@ -1478,7 +1576,7 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
 	}
 
-	return nil
+	return prepareAutoLinks(qc, user)
 }
 
 func fillParamsInUpdateStmt(stmt *ast.UpdateStmt, params []interface{}) error {
@@ -1520,12 +1618,17 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 	}
 	qc.kvTable = table
 	qc.TableName = name
+	qc.tblRefs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, ID: table.Id, Name: name}
 
 	if stmt.Where != nil {
 		refs := make(map[string]*ast.TableNameRef)
 		refs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
 		tblCols := make(map[string]sqltypes.Columns)
-		tblCols[MakeTableKey(qc.kvBase.ID, name)] = table.ColumnsByName
+		columns, err := resolveAutoLinkColumnKinds(table)
+		if err != nil {
+			return err
+		}
+		tblCols[MakeTableKey(qc.kvBase.ID, name)] = columns
 		_, _, err = stmt.Where.Check(refs, tblCols, nil)
 		if err != nil {
 			return err
@@ -1540,7 +1643,7 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
 	}
 
-	return nil
+	return prepareAutoLinks(qc, user)
 }
 
 func fillParamsInDeleteStmt(stmt *ast.DeleteStmt, params []interface{}) error {
@@ -1585,6 +1688,23 @@ func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any, flags
 		}
 		qc.planCacheItem.TableSizes[key] = stats.TableSize
 		qc.planCacheItem.StatsMTimes[key] = stats.CreatedAt
+	}
+
+	// Auto-link plans also depend on target indexes and statistics, although
+	// those tables are not explicitly present in the outer SQL statement.
+	for _, links := range qc.autoLinks {
+		for _, linkInfo := range links {
+			otherTable := linkInfo.OtherTable
+			key := otherTable.Base.ID + ":" + otherTable.Id
+			if _, ok := qc.planCacheItem.Tables[key]; ok {
+				continue
+			}
+			qc.planCacheItem.Tables[key] = otherTable.Hash
+			if stats, err := otherTable.GetTableStats(); err == nil {
+				qc.planCacheItem.TableSizes[key] = stats.TableSize
+				qc.planCacheItem.StatsMTimes[key] = stats.CreatedAt
+			}
+		}
 	}
 
 	old, ok := planCache.Get(stmt.Hash)

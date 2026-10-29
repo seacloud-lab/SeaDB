@@ -16,6 +16,10 @@ import (
 	authpkg "github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/engine/execute"
+	"github.com/seafileltd/sea-db/engine/optimizer"
+	"github.com/seafileltd/sea-db/engine/parser"
+	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
@@ -33,6 +37,76 @@ func importExportTest(t *testing.T, handler *mux.Router) {
 	}
 	defer authpkg.DeleteUser(context.Background(), adminUser)
 	adminAuth := basicAuthHeader(adminUser, adminPass)
+	t.Run("rejects duplicate imported identifiers", func(t *testing.T) {
+		for _, tables := range []string{
+			`[{"id":"same","name":"First","columns":[]},{"id":"same","name":"Second","columns":[]}]`,
+			`[{"id":"same","name":"First","columns":[{"key":"same","name":"A","type":"text"},{"key":"same","name":"B","type":"text"}]}]`,
+		} {
+			response := doRequest(handler, http.MethodPost, "/api/v1/import", `{"metadata":{"tables":`+tables+"}}\n{\"done\":true}\n", adminAuth, "application/x-ndjson")
+			if response.Code == http.StatusOK {
+				t.Fatal("duplicate identifiers must not overwrite imported metadata")
+			}
+		}
+	})
+
+	t.Run("preserves identifiers and auto-links", func(t *testing.T) {
+		// Includes a forward reference, reverse reference, and a self-link.
+		dump := `{"metadata":{"tables":[{"id":"src1","name":"Source","columns":[{"key":"name","name":"Name","type":"text"},{"key":"self","name":"Self","type":"auto-link","data":{"other_table_id":"src1","table1_key":"name","table2_key":"name","display_column_key":"name"}},{"key":"link","name":"Links","type":"auto-link","data":{"other_table_id":"dst1","table1_key":"name","table2_key":"name","display_column_key":"name"}}]},{"id":"dst1","name":"Target","columns":[{"key":"name","name":"Name","type":"text"},{"key":"back","name":"Back","type":"auto-link","data":{"other_table_id":"src1","table1_key":"name","table2_key":"name","display_column_key":"name"}}]}]}}
+{"table":"Source"}
+{"row":{"_pk":7,"Name":"same","Self":[],"Links":[]}}
+{"table":"Target"}
+{"row":{"_pk":9,"Name":"same","Back":[]}}
+{"done":true}
+`
+		baseID := importDumpBase(t, handler, adminAuth, dump)
+		defer dropBase(baseID)
+		// Exercise actual export -> import as well as the hand-authored fixture.
+		roundTripID := importDumpBase(t, handler, adminAuth, exportBase(t, handler, adminAuth, baseID))
+		defer dropBase(roundTripID)
+		for _, id := range []string{baseID, roundTripID} {
+			base, err := bm.GetBase(id, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			func() {
+				defer base.Close()
+				source, err := base.GetTableByID("src1", false, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for key, name := range map[string]string{"name": "Name", "self": "Self", "link": "Links"} {
+					if source.ColumnsByKey[key] == nil || source.ColumnsByKey[key].Name != name {
+						t.Fatalf("lost column key %s", key)
+					}
+				}
+				bases := optimizer.NewBases()
+				bases.KV[id] = base
+				node, err := parser.Parse("SELECT Self, Links FROM Source")
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, plan, err := optimizer.OptimizeSelectStmt(context.Background(), node.(*ast.SelectStmt), nil, bases, optimizer.Flags{ConvertKeys: true}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer optimizer.ReleaseHashJoinMemory(plan.MemSize)
+				data, err := execute.Execute(plan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(data), `"_pk":7`) || !strings.Contains(string(data), `"_pk":9`) {
+					t.Fatalf("links did not survive import: %s", data)
+				}
+				target, err := base.GetTableByID("dst1", false, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if target.ColumnsByKey["back"].DataString("other_table_id") != "src1" {
+					t.Fatal("reverse reference changed")
+				}
+			}()
+		}
+	})
 
 	t.Run("non-template base", func(t *testing.T) {
 		srcBaseID := createBasicNonBoundBase(t)
@@ -142,8 +216,9 @@ func assertCustomColumnData(t *testing.T, baseID, tableName, columnName string) 
 	}
 }
 
-// createTemplateFromBasicBase initializes a template base from the exact basic
-// fixture. This gives every source table a same-schema template table.
+// createTemplateFromBasicBase copies the portable columns of the basic fixture.
+// Auto-links reference table IDs belonging to the fixture base and are omitted
+// just as they are when constructing the non-template export source below.
 func createTemplateFromBasicBase(t *testing.T, username string) (string, string) {
 	tplInfo, err := metabase.GetDefaultTemplateByUser(context.Background(), username)
 	if err != nil {
@@ -178,11 +253,11 @@ func createTemplateFromBasicBase(t *testing.T, username string) (string, string)
 		}
 		columns := make([]*sqltypes.Column, 0, len(fixtureTable.Columns))
 		for _, col := range fixtureTable.Columns {
-			if col.Key == "_pk" {
+			if col.Key == "_pk" || col.Type == "auto-link" {
 				continue
 			}
 			if sqltypes.VerifyColumnType(col.Type) {
-				columns = append(columns, col)
+				columns = append(columns, col.Copy())
 			}
 		}
 
@@ -311,11 +386,11 @@ func copyBasicTablesIntoBase(baseID string) error {
 
 		columns := make([]*sqltypes.Column, 0, len(fixtureTable.Columns))
 		for _, col := range fixtureTable.Columns {
-			if col.Key == "_pk" {
+			if col.Key == "_pk" || col.Type == "auto-link" {
 				continue
 			}
 			if sqltypes.VerifyColumnType(col.Type) {
-				columns = append(columns, col)
+				columns = append(columns, col.Copy())
 			}
 		}
 

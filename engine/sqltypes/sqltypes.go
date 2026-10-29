@@ -23,11 +23,10 @@ type HashKeyConverter interface {
 	EncodeHashKey() []byte
 }
 
-// LinkedRow is a linked row in a link. ctime is used for sorting the rows.
+// LinkedRow is a linked row in a link.
 type LinkedRow struct {
-	RowID        string      `json:"row_id" bson:"rowid"`
-	DisplayValue interface{} `json:"display_value" bson:"displayvalue"`
-	Ctime        int64       `json:"-" bson:"ctime"`
+	PrimaryKey   int64 `json:"_pk" bson:"pk"`
+	DisplayValue any   `json:"display_value" bson:"displayvalue"`
 }
 
 // String
@@ -107,6 +106,9 @@ func (s *SQLSlice) FirstDisplayValue() (Kind, interface{}) {
 
 func (s *SQLSlice) Has(v interface{}) (bool, error) {
 	for _, e := range s.Elements {
+		if linkedRow, ok := e.(*LinkedRow); ok {
+			e = linkedRow.DisplayValue
+		}
 		if CompareAscNF(e, v) == 0 {
 			return true, nil
 		}
@@ -440,7 +442,7 @@ func compare(v1, v2 interface{}) int {
 		if y == nil {
 			return +1
 		}
-		return compare(x.DisplayValue, y.DisplayValue)
+		return CompareAscNF(x.DisplayValue, y.DisplayValue)
 	default:
 		return 0
 	}
