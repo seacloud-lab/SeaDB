@@ -71,6 +71,10 @@ func IsTxConflict(err error) bool {
 	return backend.IsTxConflict(err)
 }
 
+func Backup(name string) error {
+	return backend.Backup(name)
+}
+
 type KVBase struct {
 	db driver.KVBase
 }

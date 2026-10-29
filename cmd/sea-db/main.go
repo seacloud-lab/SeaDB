@@ -38,13 +38,24 @@ var (
 		Args:  cobra.NoArgs,
 		RunE:  initialize,
 	}
+
+	restoreCmd = &cobra.Command{
+		Use:   "restore",
+		Short: "Restore a backup archive",
+		Args:  cobra.NoArgs,
+		RunE:  restore,
+	}
 )
 
 func init() {
 	cobra.EnableCommandSorting = false
 	rootCmd.CompletionOptions.DisableDefaultCmd = true
 
+	restoreCmd.Flags().String("file", "", "path to a local backup archive")
+	restoreCmd.Flags().String("s3", "", "backup archive name relative to the configured S3 prefix")
+
 	rootCmd.AddCommand(initCmd)
+	rootCmd.AddCommand(restoreCmd)
 }
 
 func main() {
