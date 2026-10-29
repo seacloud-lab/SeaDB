@@ -51,9 +51,16 @@ func listArgText(arg ExprNode) string {
 	case *sqltypes.SQLSlice:
 		parts := make([]string, len(v.Elements))
 		for i, elem := range v.Elements {
-			if s, ok := elem.(string); ok {
-				parts[i] = quoteSQLString(s)
-			} else {
+			switch x := elem.(type) {
+			case string:
+				parts[i] = quoteSQLString(x)
+			// Whole floats keep ".0" so [1.0] and [1] render differently.
+			case float64:
+				parts[i] = fmt.Sprintf("%v", x)
+				if !strings.ContainsAny(parts[i], ".e") {
+					parts[i] += ".0"
+				}
+			default:
 				parts[i] = fmt.Sprintf("%v", elem)
 			}
 		}

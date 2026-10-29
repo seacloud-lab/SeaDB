@@ -78,6 +78,14 @@ func Example_list_func_distinct_literals() {
 	// ["a, b"] | ["a"] | ["a b","c"] | ["a","b","c"]
 }
 
+func Example_list_func_numeric_literals() {
+	run("SELECT ARRAY_APPEND([1], 1.5) AS ints, ARRAY_APPEND([1.0], 1.5) AS floats FROM tb_name WHERE name = 'd'")
+	run("SELECT ARRAY_APPEND([1.0], 1.5) AS floats, ARRAY_APPEND([1], 1.5) AS ints FROM tb_name WHERE name = 'd'")
+	// Output:
+	// [1,1] | [1,1.5]
+	// [1,1.5] | [1,1]
+}
+
 func Example_list_func_literal_duplicates() {
 	run("SELECT ARRAY_REMOVE(['a', 'b', 'a'], 'a'), ARRAY_REPLACE(['a', 'b', 'a'], 'a', 'c'), ARRAY_POSITION(['b', 'a', 'a'], 'a'), ARRAY_REMOVE([1, 2, 1], 1), ARRAY_REPLACE([1, 2, 1], 1, 3), ARRAY_POSITION([2, 1, 1], 1) FROM tb_name WHERE name = 'd'")
 	// Output:
