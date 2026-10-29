@@ -816,24 +816,9 @@ func fixUnmarshalledLinkedRow(value map[string]any) any {
 		return value
 	}
 
-	if _, ok := value["pk"]; ok {
-		autoLinkedRow := new(AutoLinkedRow)
-
-		autoLinkedRow.PrimaryKey, _ = value["pk"].(int64)
-
-		displayValue := value["displayvalue"]
-		if d, ok := displayValue.(map[string]any); ok {
-			displayValue = fixUnmarshalledMaps(d)
-		}
-		autoLinkedRow.DisplayValue = displayValue
-
-		return autoLinkedRow
-	}
-
 	linkedRow := new(LinkedRow)
 
-	linkedRow.RowID, _ = value["rowid"].(string)
-	linkedRow.Ctime, _ = value["ctime"].(int64)
+	linkedRow.PrimaryKey, _ = value["pk"].(int64)
 
 	displayValue := value["displayvalue"]
 	if d, ok := displayValue.(map[string]any); ok {

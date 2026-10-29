@@ -2993,7 +2993,7 @@ func (expr *AggAvgFuncExpr) Walk(walker parser.Walker) {
 
 type AggListFuncExpr struct {
 	Expr   ExprNode
-	Values []sqltypes.AutoLinkedRow
+	Values []sqltypes.LinkedRow
 }
 
 func (expr *AggListFuncExpr) Text() string {
@@ -3035,13 +3035,13 @@ func (expr *AggListFuncExpr) Update(row sqltypes.SQLRow) error {
 	}
 
 	key, _ := sqltypes.ToInt64(pk)
-	expr.Values = append(expr.Values, sqltypes.AutoLinkedRow{PrimaryKey: key, DisplayValue: value})
+	expr.Values = append(expr.Values, sqltypes.LinkedRow{PrimaryKey: key, DisplayValue: value})
 
 	return nil
 }
 
 func (expr *AggListFuncExpr) Result() *sqltypes.SQLSlice {
-	slices.SortStableFunc(expr.Values, func(a, b sqltypes.AutoLinkedRow) int {
+	slices.SortStableFunc(expr.Values, func(a, b sqltypes.LinkedRow) int {
 		return cmp.Compare(a.PrimaryKey, b.PrimaryKey)
 	})
 
@@ -3157,7 +3157,7 @@ func (expr *ExtendedSliceExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interfa
 				v2 = r.DisplayValue
 			}
 
-			if r, ok := v2.(*sqltypes.AutoLinkedRow); ok {
+			if r, ok := v2.(*sqltypes.LinkedRow); ok {
 				v2 = r.DisplayValue
 			}
 
