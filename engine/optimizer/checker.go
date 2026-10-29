@@ -517,7 +517,11 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 	qc.tableJoinIndex[MakeTableKey(baseID, table.Id)] = *joinIndex
 	(*joinIndex)++
 
-	qc.tblCols[MakeTableKey(baseID, name)] = table.ColumnsByName
+	columns, err := resolveAutoLinkColumnKinds(table)
+	if err != nil {
+		return err
+	}
+	qc.tblCols[MakeTableKey(baseID, name)] = columns
 	if ref.AsName != "" {
 		qc.tblRefs[ref.AsName] = &ast.TableNameRef{
 			BaseID: baseID, ID: table.Id, Name: table.Name,
@@ -529,6 +533,28 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 	}
 
 	return nil
+}
+
+// Resolve display types on query-owned copies before expression type checking.
+func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
+	columns := make(sqltypes.Columns, len(table.ColumnsByName))
+	for name, column := range table.ColumnsByName {
+		columns[name] = column
+		if column.Type != "auto-link" {
+			continue
+		}
+
+		linkInfo, err := table.ResolveAutoLink(column)
+		if err != nil {
+			return nil, err
+		}
+
+		copyColumn := column.Copy()
+		copyColumn.FillColumnKind(linkInfo.DisplayColumn)
+		columns[name] = copyColumn
+	}
+
+	return columns, nil
 }
 
 func tableInBase(name string, bases *Bases) (string, error) {
@@ -1505,7 +1531,11 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 		refs := make(map[string]*ast.TableNameRef)
 		refs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
 		tblCols := make(map[string]sqltypes.Columns)
-		tblCols[MakeTableKey(qc.kvBase.ID, name)] = table.ColumnsByName
+		columns, err := resolveAutoLinkColumnKinds(table)
+		if err != nil {
+			return err
+		}
+		tblCols[MakeTableKey(qc.kvBase.ID, name)] = columns
 		_, _, err = stmt.Where.Check(refs, tblCols, nil)
 		if err != nil {
 			return err
@@ -1568,7 +1598,11 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 		refs := make(map[string]*ast.TableNameRef)
 		refs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
 		tblCols := make(map[string]sqltypes.Columns)
-		tblCols[MakeTableKey(qc.kvBase.ID, name)] = table.ColumnsByName
+		columns, err := resolveAutoLinkColumnKinds(table)
+		if err != nil {
+			return err
+		}
+		tblCols[MakeTableKey(qc.kvBase.ID, name)] = columns
 		_, _, err = stmt.Where.Check(refs, tblCols, nil)
 		if err != nil {
 			return err

@@ -714,7 +714,7 @@ func (table *Table) addColumns(added []*sqltypes.Column, strict bool) error {
 	}
 	for _, col := range added {
 		col.Kind = sqltypes.SeaTableTypeToKind(col.Type)
-		col.FillColumnKind()
+		col.FillColumnKind(nil)
 		tmpTable.ColumnsByKey[col.Key] = col
 	}
 	for _, col := range added {
@@ -788,7 +788,7 @@ func (table *Table) initialzePrimaryKeyIndex() {
 func (table *Table) initializeColumns() error {
 	for _, col := range table.Columns {
 		col.Kind = sqltypes.SeaTableTypeToKind(col.Type)
-		col.FillColumnKind()
+		col.FillColumnKind(nil)
 	}
 	table.ColumnsByKey = sliceToMap(table.Columns,
 		func(col *sqltypes.Column) string { return col.Key },

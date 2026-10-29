@@ -288,10 +288,15 @@ func (column *Column) Copy() *Column {
 
 // FillColumnKind fills Kind and Element Kind for "easy" column types.
 // Element kind for more complex column types, including formula, link-formula and link are filled later.
-func (column *Column) FillColumnKind() {
+func (column *Column) FillColumnKind(displayColumn *Column) {
 	if column.Type == "auto-link" {
 		column.Kind = KindSlice
 		column.ElmtKind = KindOther
+		// The displayColumn is resolved by the query checker; metadata loading
+		// cannot resolve cross-table references while tables are still loading.
+		if displayColumn != nil {
+			column.ElmtKind = displayColumn.Kind
+		}
 	} else if column.Type == "multiple-select" {
 		column.Kind = KindSlice
 		column.ElmtKind = KindString

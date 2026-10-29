@@ -3014,10 +3014,6 @@ func (expr *AggListFuncExpr) Check(refs map[string]*TableNameRef, columns map[st
 		return sqltypes.KindError, sqltypes.KindError, err
 
 	}
-	if kind == sqltypes.KindSlice {
-		err := fmt.Errorf("type mismatch: %v", expr.Text())
-		return sqltypes.KindError, sqltypes.KindError, err
-	}
 
 	return sqltypes.KindSlice, kind, err
 }
@@ -3045,7 +3041,9 @@ func (expr *AggListFuncExpr) Result() *sqltypes.SQLSlice {
 		return cmp.Compare(a.PrimaryKey, b.PrimaryKey)
 	})
 
-	result := sqltypes.NewSQLSlice(sqltypes.KindOther)
+	displayKind := expr.Expr.(*ColumnNameExpr).Kind
+	result := sqltypes.NewSQLSlice(displayKind)
+	result.DisplayValKind = displayKind
 	for _, value := range expr.Values {
 		result.Elements = append(result.Elements, &value)
 	}
@@ -3145,23 +3143,36 @@ func (expr *ExtendedSliceExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interfa
 		if len(list) != len(sqlSlice.Elements) {
 			return sqltypes.KindBool, false, nil
 		}
+
+		if len(sqlSlice.Elements) == 0 {
+			return sqltypes.KindBool, true, nil
+		}
+
+		if _, ok := sqlSlice.Elements[0].(*sqltypes.LinkedRow); ok {
+			// Restore slice of LinkedRow order by _pk.
+			defer func() {
+				sort.Slice(sqlSlice.Elements, func(i, j int) bool {
+					return sqlSlice.Elements[i].(*sqltypes.LinkedRow).PrimaryKey < sqlSlice.Elements[j].(*sqltypes.LinkedRow).PrimaryKey
+				})
+			}()
+		}
+
 		err := sortSlice(sqlSlice)
 		if err != nil {
 			return sqltypes.KindBool, false, nil
 		}
 
 		for i, e := range list {
-			_, v1, _ := e.Eval(row)
+			_, v1, err := e.Eval(row)
+			if err != nil {
+				return sqltypes.KindBool, false, err
+			}
 			v2 := sqlSlice.Elements[i]
 			if r, ok := v2.(*sqltypes.LinkedRow); ok {
 				v2 = r.DisplayValue
 			}
 
-			if r, ok := v2.(*sqltypes.LinkedRow); ok {
-				v2 = r.DisplayValue
-			}
-
-			if sqltypes.Compare(v1, v2) != 0 {
+			if sqltypes.CompareAscNF(v1, v2) != 0 {
 				return sqltypes.KindBool, false, nil
 			}
 		}
@@ -3173,46 +3184,17 @@ func (expr *ExtendedSliceExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interfa
 
 func sortSlice(sqlSlice *sqltypes.SQLSlice) error {
 	switch sqlSlice.ElmtKind {
-	case sqltypes.KindString:
+	case sqltypes.KindString, sqltypes.KindFloat64, sqltypes.KindFloat32,
+		sqltypes.KindInt, sqltypes.KindBool, sqltypes.KindTime:
 		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			s1, _ := sqlSlice.Elements[i].(string)
-			s2, _ := sqlSlice.Elements[j].(string)
-			return s1 < s2
-		})
-		return nil
-	case sqltypes.KindFloat64:
-		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			n1, _ := sqlSlice.Elements[i].(float64)
-			n2, _ := sqlSlice.Elements[j].(float64)
-			return n1 < n2
-		})
-		return nil
-	case sqltypes.KindFloat32:
-		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			n1, _ := sqltypes.ToFloat32(sqlSlice.Elements[i])
-			n2, _ := sqltypes.ToFloat32(sqlSlice.Elements[j])
-			return n1 < n2
-		})
-		return nil
-	case sqltypes.KindInt:
-		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			n1, _ := sqlSlice.Elements[i].(int64)
-			n2, _ := sqlSlice.Elements[j].(int64)
-			return n1 < n2
-		})
-		return nil
-	case sqltypes.KindBool:
-		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			b1, _ := sqlSlice.Elements[i].(bool)
-			b2, _ := sqlSlice.Elements[j].(bool)
-			return !b1 && b2
-		})
-		return nil
-	case sqltypes.KindTime:
-		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			t1, _ := sqltypes.GetRealTime(sqlSlice.Elements[i])
-			t2, _ := sqltypes.GetRealTime(sqlSlice.Elements[j])
-			return t1.Unix() < t2.Unix()
+			left, right := sqlSlice.Elements[i], sqlSlice.Elements[j]
+			if linked, ok := left.(*sqltypes.LinkedRow); ok {
+				left = linked.DisplayValue
+			}
+			if linked, ok := right.(*sqltypes.LinkedRow); ok {
+				right = linked.DisplayValue
+			}
+			return sqltypes.CompareAscNF(left, right) < 0
 		})
 		return nil
 	case sqltypes.KindOther:

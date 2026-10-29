@@ -58,7 +58,7 @@ func (table *Table) CreateColumn(columnName, columnType string, columnData map[s
 	column.Data = columnData
 
 	column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
-	column.FillColumnKind()
+	column.FillColumnKind(nil)
 	if column.Type == "auto-link" {
 		if _, err := t.ResolveAutoLink(column); err != nil {
 			return "", err
@@ -559,7 +559,7 @@ func (table *Table) copyColumn(srcColumnName, dstColumnName string) (string, str
 	column.Data = srcColumn.Data
 
 	column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
-	column.FillColumnKind()
+	column.FillColumnKind(nil)
 	t.Columns = append(t.Columns, column)
 
 	if _, ok := t.ColumnsByKey[column.Key]; ok {
