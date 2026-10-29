@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -221,28 +220,12 @@ func (worker *pebbleBackupWorker) parseArchiveName(archive *backupArchive) bool 
 }
 
 func (worker *pebbleBackupWorker) expired(archives []backupArchive) []string {
+	cutoff := time.Now().UTC().AddDate(0, 0, -option.PebbleBackup.KeepDays)
 	var names []string
-
-	if option.PebbleBackup.KeepDays > 0 {
-		cutoff := time.Now().UTC().AddDate(0, 0, -option.PebbleBackup.KeepDays)
-		for _, archive := range archives {
-			if archive.createAt.Before(cutoff) {
-				names = append(names, archive.name)
-			}
-		}
-	} else {
-		if len(archives) <= option.PebbleBackup.KeepNum {
-			return nil
-		}
-
-		slices.SortFunc(archives, func(a, b backupArchive) int {
-			return a.createAt.Compare(b.createAt)
-		})
-		n := len(archives) - option.PebbleBackup.KeepNum
-		for _, archive := range archives[:n] {
+	for _, archive := range archives {
+		if archive.createAt.Before(cutoff) {
 			names = append(names, archive.name)
 		}
 	}
-
 	return names
 }

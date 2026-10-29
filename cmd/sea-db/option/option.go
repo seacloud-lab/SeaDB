@@ -78,7 +78,6 @@ type Config struct {
 	PebbleBackup struct {
 		Enable             bool   `envconfig:"SEADB_PEBBLE_BACKUP_ENABLE"`
 		BackupAt           string `envconfig:"SEADB_PEBBLE_BACKUP_AT"`
-		KeepNum            int    `envconfig:"SEADB_PEBBLE_BACKUP_KEEP_NUM"`
 		KeepDays           int    `envconfig:"SEADB_PEBBLE_BACKUP_KEEP_DAYS"`
 		Storage            string `envconfig:"SEADB_PEBBLE_BACKUP_STORAGE" default:"local"`
 		LocalDir           string `envconfig:"SEADB_PEBBLE_BACKUP_LOCAL_DIR"`
@@ -216,14 +215,11 @@ func Load() error {
 		if _, err := time.Parse("15:04", config.PebbleBackup.BackupAt); err != nil {
 			return fmt.Errorf("option error: invalid SEADB_PEBBLE_BACKUP_AT: %w", err)
 		}
-		if config.PebbleBackup.KeepNum < 0 || config.PebbleBackup.KeepDays < 0 {
-			return errors.New("option error: Pebble backup retention values must not be negative")
+		if config.PebbleBackup.KeepDays < 0 {
+			return errors.New("option error: SEADB_PEBBLE_BACKUP_KEEP_DAYS must not be negative")
 		}
-		if config.PebbleBackup.KeepNum > 0 && config.PebbleBackup.KeepDays > 0 {
-			return errors.New("option error: SEADB_PEBBLE_BACKUP_KEEP_NUM and SEADB_PEBBLE_BACKUP_KEEP_DAYS are mutually exclusive")
-		}
-		if config.PebbleBackup.KeepNum == 0 && config.PebbleBackup.KeepDays == 0 {
-			config.PebbleBackup.KeepNum = 3
+		if config.PebbleBackup.KeepDays == 0 {
+			config.PebbleBackup.KeepDays = 3
 		}
 		switch config.PebbleBackup.Storage {
 		case "local":
