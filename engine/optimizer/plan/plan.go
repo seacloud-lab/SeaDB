@@ -14,7 +14,7 @@ const (
 	JoinOpEqual JoinOpType = "equal"
 	JoinOpIn    JoinOpType = "in"
 
-	AutoLinkBatchSize = 1000
+	AutoLinkBatchSize = 100
 )
 
 // PlanNode is the node of a logical plan tree.
