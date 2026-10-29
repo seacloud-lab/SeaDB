@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"runtime/debug"
 
-	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
+	"github.com/seafileltd/sea-db/cmd/common/worker_pool"
 	"github.com/seafileltd/sea-db/utils"
 	log "github.com/sirupsen/logrus"
 )

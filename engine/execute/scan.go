@@ -20,6 +20,7 @@ import (
 // duplicated rows from kv store are dropped. The output rows will be the type
 // of *sqltypes.DCRow or *sqltypes.KVRow, unless JOINs will be performed later.
 type TableScanOp struct {
+	AutoLinks []*AutoLinkOperator
 	basicOperator
 	plan *plan.TableScanOp
 
@@ -42,6 +43,16 @@ func NewTableScanOp(plan *plan.TableScanOp, ctx context.Context, kvBase *bm.Base
 }
 
 func (op *TableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
+	if len(op.plan.AutoLinks) == 0 {
+		return op.outputRows()
+	}
+	return autoLinkOutput(op.ctx, op.AutoLinks, op.outputRows(), op.plan.SelectList,
+		func(row sqltypes.SQLRow) bool {
+			return op.satisfy(op.plan.Filter, row)
+		})
+}
+
+func (op *TableScanOp) outputRows() utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
 		skippedCount := int64(0)
 
@@ -79,7 +90,7 @@ func (op *TableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
 			if cal != nil {
 				cal.Calc(row, nil, formula.FilterMode)
 			}
-			if !op.satisfy(op.plan.Filter, row) {
+			if len(op.plan.AutoLinks) == 0 && !op.satisfy(op.plan.Filter, row) {
 				continue
 			}
 
@@ -87,7 +98,9 @@ func (op *TableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
 				cal.Calc(row, nil, formula.CalculateMode)
 			}
 
-			evalExprs(row, op.plan.SelectList)
+			if len(op.plan.AutoLinks) == 0 {
+				evalExprs(row, op.plan.SelectList)
+			}
 
 			if !yield(row) {
 				return nil
@@ -105,6 +118,9 @@ func buildChunkedColumnIndex(table *bm.Table, refColumns []string) map[string]in
 	chunkedColumnIndex := make(map[string]int)
 	i := 0
 	for _, key := range refColumns {
+		if _, exists := chunkedColumnIndex[key]; exists {
+			continue
+		}
 		column, ok := table.ColumnsByKey[key]
 		if ok && column.NeedChunk() {
 			chunkedColumnIndex[key] = i
@@ -120,6 +136,7 @@ func buildChunkedColumnIndex(table *bm.Table, refColumns []string) map[string]in
 // fly. IndexQual defines the index access method, only RangeQual and LikeQual
 // can output rows with specific order.
 type IndexScanOp struct {
+	AutoLinks []*AutoLinkOperator
 	basicOperator
 	plan *plan.IndexScanOp
 
@@ -148,6 +165,16 @@ func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, kvBase *bm.Base
 }
 
 func (op *IndexScanOp) Output() utils.Iter[sqltypes.SQLRow] {
+	if len(op.plan.AutoLinks) == 0 {
+		return op.outputRows()
+	}
+	return autoLinkOutput(op.ctx, op.AutoLinks, op.outputRows(), op.plan.SelectList,
+		func(row sqltypes.SQLRow) bool {
+			return op.satisfy(op.plan.Filter, row)
+		})
+}
+
+func (op *IndexScanOp) outputRows() utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
 		if op.tx == nil {
 			var err error
@@ -447,7 +474,7 @@ func (op *IndexScanOp) writeKVRows(yield func(sqltypes.SQLRow) bool, kvRows ...*
 		if op.cal != nil {
 			op.cal.Calc(row, nil, formula.FilterMode)
 		}
-		if !op.satisfy(op.plan.Filter, row) {
+		if len(op.plan.AutoLinks) == 0 && !op.satisfy(op.plan.Filter, row) {
 			continue
 		}
 
@@ -455,7 +482,9 @@ func (op *IndexScanOp) writeKVRows(yield func(sqltypes.SQLRow) bool, kvRows ...*
 			op.cal.Calc(row, nil, formula.CalculateMode)
 		}
 
-		evalExprs(row, op.plan.SelectList)
+		if len(op.plan.AutoLinks) == 0 {
+			evalExprs(row, op.plan.SelectList)
+		}
 
 		if !yield(row) {
 			return true

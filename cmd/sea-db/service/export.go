@@ -7,8 +7,8 @@ import (
 	"net/http"
 
 	"github.com/seafileltd/sea-db/cmd/common"
+	"github.com/seafileltd/sea-db/cmd/common/worker_pool"
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
-	"github.com/seafileltd/sea-db/cmd/sea-db/worker/worker_pool"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
@@ -150,6 +150,7 @@ func buildExportMetadata(base *bm.Base, tables []*bm.Table) (*common.TransferMet
 			return nil, err
 		}
 		metadata.Tables = append(metadata.Tables, &common.TableMetadata{
+			ID:                table.Id,
 			Name:              table.Name,
 			TemplateTableName: templateTableName,
 			Columns:           buildExportColumns(table),
@@ -233,6 +234,9 @@ func exportTableRows(ctx context.Context, w http.ResponseWriter, table *bm.Table
 	columnNames := make([]string, 0, len(table.Columns))
 
 	for _, col := range table.Columns {
+		if col.Type == "auto-link" {
+			continue
+		}
 		columnKeys = append(columnKeys, col.Key)
 		columnNames = append(columnNames, col.Name)
 	}

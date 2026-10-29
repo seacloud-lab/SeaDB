@@ -227,6 +227,15 @@ func (base *Base) CreateTableFromTemplate(ctx context.Context, tableName, templa
 // CreateTableWithColumns creates a table and its initial columns atomically.
 // Empty columns create a table with only built-in columns.
 func (base *Base) CreateTableWithColumns(tableName string, templateTable *Table, columns []*sqltypes.Column) (string, error) {
+	return base.createTableWithColumns(tableName, "", templateTable, columns, false)
+}
+
+// ImportTableWithColumns preserves exported identifiers for tables.
+func (base *Base) ImportTableWithColumns(tableName, tableID string, columns []*sqltypes.Column) (string, error) {
+	return base.createTableWithColumns(tableName, tableID, nil, columns, true)
+}
+
+func (base *Base) createTableWithColumns(tableName, tableID string, templateTable *Table, columns []*sqltypes.Column, preserveKeys bool) (string, error) {
 	_, err := base.GetTableByName(tableName, false, nil)
 	if err == nil {
 		return "", ErrTableExist
@@ -235,6 +244,9 @@ func (base *Base) CreateTableWithColumns(tableName string, templateTable *Table,
 	}
 
 	for _, col := range columns {
+		if col.Type == "auto-link" && base.IsTemplate() {
+			return "", ErrAutoLinkInTemplate
+		}
 		if col.Name == "" {
 			return "", fmt.Errorf("column name is empty")
 		}
@@ -248,9 +260,15 @@ func (base *Base) CreateTableWithColumns(tableName string, templateTable *Table,
 		return "", err
 	}
 
-	tableId := utils.Generator4LengthIdWithMap(tableIds)
+	if !preserveKeys || tableID == "" {
+		tableID = utils.Generator4LengthIdWithMap(tableIds)
+	} else if len(tableID) != 4 {
+		return "", fmt.Errorf("invalid table id %s: expected 4 bytes", tableID)
+	} else if _, exists := tableIds[tableID]; exists {
+		return "", fmt.Errorf("table id %s already exists: %w", tableID, ErrTableExist)
+	}
 
-	table, err := base.NewTable(tableId, tableName, 0)
+	table, err := base.NewTable(tableID, tableName, 0)
 	if err != nil {
 		return "", err
 	}
@@ -275,7 +293,11 @@ func (base *Base) CreateTableWithColumns(tableName string, templateTable *Table,
 			return "", fmt.Errorf("column %s already exist in table %s", col.Name, tableName)
 		}
 		seen[col.Name] = struct{}{}
-		col.Key = utils.Generator4LengthIdWithMap(columnIds)
+		if !preserveKeys || col.Key == "" {
+			col.Key = utils.Generator4LengthIdWithMap(columnIds)
+		} else if _, exists := columnIds[col.Key]; exists {
+			return "", fmt.Errorf("column key %s already exists in table %s", col.Key, tableName)
+		}
 		columnIds[col.Key] = struct{}{}
 	}
 
@@ -297,7 +319,7 @@ func (base *Base) CreateTableWithColumns(tableName string, templateTable *Table,
 	}
 	table.UpdateStats(true)
 
-	return tableId, nil
+	return tableID, nil
 }
 
 func getExistTableIds(base *Base) (map[string]struct{}, error) {
@@ -680,9 +702,30 @@ func (table *Table) AddColumns(added []*sqltypes.Column, strict bool) error {
 // schema. Strict mode keeps table creation atomic.
 func (table *Table) addColumns(added []*sqltypes.Column, strict bool) error {
 	for _, column := range added {
-		column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
-		column.FillColumnKind()
+		if column.Type == "auto-link" && table.Base.IsTemplate() {
+			return ErrAutoLinkInTemplate
+		}
+	}
+	// addColumns may add an auto-link column and the column it references at the same time, so we need to know all the columns in the table in advance.
+	tmpTable := *table
+	tmpTable.ColumnsByKey = make(map[string]*sqltypes.Column, len(table.ColumnsByKey)+len(added))
+	for key, col := range table.ColumnsByKey {
+		tmpTable.ColumnsByKey[key] = col
+	}
+	for _, col := range added {
+		col.Kind = sqltypes.SeaTableTypeToKind(col.Type)
+		col.FillColumnKind(nil)
+		tmpTable.ColumnsByKey[col.Key] = col
+	}
+	for _, col := range added {
+		if col.Type == "auto-link" {
+			if _, err := tmpTable.ResolveAutoLink(col); err != nil {
+				return err
+			}
+		}
+	}
 
+	for _, column := range added {
 		if _, ok := table.ColumnsByKey[column.Key]; ok {
 			return fmt.Errorf("columns %s already exist in table %s", column.Name, table.Name)
 		}
@@ -745,7 +788,7 @@ func (table *Table) initialzePrimaryKeyIndex() {
 func (table *Table) initializeColumns() error {
 	for _, col := range table.Columns {
 		col.Kind = sqltypes.SeaTableTypeToKind(col.Type)
-		col.FillColumnKind()
+		col.FillColumnKind(nil)
 	}
 	table.ColumnsByKey = sliceToMap(table.Columns,
 		func(col *sqltypes.Column) string { return col.Key },
@@ -1373,7 +1416,10 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 
 	// Fill the newRow with values from the oldRow for marshalRow.
 	newRow := make(sqltypes.Row)
-	for columnKey := range table.ColumnsByKey {
+	for columnKey, column := range table.ColumnsByKey {
+		if column.Type == "auto-link" {
+			continue
+		}
 		newRow.Set(columnKey, row.Get(columnKey))
 	}
 

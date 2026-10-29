@@ -289,11 +289,12 @@ var tokenMap = map[string]int{
 }
 
 var aggFuncTokenMap = map[string]int{
-	"MAX":   builtinMax,
-	"MIN":   builtinMin,
-	"COUNT": builtinCount,
-	"SUM":   builtinSum,
-	"AVG":   builtinAverage,
+	"MAX":      builtinMax,
+	"MIN":      builtinMin,
+	"COUNT":    builtinCount,
+	"SUM":      builtinSum,
+	"AVG":      builtinAverage,
+	"LIST_AGG": builtinListAgg,
 }
 
 // isTokenKeyword returns 0 if the token is not a keyword else return keyword's token type.

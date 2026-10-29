@@ -2,9 +2,11 @@ package ast
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -2989,6 +2991,75 @@ func (expr *AggAvgFuncExpr) Walk(walker parser.Walker) {
 	}
 }
 
+type AggListFuncExpr struct {
+	Expr   ExprNode
+	Values []sqltypes.LinkedRow
+}
+
+func (expr *AggListFuncExpr) Text() string {
+	return "LIST_AGG(" + expr.Expr.Text() + ")"
+}
+
+func (expr *AggListFuncExpr) Translate(info *parser.TranslationInfo, buf *bytes.Buffer) (sqltypes.Kind, error) {
+	return sqltypes.KindError, parser.ErrNotSupported
+}
+
+func (expr *AggListFuncExpr) Check(refs map[string]*TableNameRef, columns map[string]sqltypes.Columns, alias map[string]AliasInfo) (sqltypes.Kind, sqltypes.Kind, error) {
+	if _, ok := expr.Expr.(*ColumnNameExpr); !ok {
+		return sqltypes.KindError, sqltypes.KindError, fmt.Errorf("LIST_AGG requires a column")
+	}
+
+	kind, _, err := expr.Expr.Check(refs, columns, alias)
+	if err != nil {
+		return sqltypes.KindError, sqltypes.KindError, err
+
+	}
+
+	return sqltypes.KindSlice, kind, err
+}
+
+func (expr *AggListFuncExpr) Update(row sqltypes.SQLRow) error {
+	column := expr.Expr.(*ColumnNameExpr)
+	pk := row.Gets(column.JoinIndex, "_pk")
+	if sqltypes.IsNull(pk) {
+		return nil
+	}
+
+	_, value, err := column.Eval(row)
+	if err != nil {
+		return err
+	}
+
+	key, _ := sqltypes.ToInt64(pk)
+	expr.Values = append(expr.Values, sqltypes.LinkedRow{PrimaryKey: key, DisplayValue: value})
+
+	return nil
+}
+
+func (expr *AggListFuncExpr) Result() *sqltypes.SQLSlice {
+	slices.SortStableFunc(expr.Values, func(a, b sqltypes.LinkedRow) int {
+		return cmp.Compare(a.PrimaryKey, b.PrimaryKey)
+	})
+
+	displayKind := expr.Expr.(*ColumnNameExpr).Kind
+	result := sqltypes.NewSQLSlice(displayKind)
+	result.DisplayValKind = displayKind
+	for _, value := range expr.Values {
+		result.Elements = append(result.Elements, &value)
+	}
+	return result
+}
+
+func (expr *AggListFuncExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}, error) {
+	return sqltypes.KindSlice, row.Get(expr.Text()), nil
+}
+
+func (expr *AggListFuncExpr) Walk(walker parser.Walker) {
+	if walker(expr) {
+		expr.Expr.Walk(walker)
+	}
+}
+
 type ExtendedSliceExpr struct {
 	Expr      ExprNode
 	List      *ExprList
@@ -3072,19 +3143,36 @@ func (expr *ExtendedSliceExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interfa
 		if len(list) != len(sqlSlice.Elements) {
 			return sqltypes.KindBool, false, nil
 		}
+
+		if len(sqlSlice.Elements) == 0 {
+			return sqltypes.KindBool, true, nil
+		}
+
+		if _, ok := sqlSlice.Elements[0].(*sqltypes.LinkedRow); ok {
+			// Restore slice of LinkedRow order by _pk.
+			defer func() {
+				sort.Slice(sqlSlice.Elements, func(i, j int) bool {
+					return sqlSlice.Elements[i].(*sqltypes.LinkedRow).PrimaryKey < sqlSlice.Elements[j].(*sqltypes.LinkedRow).PrimaryKey
+				})
+			}()
+		}
+
 		err := sortSlice(sqlSlice)
 		if err != nil {
 			return sqltypes.KindBool, false, nil
 		}
 
 		for i, e := range list {
-			_, v1, _ := e.Eval(row)
+			_, v1, err := e.Eval(row)
+			if err != nil {
+				return sqltypes.KindBool, false, err
+			}
 			v2 := sqlSlice.Elements[i]
 			if r, ok := v2.(*sqltypes.LinkedRow); ok {
 				v2 = r.DisplayValue
 			}
 
-			if sqltypes.Compare(v1, v2) != 0 {
+			if sqltypes.CompareAscNF(v1, v2) != 0 {
 				return sqltypes.KindBool, false, nil
 			}
 		}
@@ -3096,47 +3184,20 @@ func (expr *ExtendedSliceExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interfa
 
 func sortSlice(sqlSlice *sqltypes.SQLSlice) error {
 	switch sqlSlice.ElmtKind {
-	case sqltypes.KindString:
+	case sqltypes.KindString, sqltypes.KindFloat64, sqltypes.KindFloat32,
+		sqltypes.KindInt, sqltypes.KindBool, sqltypes.KindTime:
 		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			s1, _ := sqlSlice.Elements[i].(string)
-			s2, _ := sqlSlice.Elements[j].(string)
-			return s1 < s2
+			left, right := sqlSlice.Elements[i], sqlSlice.Elements[j]
+			if linked, ok := left.(*sqltypes.LinkedRow); ok {
+				left = linked.DisplayValue
+			}
+			if linked, ok := right.(*sqltypes.LinkedRow); ok {
+				right = linked.DisplayValue
+			}
+			return sqltypes.CompareAscNF(left, right) < 0
 		})
 		return nil
-	case sqltypes.KindFloat64:
-		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			n1, _ := sqlSlice.Elements[i].(float64)
-			n2, _ := sqlSlice.Elements[j].(float64)
-			return n1 < n2
-		})
-		return nil
-	case sqltypes.KindFloat32:
-		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			n1, _ := sqltypes.ToFloat32(sqlSlice.Elements[i])
-			n2, _ := sqltypes.ToFloat32(sqlSlice.Elements[j])
-			return n1 < n2
-		})
-		return nil
-	case sqltypes.KindInt:
-		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			n1, _ := sqlSlice.Elements[i].(int64)
-			n2, _ := sqlSlice.Elements[j].(int64)
-			return n1 < n2
-		})
-		return nil
-	case sqltypes.KindBool:
-		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			b1, _ := sqlSlice.Elements[i].(bool)
-			b2, _ := sqlSlice.Elements[j].(bool)
-			return !b1 && b2
-		})
-		return nil
-	case sqltypes.KindTime:
-		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-			t1, _ := sqltypes.GetRealTime(sqlSlice.Elements[i])
-			t2, _ := sqltypes.GetRealTime(sqlSlice.Elements[j])
-			return t1.Unix() < t2.Unix()
-		})
+	case sqltypes.KindOther:
 		return nil
 	}
 

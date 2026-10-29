@@ -98,6 +98,9 @@ func (table *Table) createIndexInternal(ctx context.Context, unique bool, column
 		if columns[i].Kind == sqltypes.KindSlice && unique {
 			return fmt.Errorf("cannot create unique index for list types")
 		}
+		if columns[i].Type == "auto-link" {
+			return fmt.Errorf("cannot create index for auto-link column")
+		}
 	}
 
 	if len(columnNames) == 1 && columnNames[0] == "_pk" {
@@ -704,7 +707,9 @@ func (index *Index) decodeIndexKey(indexKey *bytes.Reader) (*IndexItem, error) {
 	if n, _ := indexKey.Read(buf); n != len(buf) {
 		return nil, fmt.Errorf("index id corrupted")
 	}
-	index.Id = string(buf[1:])
+	if decodedID := string(buf[1:]); decodedID != index.Id {
+		return nil, fmt.Errorf("index id mismatch")
+	}
 	item := IndexItem{}
 	item.Value = make(map[string]interface{})
 	for _, col := range index.columns {

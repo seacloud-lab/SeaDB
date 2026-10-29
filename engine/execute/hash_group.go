@@ -58,6 +58,8 @@ func (op *HashGroupOp) fullTableGroup(yield func(sqltypes.SQLRow) bool) error {
 	for _, fn := range aggs {
 		if count != 0 {
 			row[fn.Text()] = outputAggNode(fn)
+		} else if list, ok := fn.(*ast.AggListFuncExpr); ok {
+			row[fn.Text()] = list.Result()
 		} else if _, ok := fn.(*ast.AggCountFuncExpr); ok {
 			row[fn.Text()] = 0
 		} else {
@@ -198,6 +200,8 @@ type groupItem struct {
 
 func outputAggNode(fn ast.AggFuncNode) interface{} {
 	switch x := fn.(type) {
+	case *ast.AggListFuncExpr:
+		return x.Result()
 	case *ast.AggMaxFuncExpr:
 		return x.Max
 	case *ast.AggMinFuncExpr:
@@ -243,6 +247,8 @@ func (op *HashGroupOp) cloneAggNodes() []ast.AggFuncNode {
 	var aggs []ast.AggFuncNode
 	for _, fn := range op.plan.AggFunctions {
 		switch x := fn.(type) {
+		case *ast.AggListFuncExpr:
+			aggs = append(aggs, &ast.AggListFuncExpr{Expr: x.Expr})
 		case *ast.AggMaxFuncExpr:
 			aggs = append(aggs, &ast.AggMaxFuncExpr{
 				Expr: x.Expr, Distinct: x.Distinct,

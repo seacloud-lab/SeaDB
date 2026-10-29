@@ -1571,6 +1571,42 @@
             "id_row_map": {},
             "summary_configs": {},
             "is_header_locked": false
+        },
+        {
+            "_id": "al01",
+            "name": "auto_link_source",
+            "columns": [
+                {"key": "name", "name": "name", "type": "text"},
+                {"key": "code", "name": "code", "type": "text"},
+                {"key": "alnm", "name": "linked_names", "type": "auto-link", "data": {
+                    "other_table_id": "al02", "table1_key": "code", "table2_key": "code", "display_column_key": "name"
+                }},
+                {"key": "alno", "name": "linked_numbers", "type": "auto-link", "data": {
+                    "other_table_id": "al02", "table1_key": "code", "table2_key": "code", "display_column_key": "num1"
+                }}
+            ],
+            "rows": [
+                {"name": "first", "code": "a"},
+                {"name": "second", "code": "b"},
+                {"name": "unmatched", "code": "missing"}
+            ]
+        },
+        {
+            "_id": "al02",
+            "name": "auto_link_target",
+            "columns": [
+                {"key": "name", "name": "name", "type": "text"},
+                {"key": "code", "name": "code", "type": "text"},
+                {"key": "num1", "name": "number", "type": "float64"},
+                {"key": "back", "name": "linked_sources", "type": "auto-link", "data": {
+                    "other_table_id": "al01", "table1_key": "code", "table2_key": "code", "display_column_key": "name"
+                }}
+            ],
+            "rows": [
+                {"name": "alpha", "code": "a", "num1": 10},
+                {"name": "replica", "code": "a", "num1": 20},
+                {"name": "beta", "code": "b", "num1": 30}
+            ]
         }
     ]
 }
