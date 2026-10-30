@@ -285,6 +285,9 @@ func updateStats(kvMetaBase *bm.Base, uuid, tableName string) error {
 			return err
 		}
 		for _, table := range tables {
+			if table.IsDeleted || table.Name == "" {
+				continue
+			}
 			err := updateStats(kvMetaBase, uuid, table.Name)
 			if err != nil {
 				return err
