@@ -22,7 +22,7 @@ func NewCommand(input io.Reader, output io.Writer) *cobra.Command {
 		Short: "Execute SQL or open an interactive SQL terminal",
 		Long: "Execute SQL against a SeaDB base. Without --execute, terminal input opens an\n" +
 			"interactive prompt; piped input is read until EOF and executed once.\n" +
-			"At the prompt, end each statement with ';'; a statement may span lines.\n" +
+			"At the prompt, SQL may span lines and runs when a line ends with ';'.\n" +
 			"Use exit, quit, or Ctrl+D to leave.",
 		Args: clicommand.RequireNoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {

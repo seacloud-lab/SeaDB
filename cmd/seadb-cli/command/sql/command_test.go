@@ -5,14 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -70,14 +66,19 @@ func TestRunInteractiveSQL(t *testing.T) {
 			output:     []string{"TITLE", "Task A", "OK: query executed"},
 		},
 		{
-			name:       "multiline DML is sent once complete",
-			input:      "DELETE FROM Tasks\nWHERE _pk = 1;\nexit\n",
-			statements: []string{"DELETE FROM Tasks\nWHERE _pk = 1;"},
-			output:     []string{"    -> ", "OK: query executed"},
+			name:       "multiline statement runs after a trailing semicolon",
+			input:      "DELETE FROM Tasks\n\nWHERE title = 'a;b'\n;\nexit\n",
+			statements: []string{"DELETE FROM Tasks\n\nWHERE title = 'a;b'\n;"},
+			output:     []string{"seadb> > > > OK: query executed"},
+		},
+		{
+			name:       "SQL is relayed without client parsing",
+			input:      `SELECT CONCATENATE('it\'s', ' ok') FROM Tasks;` + "\n" + `SELECT LEN({Owner's name}) FROM Tasks;` + "\nquit\nSELECT ignored;\n",
+			statements: []string{`SELECT CONCATENATE('it\'s', ' ok') FROM Tasks;`, `SELECT LEN({Owner's name}) FROM Tasks;`},
 		},
 		{
 			name:       "query errors do not end the session",
-			input:      "BAD SQL;\nUNSUCCESSFUL; SELECT title FROM Tasks;\nexit\n",
+			input:      "BAD SQL;\nUNSUCCESSFUL;\nSELECT title FROM Tasks;\nexit\n",
 			statements: []string{"BAD SQL;", "UNSUCCESSFUL;", "SELECT title FROM Tasks;"},
 			output:     []string{"Task A"},
 			errors:     []string{"Error: execute SQL query: invalid SQL", "Error: execute SQL query: query failed"},
@@ -88,15 +89,16 @@ func TestRunInteractiveSQL(t *testing.T) {
 			statements: []string{"SELECT title\nexit\nFROM Tasks;"},
 		},
 		{
-			name:  "blank lines, empty statements, and exit",
-			input: "\n \t\n;\n ; ;\n EXIT; \nSELECT ignored;\n",
+			name:   "blank lines keep the primary prompt",
+			input:  "\n \t\n EXIT; \nSELECT ignored;\n",
+			output: []string{"seadb> seadb> seadb> "},
 		},
 		{
 			name: "EOF exits without a query",
 		},
 		{
 			name:       "incomplete statement is discarded at EOF",
-			input:      "UPDATE Tasks SET done = true; DELETE FROM Tasks\n",
+			input:      "UPDATE Tasks SET done = true;\nDELETE FROM Tasks\n",
 			statements: []string{"UPDATE Tasks SET done = true;"},
 		},
 		{
@@ -110,11 +112,6 @@ func TestRunInteractiveSQL(t *testing.T) {
 			input:      longStatement + "\nexit\n",
 			statements: []string{longStatement},
 			output:     []string{"OK: query executed"},
-		},
-		{
-			name:       "formula escapes and column references are sent",
-			input:      `SELECT CONCATENATE('it\'s', ' ok') FROM Tasks;` + "\n" + `SELECT LEN({Owner's name}) FROM Tasks;` + "\nquit\nSELECT ignored;\n",
-			statements: []string{`SELECT CONCATENATE('it\'s', ' ok') FROM Tasks;`, `SELECT LEN({Owner's name}) FROM Tasks;`},
 		},
 		{
 			name:       "template queries use the template endpoint",
@@ -204,8 +201,8 @@ func TestRunInteractiveSQLIOErrors(t *testing.T) {
 		{"input", failingReader{failure}, io.Discard, io.Discard, false, 0},
 		{"banner", strings.NewReader(""), &failingWriter{failAt: 1, err: failure}, io.Discard, false, 0},
 		{"prompt", strings.NewReader(""), &failingWriter{failAt: 2, err: failure}, io.Discard, false, 0},
-		{"results", strings.NewReader("SELECT 1; SELECT 2;\n"), &failingWriter{failAt: 3, err: failure}, io.Discard, false, 1},
-		{"errors", strings.NewReader("BAD SQL; SELECT 2;\n"), io.Discard, &failingWriter{failAt: 1, err: failure}, true, 1},
+		{"results", strings.NewReader("SELECT 1;\nSELECT 2;\n"), &failingWriter{failAt: 3, err: failure}, io.Discard, false, 1},
+		{"errors", strings.NewReader("BAD SQL;\nSELECT 2;\n"), io.Discard, &failingWriter{failAt: 1, err: failure}, true, 1},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -232,147 +229,6 @@ func TestRunInteractiveSQLIOErrors(t *testing.T) {
 				t.Errorf("got %d queries, want %d", queries, test.queries)
 			}
 		})
-	}
-}
-
-func TestStatementSplitter(t *testing.T) {
-	tests := []struct {
-		name       string
-		lines      []string
-		statements []string
-		prompts    []string
-	}{
-		{
-			name:       "single statement",
-			lines:      []string{" SELECT 1; \n"},
-			statements: []string{"SELECT 1;"},
-			prompts:    []string{"seadb> "},
-		},
-		{
-			name:       "statement spans lines",
-			lines:      []string{"UPDATE Tasks SET done = true\n", "\n", "WHERE _pk = 1\n", ";\n"},
-			statements: []string{"UPDATE Tasks SET done = true\n\nWHERE _pk = 1\n;"},
-			prompts:    []string{"    -> ", "    -> ", "    -> ", "seadb> "},
-		},
-		{
-			name:       "several statements per line",
-			lines:      []string{"SELECT 1; SELECT 2; DELETE\n", " FROM Tasks WHERE _pk = 1;\n"},
-			statements: []string{"SELECT 1;", "SELECT 2;", "DELETE\n FROM Tasks WHERE _pk = 1;"},
-			prompts:    []string{"    -> ", "seadb> "},
-		},
-		{
-			name:       "quoted semicolons and doubled delimiters",
-			lines:      []string{"UPDATE Tasks SET a = 'x;''y', b = \"z;\"\"w\" WHERE `c;d` = 1;\n"},
-			statements: []string{"UPDATE Tasks SET a = 'x;''y', b = \"z;\"\"w\" WHERE `c;d` = 1;"},
-			prompts:    []string{"seadb> "},
-		},
-		{
-			name:       "string literal spans lines",
-			lines:      []string{"UPDATE Tasks SET note = 'a\n", ";b';\n"},
-			statements: []string{"UPDATE Tasks SET note = 'a\n;b';"},
-			prompts:    []string{"    '> ", "seadb> "},
-		},
-		{
-			name:       "double quoted literal prompt",
-			lines:      []string{"SELECT \"a\n", "\";\n"},
-			statements: []string{"SELECT \"a\n\";"},
-			prompts:    []string{"    \"> ", "seadb> "},
-		},
-		{
-			name:       "quoted identifier prompt",
-			lines:      []string{"SELECT `a\n", "` FROM Tasks;\n"},
-			statements: []string{"SELECT `a\n` FROM Tasks;"},
-			prompts:    []string{"    `> ", "seadb> "},
-		},
-		{
-			name:       "backtick run closes at its last backtick",
-			lines:      []string{"SELECT `a``; SELECT 2;\n"},
-			statements: []string{"SELECT `a``;", "SELECT 2;"},
-			prompts:    []string{"seadb> "},
-		},
-		{
-			name:       "formula parentheses",
-			lines:      []string{"SELECT abs(1; (2;)) FROM Tasks;\n"},
-			statements: []string{"SELECT abs(1; (2;)) FROM Tasks;"},
-			prompts:    []string{"seadb> "},
-		},
-		{
-			name:       "formula strings take backslash escapes",
-			lines:      []string{`SELECT CONCATENATE('it\'s', "say \"hi\"", '\\') FROM Tasks;` + "\n"},
-			statements: []string{`SELECT CONCATENATE('it\'s', "say \"hi\"", '\\') FROM Tasks;`},
-			prompts:    []string{"seadb> "},
-		},
-		{
-			name:       "formula column references may contain quotes",
-			lines:      []string{"SELECT LEN({Owner's name}) FROM Tasks WHERE (and(len({a\"b`c}) > 1, 1 = 1));\n"},
-			statements: []string{"SELECT LEN({Owner's name}) FROM Tasks WHERE (and(len({a\"b`c}) > 1, 1 = 1));"},
-			prompts:    []string{"seadb> "},
-		},
-		{
-			name:       "formula literals span lines",
-			lines:      []string{`SELECT CONCATENATE('a\'` + "\n", ";b', {Owner\n", "'s name}) FROM Tasks;\n"},
-			statements: []string{`SELECT CONCATENATE('a\'` + "\n;b', {Owner\n's name}) FROM Tasks;"},
-			prompts:    []string{"    '> ", "    {> ", "seadb> "},
-		},
-		{
-			name:       "backslash is literal outside formula arguments",
-			lines:      []string{`SELECT * FROM Tasks WHERE title IN ('C:\', abs ('\'), {'\'}); SELECT 2;` + "\n"},
-			statements: []string{`SELECT * FROM Tasks WHERE title IN ('C:\', abs ('\'), {'\'});`, "SELECT 2;"},
-			prompts:    []string{"seadb> "},
-		},
-		{
-			name:       "unmatched close parenthesis",
-			lines:      []string{"SELECT 1); SELECT 2;\n"},
-			statements: []string{"SELECT 1);", "SELECT 2;"},
-			prompts:    []string{"seadb> "},
-		},
-		{
-			name:    "empty statements",
-			lines:   []string{";\n", " ; ;\n", "\n"},
-			prompts: []string{"seadb> ", "seadb> ", "seadb> "},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			splitter := statementSplitter{}
-			var statements, prompts []string
-			for _, line := range test.lines {
-				statements = append(statements, splitter.add(line)...)
-				prompts = append(prompts, splitter.prompt())
-			}
-			if !slices.Equal(statements, test.statements) {
-				t.Errorf("got statements %q, want %q", statements, test.statements)
-			}
-			if !slices.Equal(prompts, test.prompts) {
-				t.Errorf("got prompts %q, want %q", prompts, test.prompts)
-			}
-		})
-	}
-}
-
-func TestFormulaFunctionsMatchSQLLexer(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), "../../../../engine/parser/sql_parser.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	ast.Inspect(file, func(node ast.Node) bool {
-		spec, ok := node.(*ast.ValueSpec)
-		if !ok || spec.Names[0].Name != "formulaMap" {
-			return true
-		}
-		for _, element := range spec.Values[0].(*ast.CompositeLit).Elts {
-			name, err := strconv.Unquote(element.(*ast.KeyValueExpr).Key.(*ast.BasicLit).Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			names = append(names, name)
-		}
-		return false
-	})
-	slices.Sort(names)
-	if got := slices.Sorted(slices.Values(formulaFunctions)); !slices.Equal(got, names) {
-		t.Errorf("formulaFunctions %q, want formulaMap keys %q", got, names)
 	}
 }
 
