@@ -613,7 +613,7 @@ func TestExecute(t *testing.T) {
 			if exitCode != 0 {
 				t.Fatalf("unexpected exit code %d for %v: %s", exitCode, args, stderr)
 			}
-			if output := strings.ToLower(stdout); !strings.Contains(output, "task a") {
+			if output := strings.ToLower(stdout); !strings.Contains(output, "task a") || strings.Contains(output, "seadb> ") {
 				t.Fatalf("unexpected query output for %v:\n%s", args, stdout)
 			}
 		}
@@ -629,6 +629,16 @@ func TestExecute(t *testing.T) {
 		}
 		if stdout != "OK: query executed\n" {
 			t.Fatalf("unexpected DML output %q", stdout)
+		}
+
+		exitCode, stdout, stderr = runCLIWithInput(
+			t,
+			binary,
+			"SELECT title\nFROM Tasks;\n",
+			[]string{"sql", "--base", baseID},
+		)
+		if exitCode != 0 || !strings.Contains(stdout, "Task A") || strings.Contains(stdout, "seadb> ") || stderr != "" {
+			t.Fatalf("unexpected multiline stdin result: exit=%d stdout=%q stderr=%s", exitCode, stdout, stderr)
 		}
 	})
 
