@@ -24,6 +24,7 @@ var (
 	members struct {
 		mutex   sync.Mutex
 		proxies map[int]*httputil.ReverseProxy
+		urls    map[int]string
 	}
 )
 
@@ -94,7 +95,9 @@ func updateMembers() (int64, error) {
 	}
 
 	members.mutex.Lock()
+	defer members.mutex.Unlock()
 	members.proxies = make(map[int]*httputil.ReverseProxy)
+	members.urls = make(map[int]string)
 	for _, node := range nodes.Nodes {
 		uri, err := url.Parse(node.URL)
 		if err != nil {
@@ -103,9 +106,8 @@ func updateMembers() (int64, error) {
 		proxy := httputil.NewSingleHostReverseProxy(uri)
 		proxy.ErrorHandler = proxyErrorHandler
 		members.proxies[node.ID] = proxy
+		members.urls[node.ID] = node.URL
 	}
-	members.mutex.Unlock()
-
 	return rev, nil
 }
 

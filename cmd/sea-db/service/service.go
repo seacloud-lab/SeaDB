@@ -103,6 +103,9 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer inFlightRequestNum.WithLabelValues(fn.name, r.Method).Dec()
 
 		baseIDOrName := mux.Vars(r)["dtable-uuid"]
+		if fn.name == "RESOLVE BASE" {
+			baseIDOrName = r.URL.Query().Get("name")
+		}
 
 		token := r.Header.Get("Authorization")
 
@@ -111,7 +114,7 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			logAccessInfo(start, r, user, baseIDOrName, fn.name, requestStatus)
 			return
 		}
-		if uuid != "" {
+		if uuid != "" && fn.name != "RESOLVE BASE" {
 			mux.Vars(r)["dtable-uuid"] = uuid
 		}
 
@@ -148,6 +151,7 @@ func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"ADD API KEY",
 			"DELETE API KEY",
 			"GET API KEYS",
+			"CLEAR BASE NAME CACHE",
 			"GET JWT TOKEN":
 			user, err = auth.Verify(r.Context(), token, uuid, false)
 		default:
@@ -342,6 +346,9 @@ func NewHTTPRouter() *mux.Router {
 	// base import and export
 	r.Methods("POST").Path(`/api/v1/import{stash:\/?}`).Handler(newAppHandler("IMPORT BASE", importBaseCB))
 	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[^/]+}/export{stash:\/?}`).Handler(newReadOnlyAppHandler("EXPORT BASE", exportBaseCB))
+
+	r.Methods("GET").Path("/api/v1/resolve-base").Handler(newAppHandler("RESOLVE BASE", resolveBaseCB))
+	r.Methods("DELETE").Path("/api/v1/base-name-cache").Handler(newAppHandler("CLEAR BASE NAME CACHE", clearBaseNameCacheCB))
 
 	r.Path(`/ping{stash:\/?}`).Handler(newAppHandler("PING", pingCB))
 

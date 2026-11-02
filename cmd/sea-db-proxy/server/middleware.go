@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"runtime/debug"
@@ -20,6 +21,15 @@ type appError = utils.AppError
 func (handler appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	appErr := handler(w, r)
 	if appErr == nil {
+		return
+	}
+	var clientErr *ClientError
+	if errors.As(appErr.Error, &clientErr) {
+		if clientErr.ContentType != "" {
+			w.Header().Set("Content-Type", clientErr.ContentType)
+		}
+		w.WriteHeader(clientErr.StatusCode)
+		w.Write(clientErr.Body)
 		return
 	}
 
