@@ -144,6 +144,11 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 			}
 			defer blocker.Close()
 
+			// The input scan selects candidates before acquiring row locks.
+			// While waiting for those locks, another operation may change or
+			// delete a candidate, making the scanned row or its WHERE result
+			// stale. Reread each candidate under the locks, skip missing rows,
+			// and recheck WHERE before evaluating SET against the reread row.
 			rowFilter, rowMeta, err := newLockedRowFilter(op.ctx, op.kvBase, table, op.plan.TableName, op.plan.RefColumns, op.plan.FilterColumns, op.plan.ReusedColumns)
 			if err != nil {
 				return err
@@ -257,6 +262,11 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 			}
 			defer blocker.Close()
 
+			// The input scan selects candidates before acquiring row locks.
+			// While waiting for those locks, another operation may change or
+			// delete a candidate, making the scanned row or its WHERE result
+			// stale. Reread each candidate under the locks, skip missing rows,
+			// and recheck WHERE before evaluating SET against the reread row.
 			rowFilter, rowMeta, err := newLockedRowFilter(op.ctx, op.kvBase, table, op.plan.TableName, op.plan.RefColumns, op.plan.FilterColumns, op.plan.ReusedColumns)
 			if err != nil {
 				return err
