@@ -267,7 +267,7 @@ func parseInitialNumber(str string) (float64, error) {
 func convertString(value interface{}) (string, error) {
 	var str string
 	switch v := value.(type) {
-	case float64:
+	case float32, float64, int64:
 		str = fmt.Sprint(value)
 		return str, nil
 	case string:
@@ -403,7 +403,16 @@ func (expr *ColumnNameExpr) Check(tblID string, kvBase *bm.Base, refs map[string
 		err := fmt.Errorf("no such column: %s", expr.Name)
 		return err
 	}
-	expr.kind = column.Kind
+	if column.Type == "link-formula" {
+		_, info, err := t.ResolveLinkFormula(column)
+		if err != nil {
+			return err
+		}
+		expr.kind = info.Kind
+	} else {
+		expr.kind = column.Kind
+	}
+
 	expr.Key = column.Key
 	expr.column = column
 	expr.colRealType, expr.colMetaData = expr.column.RealColumnTypeAndData()

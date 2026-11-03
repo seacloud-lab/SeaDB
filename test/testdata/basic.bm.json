@@ -629,29 +629,6 @@
                     "permitted_users": []
                 },
                 {
-                    "key": "NJ81",
-                    "type": "link-formula",
-                    "name": "link",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "lookup",
-                        "result_type": "column",
-                        "operated_columns": [
-                            "0000"
-                        ],
-                        "link_column_key": "6fY4",
-                        "level1_linked_table_column_key": "0000",
-                        "level2_linked_table_column_key": null,
-                        "linked_table_id": "0000",
-                        "display_column_key": "0000"
-                    },
-                    "permission_type": "",
-                    "permitted_users": []
-                },
-                {
                     "key": "VXjm",
                     "type": "geolocation",
                     "name": "address",
@@ -1043,92 +1020,6 @@
                     },
                     "permission_type": "",
                     "permitted_users": []
-                },
-                {
-                    "key": "I7KB",
-                    "type": "link-formula",
-                    "name": "link_formula_1",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "count_links",
-                        "result_type": "float64",
-                        "operated_columns": [
-                            "5rc9"
-                        ],
-                        "link_column_key": "5rc9",
-                        "include_condition": false,
-                        "conditions": [],
-                        "condition_conjunction": "And"
-                    }
-                },
-                {
-                    "key": "I7KC",
-                    "type": "link-formula",
-                    "name": "link_formula_2",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "rollup",
-                        "result_type": "float64",
-                        "operated_columns": [
-                            "sjhu"
-                        ],
-                        "link_column_key": "5rc9",
-                        "column_key_in_linked_record": "sjhu",
-                        "summary_method": "concatenate",
-                        "include_condition": false,
-                        "conditions": [],
-                        "condition_conjunction": "And"
-                    }
-                },
-                {
-                    "key": "o7b9",
-                    "type": "link-formula",
-                    "name": "link_formula_3",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "lookup",
-                        "result_type": "column",
-                        "operated_columns": [
-                            "tkp6"
-                        ],
-                        "link_column_key": "5rc9",
-                        "level1_linked_table_column_key": "ks59",
-                        "level2_linked_table_column_key": "0000",
-                        "linked_table_id": "Lbav",
-                        "display_column_key": "0000"
-                    },
-                    "permission_type": "",
-                    "permitted_users": []
-                },
-                {
-                    "key": "o7b2",
-                    "type": "link-formula",
-                    "name": "link_formula_4",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "findmax",
-                        "result_type": "column",
-                        "operated_columns": [
-                            "tkp6"
-                        ],
-                        "link_column_key": "5rc9",
-                        "column_key_in_linked_record": "0000",
-                        "column_key_for_comparison": "sjhu",
-                        "linked_table_id": "Uz2E",
-                        "display_column_key": "HrE9"
-                    }
                 },
                 {
                     "key": "J294",
@@ -1583,6 +1474,30 @@
                 }},
                 {"key": "alno", "name": "linked_numbers", "type": "auto-link", "data": {
                     "other_table_id": "al02", "table1_key": "code", "table2_key": "code", "display_column_key": "num1"
+                }},
+                {"key": "lknm", "name": "lookup_names", "type": "link-formula", "data": {
+                    "formula": "lookup", "link_column_key": "alnm", "level1_linked_table_column_key": "name"
+                }},
+                {"key": "lkno", "name": "lookup_numbers", "type": "link-formula", "data": {
+                    "formula": "lookup", "link_column_key": "alnm", "level1_linked_table_column_key": "num1"
+                }},
+                {"key": "rsum", "name": "total_number", "type": "link-formula", "data": {
+                    "formula": "rollup", "link_column_key": "alnm", "column_key_in_linked_record": "num1", "summary_method": "sum"
+                }},
+                {"key": "ravg", "name": "average_number", "type": "link-formula", "data": {
+                    "formula": "rollup", "link_column_key": "alnm", "column_key_in_linked_record": "num1", "summary_method": "average"
+                }},
+                {"key": "rcnt", "name": "number_count", "type": "link-formula", "data": {
+                    "formula": "rollup", "link_column_key": "alnm", "column_key_in_linked_record": "num1", "summary_method": "count"
+                }},
+                {"key": "rmin", "name": "min_number", "type": "link-formula", "data": {
+                    "formula": "rollup", "link_column_key": "alnm", "column_key_in_linked_record": "num1", "summary_method": "min"
+                }},
+                {"key": "rmax", "name": "max_number", "type": "link-formula", "data": {
+                    "formula": "rollup", "link_column_key": "alnm", "column_key_in_linked_record": "num1", "summary_method": "max"
+                }},
+                {"key": "rtxt", "name": "joined_names", "type": "link-formula", "data": {
+                    "formula": "rollup", "link_column_key": "alnm", "column_key_in_linked_record": "name", "summary_method": "concatenate"
                 }}
             ],
             "rows": [
@@ -1600,6 +1515,12 @@
                 {"key": "num1", "name": "number", "type": "float64"},
                 {"key": "back", "name": "linked_sources", "type": "auto-link", "data": {
                     "other_table_id": "al01", "table1_key": "code", "table2_key": "code", "display_column_key": "name"
+                }},
+                {"key": "lksr", "name": "lookup_sources", "type": "link-formula", "data": {
+                    "formula": "lookup", "link_column_key": "back", "level1_linked_table_column_key": "name"
+                }},
+                {"key": "rcsr", "name": "source_count", "type": "link-formula", "data": {
+                    "formula": "rollup", "link_column_key": "back", "column_key_in_linked_record": "name", "summary_method": "count"
                 }}
             ],
             "rows": [

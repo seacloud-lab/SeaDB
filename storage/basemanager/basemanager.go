@@ -827,7 +827,7 @@ func SetBase(uuid string, jsonData []byte) error {
 			if len(col.Key) != 4 {
 				col.Key = utils.Generator4LengthId(nil)
 			}
-			if col.Type == "auto-link" {
+			if sqltypes.IsVirtual(col.Type) {
 				autoLinkColumns[i] = append(autoLinkColumns[i], col)
 			} else {
 				storedColumns = append(storedColumns, col)

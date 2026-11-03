@@ -120,6 +120,8 @@ type TableScanOp struct {
 }
 
 type AutoLinkPlan struct {
+	ComputeAutoLink       bool
+	LinkFormulas          []sqltypes.LinkFormulaInfo
 	JoinPlan              *PlanNode
 	HashJoinBuildScanPlan *PlanNode
 	ColumnKey             string

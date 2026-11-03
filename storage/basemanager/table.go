@@ -244,8 +244,8 @@ func (base *Base) createTableWithColumns(tableName, tableID string, templateTabl
 	}
 
 	for _, col := range columns {
-		if col.Type == "auto-link" && base.IsTemplate() {
-			return "", ErrAutoLinkInTemplate
+		if sqltypes.IsVirtual(col.Type) && base.IsTemplate() {
+			return "", ErrColumnInTemplate
 		}
 		if col.Name == "" {
 			return "", fmt.Errorf("column name is empty")
@@ -702,8 +702,8 @@ func (table *Table) AddColumns(added []*sqltypes.Column, strict bool) error {
 // schema. Strict mode keeps table creation atomic.
 func (table *Table) addColumns(added []*sqltypes.Column, strict bool) error {
 	for _, column := range added {
-		if column.Type == "auto-link" && table.Base.IsTemplate() {
-			return ErrAutoLinkInTemplate
+		if sqltypes.IsVirtual(column.Type) && table.Base.IsTemplate() {
+			return ErrColumnInTemplate
 		}
 	}
 	// addColumns may add an auto-link column and the column it references at the same time, so we need to know all the columns in the table in advance.
@@ -720,6 +720,10 @@ func (table *Table) addColumns(added []*sqltypes.Column, strict bool) error {
 	for _, col := range added {
 		if col.Type == "auto-link" {
 			if _, err := tmpTable.ResolveAutoLink(col); err != nil {
+				return err
+			}
+		} else if col.Type == "link-formula" {
+			if _, _, err := tmpTable.ResolveLinkFormula(col); err != nil {
 				return err
 			}
 		}
@@ -1417,7 +1421,7 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 	// Fill the newRow with values from the oldRow for marshalRow.
 	newRow := make(sqltypes.Row)
 	for columnKey, column := range table.ColumnsByKey {
-		if column.Type == "auto-link" {
+		if sqltypes.IsVirtual(column.Type) {
 			continue
 		}
 		newRow.Set(columnKey, row.Get(columnKey))

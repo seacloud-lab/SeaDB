@@ -160,7 +160,15 @@ func (column *Column) OptionNameToID(name string) (string, error) {
 }
 
 func (column *Column) CanUpdate() bool {
-	return column.Key != "_pk" && column.Type != "auto-link"
+	return column.Key != "_pk" && !IsVirtual(column.Type)
+}
+
+func IsVirtual(columnType string) bool {
+	switch columnType {
+	case "auto-link", "link-formula":
+		return true
+	}
+	return false
 }
 
 func (column *Column) CanMatchAutoLink() bool {
@@ -173,7 +181,7 @@ func (column *Column) CanMatchAutoLink() bool {
 
 func (column *Column) CanInsert(allowCompositeColumn bool) bool {
 	switch column.Type {
-	case "auto-link":
+	case "auto-link", "link-formula":
 		return false
 	}
 	return true
@@ -198,7 +206,7 @@ func (col *Column) NeedCompress() bool {
 }
 
 func (col *Column) NeedChunk() bool {
-	if col.Type == "auto-link" {
+	if IsVirtual(col.Type) {
 		return false
 	}
 	if col.Kind == KindString || col.Kind == KindSlice {
@@ -479,7 +487,7 @@ func SeaTableTypeToKind(t string) Kind {
 
 // VerifyColumnType checks if column type is supported.
 func VerifyColumnType(columnType string) bool {
-	return SeaTableTypeToKind(columnType) != KindDefault
+	return columnType == "link-formula" || SeaTableTypeToKind(columnType) != KindDefault
 }
 
 func KindToSeaTableType(kind Kind) string {

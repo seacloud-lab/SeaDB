@@ -540,18 +540,30 @@ func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
 	columns := make(sqltypes.Columns, len(table.ColumnsByName))
 	for name, column := range table.ColumnsByName {
 		columns[name] = column
-		if column.Type != "auto-link" {
-			continue
-		}
 
-		linkInfo, err := table.ResolveAutoLink(column)
-		if err != nil {
-			return nil, err
-		}
+		if column.Type == "auto-link" {
+			linkInfo, err := table.ResolveAutoLink(column)
+			if err != nil {
+				return nil, err
+			}
 
-		copyColumn := column.Copy()
-		copyColumn.FillColumnKind(linkInfo.DisplayColumn)
-		columns[name] = copyColumn
+			copyColumn := column.Copy()
+			copyColumn.FillColumnKind(linkInfo.DisplayColumn)
+			columns[name] = copyColumn
+		} else if column.Type == "link-formula" {
+			_, info, err := table.ResolveLinkFormula(column)
+			if err != nil {
+				return nil, err
+			}
+
+			copyColumn := column.Copy()
+			copyColumn.Kind = info.Kind
+			copyColumn.ElmtKind = info.ElmtKind
+			if info.Formula == "lookup" || info.SummaryMethod == "min" || info.SummaryMethod == "max" {
+				copyColumn.OptionsByKey = info.TargetColumn.OptionsByKey
+			}
+			columns[name] = copyColumn
+		}
 	}
 
 	return columns, nil
@@ -827,6 +839,12 @@ func produceProjection(qc *queryContext, index int, expr ast.ExprNode, convertKe
 
 	if convertKeys {
 		realType, data := column.RealColumnTypeAndData()
+		if column.Type == "link-formula" {
+			if _, info, err := table.ResolveLinkFormula(column); err == nil &&
+				(info.Formula == "lookup" || info.SummaryMethod == "min" || info.SummaryMethod == "max") {
+				realType, data = info.TargetColumn.Type, info.TargetColumn.Data
+			}
+		}
 		if realType == "single-select" || realType == "multiple-select" {
 			projection.IDToNames = sqltypes.OptionIDNameMapFromData(data)
 		}
@@ -1197,7 +1215,7 @@ func extractRefColumnsFromExpr(qc *queryContext, tcs map[TableColumn]int, node a
 		case *ast.IsNullExpr:
 			// RefColumns is only used to determine which columns need to be cached and which chunks need to be loaded.
 			// Columns that are referenced solely by ast.IsNullExpr do not need to have their values fetched or stored, and therefore do not need to be added to RefColumns.
-			if column, ok := expr.Expr.(*ast.ColumnNameExpr); ok && column.Type != "auto-link" {
+			if column, ok := expr.Expr.(*ast.ColumnNameExpr); ok && !sqltypes.IsVirtual(column.Type) {
 				return false
 			}
 		}
@@ -1411,22 +1429,50 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 			return err
 		}
 
+		preparedLinks := make(map[string]*bm.AutoLinkInfo)
+		preparedFormulas := make(map[string]bool)
+
 		for _, columnKey := range qc.RefColumns[key] {
 			column := table.ColumnsByKey[columnKey]
-			if column == nil || column.Type != "auto-link" {
+			if column == nil || !sqltypes.IsVirtual(column.Type) {
 				continue
 			}
 
-			autoLinkInfo, err := table.ResolveAutoLink(column)
-			if err != nil {
-				return err
+			var autoLinkInfo *bm.AutoLinkInfo
+			var formulaInfo sqltypes.LinkFormulaInfo
+
+			if column.Type == "auto-link" {
+				autoLinkInfo, err = table.ResolveAutoLink(column)
+				if err != nil {
+					return err
+				}
+			} else if column.Type == "link-formula" {
+				autoLinkInfo, formulaInfo, err = table.ResolveLinkFormula(column)
+				if err != nil {
+					return err
+				}
 			}
 
 			if user != nil && !user.CanReadTableData(autoLinkInfo.OtherTable.Name) {
 				return ErrTablePermissionDenied
 			}
 
-			qc.autoLinks[key] = append(qc.autoLinks[key], autoLinkInfo)
+			if existingLinkInfo := preparedLinks[autoLinkInfo.Column.Key]; existingLinkInfo != nil {
+				autoLinkInfo = existingLinkInfo
+			} else {
+				preparedLinks[autoLinkInfo.Column.Key] = autoLinkInfo
+				qc.autoLinks[key] = append(qc.autoLinks[key], autoLinkInfo)
+			}
+
+			if column.Type == "auto-link" {
+				autoLinkInfo.ComputeAutoLink = true
+			} else if column.Type == "link-formula" {
+				if !preparedFormulas[columnKey] {
+					preparedFormulas[columnKey] = true
+					autoLinkInfo.LinkFormulas = append(autoLinkInfo.LinkFormulas, formulaInfo)
+				}
+			}
+
 			// Matching keys are read by independent auto-link tasks, potentially
 			// more than once even when they occur only once in the outer SQL.
 			if qc.ReusedColumns[key] == nil {

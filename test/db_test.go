@@ -1136,9 +1136,9 @@ func Example_where_65() {
 func Example_where_66() {
 	run("SELECT * FROM tb_name as t1 where t1.sum = 3 OR sum = 2;")
 	// Unordered output:
-	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 6000 | 3 | null | null | null | null | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
-	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | null | null | null | 3 | null | null | null | null | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
-	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 3600 | 3 | null | null | null | null | null | ["111"] | null | null | null | [false]
+	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 6000 | 3 | null | null | null | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | null | null | null | 3 | null | null | null | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
+	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 3600 | 3 | null | null | null | null | ["111"] | null | null | null | [false]
 }
 
 func Example_where_67() {
@@ -1339,9 +1339,9 @@ func Example_where_int_11() {
 func Example_where_int_12() {
 	run("SELECT * FROM tb_name as t1 where t1.sum_int = 3 OR sum_int = 2;")
 	// Unordered output:
-	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 6000 | 3 | null | null | null | null | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
-	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | null | null | null | 3 | null | null | null | null | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
-	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 3600 | 3 | null | null | null | null | null | ["111"] | null | null | null | [false]
+	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 6000 | 3 | null | null | null | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | null | null | null | 3 | null | null | null | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
+	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 3600 | 3 | null | null | null | null | ["111"] | null | null | null | [false]
 }
 
 func Example_where_int_float_12() {
@@ -1504,9 +1504,9 @@ func Example_where_float_11() {
 func Example_where_float_12() {
 	run("SELECT * FROM tb_name as t1 where t1.sum_float32 = 3 OR sum_float32 = 2;")
 	// Unordered output:
-	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 6000 | 3 | null | null | null | null | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
-	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | null | null | null | 3 | null | null | null | null | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
-	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 3600 | 3 | null | null | null | null | null | ["111"] | null | null | null | [false]
+	// 1 | "d" | "RuPGfYmCQEa6foFIxvhthw" | 2 | 2 | 2 | "444" | false | "2021-05-05T00:00:00Z" | "155697" | null | null | ["462663"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 6000 | 3 | null | null | null | null | ["111","222"] | [111.1,222.2,345.678,555] | [111,222,333] | ["2023-12-07T17:46:34Z","2025-10-07T11:00:01Z"] | [true,false]
+	// 2 | "e" | "U5_7bzC6QSaSCdVA_x95WQ" | 3 | 3 | 3 | "555" | true | "2021-05-04T00:00:00Z" | null | null | null | null | null | null | null | null | 3 | null | null | null | null | ["333"] | [333,1] | [333] | ["2025-08-07T10:01:11Z"] | [true]
+	// 4 | "b" | "awV3uGiDSHKFPVLi8PMIcA" | 3 | 3 | 3 | "222" | true | "2021-05-12T00:00:00Z" | "155697" | null | null | ["376384"] | ["dcd712a9f79042e5a2e1cddd526267ad@auth.local"] | null | null | 3600 | 3 | null | null | null | null | ["111"] | null | null | null | [false]
 
 }
 
@@ -4255,6 +4255,90 @@ func TestAutoLinkQueries(t *testing.T) {
 				{`"first"`, namesA, `"replica"`, `[{"_pk":1,"display_value":"first"}]`},
 				{`"second"`, namesB, `"beta"`, `[{"_pk":2,"display_value":"second"}]`},
 				{`"unmatched"`, `[]`, `null`, `null`},
+			}
+			if len(rows) != len(want) {
+				t.Fatalf("want %d rows, got %d", len(want), len(rows))
+			}
+			for i, row := range rows {
+				for j, column := range metadata.Columns {
+					if got := string(row[column.ID]); got != want[i][j] {
+						t.Errorf("row %d column %s: want %s, got %s", i, column.Name, want[i][j], got)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestLinkFormulaQueries(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		sql  string
+		want string
+	}{
+		{"lookup", "SELECT lookup_names AS names, lookup_numbers AS numbers FROM auto_link_source ORDER BY _pk",
+			`[{"names":["alpha","replica"],"numbers":[10,20]},{"names":["beta"],"numbers":[30]},{"names":[],"numbers":[]}]`},
+		{"rollup", "SELECT total_number, average_number, number_count, min_number, max_number, joined_names FROM auto_link_source ORDER BY _pk",
+			`[{"total_number":30,"average_number":15,"number_count":2,"min_number":10,"max_number":20,"joined_names":"alpha replica"},{"total_number":30,"average_number":30,"number_count":1,"min_number":30,"max_number":30,"joined_names":"beta"},{"total_number":null,"average_number":null,"number_count":null,"min_number":null,"max_number":null,"joined_names":null}]`},
+		{"mixed_projection", "SELECT name, code, lookup_names AS names, total_number AS total, linked_names AS links FROM auto_link_source WHERE _pk = 1",
+			`[{"name":"first","code":"a","names":["alpha","replica"],"total":30,"links":[{"_pk":1,"display_value":"alpha"},{"_pk":2,"display_value":"replica"}]}]`},
+		{"link_before_lookup", "SELECT linked_names AS links, lookup_names AS names FROM auto_link_source WHERE _pk = 1",
+			`[{"links":[{"_pk":1,"display_value":"alpha"},{"_pk":2,"display_value":"replica"}],"names":["alpha","replica"]}]`},
+		{"filter_any", "SELECT name FROM auto_link_source WHERE lookup_names HAS ANY OF ('alpha','beta') ORDER BY _pk",
+			`[{"name":"first"},{"name":"second"}]`},
+		{"filter_all_with_projection", "SELECT lookup_names AS names, total_number AS total FROM auto_link_source WHERE lookup_numbers HAS ALL OF (10,20)",
+			`[{"names":["alpha","replica"],"total":30}]`},
+		{"filter_none", "SELECT name FROM auto_link_source WHERE lookup_names HAS NONE OF ('alpha','replica') ORDER BY _pk",
+			`[{"name":"second"},{"name":"unmatched"}]`},
+		{"filter_exactly", "SELECT name FROM auto_link_source WHERE lookup_names IS EXACTLY ('alpha','replica') ORDER BY _pk",
+			`[{"name":"first"}]`},
+		{"filter_empty_lookup", "SELECT name FROM auto_link_source WHERE lookup_names IS NULL",
+			`[{"name":"unmatched"}]`},
+		{"filter_empty_rollup", "SELECT name FROM auto_link_source WHERE total_number IS NULL",
+			`[{"name":"unmatched"}]`},
+		{"filter_rollup", "SELECT name, lookup_names AS names FROM auto_link_source WHERE average_number >= 20 AND number_count = 1",
+			`[{"name":"second","names":["beta"]}]`},
+		{"filter_concatenate", "SELECT name FROM auto_link_source WHERE joined_names LIKE '%replica%'",
+			`[{"name":"first"}]`},
+		{"expression_and_order", "SELECT name, total_number + 1 AS adjusted FROM auto_link_source WHERE total_number > 0 ORDER BY average_number DESC",
+			`[{"name":"second","adjusted":31},{"name":"first","adjusted":31}]`},
+		{"aggregate", "SELECT SUM(total_number) AS total, COUNT(number_count) AS matched FROM auto_link_source",
+			`[{"total":60,"matched":2}]`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rows, _, err := execOnBase("basic", test.sql, nil, optimizer.Flags{ConvertKeys: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := sonic.Marshal(rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var actual, expected any
+			if err := sonic.Unmarshal(got, &actual); err != nil {
+				t.Fatal(err)
+			}
+			if err := sonic.UnmarshalString(test.want, &expected); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(actual, expected) {
+				t.Fatalf("query: %s\nwant: %s\ngot: %s", test.sql, test.want, got)
+			}
+		})
+	}
+
+	for _, loopJoin := range []bool{false, true} {
+		t.Run(fmt.Sprintf("join_both_tables_loop=%v", loopJoin), func(t *testing.T) {
+			rows, metadata, err := execOnBase("basic", "SELECT s.name, s.lookup_names, s.total_number, t.name, t.lookup_sources, t.source_count FROM auto_link_source s LEFT JOIN auto_link_target t ON s.code = t.code ORDER BY s._pk, t._pk", nil,
+				optimizer.Flags{OnlyLoopJoin: loopJoin, OnlyHashJoin: !loopJoin})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := [][]string{
+				{`"first"`, `["alpha","replica"]`, `30`, `"alpha"`, `["first"]`, `1`},
+				{`"first"`, `["alpha","replica"]`, `30`, `"replica"`, `["first"]`, `1`},
+				{`"second"`, `["beta"]`, `30`, `"beta"`, `["second"]`, `1`},
+				{`"unmatched"`, `[]`, `null`, `null`, `null`, `null`},
 			}
 			if len(rows) != len(want) {
 				t.Fatalf("want %d rows, got %d", len(want), len(rows))

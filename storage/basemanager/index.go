@@ -98,8 +98,8 @@ func (table *Table) createIndexInternal(ctx context.Context, unique bool, column
 		if columns[i].Kind == sqltypes.KindSlice && unique {
 			return fmt.Errorf("cannot create unique index for list types")
 		}
-		if columns[i].Type == "auto-link" {
-			return fmt.Errorf("cannot create index for auto-link column")
+		if sqltypes.IsVirtual(columns[i].Type) {
+			return fmt.Errorf("cannot create index for %s column", columns[i].Type)
 		}
 	}
 

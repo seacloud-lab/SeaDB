@@ -7,15 +7,19 @@ import (
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
-var ErrAutoLinkInTemplate = errors.New("auto-link columns are not supported in template tables")
+var (
+	ErrColumnInTemplate = errors.New("auto-link or link-formula columns are not supported in template tables")
+)
 
 type AutoLinkInfo struct {
-	Column         *sqltypes.Column
-	Table          *Table
-	OtherTable     *Table
-	SrcMatchColumn *sqltypes.Column
-	DstMatchColumn *sqltypes.Column
-	DisplayColumn  *sqltypes.Column
+	Column          *sqltypes.Column
+	Table           *Table
+	OtherTable      *Table
+	SrcMatchColumn  *sqltypes.Column
+	DstMatchColumn  *sqltypes.Column
+	DisplayColumn   *sqltypes.Column
+	ComputeAutoLink bool
+	LinkFormulas    []sqltypes.LinkFormulaInfo
 }
 
 func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*AutoLinkInfo, error) {
@@ -44,10 +48,40 @@ func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*AutoLinkInfo, err
 		return nil, fmt.Errorf("auto-link %s: incompatible matching column types", column.Name)
 	}
 
-	if displayColumn.Type == "auto-link" {
-		return nil, fmt.Errorf("auto-link %s: display column can't be auto-link", column.Name)
+	if sqltypes.IsVirtual(displayColumn.Type) {
+		return nil, fmt.Errorf("auto-link %s: display column can't be virtual", column.Name)
 	}
 
 	return &AutoLinkInfo{Column: column, Table: table, OtherTable: otherTable,
 		SrcMatchColumn: srcMatchColumn, DstMatchColumn: dstMatchColumn, DisplayColumn: displayColumn}, nil
+}
+
+func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*AutoLinkInfo, sqltypes.LinkFormulaInfo, error) {
+	var linkInfo *AutoLinkInfo
+	var info sqltypes.LinkFormulaInfo
+	var err error
+
+	link := table.ColumnsByKey[column.DataString("link_column_key")]
+	if link == nil || link.Type != "auto-link" {
+		return nil, info, fmt.Errorf("link-formula %s: link_column_key must reference an auto-link", column.Name)
+	}
+	linkInfo, err = table.ResolveAutoLink(link)
+	if err != nil {
+		return nil, info, err
+	}
+
+	var linkedColumnKey string
+	if column.DataString("formula") == "rollup" {
+		linkedColumnKey = column.DataString("column_key_in_linked_record")
+	} else {
+		linkedColumnKey = column.DataString("level1_linked_table_column_key")
+	}
+
+	linkedColumn := linkInfo.OtherTable.ColumnsByKey[linkedColumnKey]
+	if linkedColumn == nil {
+		return nil, info, fmt.Errorf("link-formula %s: linked column does not exist", column.Name)
+	}
+
+	info, err = sqltypes.ResolveLinkFormula(column, linkedColumn)
+	return linkInfo, info, err
 }

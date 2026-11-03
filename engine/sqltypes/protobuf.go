@@ -573,7 +573,9 @@ func decodeListValue(value *schemapb.ListValue) (Kind, any, error) {
 	}
 
 	if len(value.Values) == 0 {
-		return KindSlice, nil, nil
+		// Preserve an explicitly stored empty array. SQL IsNull still treats it
+		// as empty, while link-formula count distinguishes it from a NULL cell.
+		return KindSlice, NewSQLSlice(KindDefault), nil
 	}
 
 	kind := KindDefault
