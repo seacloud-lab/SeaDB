@@ -36,12 +36,11 @@ type InsertRowOp struct {
 }
 
 type DeleteRowOp struct {
-	pk uint64
+	row DeletedRow
 }
 
 type UpdateRowOp struct {
-	pk     uint64
-	newRow sqltypes.Row
+	row UpdatedRow
 }
 
 type ReplaceRowOp struct {
@@ -73,14 +72,14 @@ func (bw *BatchWriterWithUniqueIndex) insertRow(pk uint64, row sqltypes.Row) {
 	bw.flush(false)
 }
 
-func (bw *BatchWriterWithUniqueIndex) deleteRow(pk uint64) {
-	bw.deleteRowOps = append(bw.deleteRowOps, &DeleteRowOp{pk: pk})
+func (bw *BatchWriterWithUniqueIndex) deleteRow(row DeletedRow) {
+	bw.deleteRowOps = append(bw.deleteRowOps, &DeleteRowOp{row: row})
 	bw.opCount++
 	bw.flush(false)
 }
 
-func (bw *BatchWriterWithUniqueIndex) updateRow(pk uint64, row sqltypes.Row) {
-	bw.updateRowOps = append(bw.updateRowOps, &UpdateRowOp{pk: pk, newRow: row})
+func (bw *BatchWriterWithUniqueIndex) updateRow(row UpdatedRow) {
+	bw.updateRowOps = append(bw.updateRowOps, &UpdateRowOp{row: row})
 	bw.opCount++
 	bw.flush(false)
 }
@@ -212,7 +211,7 @@ func (bw *BatchWriterWithUniqueIndex) handleDeleteRow(wtx kv.WTX) error {
 
 	items := make([]sqltypes.SQLRow, 0, len(bw.deleteRowOps))
 	for _, op := range bw.deleteRowOps {
-		item, err := bw.table.deleteRow(op.pk, wtx)
+		item, err := bw.table.deletePreparedRow(op.row, wtx)
 		if err != nil {
 			bw.err = err
 			return err
@@ -239,7 +238,7 @@ func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx kv.WTX) error {
 	oldItems := make([]sqltypes.SQLRow, 0, len(bw.updateRowOps))
 	newItems := make([]sqltypes.SQLRow, 0, len(bw.updateRowOps))
 	for _, op := range bw.updateRowOps {
-		oldItem, newItem, err := bw.table.updateRow(op.pk, op.pk, op.newRow, wtx)
+		oldItem, newItem, err := bw.table.updatePreparedRow(op.row, wtx)
 		if err != nil {
 			bw.err = err
 			return err

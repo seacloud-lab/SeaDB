@@ -1337,6 +1337,10 @@ func makeRowKey(tableID string, primaryKey uint64) []byte {
 type UpdatedRow struct {
 	PKey uint64
 	Data sqltypes.Row
+	// OldRow optionally supplies the complete stored row, without expression
+	// results. The caller must hold the row lock from reading it until Update
+	// returns. All chunked columns must have been loaded.
+	OldRow *sqltypes.KVRow
 }
 
 // Update with an operation log
@@ -1349,7 +1353,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) e
 		oldItems := make([]sqltypes.SQLRow, 0, len(rows))
 		newItems := make([]sqltypes.SQLRow, 0, len(rows))
 		for _, row := range rows {
-			oldItem, newItem, err := table.updateRow(row.PKey, row.PKey, row.Data, wtx)
+			oldItem, newItem, err := table.updatePreparedRow(row, wtx)
 			if err != nil {
 				return fmt.Errorf("failed to update row: %w", err)
 			}
@@ -1375,7 +1379,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) e
 	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
 
 	for _, row := range rows {
-		bw.updateRow(row.PKey, row.Data)
+		bw.updateRow(row)
 
 		if bw.isFlushed() {
 			for _, op := range bw.dmlOps() {
@@ -1406,6 +1410,16 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) e
 	return nil
 }
 
+func (table *Table) updatePreparedRow(update UpdatedRow, wtx kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
+	if update.OldRow != nil {
+		if update.OldRow.PKey != update.PKey {
+			return nil, nil, fmt.Errorf("old row primary key %d does not match update key %d", update.OldRow.PKey, update.PKey)
+		}
+		return table.updateRowFromOld(update.OldRow, update.PKey, update.Data, wtx)
+	}
+	return table.updateRow(update.PKey, update.PKey, update.Data, wtx)
+}
+
 func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
 	row, found, err := table.ReadRow(oldPK, table.rowMeta, wtx)
 	if err != nil {
@@ -1413,6 +1427,11 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 	} else if !found {
 		return nil, nil, nil
 	}
+	return table.updateRowFromOld(row, newPK, updatedRow, wtx)
+}
+
+func (table *Table) updateRowFromOld(row *sqltypes.KVRow, newPK uint64, updatedRow sqltypes.Row, wtx kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
+	oldPK := row.PKey
 
 	// Fill the newRow with values from the oldRow for marshalRow.
 	newRow := make(sqltypes.Row)
@@ -1484,11 +1503,29 @@ func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx 
 	return row, newRow, nil
 }
 
+type DeletedRow struct {
+	PKey uint64
+	// OldRow optionally supplies the complete stored row, without expression
+	// results. The caller must hold the row lock from reading it until DeleteRows
+	// returns. All chunked columns must have been loaded.
+	OldRow *sqltypes.KVRow
+}
+
 // Delete
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
 // if record is true, it will create an operation log.
 func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx kv.WTX) error {
-	if len(primaryKeys) == 0 {
+	rows := make([]DeletedRow, len(primaryKeys))
+	for i, key := range primaryKeys {
+		rows[i].PKey = key
+	}
+	return table.DeleteRows(ctx, rows, wtx)
+}
+
+// DeleteRows deletes rows, reusing supplied locked old rows when available.
+// Like Delete, a non-nil wtx is committed by the caller.
+func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WTX) error {
+	if len(rows) == 0 {
 		return nil
 	}
 
@@ -1514,9 +1551,9 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx kv.WTX
 	dmlLog := meta.GetDMLLog(table.Id)
 
 	if wtx != nil {
-		items := make([]sqltypes.SQLRow, 0, len(primaryKeys))
-		for _, key := range primaryKeys {
-			item, err := table.deleteRow(key, wtx)
+		items := make([]sqltypes.SQLRow, 0, len(rows))
+		for _, row := range rows {
+			item, err := table.deletePreparedRow(row, wtx)
 			if err != nil {
 				return fmt.Errorf("failed to delete row: %w", err)
 			}
@@ -1542,8 +1579,8 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx kv.WTX
 
 	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
 
-	for _, key := range primaryKeys {
-		bw.deleteRow(key)
+	for _, row := range rows {
+		bw.deleteRow(row)
 
 		if bw.isFlushed() {
 			count += bw.getRowCountDelta()
@@ -1576,6 +1613,16 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx kv.WTX
 	return nil
 }
 
+func (table *Table) deletePreparedRow(deletion DeletedRow, wtx kv.WTX) (sqltypes.SQLRow, error) {
+	if deletion.OldRow != nil {
+		if deletion.OldRow.PKey != deletion.PKey {
+			return nil, fmt.Errorf("old row primary key %d does not match delete key %d", deletion.OldRow.PKey, deletion.PKey)
+		}
+		return table.deleteRowFromOld(deletion.OldRow, wtx)
+	}
+	return table.deleteRow(deletion.PKey, wtx)
+}
+
 func (table *Table) deleteRow(primaryKey uint64, wtx kv.WTX) (sqltypes.SQLRow, error) {
 	row, found, err := table.ReadRow(primaryKey, table.rowMeta, wtx)
 	if err != nil {
@@ -1583,7 +1630,11 @@ func (table *Table) deleteRow(primaryKey uint64, wtx kv.WTX) (sqltypes.SQLRow, e
 	} else if !found {
 		return nil, nil
 	}
+	return table.deleteRowFromOld(row, wtx)
+}
 
+func (table *Table) deleteRowFromOld(row *sqltypes.KVRow, wtx kv.WTX) (sqltypes.SQLRow, error) {
+	primaryKey := row.PKey
 	key := makeRowKey(table.Id, primaryKey)
 
 	wtx.Delete(key)
