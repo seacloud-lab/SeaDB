@@ -311,6 +311,7 @@ func (table *Table) CreateColumnOption(columnKey, columnName, optionName string,
 	options = append(options, option)
 	columnData["options"] = options
 	column.Data = columnData
+	column.FillColumnKind(nil)
 
 	if t.IsBoundTable() {
 		return optionId, t.saveColumnDataOverride(column)
