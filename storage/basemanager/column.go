@@ -236,6 +236,7 @@ func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, up
 			}
 		}
 		column.Data = columnData
+		column.FillColumnKind(nil)
 
 		if t.IsBoundTable() {
 			return t.saveColumnDataOverride(column)
@@ -372,6 +373,7 @@ func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, 
 	}
 
 	columnData["options"] = newOptions
+	column.FillColumnKind(nil)
 
 	if t.IsBoundTable() {
 		return t.saveColumnDataOverride(column)
@@ -443,6 +445,7 @@ func (table *Table) UpdateColumnOption(columnKey, columnName, optionId, optionNa
 	if !found {
 		return ErrOptionNotExist
 	}
+	column.FillColumnKind(nil)
 
 	if t.IsBoundTable() {
 		return t.saveColumnDataOverride(column)
