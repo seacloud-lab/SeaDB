@@ -231,7 +231,9 @@ func executeAutoLink(ctx context.Context, autoLinkOperator *AutoLinkOperator, ro
 			currentPrimaryKey = primaryKey
 			calc = newLinkCalculator(autoLinkPlan)
 		}
-		calc.update(row)
+		if err := calc.update(row); err != nil {
+			return nil, err
+		}
 
 		select {
 		case <-ctx.Done():

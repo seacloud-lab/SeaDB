@@ -35,8 +35,9 @@ type Column struct {
 	Kind Kind        `json:"-"`
 	// ElmtKind is only used for Slice columns. A special case is that, when slice elements are slices,
 	// ElmtKind will be set to the ElmtKind of slices, to make Check() pass for IN, LIKE operations.
-	ElmtKind     Kind              `json:"-"`
-	OptionsByKey map[string]string `json:"-"`
+	ElmtKind      Kind              `json:"-"`
+	OptionsByKey  map[string]string `json:"-"`
+	OptionsByName map[string]string `json:"-"`
 }
 
 func (column *Column) GetLinkInfo(tableID string) (string, string, string) {
@@ -115,48 +116,27 @@ func OptionIDNameMapFromData(data interface{}) map[string]string {
 }
 
 func (column *Column) OptionNameToID(name string) (string, error) {
-	data, _ := column.Data.(map[string]interface{})
-	// when the column is a link column, formula column or link-formula column, it may be linked to a single-select column,
+	// when the column is a link-formula column, it may be linked to a single-select column,
 	// in such case we need to convet the name to id.
-	if column.Type == "link" || column.Type == "formula" || column.Type == "link-formula" {
-		columnData, ok := column.Data.(map[string]interface{})
-		if !ok {
+	if column.Type == "auto-link" || column.Type == "link-formula" {
+		if column.OptionsByName == nil {
 			return name, nil
 		}
-		arrayData := columnData["array_data"]
-		if arrayData == nil {
-			return name, nil
+		if id, ok := column.OptionsByName[name]; ok {
+			return id, nil
 		}
-		arrayType := columnData["array_type"]
-		if arrayType == nil {
-			return name, nil
-		}
-		if arrayType != "single-select" && arrayType != "multiple-select" {
-			return name, nil
-		}
-		data, _ = arrayData.(map[string]interface{})
-	} else if column.Type != "single-select" && column.Type != "multiple-select" {
+		return "", fmt.Errorf("option %s does not exist: %w", name, ErrOptionNotExists)
+	}
+
+	if column.Type != "single-select" && column.Type != "multiple-select" {
 		// return name when the column is not single-select or multiple-select.
 		return name, nil
 	}
 
-	options, _ := data["options"].([]interface{})
-	for _, option := range options {
-		o, ok := option.(map[string]interface{})
-		if !ok {
-			err := fmt.Errorf("invalid options format for column %s", column.Name)
-			return "", err
-		}
-		optionName, _ := o["name"].(string)
-		if optionName == name {
-			id, _ := o["id"].(string)
-			return id, nil
-		}
+	if id, ok := column.OptionsByName[name]; ok {
+		return id, nil
 	}
-
-	err := fmt.Errorf("option %s does not exist: %w", name, ErrOptionNotExists)
-
-	return "", err
+	return "", fmt.Errorf("option %s does not exist: %w", name, ErrOptionNotExists)
 }
 
 func (column *Column) CanUpdate() bool {
@@ -290,6 +270,7 @@ func (column *Column) Copy() *Column {
 	newColumn.Kind = column.Kind
 	newColumn.ElmtKind = column.ElmtKind
 	newColumn.OptionsByKey = column.OptionsByKey
+	newColumn.OptionsByName = column.OptionsByName
 
 	return newColumn
 }
@@ -332,6 +313,20 @@ func (column *Column) FillColumnKind(displayColumn *Column) {
 
 	if column.ElmtKind == KindDefault && column.Kind != KindSlice {
 		column.ElmtKind = column.Kind
+	}
+
+	if column.Type == "single-select" || column.Type == "multiple-select" {
+		column.OptionsByName = make(map[string]string)
+		data, _ := column.Data.(map[string]any)
+		options, _ := data["options"].([]any)
+		for _, option := range options {
+			o, _ := option.(map[string]any)
+			name, _ := o["name"].(string)
+			id, _ := o["id"].(string)
+			if name != "" && id != "" {
+				column.OptionsByName[name] = id
+			}
+		}
 	}
 }
 

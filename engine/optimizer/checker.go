@@ -561,6 +561,7 @@ func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
 			copyColumn.ElmtKind = info.ElmtKind
 			if info.Formula == "lookup" || info.SummaryMethod == "min" || info.SummaryMethod == "max" {
 				copyColumn.OptionsByKey = info.TargetColumn.OptionsByKey
+				copyColumn.OptionsByName = info.TargetColumn.OptionsByName
 			}
 			columns[name] = copyColumn
 		}

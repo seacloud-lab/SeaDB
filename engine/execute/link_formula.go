@@ -11,13 +11,59 @@ import (
 
 const autoLinkDisplayLimit = 100
 
+// linkCalculator computes one source row's auto-link and link-formula values.
+// Rollups consume every matching target row; only auto-link and lookup retain
+// the first autoLinkDisplayLimit input rows, which finish sorts by target _pk.
 type linkCalculator struct {
-	plan *plan.AutoLinkPlan
-	rows []sqltypes.SQLRow
+	plan        *plan.AutoLinkPlan
+	rows        []sqltypes.SQLRow
+	rollups     map[string]*linkRollup
+	matchedRows int64
+}
+
+// linkRollup holds incremental aggregation state for one target column.
+// Formulas on that column share a field read and each distinct aggregation;
+// concatenate appends values in input order without retaining joined rows.
+type linkRollup struct {
+	column  *sqltypes.Column
+	methods []string
+	sum     float64
+	count   int64
+	min     any
+	max     any
+	text    strings.Builder
 }
 
 func newLinkCalculator(p *plan.AutoLinkPlan) *linkCalculator {
-	return &linkCalculator{plan: p}
+	calc := &linkCalculator{plan: p, rollups: make(map[string]*linkRollup)}
+	if p.ComputeAutoLink {
+		calc.rows = make([]sqltypes.SQLRow, 0)
+	}
+
+	for _, f := range p.LinkFormulas {
+		if f.Formula == "lookup" {
+			calc.rows = make([]sqltypes.SQLRow, 0)
+			continue
+		}
+
+		rollup := calc.rollups[f.TargetColumnKey]
+		if rollup == nil {
+			rollup = &linkRollup{column: f.TargetColumn}
+			calc.rollups[f.TargetColumnKey] = rollup
+		}
+
+		method := f.SummaryMethod
+		if method == "average" {
+			// Average reuses sum's accumulator and divides by matchedRows in finish.
+			// Registering only sum avoids adding each value twice when both are used.
+			method = "sum"
+		}
+		if !slices.Contains(rollup.methods, method) {
+			rollup.methods = append(rollup.methods, method)
+		}
+	}
+
+	return calc
 }
 
 func normalizeLinkValue(value any, kind sqltypes.Kind) any {
@@ -34,39 +80,59 @@ func normalizeLinkValue(value any, kind sqltypes.Kind) any {
 	return value
 }
 
-func (calc *linkCalculator) update(row sqltypes.SQLRow) {
+func (calc *linkCalculator) update(row sqltypes.SQLRow) error {
 	if sqltypes.IsNull(row.Gets(1, "_pk")) {
-		return
+		return nil
 	}
-	calc.rows = append(calc.rows, row)
+
+	calc.matchedRows++
+	for key, rollup := range calc.rollups {
+		value := normalizeLinkValue(row.Gets(1, key), rollup.column.Kind)
+		if err := rollup.update(value); err != nil {
+			return err
+		}
+	}
+	if calc.rows != nil && len(calc.rows) < autoLinkDisplayLimit {
+		calc.rows = append(calc.rows, row)
+	}
+	return nil
 }
 
 func (calc *linkCalculator) finish(result *AutoLinkResult) error {
-	hasLookup := false
-	// Calculate the rollup formula first. Sorting by _pk is not required at this stage.
 	for _, f := range calc.plan.LinkFormulas {
-		if f.Formula == "lookup" {
-			hasLookup = true
-		}
 		if f.Formula != "rollup" {
 			continue
 		}
 
-		value, err := calc.rollup(f)
-		if err != nil {
-			return err
+		var value any
+		if calc.matchedRows > 0 {
+			rollup := calc.rollups[f.TargetColumnKey]
+			switch f.SummaryMethod {
+			case "sum":
+				value = rollup.sum
+			case "average":
+				value = rollup.sum / float64(calc.matchedRows)
+			case "count":
+				value = rollup.count
+			case "min":
+				value = rollup.min
+			case "max":
+				value = rollup.max
+			case "concatenate":
+				value = rollup.text.String()
+			}
 		}
 		result.FormulaValues[f.ColumnKey] = append(result.FormulaValues[f.ColumnKey], value)
 	}
 
-	if !calc.plan.ComputeAutoLink && !hasLookup {
+	if calc.rows == nil {
 		return nil
 	}
 
 	slices.SortStableFunc(calc.rows, func(x, y sqltypes.SQLRow) int {
 		return sqltypes.CompareAscNF(x.Gets(1, "_pk"), y.Gets(1, "_pk"))
 	})
-	displayRows := calc.rows[:min(len(calc.rows), autoLinkDisplayLimit)]
+	displayRows := calc.rows
 
 	if calc.plan.ComputeAutoLink {
 		autoLinkValue := sqltypes.NewSQLSlice(calc.plan.DisplayColumnKind)
@@ -86,7 +152,12 @@ func (calc *linkCalculator) finish(result *AutoLinkResult) error {
 
 		value := sqltypes.NewSQLSlice(f.ElmtKind)
 		for _, row := range displayRows {
-			appendLookup(value, row.Gets(1, f.TargetColumnKey))
+			displayValue := row.Gets(1, f.TargetColumnKey)
+			// An empty list displayValue contributes no elements, unlike a scalar bool NULL.
+			if displayValue == nil && f.TargetColumn.Kind == sqltypes.KindSlice {
+				continue
+			}
+			appendLookup(value, displayValue)
 		}
 		result.FormulaValues[f.ColumnKey] = append(result.FormulaValues[f.ColumnKey], value)
 	}
@@ -109,58 +180,38 @@ func appendLookup(slice *sqltypes.SQLSlice, value any) {
 	}
 }
 
-func (calc *linkCalculator) rollup(f sqltypes.LinkFormulaInfo) (any, error) {
-	if len(calc.rows) == 0 {
-		return nil, nil
-	}
-
-	var sum float64
-	var count int64
-	var extreme any
-	var text strings.Builder
-	for _, row := range calc.rows {
-		value := normalizeLinkValue(row.Gets(1, f.TargetColumnKey), f.TargetColumn.Kind)
-		switch f.SummaryMethod {
-		case "sum", "average":
+func (rollup *linkRollup) update(value any) error {
+	for _, method := range rollup.methods {
+		switch method {
+		case "sum":
 			n, _ := sqltypes.ToFloat64(value)
-			sum += n
+			rollup.sum += n
 		case "count":
 			if value != nil {
-				count++
+				rollup.count++
 			}
-		case "min", "max":
-			if value != nil && (extreme == nil ||
-				f.SummaryMethod == "min" && sqltypes.CompareAscNF(value, extreme) < 0 ||
-				f.SummaryMethod == "max" && sqltypes.CompareAscNF(value, extreme) > 0) {
-				extreme = value
+		case "min":
+			if value != nil && (rollup.min == nil || sqltypes.CompareAscNF(value, rollup.min) < 0) {
+				rollup.min = value
+			}
+		case "max":
+			if value != nil && (rollup.max == nil || sqltypes.CompareAscNF(value, rollup.max) > 0) {
+				rollup.max = value
 			}
 		case "concatenate":
-			partStr, err := concatenateLinkValue(f.TargetColumn, value)
+			partStr, err := concatenateLinkValue(rollup.column, value)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if partStr != "" {
-				if text.Len() > 0 {
-					text.WriteByte(' ')
+				if rollup.text.Len() > 0 {
+					rollup.text.WriteByte(' ')
 				}
-				text.WriteString(partStr)
+				rollup.text.WriteString(partStr)
 			}
 		}
 	}
-
-	switch f.SummaryMethod {
-	case "sum":
-		return sum, nil
-	case "average":
-		return sum / float64(len(calc.rows)), nil
-	case "count":
-		return count, nil
-	case "min", "max":
-		return extreme, nil
-	case "concatenate":
-		return text.String(), nil
-	}
-	return nil, nil
+	return nil
 }
 
 func concatenateLinkValue(column *sqltypes.Column, value any) (string, error) {

@@ -42,12 +42,41 @@ func TestLinkFormulaRollups(t *testing.T) {
 	for i, value := range []any{nil, float32(2), float32(4)} {
 		row := sqltypes.NewJointRow()
 		row.AddChild(1, sqltypes.Row{"_pk": float64(i + 1), "cost": value})
-		a.update(row)
+		require.NoError(t, a.update(row))
 	}
 	result := &AutoLinkResult{FormulaValues: make(map[string][]any)}
 	require.NoError(t, a.finish(result))
 	require.Nil(t, result.AutoLinkValues)
+	require.Nil(t, a.rows, "rollup-only queries must not retain joined rows")
 	require.Equal(t, map[string][]any{"sum": {float64(6)}, "average": {float64(2)}, "count": {int64(2)}, "min": {float32(2)}, "max": {float32(4)}, "concatenate": {"2 4"}}, result.FormulaValues)
+}
+
+func TestLinkFormulaBoolLookup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind sqltypes.Kind
+		cell any
+		want []any
+	}{
+		{"null scalar", sqltypes.KindBool, nil, []any{false}},
+		{"null list", sqltypes.KindSlice, nil, []any{}},
+		{"typed nil list", sqltypes.KindSlice, (*sqltypes.SQLSlice)(nil), []any{}},
+		{"empty list", sqltypes.KindSlice, sqltypes.NewSQLSlice(sqltypes.KindBool), []any{}},
+		{"list with null element", sqltypes.KindSlice, &sqltypes.SQLSlice{Elements: []any{true, nil, false}}, []any{true, false, false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calc := newLinkCalculator(&plan.AutoLinkPlan{LinkFormulas: []sqltypes.LinkFormulaInfo{{
+				ColumnKey: "lookup", Formula: "lookup", TargetColumnKey: "flag", ElmtKind: sqltypes.KindBool,
+				TargetColumn: &sqltypes.Column{Kind: tc.kind},
+			}}})
+			row := sqltypes.NewJointRow()
+			row.AddChild(1, sqltypes.Row{"_pk": float64(1), "flag": tc.cell})
+			require.NoError(t, calc.update(row))
+			result := &AutoLinkResult{FormulaValues: make(map[string][]any)}
+			require.NoError(t, calc.finish(result))
+			require.Equal(t, tc.want, result.FormulaValues["lookup"][0].(*sqltypes.SQLSlice).Elements)
+		})
+	}
 }
 
 func TestLinkFormulaSortsOnlyLookupAndAutoLink(t *testing.T) {
@@ -64,7 +93,7 @@ func TestLinkFormulaSortsOnlyLookupAndAutoLink(t *testing.T) {
 	}{{3, "last"}, {1, "first"}, {2, "middle"}} {
 		row := sqltypes.NewJointRow()
 		row.AddChild(1, sqltypes.Row{"_pk": item.pk, "text": item.text})
-		calc.update(row)
+		require.NoError(t, calc.update(row))
 	}
 	result := &AutoLinkResult{FormulaValues: make(map[string][]any)}
 	require.NoError(t, calc.finish(result))
@@ -92,13 +121,14 @@ func TestLinkFormulaDisplayLimit(t *testing.T) {
 						{ColumnKey: "count", Formula: "rollup", TargetColumnKey: "num", SummaryMethod: "count", TargetColumn: column},
 					},
 				})
-				// Descending input proves the limit is applied after sorting.
+				// Retain the first 100 input rows, then sort only those rows by _pk.
+				// Rollups must still consume every matching row beyond that limit.
 				for pk := size; pk > 0; pk-- {
 					value := float64(pk)
 					row := sqltypes.NewJointRow()
 					row.AddChild(1, sqltypes.Row{"_pk": value, "num": value,
 						"list": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindFloat64, Elements: []any{value, value}}})
-					calc.update(row)
+					require.NoError(t, calc.update(row))
 				}
 				result := &AutoLinkResult{FormulaValues: make(map[string][]any)}
 				require.NoError(t, calc.finish(result))
@@ -113,11 +143,11 @@ func TestLinkFormulaDisplayLimit(t *testing.T) {
 					require.Nil(t, result.AutoLinkValues)
 				}
 				for i := 0; i < limit; i++ {
-					value := float64(i + 1)
+					value := float64(size - limit + i + 1)
 					require.Equal(t, value, lookup.Elements[i])
 					require.Equal(t, []any{value, value}, listLookup.Elements[i*2:i*2+2])
 					if computeAutoLink {
-						require.Equal(t, &sqltypes.LinkedRow{PrimaryKey: int64(i + 1), DisplayValue: value}, result.AutoLinkValues[0].Elements[i])
+						require.Equal(t, &sqltypes.LinkedRow{PrimaryKey: int64(value), DisplayValue: value}, result.AutoLinkValues[0].Elements[i])
 					}
 				}
 				if size == 0 {
