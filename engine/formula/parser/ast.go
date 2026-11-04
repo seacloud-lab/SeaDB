@@ -167,6 +167,10 @@ func convertNumber(value interface{}) (float64, error) {
 	switch v := value.(type) {
 	case float64:
 		return v, nil
+	case float32:
+		return float64(v), nil
+	case int64:
+		return float64(v), nil
 	case string:
 		n, err := parseInitialNumber(v)
 		if err != nil {
@@ -682,6 +686,9 @@ func (expr *SQLColumnExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, er
 	expr.Type = col.Type
 	expr.Data = col.Data
 	expr.kind = col.Kind
+	if expr.kind == sqltypes.KindInt || expr.kind == sqltypes.KindFloat32 {
+		expr.kind = sqltypes.KindFloat64
+	}
 	return expr.kind, nil
 }
 
@@ -784,6 +791,11 @@ func (expr *SQLColumnExpr) Eval(row sqltypes.SQLRow, formulas map[string]*Formul
 		value = row.Get(expr.Key)
 	}
 	kind := expr.kind
+	if kind == sqltypes.KindFloat64 && value != nil {
+		if number, ok := sqltypes.ToFloat64(value); ok {
+			value = number
+		}
+	}
 	if kind == sqltypes.KindSlice {
 		kind, value = getDisplayValue(value)
 	}
