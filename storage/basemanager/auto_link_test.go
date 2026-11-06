@@ -16,7 +16,7 @@ func TestAutoLinkTypeValidation(t *testing.T) {
 			right := &sqltypes.Column{Key: "right", Type: pair[1]}
 			left.Kind = sqltypes.SeaTableTypeToKind(left.Type)
 			right.Kind = sqltypes.SeaTableTypeToKind(right.Type)
-			table := &Table{Id: "self", ColumnsByKey: map[string]*sqltypes.Column{"left": left, "right": right}}
+			table := &Table{Base: &Base{}, Id: "self", ColumnsByKey: map[string]*sqltypes.Column{"left": left, "right": right}}
 			column := &sqltypes.Column{Type: "auto-link", Data: map[string]any{"other_table_id": "self", "table1_key": "left", "table2_key": "right", "display_column_key": "right"}}
 			_, err := table.ResolveAutoLink(column)
 			valid := pair[0] == pair[1] && pair[0] != "list" && pair[0] != "multiple-select"
