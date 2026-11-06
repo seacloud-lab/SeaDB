@@ -189,6 +189,24 @@ func (op *SelectOp) cast(value any, p *plan.Projection) []byte {
 	if p.IDToNames != nil {
 		switch x := value.(type) {
 		case *sqltypes.SQLSlice:
+			if x.ElmtKind == sqltypes.KindLinkedRow {
+				// Preserve auto-link objects, including rows with NULL display
+				// values.
+				links := make([]any, 0, len(x.Elements))
+				for _, element := range x.Elements {
+					if linkedRow, ok := element.(*sqltypes.LinkedRow); ok {
+						row := *linkedRow
+						if id, ok := row.DisplayValue.(string); ok {
+							row.DisplayValue = p.IDToNames[id]
+						}
+						links = append(links, &row)
+					} else {
+						links = append(links, element)
+					}
+				}
+				value = links
+				break
+			}
 			names := []string{}
 			for _, element := range x.Elements {
 				switch x := element.(type) {

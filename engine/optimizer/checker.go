@@ -549,7 +549,9 @@ func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
 			copyColumn := column.Copy()
 			linkInfo, err := table.ResolveAutoLink(copyColumn)
 			if err != nil {
-				return nil, err
+				copyColumn.LinkResolveError = err
+				columns[name] = copyColumn
+				continue
 			}
 			copyColumn.AutoLinkInfo = linkInfo
 			copyColumn.FillColumnKind(linkInfo.DisplayColumn)
@@ -560,7 +562,9 @@ func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
 			copyColumn := column.Copy()
 			linkInfo, info, err := table.ResolveLinkFormula(copyColumn)
 			if err != nil {
-				return nil, err
+				copyColumn.LinkResolveError = err
+				columns[name] = copyColumn
+				continue
 			}
 
 			copyColumn.LinkFormulaInfo = &info
@@ -1437,6 +1441,9 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 			column := qc.queryColumn(ref.BaseID, ref.Name, columnKey)
 			if column == nil || !sqltypes.IsVirtual(column.Type) {
 				continue
+			}
+			if column.LinkResolveError != nil {
+				return column.LinkResolveError
 			}
 
 			var autoLinkInfo *sqltypes.AutoLinkInfo

@@ -43,6 +43,9 @@ type Column struct {
 	// before SQL checking.
 	AutoLinkInfo    *AutoLinkInfo    `json:"-"`
 	LinkFormulaInfo *LinkFormulaInfo `json:"-"`
+	// LinkResolveError defers invalid virtual-column dependencies until query
+	// preparation, so an unreferenced broken link does not block the whole table.
+	LinkResolveError error `json:"-"`
 }
 
 func (column *Column) GetLinkInfo(tableID string) (string, string, string) {
@@ -278,6 +281,7 @@ func (column *Column) Copy() *Column {
 	newColumn.OptionsByName = column.OptionsByName
 	newColumn.AutoLinkInfo = column.AutoLinkInfo
 	newColumn.LinkFormulaInfo = column.LinkFormulaInfo
+	newColumn.LinkResolveError = column.LinkResolveError
 
 	return newColumn
 }
