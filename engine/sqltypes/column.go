@@ -22,6 +22,7 @@ const (
 	KindString
 	KindSlice
 	KindTime
+	KindLinkedRow
 	KindOther
 	KindError
 )
@@ -38,6 +39,10 @@ type Column struct {
 	ElmtKind      Kind              `json:"-"`
 	OptionsByKey  map[string]string `json:"-"`
 	OptionsByName map[string]string `json:"-"`
+	// Resolved link metadata belongs to a query-owned column copy. It is filled
+	// before SQL checking.
+	AutoLinkInfo    *AutoLinkInfo    `json:"-"`
+	LinkFormulaInfo *LinkFormulaInfo `json:"-"`
 }
 
 func (column *Column) GetLinkInfo(tableID string) (string, string, string) {
@@ -271,6 +276,8 @@ func (column *Column) Copy() *Column {
 	newColumn.ElmtKind = column.ElmtKind
 	newColumn.OptionsByKey = column.OptionsByKey
 	newColumn.OptionsByName = column.OptionsByName
+	newColumn.AutoLinkInfo = column.AutoLinkInfo
+	newColumn.LinkFormulaInfo = column.LinkFormulaInfo
 
 	return newColumn
 }
@@ -333,15 +340,21 @@ func (column *Column) FillColumnKind(displayColumn *Column) {
 func (column *Column) RealColumnTypeAndData() (string, interface{}) {
 	colRealType := column.Type
 	colMetadata := column.Data
-	if column.Type == "link" || column.Type == "formula" || column.Type == "link-formula" {
-		data, _ := column.Data.(map[string]interface{})
-		if arrayType, ok := data["array_type"]; ok {
-			if arrayTypeStr, ok := arrayType.(string); ok {
-				colRealType = arrayTypeStr
-			}
+
+	autoLinkInfo := column.AutoLinkInfo
+	linkFormulaInfo := column.LinkFormulaInfo
+	if column.Type == "auto-link" && autoLinkInfo != nil {
+		if autoLinkInfo != nil {
+			return autoLinkInfo.DisplayColumn.RealColumnTypeAndData()
 		}
-		if arrayData, ok := data["array_data"]; ok {
-			colMetadata = arrayData
+	} else if column.Type == "link-formula" && linkFormulaInfo != nil {
+		if (linkFormulaInfo.Formula == "lookup" || linkFormulaInfo.SummaryMethod == "min" || linkFormulaInfo.SummaryMethod == "max") &&
+			linkFormulaInfo.TargetColumn != nil {
+			return linkFormulaInfo.TargetColumn.RealColumnTypeAndData()
+		}
+		if (linkFormulaInfo.SummaryMethod == "sum" || linkFormulaInfo.SummaryMethod == "average") &&
+			linkFormulaInfo.TargetColumn != nil {
+			return KindToSeaTableType(linkFormulaInfo.Kind), linkFormulaInfo.TargetColumn.Data
 		}
 	}
 
@@ -416,6 +429,8 @@ func (k *Kind) UnmarshalJSON(b []byte) error {
 		*k = KindSlice
 	case "time":
 		*k = KindTime
+	case "linkedRow":
+		*k = KindLinkedRow
 	case "other":
 		*k = KindOther
 	case "error":
@@ -446,6 +461,8 @@ func (k *Kind) MarshalJSON() ([]byte, error) {
 		return []byte(`"slice"`), nil
 	case KindTime:
 		return []byte(`"time"`), nil
+	case KindLinkedRow:
+		return []byte(`"linkedRow"`), nil
 	case KindOther:
 		return []byte(`"other"`), nil
 	case KindError:

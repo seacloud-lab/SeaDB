@@ -4335,10 +4335,10 @@ func TestLinkFormulaQueries(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := [][]string{
-				{`"first"`, `["alpha","replica"]`, `30`, `"alpha"`, `["first"]`, `1`},
-				{`"first"`, `["alpha","replica"]`, `30`, `"replica"`, `["first"]`, `1`},
-				{`"second"`, `["beta"]`, `30`, `"beta"`, `["second"]`, `1`},
-				{`"unmatched"`, `[]`, `null`, `null`, `null`, `null`},
+				{`"first"`, `["alpha","replica"]`, `30`, `"alpha"`, `["first"]`, `1`, `31`, `2`},
+				{`"first"`, `["alpha","replica"]`, `30`, `"replica"`, `["first"]`, `1`, `31`, `2`},
+				{`"second"`, `["beta"]`, `30`, `"beta"`, `["second"]`, `1`, `31`, `2`},
+				{`"unmatched"`, `[]`, `null`, `null`, `null`, `null`, `0`, `0`},
 			}
 			if len(rows) != len(want) {
 				t.Fatalf("want %d rows, got %d", len(want), len(rows))

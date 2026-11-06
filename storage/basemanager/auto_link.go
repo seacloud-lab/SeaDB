@@ -11,18 +11,7 @@ var (
 	ErrColumnInTemplate = errors.New("auto-link or link-formula columns are not supported in template tables")
 )
 
-type AutoLinkInfo struct {
-	Column          *sqltypes.Column
-	Table           *Table
-	OtherTable      *Table
-	SrcMatchColumn  *sqltypes.Column
-	DstMatchColumn  *sqltypes.Column
-	DisplayColumn   *sqltypes.Column
-	ComputeAutoLink bool
-	LinkFormulas    []sqltypes.LinkFormulaInfo
-}
-
-func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*AutoLinkInfo, error) {
+func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*sqltypes.AutoLinkInfo, error) {
 	otherTableID := column.DataString("other_table_id")
 	if otherTableID == "" {
 		return nil, fmt.Errorf("auto-link %s: missing other_table_id", column.Name)
@@ -52,12 +41,13 @@ func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*AutoLinkInfo, err
 		return nil, fmt.Errorf("auto-link %s: display column can't be virtual", column.Name)
 	}
 
-	return &AutoLinkInfo{Column: column, Table: table, OtherTable: otherTable,
+	return &sqltypes.AutoLinkInfo{BaseID: table.Base.ID, ColumnKey: column.Key, TableID: table.Id, TableName: table.Name,
+		OtherTableID: otherTable.Id, OtherTableName: otherTable.Name,
 		SrcMatchColumn: srcMatchColumn, DstMatchColumn: dstMatchColumn, DisplayColumn: displayColumn}, nil
 }
 
-func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*AutoLinkInfo, sqltypes.LinkFormulaInfo, error) {
-	var linkInfo *AutoLinkInfo
+func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoLinkInfo, sqltypes.LinkFormulaInfo, error) {
+	var linkInfo *sqltypes.AutoLinkInfo
 	var info sqltypes.LinkFormulaInfo
 	var err error
 
@@ -65,7 +55,10 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*AutoLinkInfo, 
 	if link == nil || link.Type != "auto-link" {
 		return nil, info, fmt.Errorf("link-formula %s: link_column_key must reference an auto-link", column.Name)
 	}
-	linkInfo, err = table.ResolveAutoLink(link)
+	linkInfo = link.AutoLinkInfo
+	if linkInfo == nil {
+		linkInfo, err = table.ResolveAutoLink(link)
+	}
 	if err != nil {
 		return nil, info, err
 	}
@@ -77,7 +70,14 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*AutoLinkInfo, 
 		linkedColumnKey = column.DataString("level1_linked_table_column_key")
 	}
 
-	linkedColumn := linkInfo.OtherTable.ColumnsByKey[linkedColumnKey]
+	otherTable := table
+	if linkInfo.OtherTableID != table.Id {
+		otherTable, err = table.Base.GetTableByID(linkInfo.OtherTableID, false, nil)
+		if err != nil {
+			return nil, info, err
+		}
+	}
+	linkedColumn := otherTable.ColumnsByKey[linkedColumnKey]
 	if linkedColumn == nil {
 		return nil, info, fmt.Errorf("link-formula %s: linked column does not exist", column.Name)
 	}

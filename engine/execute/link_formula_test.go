@@ -21,8 +21,12 @@ func TestLinkFormulaFormatting(t *testing.T) {
 		{sqltypes.Column{Type: "float64", Kind: sqltypes.KindFloat64, Data: map[string]any{"format": "percent", "enable_precision": true, "precision": float64(1)}}, 0.125, "12.5%"},
 		{sqltypes.Column{Type: "int64", Kind: sqltypes.KindInt}, int64(123), "123"},
 		{sqltypes.Column{Type: "float32", Kind: sqltypes.KindFloat32}, float32(1.5), "1.5"},
-		{sqltypes.Column{Type: "multiple-select", Kind: sqltypes.KindSlice, ElmtKind: sqltypes.KindString, OptionsByKey: map[string]string{"a": "Alpha", "b": "Beta"}}, &sqltypes.SQLSlice{Elements: []any{"b", "a", "b"}}, "Beta"},
-		{sqltypes.Column{Type: "list", Kind: sqltypes.KindSlice, ElmtKind: sqltypes.KindBool}, &sqltypes.SQLSlice{Elements: []any{true, nil, false}}, "true"},
+		{sqltypes.Column{Type: "multiple-select", Kind: sqltypes.KindSlice, ElmtKind: sqltypes.KindString, OptionsByKey: map[string]string{"a": "Alpha", "b": "Beta"}}, &sqltypes.SQLSlice{Elements: []any{"b", "a", "b"}}, "[Beta,Alpha,Beta]"},
+		{sqltypes.Column{Type: "list", Kind: sqltypes.KindSlice, ElmtKind: sqltypes.KindBool}, &sqltypes.SQLSlice{Elements: []any{true, nil, false}}, "[true,false,false]"},
+		{sqltypes.Column{Type: "list", Kind: sqltypes.KindSlice, ElmtKind: sqltypes.KindString}, sqltypes.NewSQLSlice(sqltypes.KindString), "[]"},
+		{sqltypes.Column{Type: "list", Kind: sqltypes.KindSlice, ElmtKind: sqltypes.KindString}, &sqltypes.SQLSlice{Elements: []any{"a", "b", "a"}}, "[a,b,a]"},
+		{sqltypes.Column{Type: "list", Kind: sqltypes.KindSlice, ElmtKind: sqltypes.KindFloat64, Data: map[string]any{"format": "percent", "enable_precision": true, "precision": float64(1)}}, &sqltypes.SQLSlice{Elements: []any{0.125, 0.5}}, "[12.5%,50.0%]"},
+		{sqltypes.Column{Type: "list", Kind: sqltypes.KindSlice, ElmtKind: sqltypes.KindTime, Data: map[string]any{"format": "DD/MM/YYYY HH:mm"}}, &sqltypes.SQLSlice{Elements: []any{date, date.Add(time.Hour)}}, "[30/10/2026 12:34,30/10/2026 13:34]"},
 	} {
 		t.Run(tc.column.Type, func(t *testing.T) {
 			got, err := concatenateLinkValue(&tc.column, tc.value)

@@ -78,7 +78,10 @@ type queryContext struct {
 
 	planCacheItem PlanCacheItem
 
-	autoLinks map[string][]*bm.AutoLinkInfo
+	// autoLinks maps MakeTableKey(baseID, tableName) to the distinct JOIN
+	// tasks needed by that source table. Each task merges its referenced auto-link
+	// output and link-formula columns; aliases of the same table share this entry.
+	autoLinks map[string][]*plan.PreparedAutoLink
 }
 
 // JoinCondition stores conditions like "table1.column1 = table2.column2" or "table1.column1 in table2.list_column"
@@ -538,36 +541,53 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 // Resolve display types on query-owned copies before expression type checking.
 func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
 	columns := make(sqltypes.Columns, len(table.ColumnsByName))
+
 	for name, column := range table.ColumnsByName {
 		columns[name] = column
 
 		if column.Type == "auto-link" {
-			linkInfo, err := table.ResolveAutoLink(column)
+			copyColumn := column.Copy()
+			linkInfo, err := table.ResolveAutoLink(copyColumn)
 			if err != nil {
 				return nil, err
 			}
-
-			copyColumn := column.Copy()
+			copyColumn.AutoLinkInfo = linkInfo
 			copyColumn.FillColumnKind(linkInfo.DisplayColumn)
+			copyColumn.OptionsByKey = linkInfo.DisplayColumn.OptionsByKey
+			copyColumn.OptionsByName = linkInfo.DisplayColumn.OptionsByName
 			columns[name] = copyColumn
 		} else if column.Type == "link-formula" {
-			_, info, err := table.ResolveLinkFormula(column)
+			copyColumn := column.Copy()
+			linkInfo, info, err := table.ResolveLinkFormula(copyColumn)
 			if err != nil {
 				return nil, err
 			}
 
-			copyColumn := column.Copy()
+			copyColumn.LinkFormulaInfo = &info
 			copyColumn.Kind = info.Kind
+			copyColumn.AutoLinkInfo = linkInfo
 			copyColumn.ElmtKind = info.ElmtKind
 			if info.Formula == "lookup" || info.SummaryMethod == "min" || info.SummaryMethod == "max" {
 				copyColumn.OptionsByKey = info.TargetColumn.OptionsByKey
 				copyColumn.OptionsByName = info.TargetColumn.OptionsByName
 			}
 			columns[name] = copyColumn
+
 		}
 	}
 
 	return columns, nil
+}
+
+// queryColumn retrieves the already resolved column rather than the
+// persisted table metadata.
+func (qc *queryContext) queryColumn(baseID, tableName, columnKey string) *sqltypes.Column {
+	for _, column := range qc.tblCols[MakeTableKey(baseID, tableName)] {
+		if column.Key == columnKey {
+			return column
+		}
+	}
+	return nil
 }
 
 func tableInBase(name string, bases *Bases) (string, error) {
@@ -758,7 +778,7 @@ func produceOutputColumn(qc *queryContext, index int, field *ast.SelectField, ki
 	if cname, ok := field.Expr.(*ast.ColumnNameExpr); ok {
 		if kvBase, ok := qc.bases.KV[cname.BaseID]; ok {
 			if table, err := kvBase.GetTableByID(cname.TableID, false, qc.tx); err == nil {
-				if column, ok := table.ColumnsByKey[cname.Key]; ok {
+				if column := qc.queryColumn(cname.BaseID, table.Name, cname.Key); column != nil {
 					output.Key = column.Key
 					output.Name = column.Name
 					output.Type = column.Type
@@ -829,23 +849,13 @@ func produceProjection(qc *queryContext, index int, expr ast.ExprNode, convertKe
 		return &projection
 	}
 
-	table, err := qc.kvBase.GetTableByID(cname.TableID, false, qc.tx)
-	if err != nil {
-		return &projection
-	}
-	column, ok := table.ColumnsByKey[cname.Key]
-	if !ok {
+	column := qc.queryColumn(cname.BaseID, cname.Table, cname.Key)
+	if column == nil {
 		return &projection
 	}
 
 	if convertKeys {
 		realType, data := column.RealColumnTypeAndData()
-		if column.Type == "link-formula" {
-			if _, info, err := table.ResolveLinkFormula(column); err == nil &&
-				(info.Formula == "lookup" || info.SummaryMethod == "min" || info.SummaryMethod == "max") {
-				realType, data = info.TargetColumn.Type, info.TargetColumn.Data
-			}
-		}
 		if realType == "single-select" || realType == "multiple-select" {
 			projection.IDToNames = sqltypes.OptionIDNameMapFromData(data)
 		}
@@ -924,16 +934,12 @@ func getColumnDataFromAggFunc(qc *queryContext, node ast.AggFuncNode) interface{
 	if !ok {
 		return nil
 	}
-	table, err := qc.kvBase.GetTableByName(cname.Table, false, qc.tx)
-	if err != nil {
+	column := qc.queryColumn(cname.BaseID, cname.Table, cname.Key)
+	if column == nil {
 		return nil
 	}
-	column, ok := table.ColumnsByKey[cname.Key]
-	if !ok {
-		return nil
-	}
-	col := qc.tblCols[MakeTableKey(cname.BaseID, cname.Table)][column.Name]
-	return col.Data
+	_, data := column.RealColumnTypeAndData()
+	return data
 }
 
 func checkSQLGroup(qc *queryContext, fields []*ast.SelectField, from *ast.TableRefsClause, groupBy *ast.GroupByClause) error {
@@ -1414,7 +1420,7 @@ func traverseJoinTables(qc *queryContext, baseID, tableName string, exploredTabl
 }
 
 func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
-	qc.autoLinks = make(map[string][]*bm.AutoLinkInfo)
+	qc.autoLinks = make(map[string][]*plan.PreparedAutoLink)
 
 	for _, ref := range qc.tblRefs {
 		key := MakeTableKey(ref.BaseID, ref.Name)
@@ -1424,53 +1430,43 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 
 		qc.autoLinks[key] = nil
 
-		base := qc.bases.KV[ref.BaseID]
-		table, err := base.GetTableByID(ref.ID, false, qc.tx)
-		if err != nil {
-			return err
-		}
-
-		preparedLinks := make(map[string]*bm.AutoLinkInfo)
+		preparedLinks := make(map[string]*plan.PreparedAutoLink)
 		preparedFormulas := make(map[string]bool)
 
 		for _, columnKey := range qc.RefColumns[key] {
-			column := table.ColumnsByKey[columnKey]
+			column := qc.queryColumn(ref.BaseID, ref.Name, columnKey)
 			if column == nil || !sqltypes.IsVirtual(column.Type) {
 				continue
 			}
 
-			var autoLinkInfo *bm.AutoLinkInfo
+			var autoLinkInfo *sqltypes.AutoLinkInfo
 			var formulaInfo sqltypes.LinkFormulaInfo
 
 			if column.Type == "auto-link" {
-				autoLinkInfo, err = table.ResolveAutoLink(column)
-				if err != nil {
-					return err
-				}
+				autoLinkInfo = column.AutoLinkInfo
 			} else if column.Type == "link-formula" {
-				autoLinkInfo, formulaInfo, err = table.ResolveLinkFormula(column)
-				if err != nil {
-					return err
-				}
+				formulaInfo = *column.LinkFormulaInfo
+				linkColumn := qc.queryColumn(ref.BaseID, ref.Name, formulaInfo.ColumnKey)
+				autoLinkInfo = linkColumn.AutoLinkInfo
 			}
 
-			if user != nil && !user.CanReadTableData(autoLinkInfo.OtherTable.Name) {
+			if user != nil && !user.CanReadTableData(autoLinkInfo.OtherTableName) {
 				return ErrTablePermissionDenied
 			}
 
-			if existingLinkInfo := preparedLinks[autoLinkInfo.Column.Key]; existingLinkInfo != nil {
-				autoLinkInfo = existingLinkInfo
-			} else {
-				preparedLinks[autoLinkInfo.Column.Key] = autoLinkInfo
-				qc.autoLinks[key] = append(qc.autoLinks[key], autoLinkInfo)
+			prepared := preparedLinks[autoLinkInfo.ColumnKey]
+			if prepared == nil {
+				prepared = &plan.PreparedAutoLink{AutoLinkInfo: autoLinkInfo}
+				preparedLinks[autoLinkInfo.ColumnKey] = prepared
+				qc.autoLinks[key] = append(qc.autoLinks[key], prepared)
 			}
 
 			if column.Type == "auto-link" {
-				autoLinkInfo.ComputeAutoLink = true
+				prepared.ComputeAutoLink = true
 			} else if column.Type == "link-formula" {
 				if !preparedFormulas[columnKey] {
 					preparedFormulas[columnKey] = true
-					autoLinkInfo.LinkFormulas = append(autoLinkInfo.LinkFormulas, formulaInfo)
+					prepared.LinkFormulas = append(prepared.LinkFormulas, formulaInfo)
 				}
 			}
 
@@ -1583,6 +1579,7 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 			return err
 		}
 		tblCols[MakeTableKey(qc.kvBase.ID, name)] = columns
+		qc.tblCols[MakeTableKey(qc.kvBase.ID, name)] = columns
 		_, _, err = stmt.Where.Check(refs, tblCols, nil)
 		if err != nil {
 			return err
@@ -1650,6 +1647,7 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 			return err
 		}
 		tblCols[MakeTableKey(qc.kvBase.ID, name)] = columns
+		qc.tblCols[MakeTableKey(qc.kvBase.ID, name)] = columns
 		_, _, err = stmt.Where.Check(refs, tblCols, nil)
 		if err != nil {
 			return err
@@ -1715,7 +1713,11 @@ func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any, flags
 	// those tables are not explicitly present in the outer SQL statement.
 	for _, links := range qc.autoLinks {
 		for _, linkInfo := range links {
-			otherTable := linkInfo.OtherTable
+			base := qc.bases.KV[linkInfo.BaseID]
+			otherTable, err := base.GetTableByID(linkInfo.OtherTableID, false, qc.tx)
+			if err != nil {
+				return err
+			}
 			key := otherTable.Base.ID + ":" + otherTable.Id
 			if _, ok := qc.planCacheItem.Tables[key]; ok {
 				continue

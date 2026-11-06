@@ -135,9 +135,16 @@ func autoLinkOutput(ctx context.Context, autoLinkOperators []*AutoLinkOperator,
 	})
 }
 
+// AutoLinkResult contains the computed columns for a batch of source rows.
+// Each column's result slice follows the input batch's row order for refill.
 type AutoLinkResult struct {
+	// AutoLinkValues has one linked-record list per source row; populated only
+	// when ComputeAutoLink is true.
 	AutoLinkValues []*sqltypes.SQLSlice
-	FormulaValues  map[string][]any
+	// FormulaValues maps formula column keys to their results for all source
+	// rows in the batch. []any represents multiple rows, not a cell's list:
+	// each element is a *SQLSlice for lookup, or a scalar/nil for rollup.
+	FormulaValues map[string][]any
 }
 
 func (processor *autoLinkBatchProcessor) fillAutoLinks(ctx context.Context, rows []sqltypes.SQLRow) error {

@@ -74,9 +74,6 @@ func normalizeLinkValue(value any, kind sqltypes.Kind) any {
 		return nil
 	}
 
-	if list, ok := value.(*sqltypes.SQLSlice); ok && list == nil {
-		return nil
-	}
 	return value
 }
 
@@ -135,7 +132,7 @@ func (calc *linkCalculator) finish(result *AutoLinkResult) error {
 	displayRows := calc.rows
 
 	if calc.plan.ComputeAutoLink {
-		autoLinkValue := sqltypes.NewSQLSlice(calc.plan.DisplayColumnKind)
+		autoLinkValue := sqltypes.NewSQLSlice(sqltypes.KindLinkedRow)
 		autoLinkValue.DisplayValKind = calc.plan.DisplayColumnKind
 		for _, row := range displayRows {
 			pk, _ := sqltypes.ToInt64(row.Gets(1, "_pk"))
@@ -226,9 +223,20 @@ func concatenateLinkValue(column *sqltypes.Column, value any) (string, error) {
 
 		copyColumn := *column
 		copyColumn.Kind = column.ElmtKind
-
-		_, displayValue := list.FirstDisplayValue()
-		return concatenateLinkValue(&copyColumn, displayValue)
+		var text strings.Builder
+		text.WriteByte('[')
+		for i, element := range list.Elements {
+			if i > 0 {
+				text.WriteByte(',')
+			}
+			part, err := concatenateLinkValue(&copyColumn, normalizeLinkValue(element, column.ElmtKind))
+			if err != nil {
+				return "", err
+			}
+			text.WriteString(part)
+		}
+		text.WriteByte(']')
+		return text.String(), nil
 	}
 
 	if column.Type == "single-select" || column.Type == "multiple-select" {

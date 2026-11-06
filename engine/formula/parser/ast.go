@@ -408,10 +408,14 @@ func (expr *ColumnNameExpr) Check(tblID string, kvBase *bm.Base, refs map[string
 		return err
 	}
 	if column.Type == "link-formula" {
-		_, info, err := t.ResolveLinkFormula(column)
+		linkInfo, info, err := t.ResolveLinkFormula(column)
 		if err != nil {
 			return err
 		}
+		column = column.Copy()
+		column.AutoLinkInfo = linkInfo
+		column.LinkFormulaInfo = &info
+		column.Kind, column.ElmtKind = info.Kind, info.ElmtKind
 		expr.kind = info.Kind
 	} else {
 		expr.kind = column.Kind
@@ -683,8 +687,7 @@ func (expr *SQLColumnExpr) SQLCheck(binding *SQLCheckBinding) (sqltypes.Kind, er
 	}
 
 	expr.Key = col.Key
-	expr.Type = col.Type
-	expr.Data = col.Data
+	expr.Type, expr.Data = col.RealColumnTypeAndData()
 	expr.kind = col.Kind
 	if expr.kind == sqltypes.KindInt || expr.kind == sqltypes.KindFloat32 {
 		expr.kind = sqltypes.KindFloat64

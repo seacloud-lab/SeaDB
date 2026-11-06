@@ -619,12 +619,29 @@ type Bucket struct {
 	Dist int64 `json:"dist"`
 }
 
+// AutoLinkInfo describes one resolved auto-link column, independently of which
+// outputs a query requests.
+type AutoLinkInfo struct {
+	BaseID         string
+	ColumnKey      string
+	TableID        string
+	TableName      string
+	OtherTableID   string
+	OtherTableName string
+	SrcMatchColumn *Column
+	DstMatchColumn *Column
+	// DisplayColumn supplies the auto-link's display value type and formatting.
+	DisplayColumn *Column
+}
+
+// LinkFormulaInfo describes one resolved lookup or rollup column. It is also
+// passed to execution after query planning selects the formulas to compute.
 type LinkFormulaInfo struct {
 	ColumnKey       string
-	Formula         string
-	SummaryMethod   string
-	Kind            Kind
-	ElmtKind        Kind
+	Formula         string // lookup or rollup
+	SummaryMethod   string // Rollup method; unused by lookup.
+	Kind            Kind   // Result kind, inferred before expression checking.
+	ElmtKind        Kind   // Flattened lookup element kind, or the scalar result kind.
 	TargetColumnKey string
 	TargetColumn    *Column
 }
