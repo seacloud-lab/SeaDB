@@ -68,7 +68,7 @@ func testWriteReusesLockedRows(t *testing.T, deletion bool) {
 				}
 				// Supply stale scan candidates, including duplicates and a deleted
 				// row. The locked reread must use current WHERE results.
-				if err := table.Update(ctx, []bm.UpdatedRow{{PKey: pks[0], Data: sqltypes.Row{scoreKey: float64(-1)}}}, nil); err != nil {
+				if err := table.Update(ctx, []bm.UpdatedRow{{PKey: pks[0], UpdatedValues: sqltypes.Row{scoreKey: float64(-1)}}}, nil); err != nil {
 					t.Fatal(err)
 				}
 				if err := table.Delete(ctx, pks[1:2], nil); err != nil {

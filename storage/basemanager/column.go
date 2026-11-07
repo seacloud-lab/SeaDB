@@ -501,8 +501,8 @@ func (table *Table) CopyColumn(srcColumnName, dstColumnName string) (string, err
 		data := make(sqltypes.Row)
 		data[dstColumnKey] = row.Get(srcColumnKey)
 		updatedRow := UpdatedRow{
-			PKey: uint64(row.PrimaryKey()),
-			Data: data,
+			PKey:          uint64(row.PrimaryKey()),
+			UpdatedValues: data,
 		}
 		updatedRows = append(updatedRows, updatedRow)
 		if len(updatedRows) >= vectorizedFetchRows {

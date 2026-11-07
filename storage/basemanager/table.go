@@ -1336,7 +1336,8 @@ func makeRowKey(tableID string, primaryKey uint64) []byte {
 
 type UpdatedRow struct {
 	PKey uint64
-	Data sqltypes.Row
+	// UpdatedValues contains only the new values to set.
+	UpdatedValues sqltypes.Row
 	// OldRow optionally supplies the complete stored row, without expression
 	// results. The caller must hold the row lock from reading it until Update
 	// returns. All chunked columns must have been loaded.
@@ -1415,9 +1416,9 @@ func (table *Table) updatePreparedRow(update UpdatedRow, wtx kv.WTX) (sqltypes.S
 		if update.OldRow.PKey != update.PKey {
 			return nil, nil, fmt.Errorf("old row primary key %d does not match update key %d", update.OldRow.PKey, update.PKey)
 		}
-		return table.updateRowFromOld(update.OldRow, update.PKey, update.Data, wtx)
+		return table.updateRowFromOld(update.OldRow, update.PKey, update.UpdatedValues, wtx)
 	}
-	return table.updateRow(update.PKey, update.PKey, update.Data, wtx)
+	return table.updateRow(update.PKey, update.PKey, update.UpdatedValues, wtx)
 }
 
 func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {

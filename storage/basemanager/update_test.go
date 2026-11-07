@@ -88,7 +88,7 @@ func testWriteWithOldRows(t *testing.T, deletion bool) {
 			}
 			updates := make([]UpdatedRow, len(pks))
 			for i, pk := range pks {
-				updates[i] = UpdatedRow{PKey: pk, Data: sqltypes.Row{indexedKey: "new"}, OldRow: oldRows[i]}
+				updates[i] = UpdatedRow{PKey: pk, UpdatedValues: sqltypes.Row{indexedKey: "new"}, OldRow: oldRows[i]}
 			}
 			// Capture DML old/new values as an online index build would.
 			task := newIndexTask(nil)

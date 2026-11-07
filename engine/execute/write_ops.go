@@ -31,7 +31,7 @@ func NewInsertOp(plan *plan.InsertOp, ctx context.Context, kvBase *bm.Base, tx k
 	return op
 }
 
-// Start implements operator interface.
+// Output implements the operator interface.
 func (op *InsertOp) Output() utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
 		// When op.tx is nil, a write transaction (WTX) is opened automatically.
@@ -39,8 +39,8 @@ func (op *InsertOp) Output() utils.Iter[sqltypes.SQLRow] {
 		// will fail, causing transaction errors. To handle high-volume row
 		// processing, use the API instead.
 		var wtx kv.WTX
-		var ok bool
 		if op.tx != nil {
+			var ok bool
 			wtx, ok = op.tx.(kv.WTX)
 			if !ok {
 				return fmt.Errorf("invalid txn type %T for kv write", op.tx)
@@ -89,25 +89,23 @@ func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, kvBase *bm.Base, tx k
 	return op
 }
 
-// Start implements operator interface.
+// Output implements the operator interface.
 func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
 		var candidateKeys []uint64
 
-		it := op.input
-		for row := range it.Range() {
-			jointRow, ok := row.(*sqltypes.JointRow)
-			if ok {
+		input := op.input
+		for row := range input.Range() {
+			if jointRow, ok := row.(*sqltypes.JointRow); ok {
 				row = jointRow.GetChild(0)
 			}
 
-			switch row.(type) {
-			case *sqltypes.KVRow:
+			if _, ok := row.(*sqltypes.KVRow); ok {
 				candidateKeys = append(candidateKeys, uint64(row.PrimaryKey()))
 			}
 		}
-		if it.Error() != nil {
-			return it.Error()
+		if input.Error() != nil {
+			return input.Error()
 		}
 
 		select {
@@ -120,105 +118,109 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 		dmlLog.RLock()
 		defer dmlLog.RUnlock()
 
-		if len(candidateKeys) > 0 {
-			// When op.tx is nil, a write transaction (WTX) is opened automatically.
-			// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
-			// will fail, causing transaction errors. To handle high-volume row
-			// processing, use the API instead.
-			var wtx kv.WTX
+		if len(candidateKeys) == 0 {
+			return nil
+		}
+
+		// When op.tx is nil, a write transaction (WTX) is opened automatically.
+		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
+		// will fail, causing transaction errors. To handle high-volume row
+		// processing, use the API instead.
+		var wtx kv.WTX
+		if op.tx != nil {
 			var ok bool
-			if op.tx != nil {
-				wtx, ok = op.tx.(kv.WTX)
-				if !ok {
-					return fmt.Errorf("invalid txn type %T for kv write", op.tx)
-				}
-			}
-
-			table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
-			if err != nil {
-				return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
-			}
-
-			blocker, err := table.CC.ModifyRows(op.ctx, candidateKeys)
-			if err != nil {
-				return fmt.Errorf("failed to lock rows for update: %w", err)
-			}
-			defer blocker.Close()
-
-			// The input scan selects candidates before acquiring row locks.
-			// While waiting for those locks, another operation may change or
-			// delete a candidate, making the scanned row or its WHERE result
-			// stale. Reread each candidate under the locks, skip missing rows,
-			// and recheck WHERE before evaluating SET against the reread row.
-			rowFilter, rowMeta, err := newLockedRowFilter(
-				op.ctx, op.kvBase, table, op.plan.TableName,
-				op.plan.RefColumns, op.plan.FilterColumns, op.plan.ReusedColumns,
-			)
-			if err != nil {
-				return err
-			}
-			defer rowFilter.Close()
-
-			// Filtering only needs referenced chunks. Matching rows additionally
-			// need all stored columns for serialization, index maintenance and logs.
-			oldRowMeta, remainingChunks := newStoredRowMeta(table, rowMeta)
-
-			bmRows := make([]bm.UpdatedRow, 0, len(candidateKeys))
-
-			// GetValues expects fewer than 100 keys per request.
-			for batchKeys := range slices.Chunk(blocker.PKeys(), vectorizedFetchRows) {
-				if err := op.ctx.Err(); err != nil {
-					return err
-				}
-
-				rows, err := table.ReadRows(batchKeys, rowMeta, op.tx)
-				if err != nil {
-					return fmt.Errorf("failed to reread rows for update: %w", err)
-				}
-
-				oldRows := make([]*sqltypes.KVRow, 0, len(rows))
-				for i, row := range rows {
-					if row == nil {
-						continue
-					}
-
-					key := batchKeys[i]
-					matches, err := rowFilter.matches(row, op.plan.Filter)
-					if err != nil {
-						return fmt.Errorf("failed to reevaluate WHERE for row %d: %w", key, err)
-					}
-					if !matches {
-						continue
-					}
-
-					updatedRow, err := evaluateUpdatedRow(row, op.plan.SetColumnKeys, op.plan.SetValues)
-					if err != nil {
-						return fmt.Errorf("failed to evaluate SET for row %d: %w", key, err)
-					}
-
-					oldRow := storedRowFromLocked(row, rowMeta, oldRowMeta)
-					oldRows = append(oldRows, oldRow)
-					bmRows = append(bmRows, bm.UpdatedRow{PKey: key, Data: updatedRow, OldRow: oldRow})
-				}
-
-				if len(oldRows) > 0 {
-					if err := table.ReadRowsChunks(oldRows, remainingChunks); err != nil {
-						return fmt.Errorf("failed to load remaining chunks for update: %w", err)
-					}
-				}
-			}
-
-			if len(bmRows) == 0 {
-				return nil
-			}
-
-			err = table.Update(op.ctx, bmRows, wtx)
-			if err != nil {
-				return err
+			wtx, ok = op.tx.(kv.WTX)
+			if !ok {
+				return fmt.Errorf("invalid txn type %T for kv write", op.tx)
 			}
 		}
 
-		return nil
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
+		if err != nil {
+			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
+		}
+
+		rowLock, err := table.CC.ModifyRows(op.ctx, candidateKeys)
+		if err != nil {
+			return fmt.Errorf("failed to lock rows for update: %w", err)
+		}
+		defer rowLock.Close()
+
+		// The input scan selects candidates before acquiring row locks.
+		// While waiting for those locks, another operation may change or
+		// delete a candidate, making the scanned row or its WHERE result
+		// stale. Reread each candidate under the locks, skip missing rows,
+		// and recheck WHERE before evaluating SET against the reread row.
+		rowFilter, err := newLockedRowFilter(op.ctx, op.kvBase, op.plan.TableName, op.plan.RefColumns, op.plan.FilterColumns)
+		if err != nil {
+			return err
+		}
+		defer rowFilter.Close()
+
+		// Read referenced chunks for WHERE and SET first; matching rows need
+		// the remaining stored chunks for the update, indexes and DML log.
+		referencedChunkIndexes := buildChunkedColumnIndex(table, op.plan.RefColumns)
+		rowMetaForFilter := table.NewKVRowMeta(op.plan.ReusedColumns, referencedChunkIndexes)
+		storedChunkIndexes := bm.BuildChunkedColumnIndex(table.Columns)
+		storedRowMeta := table.NewKVRowMeta(nil, storedChunkIndexes)
+
+		remainingChunkIndexes := make(map[string]int)
+		for key, index := range storedChunkIndexes {
+			if _, loaded := rowMetaForFilter.ChunkedColumnIndex[key]; !loaded {
+				remainingChunkIndexes[key] = index
+			}
+		}
+
+		updatedRows := make([]bm.UpdatedRow, 0, len(candidateKeys))
+
+		// GetValues expects fewer than 100 keys per request.
+		for batchKeys := range slices.Chunk(rowLock.PKeys(), vectorizedFetchRows) {
+			if err := op.ctx.Err(); err != nil {
+				return err
+			}
+
+			rows, err := table.ReadRows(batchKeys, rowMetaForFilter, op.tx)
+			if err != nil {
+				return fmt.Errorf("failed to reread rows for update: %w", err)
+			}
+
+			batchOldRows := make([]*sqltypes.KVRow, 0, len(rows))
+			for i, row := range rows {
+				if row == nil {
+					continue
+				}
+
+				key := batchKeys[i]
+				matches, err := rowFilter.matches(row, op.plan.Filter)
+				if err != nil {
+					return fmt.Errorf("failed to reevaluate WHERE for row %d: %w", key, err)
+				}
+				if !matches {
+					continue
+				}
+
+				updatedValues, err := evaluateUpdatedRow(row, op.plan.SetColumnKeys, op.plan.SetValues)
+				if err != nil {
+					return fmt.Errorf("failed to evaluate SET for row %d: %w", key, err)
+				}
+
+				oldRow := storedRowFromLocked(row, rowMetaForFilter, storedRowMeta)
+				batchOldRows = append(batchOldRows, oldRow)
+				updatedRows = append(updatedRows, bm.UpdatedRow{PKey: key, UpdatedValues: updatedValues, OldRow: oldRow})
+			}
+
+			if len(batchOldRows) > 0 {
+				if err := table.ReadRowsChunks(batchOldRows, remainingChunkIndexes); err != nil {
+					return fmt.Errorf("failed to load remaining chunks for update: %w", err)
+				}
+			}
+		}
+
+		if len(updatedRows) == 0 {
+			return nil
+		}
+
+		return table.Update(op.ctx, updatedRows, wtx)
 	})
 }
 
@@ -238,24 +240,22 @@ func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, kvBase *bm.Base, tx k
 	return op
 }
 
-// Start implements operator interface.
+// Output implements the operator interface.
 func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
-		var keys []uint64
-		it := op.input
-		for row := range it.Range() {
-			jointRow, ok := row.(*sqltypes.JointRow)
-			if ok {
+		var candidateKeys []uint64
+		input := op.input
+		for row := range input.Range() {
+			if jointRow, ok := row.(*sqltypes.JointRow); ok {
 				row = jointRow.GetChild(0)
 			}
 
-			switch row.(type) {
-			case *sqltypes.KVRow:
-				keys = append(keys, uint64(row.PrimaryKey()))
+			if _, ok := row.(*sqltypes.KVRow); ok {
+				candidateKeys = append(candidateKeys, uint64(row.PrimaryKey()))
 			}
 		}
-		if it.Error() != nil {
-			return it.Error()
+		if input.Error() != nil {
+			return input.Error()
 		}
 
 		select {
@@ -268,93 +268,100 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 		dmlLog.RLock()
 		defer dmlLog.RUnlock()
 
-		if len(keys) > 0 {
-			// When op.tx is nil, a write transaction (WTX) is opened automatically.
-			// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
-			// will fail, causing transaction errors. To handle high-volume row
-			// processing, use the API instead.
-			var wtx kv.WTX
+		if len(candidateKeys) == 0 {
+			return nil
+		}
+
+		// When op.tx is nil, a write transaction (WTX) is opened automatically.
+		// Since WTXs have size limits, large INSERT, UPDATE, or DELETE batches
+		// will fail, causing transaction errors. To handle high-volume row
+		// processing, use the API instead.
+		var wtx kv.WTX
+		if op.tx != nil {
 			var ok bool
-			if op.tx != nil {
-				wtx, ok = op.tx.(kv.WTX)
-				if !ok {
-					return fmt.Errorf("invalid txn type %T for kv write", op.tx)
-				}
-			}
-
-			table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
-			if err != nil {
-				return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
-			}
-
-			blocker, err := table.CC.ModifyRows(op.ctx, keys)
-			if err != nil {
-				return fmt.Errorf("failed to lock rows for delete: %w", err)
-			}
-			defer blocker.Close()
-
-			// The input scan selects candidates before acquiring row locks.
-			// While waiting for those locks, another operation may change or
-			// delete a candidate, making the scanned row or its WHERE result
-			// stale. Reread each candidate under the locks, skip missing rows,
-			// and recheck WHERE before deleting the reread row.
-			rowFilter, rowMeta, err := newLockedRowFilter(
-				op.ctx, op.kvBase, table, op.plan.TableName,
-				op.plan.RefColumns, op.plan.FilterColumns, op.plan.ReusedColumns,
-			)
-			if err != nil {
-				return err
-			}
-			defer rowFilter.Close()
-
-			oldRowMeta, remainingChunks := newStoredRowMeta(table, rowMeta)
-			keys = blocker.PKeys()
-			bmRows := make([]bm.DeletedRow, 0, len(keys))
-
-			for batchKeys := range slices.Chunk(keys, vectorizedFetchRows) {
-				if err := op.ctx.Err(); err != nil {
-					return err
-				}
-
-				rows, err := table.ReadRows(batchKeys, rowMeta, op.tx)
-				if err != nil {
-					return fmt.Errorf("failed to reread rows for delete: %w", err)
-				}
-
-				oldRows := make([]*sqltypes.KVRow, 0, len(rows))
-				for i, row := range rows {
-					if row == nil {
-						continue
-					}
-
-					key := batchKeys[i]
-					matches, err := rowFilter.matches(row, op.plan.Filter)
-					if err != nil {
-						return fmt.Errorf("failed to reevaluate WHERE for row %d: %w", key, err)
-					}
-					if !matches {
-						continue
-					}
-
-					oldRow := storedRowFromLocked(row, rowMeta, oldRowMeta)
-					oldRows = append(oldRows, oldRow)
-					bmRows = append(bmRows, bm.DeletedRow{PKey: key, OldRow: oldRow})
-				}
-
-				if len(oldRows) > 0 {
-					if err := table.ReadRowsChunks(oldRows, remainingChunks); err != nil {
-						return fmt.Errorf("failed to load remaining chunks for delete: %w", err)
-					}
-				}
-			}
-
-			err = table.DeleteRows(op.ctx, bmRows, wtx)
-			if err != nil {
-				return err
+			wtx, ok = op.tx.(kv.WTX)
+			if !ok {
+				return fmt.Errorf("invalid txn type %T for kv write", op.tx)
 			}
 		}
 
-		return nil
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
+		if err != nil {
+			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
+		}
+
+		rowLock, err := table.CC.ModifyRows(op.ctx, candidateKeys)
+		if err != nil {
+			return fmt.Errorf("failed to lock rows for delete: %w", err)
+		}
+		defer rowLock.Close()
+
+		// The input scan selects candidates before acquiring row locks.
+		// While waiting for those locks, another operation may change or
+		// delete a candidate, making the scanned row or its WHERE result
+		// stale. Reread each candidate under the locks, skip missing rows,
+		// and recheck WHERE before deleting the reread row.
+		rowFilter, err := newLockedRowFilter(op.ctx, op.kvBase, op.plan.TableName, op.plan.RefColumns, op.plan.FilterColumns)
+		if err != nil {
+			return err
+		}
+		defer rowFilter.Close()
+
+		// Read referenced chunks for WHERE first; matching rows need the
+		// remaining stored chunks for index maintenance and the DML log.
+		referencedChunkIndexes := buildChunkedColumnIndex(table, op.plan.RefColumns)
+		rowMetaForFilter := table.NewKVRowMeta(op.plan.ReusedColumns, referencedChunkIndexes)
+		storedChunkIndexes := bm.BuildChunkedColumnIndex(table.Columns)
+		storedRowMeta := table.NewKVRowMeta(nil, storedChunkIndexes)
+
+		remainingChunkIndexes := make(map[string]int)
+		for key, index := range storedChunkIndexes {
+			if _, loaded := rowMetaForFilter.ChunkedColumnIndex[key]; !loaded {
+				remainingChunkIndexes[key] = index
+			}
+		}
+
+		lockedKeys := rowLock.PKeys()
+		deletedRows := make([]bm.DeletedRow, 0, len(lockedKeys))
+
+		for batchKeys := range slices.Chunk(lockedKeys, vectorizedFetchRows) {
+			if err := op.ctx.Err(); err != nil {
+				return err
+			}
+
+			rows, err := table.ReadRows(batchKeys, rowMetaForFilter, op.tx)
+			if err != nil {
+				return fmt.Errorf("failed to reread rows for delete: %w", err)
+			}
+
+			batchOldRows := make([]*sqltypes.KVRow, 0, len(rows))
+			for i, row := range rows {
+				if row == nil {
+					continue
+				}
+
+				key := batchKeys[i]
+				matches, err := rowFilter.matches(row, op.plan.Filter)
+				if err != nil {
+					return fmt.Errorf("failed to reevaluate WHERE for row %d: %w", key, err)
+				}
+				if !matches {
+					continue
+				}
+
+				oldRow := storedRowFromLocked(row, rowMetaForFilter, storedRowMeta)
+				batchOldRows = append(batchOldRows, oldRow)
+				deletedRows = append(deletedRows, bm.DeletedRow{PKey: key, OldRow: oldRow})
+			}
+
+			if len(batchOldRows) > 0 {
+				if err := table.ReadRowsChunks(batchOldRows, remainingChunkIndexes); err != nil {
+					return fmt.Errorf("failed to load remaining chunks for delete: %w", err)
+				}
+			}
+		}
+
+		return table.DeleteRows(op.ctx, deletedRows, wtx)
 	})
 }
 
@@ -363,24 +370,11 @@ type lockedRowFilter struct {
 	calculator *formula.Calculator
 }
 
-// newStoredRowMeta includes all chunks needed by index maintenance and DML logs,
-// and identifies those not already loaded for WHERE/SET evaluation.
-func newStoredRowMeta(table *bm.Table, filterMeta *sqltypes.KVRowMeta) (*sqltypes.KVRowMeta, map[string]int) {
-	meta := table.NewKVRowMeta(nil, bm.BuildChunkedColumnIndex(table.Columns))
-	remaining := make(map[string]int)
-	for key, index := range meta.ChunkedColumnIndex {
-		if _, loaded := filterMeta.ChunkedColumnIndex[key]; !loaded {
-			remaining[key] = index
-		}
-	}
-	return meta, remaining
-}
-
 // storedRowFromLocked shares stored data but excludes expression results and
 // caches populated by WHERE/SET evaluation.
-func storedRowFromLocked(row *sqltypes.KVRow, filterMeta, storedMeta *sqltypes.KVRowMeta) *sqltypes.KVRow {
+func storedRowFromLocked(row *sqltypes.KVRow, evaluationMeta, storedMeta *sqltypes.KVRowMeta) *sqltypes.KVRow {
 	stored := sqltypes.NewKVRow(row.PKey, row.Raw, storedMeta)
-	for key, index := range filterMeta.ChunkedColumnIndex {
+	for key, index := range evaluationMeta.ChunkedColumnIndex {
 		if value := row.ChunkValues[index]; value.Valid {
 			stored.SetChunkValue(key, value.Value)
 		}
@@ -389,22 +383,20 @@ func storedRowFromLocked(row *sqltypes.KVRow, filterMeta, storedMeta *sqltypes.K
 }
 
 func newLockedRowFilter(
-	ctx context.Context, kvBase *bm.Base, table *bm.Table, tableName string,
-	refColumns, filterColumns []string, reusedColumns map[string]int,
-) (*lockedRowFilter, *sqltypes.KVRowMeta, error) {
+	ctx context.Context, kvBase *bm.Base, tableName string,
+	refColumns, filterColumns []string,
+) (*lockedRowFilter, error) {
 	filter := new(lockedRowFilter)
 	filter.initBasicOperator(ctx)
 
 	user, _ := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
 	calculator, err := formula.NewCalculator(kvBase, tableName, refColumns, filterColumns, user)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create formula calculator: %w", err)
+		return nil, fmt.Errorf("failed to create formula calculator: %w", err)
 	}
 	filter.calculator = calculator
 
-	chunkedColumnIndex := buildChunkedColumnIndex(table, refColumns)
-	rowMeta := table.NewKVRowMeta(reusedColumns, chunkedColumnIndex)
-	return filter, rowMeta, nil
+	return filter, nil
 }
 
 func (filter *lockedRowFilter) Close() {
