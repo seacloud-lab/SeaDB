@@ -232,7 +232,7 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{
 		}
 	}
 
-	err = checkSQLSelectList(qc, stmt, flags.ConvertKeys, flags.ConvertLink, flags.ConvertDate)
+	err = checkSQLSelectList(qc, stmt, flags.ConvertKeys, flags.ConvertDate)
 	if err != nil {
 		return err
 	}
@@ -538,60 +538,9 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 	return nil
 }
 
-// Resolve display types on query-owned copies before expression type checking.
 func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
-	columns := make(sqltypes.Columns, len(table.ColumnsByName))
-
-	for name, column := range table.ColumnsByName {
-		columns[name] = column
-
-		if column.Type == "auto-link" {
-			copyColumn := column.Copy()
-			linkInfo, err := table.ResolveAutoLink(copyColumn)
-			if err != nil {
-				copyColumn.LinkResolveError = err
-				columns[name] = copyColumn
-				continue
-			}
-			copyColumn.AutoLinkInfo = linkInfo
-			copyColumn.FillColumnKind(linkInfo.DisplayColumn)
-			copyColumn.OptionsByKey = linkInfo.DisplayColumn.OptionsByKey
-			copyColumn.OptionsByName = linkInfo.DisplayColumn.OptionsByName
-			columns[name] = copyColumn
-		} else if column.Type == "link-formula" {
-			copyColumn := column.Copy()
-			linkInfo, info, err := table.ResolveLinkFormula(copyColumn)
-			if err != nil {
-				copyColumn.LinkResolveError = err
-				columns[name] = copyColumn
-				continue
-			}
-
-			copyColumn.LinkFormulaInfo = &info
-			copyColumn.Kind = info.Kind
-			copyColumn.AutoLinkInfo = linkInfo
-			copyColumn.ElmtKind = info.ElmtKind
-			if info.Formula == "lookup" || info.SummaryMethod == "min" || info.SummaryMethod == "max" {
-				copyColumn.OptionsByKey = info.TargetColumn.OptionsByKey
-				copyColumn.OptionsByName = info.TargetColumn.OptionsByName
-			}
-			columns[name] = copyColumn
-
-		}
-	}
-
-	return columns, nil
-}
-
-// queryColumn retrieves the already resolved column rather than the
-// persisted table metadata.
-func (qc *queryContext) queryColumn(baseID, tableName, columnKey string) *sqltypes.Column {
-	for _, column := range qc.tblCols[MakeTableKey(baseID, tableName)] {
-		if column.Key == columnKey {
-			return column
-		}
-	}
-	return nil
+	table.InitLinkColumns()
+	return table.ColumnsByName, nil
 }
 
 func tableInBase(name string, bases *Bases) (string, error) {
@@ -661,7 +610,7 @@ func checkJoinOnExpr(qc *queryContext, rs ast.ResultSet) ([]string, []string, er
 	return nil, nil, nil
 }
 
-func checkSQLSelectList(qc *queryContext, stmt *ast.SelectStmt, convertKeys, convertLink bool, convertDate bool) error {
+func checkSQLSelectList(qc *queryContext, stmt *ast.SelectStmt, convertKeys, convertDate bool) error {
 	var err error
 	qc.selectList, err = expandAsteriskField(qc, stmt)
 	if err != nil {
@@ -680,7 +629,7 @@ func checkSQLSelectList(qc *queryContext, stmt *ast.SelectStmt, convertKeys, con
 		column := produceOutputColumn(qc, i, field, kind, eKind, isJoin, convertKeys)
 		qc.metadata.Columns = append(qc.metadata.Columns, column)
 
-		projection := produceProjection(qc, i, field.Expr, convertKeys, convertLink, convertDate)
+		projection := produceProjection(qc, i, field.Expr, convertKeys, convertDate)
 		qc.projections = append(qc.projections, projection)
 	}
 
@@ -782,7 +731,7 @@ func produceOutputColumn(qc *queryContext, index int, field *ast.SelectField, ki
 	if cname, ok := field.Expr.(*ast.ColumnNameExpr); ok {
 		if kvBase, ok := qc.bases.KV[cname.BaseID]; ok {
 			if table, err := kvBase.GetTableByID(cname.TableID, false, qc.tx); err == nil {
-				if column := qc.queryColumn(cname.BaseID, table.Name, cname.Key); column != nil {
+				if column := table.ColumnsByKey[cname.Key]; column != nil {
 					output.Key = column.Key
 					output.Name = column.Name
 					output.Type = column.Type
@@ -832,7 +781,7 @@ func produceOutputColumn(qc *queryContext, index int, field *ast.SelectField, ki
 	return output
 }
 
-func produceProjection(qc *queryContext, index int, expr ast.ExprNode, convertKeys, convertLink bool, convertDate bool) *plan.Projection {
+func produceProjection(qc *queryContext, index int, expr ast.ExprNode, convertKeys, convertDate bool) *plan.Projection {
 	var projection plan.Projection
 
 	data, _ := sonic.Marshal(qc.metadata.Columns[index].ID)
@@ -853,7 +802,11 @@ func produceProjection(qc *queryContext, index int, expr ast.ExprNode, convertKe
 		return &projection
 	}
 
-	column := qc.queryColumn(cname.BaseID, cname.Table, cname.Key)
+	table, err := qc.bases.KV[cname.BaseID].GetTableByID(cname.TableID, false, qc.tx)
+	if err != nil {
+		return &projection
+	}
+	column := table.ColumnsByKey[cname.Key]
 	if column == nil {
 		return &projection
 	}
@@ -865,20 +818,12 @@ func produceProjection(qc *queryContext, index int, expr ast.ExprNode, convertKe
 		}
 	}
 
-	if column.Type == "link" {
-		projection.ProcessLink = convertLink
-	}
-
 	if convertDate {
 		formatStr := column.GetTimeFormat()
 		if column.Type == "date" {
 			projection.TimeFormat = getISODateFormat(formatStr)
 		} else {
 			projection.TimeFormat = formatStr
-		}
-		// When the list-rows API sets the convert_date_column parameter, it needs to return the ctime and mtime in UTC format
-		if column.Type == "mtime" || column.Type == "ctime" {
-			projection.ConvertUTC = true
 		}
 	}
 
@@ -938,7 +883,11 @@ func getColumnDataFromAggFunc(qc *queryContext, node ast.AggFuncNode) interface{
 	if !ok {
 		return nil
 	}
-	column := qc.queryColumn(cname.BaseID, cname.Table, cname.Key)
+	table, err := qc.bases.KV[cname.BaseID].GetTableByID(cname.TableID, false, qc.tx)
+	if err != nil {
+		return nil
+	}
+	column := table.ColumnsByKey[cname.Key]
 	if column == nil {
 		return nil
 	}
@@ -1436,9 +1385,13 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 
 		preparedLinks := make(map[string]*plan.PreparedAutoLink)
 		preparedFormulas := make(map[string]bool)
+		table, err := qc.bases.KV[ref.BaseID].GetTableByID(ref.ID, false, qc.tx)
+		if err != nil {
+			return err
+		}
 
 		for _, columnKey := range qc.RefColumns[key] {
-			column := qc.queryColumn(ref.BaseID, ref.Name, columnKey)
+			column := table.ColumnsByKey[columnKey]
 			if column == nil || !sqltypes.IsVirtual(column.Type) {
 				continue
 			}
@@ -1453,8 +1406,7 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 				autoLinkInfo = column.AutoLinkInfo
 			} else if column.Type == "link-formula" {
 				formulaInfo = *column.LinkFormulaInfo
-				linkColumn := qc.queryColumn(ref.BaseID, ref.Name, formulaInfo.ColumnKey)
-				autoLinkInfo = linkColumn.AutoLinkInfo
+				autoLinkInfo = column.AutoLinkInfo
 			}
 
 			if user != nil && !user.CanReadTableData(autoLinkInfo.OtherTableName) {

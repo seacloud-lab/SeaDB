@@ -132,25 +132,7 @@ func (op *SelectOp) getValues(row sqltypes.SQLRow) []any {
 }
 
 func (op *SelectOp) cast(value any, p *plan.Projection) []byte {
-	if p.ProcessLink {
-		if x, ok := value.(*sqltypes.SQLSlice); ok {
-			if x.Elements == nil {
-				value = []interface{}{}
-			} else {
-				rowPKs := make([]interface{}, 0)
-				for _, link := range x.Elements {
-					if lnkRow, ok := link.(*sqltypes.LinkedRow); ok {
-						rowPKs = append(rowPKs, lnkRow.PrimaryKey)
-					}
-				}
-				value = rowPKs
-			}
-		}
-	}
-
-	// the time format is always contains a default value,
-	// but it doesn't apply to UTC time.
-	if p.TimeFormat != "" && !p.ConvertUTC {
+	if p.TimeFormat != "" {
 		switch t := value.(type) {
 		case time.Time:
 			value = t.Format(p.TimeFormat)
@@ -179,48 +161,22 @@ func (op *SelectOp) cast(value any, p *plan.Projection) []byte {
 		}
 	}
 
-	if p.ConvertUTC {
-		if t, ok := value.(time.Time); ok {
-			// make sure utc time end with +00:00 instead of Z.
-			value = t.UTC().Format("2006-01-02T15:04:05.000+00:00")
-		}
-	}
-
 	if p.IDToNames != nil {
 		switch x := value.(type) {
 		case *sqltypes.SQLSlice:
-			if x.ElmtKind == sqltypes.KindLinkedRow {
-				// Preserve auto-link objects, including rows with NULL display
-				// values.
-				links := make([]any, 0, len(x.Elements))
-				for _, element := range x.Elements {
-					if linkedRow, ok := element.(*sqltypes.LinkedRow); ok {
-						row := *linkedRow
-						if id, ok := row.DisplayValue.(string); ok {
-							row.DisplayValue = p.IDToNames[id]
-						}
-						links = append(links, &row)
-					} else {
-						links = append(links, element)
-					}
-				}
-				value = links
-				break
-			}
-			names := []string{}
+			names := make([]any, 0, len(x.Elements))
 			for _, element := range x.Elements {
-				switch x := element.(type) {
-				case string:
-					name, ok := p.IDToNames[x]
-					if ok {
-						names = append(names, name)
-					}
+				switch y := element.(type) {
 				case *sqltypes.LinkedRow:
-					val, _ := x.DisplayValue.(string)
-					name, ok := p.IDToNames[val]
-					if ok {
-						names = append(names, name)
+					row := *y
+					if id, ok := row.DisplayValue.(string); ok {
+						row.DisplayValue = p.IDToNames[id]
 					}
+					names = append(names, &row)
+				case string:
+					names = append(names, p.IDToNames[y])
+				default:
+					names = append(names, y)
 				}
 			}
 			value = names

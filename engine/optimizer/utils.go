@@ -544,7 +544,7 @@ func getSortKeysFromGroup(qc *queryContext, group *ast.GroupByClause) (keys []pl
 				if err != nil {
 					break
 				}
-				col := qc.queryColumn(expr.BaseID, tb.Name, expr.Key)
+				col := tb.ColumnsByKey[expr.Key]
 				if col != nil {
 					realType, _ := col.RealColumnTypeAndData()
 					singleGroup = realType == "multiple-select" || realType == "collaborator" || realType == "list"
@@ -613,7 +613,7 @@ func getSelectColSortMap(qc *queryContext, baseID, tableID, columnKey string) ma
 	if err != nil {
 		return nil
 	}
-	column := qc.queryColumn(baseID, kvTable.Name, columnKey)
+	column := kvTable.ColumnsByKey[columnKey]
 	if column == nil {
 		return nil
 	}

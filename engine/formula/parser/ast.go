@@ -407,19 +407,12 @@ func (expr *ColumnNameExpr) Check(tblID string, kvBase *bm.Base, refs map[string
 		err := fmt.Errorf("no such column: %s", expr.Name)
 		return err
 	}
-	if column.Type == "link-formula" {
-		linkInfo, info, err := t.ResolveLinkFormula(column)
-		if err != nil {
-			return err
-		}
-		column = column.Copy()
-		column.AutoLinkInfo = linkInfo
-		column.LinkFormulaInfo = &info
-		column.Kind, column.ElmtKind = info.Kind, info.ElmtKind
-		expr.kind = info.Kind
-	} else {
-		expr.kind = column.Kind
+	// SQL Check has already initialized link column on the cached table,
+	// so formula checking only needs to check the column's resolve error.
+	if column.LinkResolveError != nil {
+		return column.LinkResolveError
 	}
+	expr.kind = column.Kind
 
 	expr.Key = column.Key
 	expr.column = column

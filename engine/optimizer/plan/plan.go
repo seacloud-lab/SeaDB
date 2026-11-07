@@ -582,12 +582,7 @@ type Projection struct {
 
 	IsMultiSelect bool
 
-	// convert link row_id
-	ProcessLink bool
-
 	TimeFormat string
-
-	ConvertUTC bool
 }
 
 func NewSelectPlan(projections []*Projection) *PlanNode {
