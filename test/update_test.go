@@ -6,12 +6,155 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/seafileltd/sea-db/engine/execute"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/kv"
+	"github.com/seafileltd/sea-db/utils"
 )
+
+func TestUpdateReusesLockedRows(t *testing.T) {
+	testWriteReusesLockedRows(t, false)
+}
+
+func TestDeleteReusesLockedRows(t *testing.T) {
+	testWriteReusesLockedRows(t, true)
+}
+
+func testWriteReusesLockedRows(t *testing.T, deletion bool) {
+	for _, explicitTx := range []bool{false, true} {
+		for _, referenceChunk := range []bool{false, true} {
+			t.Run(fmt.Sprintf("transaction=%t/referenceChunk=%t", explicitTx, referenceChunk), func(t *testing.T) {
+				baseID := uuid.NewString()
+				defer kv.Drop(baseID)
+				base, err := bm.GetBase(baseID, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer base.Close()
+				tableID, err := base.CreateTable("LockedUpdates")
+				if err != nil {
+					t.Fatal(err)
+				}
+				table, err := base.GetTableByID(tableID, false, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for name, kind := range map[string]string{"score": "float64", "referenced": "text", "untouched": "text"} {
+					if _, err := table.CreateColumn(name, kind, nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+				table, err = base.GetTableByID(tableID, false, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				scoreKey := table.ColumnsByName["score"].Key
+				referencedKey := table.ColumnsByName["referenced"].Key
+				untouchedKey := table.ColumnsByName["untouched"].Key
+				chunk := strings.Repeat("chunk", bm.ChunkThreshold)
+				rows := make([]sqltypes.Row, 105)
+				for i := range rows {
+					rows[i] = sqltypes.Row{scoreKey: float64(i), referencedKey: chunk, untouchedKey: chunk + "preserved"}
+				}
+				ctx := context.Background()
+				pks, err := table.Insert(ctx, rows, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Supply stale scan candidates, including duplicates and a deleted
+				// row. The locked reread must use current WHERE results.
+				if err := table.Update(ctx, []bm.UpdatedRow{{PKey: pks[0], UpdatedValues: sqltypes.Row{scoreKey: float64(-1)}}}, nil); err != nil {
+					t.Fatal(err)
+				}
+				if err := table.Delete(ctx, pks[1:2], nil); err != nil {
+					t.Fatal(err)
+				}
+				var tx kv.Txn
+				if explicitTx {
+					tx, err = base.NewWriteTx()
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer tx.Close()
+				}
+				sql := "update LockedUpdates set score=999 where score>=0"
+				if deletion {
+					sql = "delete from LockedUpdates where score>=0"
+				}
+				if referenceChunk {
+					sql += " and referenced='" + chunk + "'"
+				}
+				node, err := parser.Parse(sql)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var plan *execute.ExecPlanNode
+				if deletion {
+					plan, err = optimizer.OptimizeDeleteStmt(ctx, node.(*ast.DeleteStmt), nil, base, "", tx)
+				} else {
+					plan, err = optimizer.OptimizeUpdateStmt(ctx, node.(*ast.UpdateStmt), nil, base, "", "", tx)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				meta := table.NewKVRowMeta(nil, nil)
+				plan.Op.SetInput(0, utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+					for _, pk := range append(append([]uint64{}, pks...), pks[2]) {
+						if !yield(sqltypes.NewKVRow(pk, nil, meta)) {
+							break
+						}
+					}
+					return nil
+				}))
+				it := plan.Op.Output()
+				for range it.Range() {
+				}
+				if err := it.Error(); err != nil {
+					t.Fatal(err)
+				}
+				if tx != nil {
+					if err := tx.Commit(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				readMeta := table.NewKVRowMeta(nil, bm.BuildChunkedColumnIndex(table.Columns))
+				for start := 0; start < len(pks); start += 50 {
+					got, err := table.ReadRows(pks[start:min(start+50, len(pks))], readMeta, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for i, row := range got {
+						position := start + i
+						if deletion && position != 0 {
+							if row != nil {
+								t.Fatalf("candidate at position %d was not deleted", position)
+							}
+							continue
+						}
+						if position == 1 {
+							if row != nil {
+								t.Fatal("deleted candidate was recreated")
+							}
+							continue
+						}
+						want := float64(999)
+						if position == 0 {
+							want = -1
+						}
+						if row == nil || row.Get(scoreKey) != want || row.Get(referencedKey) != chunk || row.Get(untouchedKey) != chunk+"preserved" {
+							t.Fatalf("incorrect updated row at position %d: %v", position, row)
+						}
+					}
+				}
+			})
+		}
+	}
+}
 
 func TestUpdateDB(t *testing.T) {
 	uuid, ok := testdata["update"]

@@ -47,34 +47,39 @@ func (op *basicOperator) SetInput(_ int, it utils.Iter[sqltypes.SQLRow]) {
 }
 
 func (op *basicOperator) satisfy(condition ast.ExprNode, row sqltypes.SQLRow) bool {
+	ok, err := op.satisfyWithError(condition, row)
+	return err == nil && ok
+}
+
+func (op *basicOperator) satisfyWithError(condition ast.ExprNode, row sqltypes.SQLRow) (bool, error) {
 	if condition == nil {
-		return true
+		return true, nil
 	}
 	kind, val, err := condition.Eval(row)
 	if err != nil {
-		return false
+		return false, err
 	}
 	switch kind {
 	case sqltypes.KindFloat64:
 		if val, _ := val.(float64); val == 0 {
-			return false
+			return false, nil
 		}
 	case sqltypes.KindFloat32:
 		if val, _ := val.(float32); val == 0 {
-			return false
+			return false, nil
 		}
 	case sqltypes.KindInt:
 		if val, _ := val.(int64); val == 0 {
-			return false
+			return false, nil
 		}
 	case sqltypes.KindBool:
 		if val, _ := val.(bool); !val {
-			return false
+			return false, nil
 		}
 	default:
-		return false
+		return false, nil
 	}
-	return true
+	return true, nil
 }
 
 // fifoBuffer is a buffer that stores rows in a first-in-first-out manner.

@@ -76,7 +76,7 @@ func TestRowsOperations(t *testing.T) {
 
 	var checkedRows []sqltypes.Row
 	for _, updateRow := range updatedRows {
-		checkedRows = append(checkedRows, updateRow.Data)
+		checkedRows = append(checkedRows, updateRow.UpdatedValues)
 	}
 
 	if err := checkIndexExists(table, checkedRows, pks); err != nil {
@@ -172,7 +172,7 @@ func TestRowsOperationsWithUniqueIndex(t *testing.T) {
 
 	var checkedRows []sqltypes.Row
 	for _, updateRow := range updatedRows {
-		checkedRows = append(checkedRows, updateRow.Data)
+		checkedRows = append(checkedRows, updateRow.UpdatedValues)
 	}
 
 	if err := checkIndexExists(table, checkedRows, pks); err != nil {
@@ -340,7 +340,7 @@ func testUpdateRows(table *Table, insertedRows []sqltypes.Row, insertedPKs []uin
 			err := table.Update(ctx, updatedRows, nil)
 			var checkedRows []sqltypes.Row
 			for _, updateRow := range updatedRows {
-				checkedRows = append(checkedRows, updateRow.Data)
+				checkedRows = append(checkedRows, updateRow.UpdatedValues)
 			}
 			ch <- &ResultRow{rows: checkedRows, pks: updatedPKs, err: err}
 			wg.Done()
@@ -586,7 +586,7 @@ func buildTestUpdateRows(columnsByName map[string]*sqltypes.Column, rows []sqlty
 		row[columnsByName["bool"].Key] = (i/2 != 0)
 		row[columnsByName["datetime"].Key] = time.Now().Add(time.Duration(i) * time.Hour)
 		row[columnsByName["int64"].Key] = int64(i + 100)
-		updateRow.Data = row
+		updateRow.UpdatedValues = row
 		updateRows = append(updateRows, updateRow)
 	}
 
@@ -599,27 +599,27 @@ func buildTestUpdateUniqueRows(columnsByName map[string]*sqltypes.Column) []Upda
 	updatedRow := UpdatedRow{PKey: 1}
 	row := make(sqltypes.Row)
 	row[columnsByName["text"].Key] = fmt.Sprintf("test update data %d", 1)
-	updatedRow.Data = row
+	updatedRow.UpdatedValues = row
 	updatedRows = append(updatedRows, updatedRow)
 
 	updatedRow = UpdatedRow{PKey: 2}
 	row = make(sqltypes.Row)
 	row[columnsByName["text"].Key] = fmt.Sprintf("test update data %d", 2)
 	row[columnsByName["int64"].Key] = int64(2 + 100)
-	updatedRow.Data = row
+	updatedRow.UpdatedValues = row
 	updatedRows = append(updatedRows, updatedRow)
 
 	updatedRow = UpdatedRow{PKey: 3}
 	row = make(sqltypes.Row)
 	row[columnsByName["float64"].Key] = float64(43)
-	updatedRow.Data = row
+	updatedRow.UpdatedValues = row
 	updatedRows = append(updatedRows, updatedRow)
 
 	updatedRow = UpdatedRow{PKey: 4}
 	row = make(sqltypes.Row)
 	row[columnsByName["float64"].Key] = float64(40)
 	row[columnsByName["bool"].Key] = false
-	updatedRow.Data = row
+	updatedRow.UpdatedValues = row
 	updatedRows = append(updatedRows, updatedRow)
 
 	return updatedRows
