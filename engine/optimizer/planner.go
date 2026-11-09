@@ -484,6 +484,11 @@ func (planner *SelectPlanner) preprocessPredicates() {
 	if planner.stmt.Where != nil {
 		node := eliminateParenthesesExpr(planner.stmt.Where)
 		node = distributeNotOp(node)
+		// Both normalization steps may return a different root expression.
+		// Keep that root on the statement so UPDATE and DELETE revalidate rows
+		// with the same normalized WHERE expression used for predicate
+		// pushdown.
+		planner.stmt.Where = node
 		planner.pushdownPredicates(node)
 	}
 
@@ -2190,39 +2195,21 @@ func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) 
 		hjMemTracker.Release(planner.totalMemSize)
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
-	row := make(sqltypes.Row)
-	var exprs []plans.UpdateExpr
-	exprPos := make(map[string]int)
-	for i, key := range stmt.Set.ColumnKeys {
-		col := qc.kvTable.ColumnsByKey[key]
-		switch val := stmt.Set.Values[i].(type) {
-		case *ast.ValueExpr:
-			if pos, ok := exprPos[key]; ok {
-				exprs = append(exprs[:pos], exprs[pos+1:]...)
-				delete(exprPos, key)
-				for columnKey, index := range exprPos {
-					if index > pos {
-						exprPos[columnKey] = index - 1
-					}
-				}
-			}
-			row.Set(key, val.V)
-		case *ast.ListFuncExpr:
-			row.Delete(key)
-			item := plans.UpdateExpr{Column: col, Expr: val}
-			if pos, ok := exprPos[key]; ok {
-				exprs[pos] = item
-			} else {
-				exprPos[key] = len(exprs)
-				exprs = append(exprs, item)
-			}
-		default:
-			hjMemTracker.Release(planner.totalMemSize)
-			return nil, fmt.Errorf("invalid set value")
+	columnKeys := make([]string, 0, len(stmt.Set.ColumnKeys))
+	values := make([]ast.ExprNode, 0, len(stmt.Set.Values))
+	exprPos := make(map[string]int, len(stmt.Set.ColumnKeys))
+	for i, columnKey := range stmt.Set.ColumnKeys {
+		if pos, ok := exprPos[columnKey]; ok {
+			// Last assignment replaces the earlier expression so the replaced one is not evaluated.
+			values[pos] = stmt.Set.Values[i]
+			continue
 		}
+		exprPos[columnKey] = len(columnKeys)
+		columnKeys = append(columnKeys, columnKey)
+		values = append(values, stmt.Set.Values[i])
 	}
-
-	plan = plans.NewUpdatePlan(kvTable.Id, row, exprs, uid, token).AddChild(plan)
+	key := MakeTableKey(qc.kvBase.ID, stmt.Table.Name.Name)
+	plan = plans.NewUpdatePlan(kvTable.Id, subquery.Where, stmt.Table.Name.Name, qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key], columnKeys, values, uid, token).AddChild(plan)
 	plan.MemSize = planner.totalMemSize
 	return plan, nil
 }
@@ -2243,7 +2230,8 @@ func buildDeletePlan(qc *queryContext, stmt *ast.DeleteStmt, token string) (*pla
 		hjMemTracker.Release(planner.totalMemSize)
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
-	plan = plans.NewDeletePlan(kvTable.Id, token).AddChild(plan)
+	key := MakeTableKey(qc.kvBase.ID, stmt.Table.Name.Name)
+	plan = plans.NewDeletePlan(kvTable.Id, subquery.Where, stmt.Table.Name.Name, qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key], token).AddChild(plan)
 	plan.MemSize = planner.totalMemSize
 	return plan, nil
 }

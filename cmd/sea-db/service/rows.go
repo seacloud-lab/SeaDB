@@ -380,7 +380,7 @@ func checkBMUpdatedRows(bmTable *basemanager.Table, updatedRows []UpdatedRow) ([
 	bmUpdatedRows := make([]basemanager.UpdatedRow, len(bmRowPKs))
 	for i := range bmRowPKs {
 		bmUpdatedRows[i].PKey = bmRowPKs[i]
-		bmUpdatedRows[i].Data = bmRows[i]
+		bmUpdatedRows[i].UpdatedValues = bmRows[i]
 	}
 
 	return bmUpdatedRows, nil

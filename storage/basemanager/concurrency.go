@@ -32,6 +32,7 @@ func (cc *ConcurrencyController) ModifyRows(ctx context.Context, pks []uint64) (
 	blocker.cc = cc
 	blocker.pks = slices.Clone(pks)
 	slices.Sort(blocker.pks)
+	blocker.pks = slices.Compact(blocker.pks)
 	blocker.done = make(chan struct{})
 
 	cc.mutex.Lock()
@@ -87,6 +88,10 @@ func (blocker *RowBlocker) findNext(queue []*RowBlocker) *RowBlocker {
 		}
 	}
 	return nil
+}
+
+func (blocker *RowBlocker) PKeys() []uint64 {
+	return blocker.pks
 }
 
 func (blocker *RowBlocker) Close() {
