@@ -407,8 +407,10 @@ func (expr *ColumnNameExpr) Check(tblID string, kvBase *bm.Base, refs map[string
 		err := fmt.Errorf("no such column: %s", expr.Name)
 		return err
 	}
-	// SQL Check has already initialized link column on the cached table,
-	// so formula checking only needs to check the column's resolve error.
+	// Formula columns are not supported yet. Once they are supported,
+	// we can also check formula columns during SQL Check.
+	// When SQL Check has already initialized link column on the cached table,
+	// formula checking only needs to check the column's resolve error.
 	if column.LinkResolveError != nil {
 		return column.LinkResolveError
 	}
