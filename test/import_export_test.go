@@ -253,7 +253,7 @@ func createTemplateFromBasicBase(t *testing.T, username string) (string, string)
 		}
 		columns := make([]*sqltypes.Column, 0, len(fixtureTable.Columns))
 		for _, col := range fixtureTable.Columns {
-			if col.Key == "_pk" || col.Type == "auto-link" {
+			if col.Key == "_pk" || sqltypes.IsVirtual(col.Type) {
 				continue
 			}
 			if sqltypes.VerifyColumnType(col.Type) {
@@ -386,7 +386,7 @@ func copyBasicTablesIntoBase(baseID string) error {
 
 		columns := make([]*sqltypes.Column, 0, len(fixtureTable.Columns))
 		for _, col := range fixtureTable.Columns {
-			if col.Key == "_pk" || col.Type == "auto-link" {
+			if col.Key == "_pk" || sqltypes.IsVirtual(col.Type) {
 				continue
 			}
 			if sqltypes.VerifyColumnType(col.Type) {

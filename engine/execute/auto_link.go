@@ -135,13 +135,25 @@ func autoLinkOutput(ctx context.Context, autoLinkOperators []*AutoLinkOperator,
 	})
 }
 
+// AutoLinkResult contains the computed columns for a batch of source rows.
+// Each column's result slice follows the input batch's row order for refill.
+type AutoLinkResult struct {
+	// AutoLinkValues has one linked-record list per source row; populated only
+	// when ComputeAutoLink is true.
+	AutoLinkValues []*sqltypes.SQLSlice
+	// FormulaValues maps formula column keys to their results for all source
+	// rows in the batch. []any represents multiple rows, not a cell's list:
+	// each element is a *SQLSlice for lookup, or a scalar/nil for rollup.
+	FormulaValues map[string][]any
+}
+
 func (processor *autoLinkBatchProcessor) fillAutoLinks(ctx context.Context, rows []sqltypes.SQLRow) error {
 	autoLinkOperators := processor.operators
 	if len(rows) == 0 || len(autoLinkOperators) == 0 {
 		return nil
 	}
 
-	values := make([][]*sqltypes.SQLSlice, len(autoLinkOperators))
+	values := make([]*AutoLinkResult, len(autoLinkOperators))
 	for i, operator := range autoLinkOperators {
 		result, err := executeAutoLink(ctx, operator, rows)
 		if err != nil {
@@ -152,13 +164,18 @@ func (processor *autoLinkBatchProcessor) fillAutoLinks(ctx context.Context, rows
 
 	for i, autoLinkOperator := range autoLinkOperators {
 		for j, row := range rows {
-			row.Set(autoLinkOperator.Plan.ColumnKey, values[i][j])
+			if autoLinkOperator.Plan.ComputeAutoLink {
+				row.Set(autoLinkOperator.Plan.ColumnKey, values[i].AutoLinkValues[j])
+			}
+			for key, formulaValues := range values[i].FormulaValues {
+				row.Set(key, formulaValues[j])
+			}
 		}
 	}
 	return nil
 }
 
-func executeAutoLink(ctx context.Context, autoLinkOperator *AutoLinkOperator, rows []sqltypes.SQLRow) ([]*sqltypes.SQLSlice, error) {
+func executeAutoLink(ctx context.Context, autoLinkOperator *AutoLinkOperator, rows []sqltypes.SQLRow) (*AutoLinkResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -200,9 +217,10 @@ func executeAutoLink(ctx context.Context, autoLinkOperator *AutoLinkOperator, ro
 		}))
 	}
 
-	values := make([]*sqltypes.SQLSlice, 0, len(rows))
+	result := &AutoLinkResult{FormulaValues: make(map[string][]any)}
+	resultRows := 0
 	var currentPrimaryKey any
-	var agg *ast.AggListFuncExpr
+	var calc *linkCalculator
 
 	it := joinOp.Output()
 	for row := range it.Range() {
@@ -210,22 +228,17 @@ func executeAutoLink(ctx context.Context, autoLinkOperator *AutoLinkOperator, ro
 		// matches for one source row consecutively. LEFT JOIN also emits a row
 		// for unmatched sources, so a primary-key change starts the next result.
 		primaryKey := row.Gets(0, "_pk")
-		if agg == nil || sqltypes.CompareAscNF(primaryKey, currentPrimaryKey) != 0 {
-			if agg != nil {
-				values = append(values, agg.Result())
+		if calc == nil || sqltypes.CompareAscNF(primaryKey, currentPrimaryKey) != 0 {
+			if calc != nil {
+				if err := calc.finish(result); err != nil {
+					return nil, err
+				}
 			}
+			resultRows++
 			currentPrimaryKey = primaryKey
-			columnNameExpr := &ast.ColumnNameExpr{
-				Key:       autoLinkPlan.DisplayColumnKey,
-				Name:      autoLinkPlan.DisplayColumnName,
-				Kind:      autoLinkPlan.DisplayColumnKind,
-				JoinIndex: 1,
-			}
-			agg = &ast.AggListFuncExpr{
-				Expr: columnNameExpr,
-			}
+			calc = newLinkCalculator(autoLinkPlan)
 		}
-		if err := agg.Update(row); err != nil {
+		if err := calc.update(row); err != nil {
 			return nil, err
 		}
 
@@ -239,12 +252,14 @@ func executeAutoLink(ctx context.Context, autoLinkOperator *AutoLinkOperator, ro
 		return nil, fmt.Errorf("auto-link operator: %w", it.Error())
 	}
 
-	if agg != nil {
-		values = append(values, agg.Result())
+	if calc != nil {
+		if err := calc.finish(result); err != nil {
+			return nil, err
+		}
 	}
-	if len(values) != len(rows) {
-		return nil, fmt.Errorf("auto-link operator: expected %d rows, got %d", len(rows), len(values))
+	if resultRows != len(rows) {
+		return nil, fmt.Errorf("auto-link operator: expected %d rows, got %d", len(rows), resultRows)
 	}
 
-	return values, nil
+	return result, nil
 }

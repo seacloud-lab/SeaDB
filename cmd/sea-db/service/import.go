@@ -257,7 +257,7 @@ func createImportTable(ctx context.Context, username string, base *bm.Base, tabl
 	filteredMeta := *tableMeta
 	filteredMeta.Columns = make([]*sqltypes.Column, 0, len(tableMeta.Columns))
 	for _, column := range tableMeta.Columns {
-		if column.Type == "auto-link" {
+		if sqltypes.IsVirtual(column.Type) {
 			t.ignoredColumns[column.Name] = struct{}{}
 			if templateTableName == "" {
 				t.autoLinkColumns = append(t.autoLinkColumns, column.Copy())
@@ -268,7 +268,7 @@ func createImportTable(ctx context.Context, username string, base *bm.Base, tabl
 	}
 	filteredMeta.CustomColumns = nil
 	for _, column := range tableMeta.CustomColumns {
-		if _, ignored := t.ignoredColumns[column.Name]; !ignored && column.Type != "auto-link" {
+		if _, ignored := t.ignoredColumns[column.Name]; !ignored && !sqltypes.IsVirtual(column.Type) {
 			filteredMeta.CustomColumns = append(filteredMeta.CustomColumns, column)
 		}
 	}

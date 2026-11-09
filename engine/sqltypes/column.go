@@ -22,6 +22,7 @@ const (
 	KindString
 	KindSlice
 	KindTime
+	KindLinkedRow
 	KindOther
 	KindError
 )
@@ -35,8 +36,16 @@ type Column struct {
 	Kind Kind        `json:"-"`
 	// ElmtKind is only used for Slice columns. A special case is that, when slice elements are slices,
 	// ElmtKind will be set to the ElmtKind of slices, to make Check() pass for IN, LIKE operations.
-	ElmtKind     Kind              `json:"-"`
-	OptionsByKey map[string]string `json:"-"`
+	ElmtKind      Kind              `json:"-"`
+	OptionsByKey  map[string]string `json:"-"`
+	OptionsByName map[string]string `json:"-"`
+	// Resolved link metadata belongs to a cached column. It is filled
+	// before SQL checking.
+	AutoLinkInfo    *AutoLinkInfo    `json:"-"`
+	LinkFormulaInfo *LinkFormulaInfo `json:"-"`
+	// LinkResolveError defers invalid virtual-column dependencies until query
+	// preparation, so an unreferenced broken link does not block the whole table.
+	LinkResolveError error `json:"-"`
 }
 
 func (column *Column) GetLinkInfo(tableID string) (string, string, string) {
@@ -66,6 +75,21 @@ func (column *Column) IsLinkedBack() bool {
 
 func (column *Column) OptionIDNameMap() map[string]string {
 	return OptionIDNameMapFromData(column.Data)
+}
+
+func (column *Column) OptionNameIDMap() map[string]string {
+	data, _ := column.Data.(map[string]any)
+	options, _ := data["options"].([]any)
+	optionMap := make(map[string]string, len(options))
+	for _, option := range options {
+		o, _ := option.(map[string]any)
+		name, _ := o["name"].(string)
+		id, _ := o["id"].(string)
+		if name != "" && id != "" {
+			optionMap[name] = id
+		}
+	}
+	return optionMap
 }
 
 type OptionItem struct {
@@ -115,52 +139,28 @@ func OptionIDNameMapFromData(data interface{}) map[string]string {
 }
 
 func (column *Column) OptionNameToID(name string) (string, error) {
-	data, _ := column.Data.(map[string]interface{})
-	// when the column is a link column, formula column or link-formula column, it may be linked to a single-select column,
-	// in such case we need to convet the name to id.
-	if column.Type == "link" || column.Type == "formula" || column.Type == "link-formula" {
-		columnData, ok := column.Data.(map[string]interface{})
-		if !ok {
-			return name, nil
-		}
-		arrayData := columnData["array_data"]
-		if arrayData == nil {
-			return name, nil
-		}
-		arrayType := columnData["array_type"]
-		if arrayType == nil {
-			return name, nil
-		}
-		if arrayType != "single-select" && arrayType != "multiple-select" {
-			return name, nil
-		}
-		data, _ = arrayData.(map[string]interface{})
-	} else if column.Type != "single-select" && column.Type != "multiple-select" {
+	realType, _ := column.RealColumnTypeAndData()
+	if realType != "single-select" && realType != "multiple-select" {
 		// return name when the column is not single-select or multiple-select.
 		return name, nil
 	}
 
-	options, _ := data["options"].([]interface{})
-	for _, option := range options {
-		o, ok := option.(map[string]interface{})
-		if !ok {
-			err := fmt.Errorf("invalid options format for column %s", column.Name)
-			return "", err
-		}
-		optionName, _ := o["name"].(string)
-		if optionName == name {
-			id, _ := o["id"].(string)
-			return id, nil
-		}
+	if id, ok := column.OptionsByName[name]; ok {
+		return id, nil
 	}
-
-	err := fmt.Errorf("option %s does not exist: %w", name, ErrOptionNotExists)
-
-	return "", err
+	return "", fmt.Errorf("option %s does not exist: %w", name, ErrOptionNotExists)
 }
 
 func (column *Column) CanUpdate() bool {
-	return column.Key != "_pk" && column.Type != "auto-link"
+	return column.Key != "_pk" && !IsVirtual(column.Type)
+}
+
+func IsVirtual(columnType string) bool {
+	switch columnType {
+	case "auto-link", "link-formula":
+		return true
+	}
+	return false
 }
 
 func (column *Column) CanMatchAutoLink() bool {
@@ -173,7 +173,7 @@ func (column *Column) CanMatchAutoLink() bool {
 
 func (column *Column) CanInsert(allowCompositeColumn bool) bool {
 	switch column.Type {
-	case "auto-link":
+	case "auto-link", "link-formula":
 		return false
 	}
 	return true
@@ -198,7 +198,7 @@ func (col *Column) NeedCompress() bool {
 }
 
 func (col *Column) NeedChunk() bool {
-	if col.Type == "auto-link" {
+	if IsVirtual(col.Type) {
 		return false
 	}
 	if col.Kind == KindString || col.Kind == KindSlice {
@@ -282,6 +282,10 @@ func (column *Column) Copy() *Column {
 	newColumn.Kind = column.Kind
 	newColumn.ElmtKind = column.ElmtKind
 	newColumn.OptionsByKey = column.OptionsByKey
+	newColumn.OptionsByName = column.OptionsByName
+	newColumn.AutoLinkInfo = column.AutoLinkInfo
+	newColumn.LinkFormulaInfo = column.LinkFormulaInfo
+	newColumn.LinkResolveError = column.LinkResolveError
 
 	return newColumn
 }
@@ -289,7 +293,8 @@ func (column *Column) Copy() *Column {
 // FillColumnKind fills Kind and Element Kind for "easy" column types.
 // Element kind for more complex column types, including formula, link-formula and link are filled later.
 func (column *Column) FillColumnKind(displayColumn *Column) {
-	if column.Type == "auto-link" {
+	switch column.Type {
+	case "auto-link":
 		column.Kind = KindSlice
 		column.ElmtKind = KindOther
 		// The displayColumn is resolved by the query checker; metadata loading
@@ -297,28 +302,29 @@ func (column *Column) FillColumnKind(displayColumn *Column) {
 		if displayColumn != nil {
 			column.ElmtKind = displayColumn.Kind
 		}
-	} else if column.Type == "multiple-select" {
-		column.Kind = KindSlice
-		column.ElmtKind = KindString
-		column.OptionsByKey = column.OptionIDNameMap()
-	} else if column.Type == "single-select" {
+	case "single-select", "multiple-select":
 		column.Kind = KindString
+		if column.Type == "multiple-select" {
+			column.Kind = KindSlice
+			column.ElmtKind = KindString
+		}
 		column.OptionsByKey = column.OptionIDNameMap()
-	} else if column.Type == "image" || column.Type == "collaborator" {
+		column.OptionsByName = column.OptionNameIDMap()
+	case "image", "collaborator":
 		column.Kind = KindSlice
 		column.ElmtKind = KindString
-	} else if column.Type == "file" {
+	case "file":
 		column.Kind = KindSlice
 		column.ElmtKind = KindOther
-	} else if column.Type == "formula" || column.Type == "link-formula" {
+	case "formula", "link-formula":
 		data, _ := column.Data.(map[string]interface{})
 		resultType, ok := data["result_type"].(string)
 		if ok {
 			column.Kind = ResultTypeToKind(resultType)
 		}
-	} else if column.Type == "list" {
+	case "list":
 		column.ElmtKind = column.ListType()
-	} else {
+	default:
 		column.Kind = SeaTableTypeToKind(column.Type)
 	}
 
@@ -330,8 +336,9 @@ func (column *Column) FillColumnKind(displayColumn *Column) {
 func (column *Column) RealColumnTypeAndData() (string, interface{}) {
 	colRealType := column.Type
 	colMetadata := column.Data
-	if column.Type == "link" || column.Type == "formula" || column.Type == "link-formula" {
-		data, _ := column.Data.(map[string]interface{})
+
+	if column.Type == "auto-link" || column.Type == "link-formula" {
+		data, _ := column.Data.(map[string]any)
 		if arrayType, ok := data["array_type"]; ok {
 			if arrayTypeStr, ok := arrayType.(string); ok {
 				colRealType = arrayTypeStr
@@ -413,6 +420,8 @@ func (k *Kind) UnmarshalJSON(b []byte) error {
 		*k = KindSlice
 	case "time":
 		*k = KindTime
+	case "linkedRow":
+		*k = KindLinkedRow
 	case "other":
 		*k = KindOther
 	case "error":
@@ -443,6 +452,8 @@ func (k *Kind) MarshalJSON() ([]byte, error) {
 		return []byte(`"slice"`), nil
 	case KindTime:
 		return []byte(`"time"`), nil
+	case KindLinkedRow:
+		return []byte(`"linkedRow"`), nil
 	case KindOther:
 		return []byte(`"other"`), nil
 	case KindError:
@@ -479,7 +490,7 @@ func SeaTableTypeToKind(t string) Kind {
 
 // VerifyColumnType checks if column type is supported.
 func VerifyColumnType(columnType string) bool {
-	return SeaTableTypeToKind(columnType) != KindDefault
+	return columnType == "link-formula" || SeaTableTypeToKind(columnType) != KindDefault
 }
 
 func KindToSeaTableType(kind Kind) string {

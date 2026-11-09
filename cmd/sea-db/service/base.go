@@ -167,6 +167,7 @@ func getTablesMetadata(uuid, token string) (*metadataResponse, error) {
 
 	for _, t := range tables {
 		if !t.IsDeleted {
+			t.InitLinkColumns()
 			res.Tables = append(res.Tables, t)
 		}
 	}

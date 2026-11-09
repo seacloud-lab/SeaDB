@@ -523,37 +523,6 @@
                     "description": null
                 },
                 {
-                    "key": "o3rw",
-                    "type": "link-formula",
-                    "name": "link-formula-Name",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "lookup",
-                        "result_type": "array",
-                        "operated_columns": [
-                            "7gjA"
-                        ],
-                        "conditions": [],
-                        "link_column_key": "7gjA",
-                        "include_condition": false,
-                        "condition_conjunction": "And",
-                        "level1_linked_table_column_key": "0000",
-                        "level2_linked_table_column_key": null,
-                        "array_type": "text",
-                        "array_data": null
-                    },
-                    "permission_type": "",
-                    "permitted_users": [],
-                    "permitted_group": "",
-                    "edit_metadata_permission_type": "",
-                    "edit_metadata_permitted_users": [],
-                    "edit_metadata_permitted_group": "",
-                    "description": null
-                },
-                {
                     "key": "HKrO",
                     "type": "link",
                     "name": "Link-Number",
@@ -632,43 +601,6 @@
                             "HKrO"
                         ],
                         "result_type": "array",
-                        "array_type": "float64",
-                        "array_data": {
-                            "format": "number",
-                            "decimal": "dot",
-                            "enable_precision": false,
-                            "precision": 2,
-                            "thousands": "no"
-                        }
-                    },
-                    "permission_type": "",
-                    "permitted_users": [],
-                    "permitted_group": "",
-                    "edit_metadata_permission_type": "",
-                    "edit_metadata_permitted_users": [],
-                    "edit_metadata_permitted_group": "",
-                    "description": null
-                },
-                {
-                    "key": "Lj1n",
-                    "type": "link-formula",
-                    "name": "link-formula-Number",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "lookup",
-                        "result_type": "array",
-                        "operated_columns": [
-                            "HKrO"
-                        ],
-                        "conditions": [],
-                        "link_column_key": "HKrO",
-                        "include_condition": false,
-                        "condition_conjunction": "And",
-                        "level1_linked_table_column_key": "xCUa",
-                        "level2_linked_table_column_key": null,
                         "array_type": "float64",
                         "array_data": {
                             "format": "number",
@@ -771,39 +703,6 @@
                             "p233"
                         ],
                         "result_type": "array",
-                        "array_type": "datetime",
-                        "array_data": {
-                            "format": "YYYY-MM-DD"
-                        }
-                    },
-                    "permission_type": "",
-                    "permitted_users": [],
-                    "permitted_group": "",
-                    "edit_metadata_permission_type": "",
-                    "edit_metadata_permitted_users": [],
-                    "edit_metadata_permitted_group": "",
-                    "description": null
-                },
-                {
-                    "key": "2mHP",
-                    "type": "link-formula",
-                    "name": "link-formula-Date",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "lookup",
-                        "result_type": "array",
-                        "operated_columns": [
-                            "7gjA"
-                        ],
-                        "conditions": [],
-                        "link_column_key": "7gjA",
-                        "include_condition": false,
-                        "condition_conjunction": "And",
-                        "level1_linked_table_column_key": "tD56",
-                        "level2_linked_table_column_key": null,
                         "array_type": "datetime",
                         "array_data": {
                             "format": "YYYY-MM-DD"
@@ -950,64 +849,6 @@
                     "description": null
                 },
                 {
-                    "key": "Y69c",
-                    "type": "link-formula",
-                    "name": "link-formula-Select",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "lookup",
-                        "result_type": "array",
-                        "operated_columns": [
-                            "7gjA"
-                        ],
-                        "conditions": [],
-                        "link_column_key": "7gjA",
-                        "include_condition": false,
-                        "condition_conjunction": "And",
-                        "level1_linked_table_column_key": "7zxf",
-                        "level2_linked_table_column_key": null,
-                        "array_type": "single-select",
-                        "array_data": {
-                            "options": [
-                                {
-                                    "name": "A",
-                                    "color": "#4ECCCB",
-                                    "textColor": "#FFFFFF",
-                                    "id": "898292"
-                                },
-                                {
-                                    "name": "B",
-                                    "color": "#ADDF84",
-                                    "textColor": "#FFFFFF",
-                                    "id": "617309"
-                                },
-                                {
-                                    "name": "C",
-                                    "color": "#EAA775",
-                                    "textColor": "#FFFFFF",
-                                    "id": "33836"
-                                },
-                                {
-                                    "name": "D",
-                                    "color": "#C2C2C2",
-                                    "textColor": "#FFFFFF",
-                                    "id": "73770"
-                                }
-                            ]
-                        }
-                    },
-                    "permission_type": "",
-                    "permitted_users": [],
-                    "permitted_group": "",
-                    "edit_metadata_permission_type": "",
-                    "edit_metadata_permitted_users": [],
-                    "edit_metadata_permitted_group": "",
-                    "description": null
-                },
-                {
                     "key": "5BGn",
                     "type": "formula",
                     "name": "formula-checkBox",
@@ -1044,37 +885,6 @@
                             "7gjA"
                         ],
                         "result_type": "array",
-                        "array_type": "bool",
-                        "array_data": null
-                    },
-                    "permission_type": "",
-                    "permitted_users": [],
-                    "permitted_group": "",
-                    "edit_metadata_permission_type": "",
-                    "edit_metadata_permitted_users": [],
-                    "edit_metadata_permitted_group": "",
-                    "description": null
-                },
-                {
-                    "key": "yPIA",
-                    "type": "link-formula",
-                    "name": "link-formula-checkbox",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "lookup",
-                        "result_type": "array",
-                        "operated_columns": [
-                            "7gjA"
-                        ],
-                        "conditions": [],
-                        "link_column_key": "7gjA",
-                        "include_condition": false,
-                        "condition_conjunction": "And",
-                        "level1_linked_table_column_key": "4h6S",
-                        "level2_linked_table_column_key": null,
                         "array_type": "bool",
                         "array_data": null
                     },

@@ -234,7 +234,7 @@ func buildAutoLinkOps(qc *queryContext, autoLinkPlans []*plans.AutoLinkPlan, bas
 	ops := make([]*execute.AutoLinkOperator, 0, len(autoLinkPlans))
 
 	for _, autoLinkPlan := range autoLinkPlans {
-		queryColumns := sqltypes.NewQueryColumns([]string{autoLinkPlan.DstMatchColumnKey, autoLinkPlan.DisplayColumnKey, "_pk"}, nil, nil)
+		queryColumns := sqltypes.NewQueryColumns(autoLinkRefKeys(autoLinkPlan), nil, nil)
 		var joinOp execute.Operator
 		switch joinPlan := autoLinkPlan.JoinPlan.Op.(type) {
 		case *plans.LoopJoinOp:
@@ -252,8 +252,9 @@ func buildAutoLinkOps(qc *queryContext, autoLinkPlans []*plans.AutoLinkPlan, bas
 
 			for _, otherPlan := range autoLinkPlans {
 				if otherPlan.OtherTableID == autoLinkPlan.OtherTableID && otherPlan.HashJoinBuildScanPlan != nil {
-					keysMap[otherPlan.DstMatchColumnKey] = struct{}{}
-					keysMap[otherPlan.DisplayColumnKey] = struct{}{}
+					for _, key := range autoLinkRefKeys(otherPlan) {
+						keysMap[key] = struct{}{}
+					}
 				}
 			}
 			keys := make([]string, 0, len(keysMap))
@@ -270,4 +271,25 @@ func buildAutoLinkOps(qc *queryContext, autoLinkPlans []*plans.AutoLinkPlan, bas
 		ops = append(ops, execute.NewAutoLinkOperator(autoLinkPlan, joinOp, hashJoinScanOp, tx))
 	}
 	return ops
+}
+
+func autoLinkRefKeys(p *plans.AutoLinkPlan) []string {
+	keys := []string{"_pk", p.DstMatchColumnKey}
+	seen := map[string]bool{"_pk": true, p.DstMatchColumnKey: true}
+
+	if p.ComputeAutoLink {
+		if !seen[p.DisplayColumnKey] {
+			keys = append(keys, p.DisplayColumnKey)
+			seen[p.DisplayColumnKey] = true
+		}
+	}
+
+	for _, formula := range p.LinkFormulas {
+		if !seen[formula.TargetColumnKey] {
+			keys = append(keys, formula.TargetColumnKey)
+			seen[formula.TargetColumnKey] = true
+		}
+	}
+
+	return keys
 }

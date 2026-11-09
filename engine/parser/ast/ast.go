@@ -3185,7 +3185,7 @@ func (expr *ExtendedSliceExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interfa
 func sortSlice(sqlSlice *sqltypes.SQLSlice) error {
 	switch sqlSlice.ElmtKind {
 	case sqltypes.KindString, sqltypes.KindFloat64, sqltypes.KindFloat32,
-		sqltypes.KindInt, sqltypes.KindBool, sqltypes.KindTime:
+		sqltypes.KindInt, sqltypes.KindBool, sqltypes.KindTime, sqltypes.KindLinkedRow:
 		sort.Slice(sqlSlice.Elements, func(i, j int) bool {
 			left, right := sqlSlice.Elements[i], sqlSlice.Elements[j]
 			if linked, ok := left.(*sqltypes.LinkedRow); ok {

@@ -234,7 +234,7 @@ func exportTableRows(ctx context.Context, w http.ResponseWriter, table *bm.Table
 	columnNames := make([]string, 0, len(table.Columns))
 
 	for _, col := range table.Columns {
-		if col.Type == "auto-link" {
+		if sqltypes.IsVirtual(col.Type) {
 			continue
 		}
 		columnKeys = append(columnKeys, col.Key)

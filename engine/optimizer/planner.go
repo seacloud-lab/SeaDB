@@ -149,7 +149,15 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 	uniqueScanPlans := make(map[string]*plans.PlanNode)
 
 	for _, linkInfo := range planner.qc.autoLinks[MakeTableKey(baseID, tableName)] {
-		table, otherTable := linkInfo.Table, linkInfo.OtherTable
+		base := planner.qc.bases.KV[baseID]
+		table, err := base.GetTableByID(linkInfo.TableID, false, planner.qc.tx)
+		if err != nil {
+			return err
+		}
+		otherTable, err := base.GetTableByID(linkInfo.OtherTableID, false, planner.qc.tx)
+		if err != nil {
+			return err
+		}
 		srcMatchColumn, dstMatchColumn := linkInfo.SrcMatchColumn, linkInfo.DstMatchColumn
 
 		innerStatsKey := MakeTableKey(baseID, otherTable.Id)
@@ -238,9 +246,11 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		}
 
 		autoLinkPlan := plans.AutoLinkPlan{
+			ComputeAutoLink:       linkInfo.ComputeAutoLink,
+			LinkFormulas:          linkInfo.LinkFormulas,
 			JoinPlan:              joinPlan,
 			HashJoinBuildScanPlan: dstScanPlan,
-			ColumnKey:             linkInfo.Column.Key,
+			ColumnKey:             linkInfo.ColumnKey,
 			SrcMatchColumnKey:     srcMatchColumn.Key,
 			OtherTableID:          otherTable.Id,
 			OtherTableName:        otherTable.Name,

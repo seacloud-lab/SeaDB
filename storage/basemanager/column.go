@@ -19,8 +19,8 @@ var (
 
 // CreateColumn creates a new column named columnname in table.
 func (table *Table) CreateColumn(columnName, columnType string, columnData map[string]any) (string, error) {
-	if columnType == "auto-link" && table.Base.IsTemplate() {
-		return "", ErrAutoLinkInTemplate
+	if sqltypes.IsVirtual(columnType) && table.Base.IsTemplate() {
+		return "", ErrColumnInTemplate
 	}
 	if table.IsBoundTable() {
 		return "", ErrMetadataManagedByTemplate
@@ -61,6 +61,10 @@ func (table *Table) CreateColumn(columnName, columnType string, columnData map[s
 	column.FillColumnKind(nil)
 	if column.Type == "auto-link" {
 		if _, err := t.ResolveAutoLink(column); err != nil {
+			return "", err
+		}
+	} else if column.Type == "link-formula" {
+		if _, _, err := t.ResolveLinkFormula(column); err != nil {
 			return "", err
 		}
 	}
@@ -226,8 +230,13 @@ func (table *Table) UpdateColumn(columnKey, columnName, newColumnName string, up
 			if _, err := t.ResolveAutoLink(tmpCol); err != nil {
 				return err
 			}
+		} else if tmpCol.Type == "link-formula" {
+			if _, _, err := t.ResolveLinkFormula(tmpCol); err != nil {
+				return err
+			}
 		}
 		column.Data = columnData
+		column.FillColumnKind(nil)
 
 		if t.IsBoundTable() {
 			return t.saveColumnDataOverride(column)
@@ -303,6 +312,7 @@ func (table *Table) CreateColumnOption(columnKey, columnName, optionName string,
 	options = append(options, option)
 	columnData["options"] = options
 	column.Data = columnData
+	column.FillColumnKind(nil)
 
 	if t.IsBoundTable() {
 		return optionId, t.saveColumnDataOverride(column)
@@ -363,6 +373,7 @@ func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, 
 	}
 
 	columnData["options"] = newOptions
+	column.FillColumnKind(nil)
 
 	if t.IsBoundTable() {
 		return t.saveColumnDataOverride(column)
@@ -434,6 +445,7 @@ func (table *Table) UpdateColumnOption(columnKey, columnName, optionId, optionNa
 	if !found {
 		return ErrOptionNotExist
 	}
+	column.FillColumnKind(nil)
 
 	if t.IsBoundTable() {
 		return t.saveColumnDataOverride(column)
@@ -482,7 +494,8 @@ func (table *Table) CopyColumn(srcColumnName, dstColumnName string) (string, err
 		return "", fmt.Errorf("failed to get table %s: %w", table.Id, err)
 	}
 
-	if t.ColumnsByKey[srcColumnKey].Type == "auto-link" {
+	srcColumn := t.ColumnsByKey[srcColumnKey]
+	if sqltypes.IsVirtual(srcColumn.Type) {
 		return dstColumnKey, nil
 	}
 
@@ -492,7 +505,6 @@ func (table *Table) CopyColumn(srcColumnName, dstColumnName string) (string, err
 	}
 	defer rtx.Close()
 
-	srcColumn := t.ColumnsByKey[srcColumnKey]
 	rowMeta := t.NewKVRowMeta(nil, BuildChunkedColumnIndex([]*sqltypes.Column{srcColumn}))
 	it := table.ScanKVRows(rowMeta, rtx)
 

@@ -180,7 +180,13 @@ type Base struct {
 	// holds the merged view (template columns already overlaid), so it must be
 	// treated as read-only: to modify a table, fetch a fresh copy with
 	// GetTableByID/GetTableByName (skipCache=true) instead of mutating the cached
-	// object in place. Both maps are guarded by tableCacheLock.
+	// object in place.
+	// Init link columns during SQL Check is the exception:
+	// Table.IniLinkColumns fills derived kinds, option maps and
+	// array_type/array_data/result_type before expression checking and execution.
+	// Requests open fresh Base handles and initialize links serially during Check;
+	// formula checking and execution reuse that initialized columns.
+	// Both maps are guarded by tableCacheLock.
 	tableCacheByName map[string]*Table
 	tableCacheByID   map[string]*Table
 
@@ -827,7 +833,7 @@ func SetBase(uuid string, jsonData []byte) error {
 			if len(col.Key) != 4 {
 				col.Key = utils.Generator4LengthId(nil)
 			}
-			if col.Type == "auto-link" {
+			if sqltypes.IsVirtual(col.Type) {
 				autoLinkColumns[i] = append(autoLinkColumns[i], col)
 			} else {
 				storedColumns = append(storedColumns, col)

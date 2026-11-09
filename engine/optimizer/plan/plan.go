@@ -119,7 +119,22 @@ type TableScanOp struct {
 	Offset int64
 }
 
+// PreparedAutoLink groups the outputs requested from a single auto-link JOIN.
+// Unlike sqltypes.AutoLinkInfo, these flags and formulas are query-specific.
+type PreparedAutoLink struct {
+	*sqltypes.AutoLinkInfo
+	// ComputeAutoLink is true if the source auto-link column itself is referenced.
+	ComputeAutoLink bool
+	// LinkFormulas contains only the referenced formulas using this auto-link.
+	LinkFormulas []sqltypes.LinkFormulaInfo
+}
+
 type AutoLinkPlan struct {
+	// ComputeAutoLink controls whether to generate and refill the auto-link
+	// column itself. It is false when only its link-formula columns are referenced;
+	// the JOIN still runs to compute LinkFormulas.
+	ComputeAutoLink       bool
+	LinkFormulas          []sqltypes.LinkFormulaInfo
 	JoinPlan              *PlanNode
 	HashJoinBuildScanPlan *PlanNode
 	ColumnKey             string
@@ -567,12 +582,7 @@ type Projection struct {
 
 	IsMultiSelect bool
 
-	// convert link row_id
-	ProcessLink bool
-
 	TimeFormat string
-
-	ConvertUTC bool
 }
 
 func NewSelectPlan(projections []*Projection) *PlanNode {
