@@ -181,8 +181,8 @@ func (c *Cache) SetBaseOwner(baseID string, entry BaseOwnerEntry) {
 }
 
 func (c *Cache) GetBaseOwner(baseID string) (BaseOwnerEntry, bool) {
-	c.RLock()
-	defer c.RUnlock()
+	c.Lock()
+	defer c.Unlock()
 
 	entry, ok := c.baseOwners[baseID]
 	if !ok || time.Now().After(entry.ExpireAt) {
