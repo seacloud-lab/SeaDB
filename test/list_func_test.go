@@ -15,6 +15,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
+	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
@@ -529,6 +530,43 @@ func TestListFuncUpdateCheck(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "type mismatch") {
 			t.Errorf("%s: want %q, got %v", sql, "type mismatch", err)
 		}
+	}
+}
+
+func TestListFuncUpdateFormulaArg(t *testing.T) {
+	base := newListBase(t)
+	table, err := base.GetTableByName("t", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(table.Columns))
+	for _, col := range table.Columns {
+		ids = append(ids, col.Key)
+	}
+	formulaCol := &sqltypes.Column{
+		Key:  utils.Generator4LengthId(ids),
+		Name: "fml",
+		Type: "formula",
+		Data: map[string]any{
+			"formula":          `lower("A")`,
+			"operated_columns": []any{},
+			"result_type":      "string",
+		},
+	}
+	if err := table.AddColumns([]*sqltypes.Column{formulaCol}, false); err != nil {
+		t.Fatalf("add formula column: %v", err)
+	}
+	if err := table.SaveMetadata(true); err != nil {
+		t.Fatalf("save metadata: %v", err)
+	}
+
+	insertListRow(t, base, map[string]any{"name": "a", "list_text": []any{"x"}})
+	insertListRow(t, base, map[string]any{"name": "b", "list_text": []any{"y"}})
+	mustListSQL(t, base, "UPDATE t SET list_text = ARRAY_APPEND(list_text, fml) WHERE name = 'a'")
+	mustListSQL(t, base, "UPDATE t SET list_text = STRING_TO_ARRAY(fml, ',') WHERE name = 'b'")
+	rows := selectListRows(t, base, "SELECT name, list_text FROM t")
+	if listRowByName(t, rows, "a")["list_text"] != `["x","a"]` || listRowByName(t, rows, "b")["list_text"] != `["a"]` {
+		t.Fatalf("rows %v", rows)
 	}
 }
 

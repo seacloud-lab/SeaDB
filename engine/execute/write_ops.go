@@ -199,6 +199,11 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 					continue
 				}
 
+				// WHERE recheck only calculates formula columns used by the filter.
+				if err := rowFilter.calculator.Calc(row, nil, formula.CalculateMode); err != nil {
+					return fmt.Errorf("failed to calculate formulas for row %d: %w", key, err)
+				}
+
 				updatedValues, err := evaluateUpdatedRow(row, table, op.plan.SetColumnKeys, op.plan.SetValues)
 				if err != nil {
 					return fmt.Errorf("failed to evaluate SET for row %d: %w", key, err)
