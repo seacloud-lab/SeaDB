@@ -949,95 +949,6 @@
                     },
                     "permission_type": "",
                     "permitted_users": []
-                },
-                {
-                    "key": "7EOl",
-                    "type": "formula",
-                    "name": "cycle_formula",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "linked_table_id": "0Sv6",
-                        "display_column_key": "PIou",
-                        "formula": "{link.cycle_formula}",
-                        "operated_columns": [
-                            "PIou"
-                        ],
-                        "result_type": "column"
-                    },
-                    "permission_type": "",
-                    "permitted_users": []
-                },
-                {
-                    "key": "1G26",
-                    "type": "formula",
-                    "name": "countlinks",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "countlinks(\"link\")",
-                        "operated_columns": [
-                            "5rc9"
-                        ],
-                        "result_type": "float64"
-                    },
-                    "permission_type": "",
-                    "permitted_users": []
-                },
-                {
-                    "key": "dnWa",
-                    "type": "formula",
-                    "name": "rollup",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "rollup(\"link\",\"sum\",\"count\")",
-                        "operated_columns": [
-                            "sjhu"
-                        ],
-                        "result_type": "float64"
-                    },
-                    "permission_type": "",
-                    "permitted_users": []
-                },
-                {
-                    "key": "dnWb",
-                    "type": "formula",
-                    "name": "lookup",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "lookup(findmax(\"link\",\"formula\"),\"sum\")",
-                        "result_type": "float64"
-                    },
-                    "permission_type": "",
-                    "permitted_users": []
-                },
-                {
-                    "key": "J294",
-                    "type": "formula",
-                    "name": "formula",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "{link.formula}+11",
-                        "operated_columns": [
-                            "ks59"
-                        ],
-                        "result_type": "float64"
-                    },
-                    "permission_type": "",
-                    "permitted_users": []
                 }
             ],
             "views": [
@@ -1128,24 +1039,6 @@
                     "permitted_users": []
                 },
                 {
-                    "key": "ks59",
-                    "type": "formula",
-                    "name": "formula",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "{formula_table1.age}+1",
-                        "operated_columns": [
-                            "v6u2"
-                        ],
-                        "result_type": "float64"
-                    },
-                    "permission_type": "",
-                    "permitted_users": []
-                },
-                {
                     "key": "3MaL",
                     "type": "link",
                     "name": "formula_table1",
@@ -1162,26 +1055,6 @@
                         "is_row_from_view": false,
                         "other_view_id": "",
                         "link_id": "w615"
-                    },
-                    "permission_type": "",
-                    "permitted_users": []
-                },
-                {
-                    "key": "PIou",
-                    "type": "formula",
-                    "name": "cycle_formula",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "{formula_table1.cycle_formula}",
-                        "operated_columns": [
-                            "7EOl"
-                        ],
-                        "result_type": "column",
-                        "linked_table_id": "0Sv6",
-                        "display_column_key": "PIou"
                     },
                     "permission_type": "",
                     "permitted_users": []

@@ -51,7 +51,7 @@ func (op *InsertOp) Output() utils.Iter[sqltypes.SQLRow] {
 		dmlLog.RLock()
 		defer dmlLog.RUnlock()
 
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		}
@@ -135,7 +135,7 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 			}
 		}
 
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		}
@@ -285,7 +285,7 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 			}
 		}
 
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		}

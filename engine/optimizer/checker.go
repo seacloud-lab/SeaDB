@@ -2,8 +2,11 @@ package optimizer
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"strings"
 
 	"github.com/bytedance/sonic"
 	"github.com/seafileltd/sea-db/engine/formula"
@@ -544,7 +547,149 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 
 func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
 	table.InitLinkColumns()
+	initFormulaColumns(table)
 	return table.ColumnsByName, nil
+}
+
+var ErrInvalidFormula = errors.New("invalid formula")
+
+func CheckFormulaColumn(table *bm.Table, column *sqltypes.Column) error {
+	formulaStr := column.DataString("formula")
+	if strings.TrimSpace(formulaStr) == "" {
+		return fmt.Errorf("%w: formula must be a non-empty string", ErrInvalidFormula)
+	}
+
+	expr, err := formulaAST.Parse(formulaStr)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidFormula, err)
+	}
+
+	if _, err := resolveAutoLinkColumnKinds(table); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidFormula, err)
+	}
+
+	refs := make(map[string]*formulaAST.ColumnNameExpr)
+	if err := expr.Check(table.Id, table.Base, refs); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidFormula, err)
+	}
+
+	info := expr.CalcResultInfo()
+	if info.ResultType == "" {
+		return fmt.Errorf("%w: cannot calculate result type for %s", ErrInvalidFormula, column.Name)
+	}
+
+	depKeys := make(map[string]struct{})
+	for _, ref := range refs {
+		depKeys[ref.Key] = struct{}{}
+	}
+	for _, key := range info.OperatedColumns {
+		depKeys[key] = struct{}{}
+	}
+
+	for key := range depKeys {
+		depCol := table.ColumnsByKey[key]
+		if depCol.Type == "auto-link" || depCol.Type == "link-formula" {
+			return fmt.Errorf("%w: formula cannot reference %s column %s", ErrInvalidFormula, depCol.Type, depCol.Name)
+		}
+
+		if depCol.LinkResolveError != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidFormula, depCol.LinkResolveError)
+		}
+	}
+
+	return nil
+}
+
+func initFormulaColumns(table *bm.Table) {
+	visited := make(map[string]bool)
+	for _, column := range table.Columns {
+		if column.Type == "formula" {
+			column.LinkResolveError = nil
+		}
+	}
+
+	for _, column := range table.Columns {
+		if column.Type == "formula" {
+			column.LinkResolveError = checkFormulaColumn(table, column, visited)
+		}
+	}
+}
+
+func checkFormulaColumn(table *bm.Table, column *sqltypes.Column, visited map[string]bool) (err error) {
+	if column.Type != "formula" || visited[column.Key] {
+		return column.LinkResolveError
+	}
+
+	visited[column.Key] = true
+	defer func() {
+		column.LinkResolveError = err
+	}()
+
+	formulaStr := column.DataString("formula")
+	if strings.TrimSpace(formulaStr) == "" {
+		return errors.New("formula must be a non-empty string")
+	}
+
+	expr, err := formulaAST.Parse(formulaStr)
+	if err != nil {
+		return err
+	}
+
+	refs := make(map[string]*formulaAST.ColumnNameExpr)
+	if err := expr.Check(table.Id, table.Base, refs); err != nil {
+		return err
+	}
+
+	info := expr.CalcResultInfo()
+	if info.ResultType == "" {
+		return fmt.Errorf("cannot calculate result type for %s", column.Name)
+	}
+
+	depKeys := make(map[string]struct{})
+	for _, ref := range refs {
+		depKeys[ref.Key] = struct{}{}
+	}
+	for _, key := range info.OperatedColumns {
+		depKeys[key] = struct{}{}
+	}
+
+	for key := range depKeys {
+		depCol := table.ColumnsByKey[key]
+		if depCol == nil {
+			return fmt.Errorf("no such column %s", key)
+		}
+		if depCol.Type == "auto-link" || depCol.Type == "link-formula" {
+			return fmt.Errorf("formula cannot reference %s column %s", depCol.Type, depCol.Name)
+		}
+		if err := checkFormulaColumn(table, depCol, visited); err != nil {
+			return err
+		}
+	}
+
+	// ResultInfo reads the updated dependency metadata. The calculator parses
+	// and checks its own expressions after all column types are resolved.
+	info = expr.CalcResultInfo()
+	column.Kind = sqltypes.ResultTypeToKind(string(info.ResultType))
+	column.ElmtKind = column.Kind
+
+	data, _ := column.Data.(map[string]any)
+	data = maps.Clone(data)
+	if data == nil {
+		data = make(map[string]any)
+	}
+
+	dependencies := make([]string, 0, len(depKeys))
+	for key := range depKeys {
+		dependencies = append(dependencies, key)
+	}
+
+	maps.Copy(data, info.InheritedColumnData)
+	data["formula"] = formulaStr
+	data["result_type"] = string(info.ResultType)
+	data["operated_columns"] = dependencies
+	column.Data = data
+
+	return nil
 }
 
 func tableInBase(name string, bases *Bases) (string, error) {
@@ -1377,6 +1522,9 @@ func traverseJoinTables(qc *queryContext, baseID, tableName string, exploredTabl
 }
 
 func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
+	if err := extractRefColumnsFromFormulas(qc); err != nil {
+		return err
+	}
 	qc.autoLinks = make(map[string][]*plan.PreparedAutoLink)
 
 	for _, ref := range qc.tblRefs {
@@ -1396,7 +1544,7 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 
 		for _, columnKey := range qc.RefColumns[key] {
 			column := table.ColumnsByKey[columnKey]
-			if column == nil || !sqltypes.IsVirtual(column.Type) {
+			if column == nil || (column.Type != "auto-link" && column.Type != "link-formula") {
 				continue
 			}
 			if column.LinkResolveError != nil {
@@ -1544,6 +1692,62 @@ func optionIDColumn(target *sqltypes.Column) *sqltypes.Column {
 	column := &sqltypes.Column{Key: target.Key, Name: target.Name, Type: target.Type, Data: map[string]any{"options": idOptions}}
 	column.FillColumnKind(nil)
 	return column
+}
+
+func extractRefColumnsFromFormulas(qc *queryContext) error {
+	for _, ref := range qc.tblRefs {
+		key := MakeTableKey(ref.BaseID, ref.Name)
+		table, err := qc.bases.KV[ref.BaseID].GetTableByID(ref.ID, false, qc.tx)
+		if err != nil {
+			return err
+		}
+
+		qc.RefColumns[key], err = extractFormulas(table, qc.RefColumns[key])
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func extractFormulas(table *bm.Table, keys []string) ([]string, error) {
+	visited := make(map[string]bool)
+	var result []string
+	var visit func(string) error
+
+	visit = func(key string) error {
+		if visited[key] {
+			return nil
+		}
+
+		visited[key] = true
+		column := table.ColumnsByKey[key]
+		if column == nil {
+			return fmt.Errorf("no such column %s", key)
+		}
+		if column.LinkResolveError != nil {
+			return column.LinkResolveError
+		}
+
+		result = append(result, key)
+		if column.Type == "formula" {
+			data, _ := column.Data.(map[string]any)
+			dependencies, _ := data["operated_columns"].([]string)
+			for _, dep := range dependencies {
+				if err := visit(dep); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+
+	for _, key := range keys {
+		if err := visit(key); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
 }
 
 func checkInsertStmt(qc *queryContext, stmt *ast.InsertStmt, params []interface{}, kv bool) error {

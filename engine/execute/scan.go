@@ -43,16 +43,31 @@ func NewTableScanOp(plan *plan.TableScanOp, ctx context.Context, kvBase *bm.Base
 }
 
 func (op *TableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
-	if len(op.plan.AutoLinks) == 0 {
-		return op.outputRows()
-	}
-	return autoLinkOutput(op.ctx, op.AutoLinks, op.outputRows(), op.plan.SelectList,
-		func(row sqltypes.SQLRow) bool {
-			return op.satisfy(op.plan.Filter, row)
-		})
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		cal, err := formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
+		if err != nil {
+			return err
+		}
+		defer cal.Close()
+
+		it := op.outputRows(cal)
+		if len(op.plan.AutoLinks) > 0 {
+			it = autoLinkOutput(op.ctx, op.AutoLinks, it, op.plan.SelectList, func(row sqltypes.SQLRow) bool {
+				return op.satisfy(op.plan.Filter, row)
+			}, cal)
+		}
+
+		for row := range it.Range() {
+			if !yield(row) {
+				break
+			}
+		}
+
+		return it.Error()
+	})
 }
 
-func (op *TableScanOp) outputRows() utils.Iter[sqltypes.SQLRow] {
+func (op *TableScanOp) outputRows(cal *formula.Calculator) utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
 		skippedCount := int64(0)
 
@@ -64,9 +79,6 @@ func (op *TableScanOp) outputRows() utils.Iter[sqltypes.SQLRow] {
 			}
 			defer op.tx.Close()
 		}
-
-		cal, _ := formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
-		defer cal.Close()
 
 		kvTable, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if errors.Is(err, bm.ErrTableNotExist) {
@@ -87,14 +99,14 @@ func (op *TableScanOp) outputRows() utils.Iter[sqltypes.SQLRow] {
 
 			row := sqltypes.SQLRow(kvRow)
 
-			if cal != nil {
+			if cal != nil && len(op.plan.AutoLinks) == 0 {
 				cal.Calc(row, nil, formula.FilterMode)
 			}
 			if len(op.plan.AutoLinks) == 0 && !op.satisfy(op.plan.Filter, row) {
 				continue
 			}
 
-			if cal != nil {
+			if cal != nil && len(op.plan.AutoLinks) == 0 {
 				cal.Calc(row, nil, formula.CalculateMode)
 			}
 
@@ -165,13 +177,29 @@ func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, kvBase *bm.Base
 }
 
 func (op *IndexScanOp) Output() utils.Iter[sqltypes.SQLRow] {
-	if len(op.plan.AutoLinks) == 0 {
-		return op.outputRows()
-	}
-	return autoLinkOutput(op.ctx, op.AutoLinks, op.outputRows(), op.plan.SelectList,
-		func(row sqltypes.SQLRow) bool {
-			return op.satisfy(op.plan.Filter, row)
-		})
+	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		var err error
+		op.cal, err = formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
+		if err != nil {
+			return err
+		}
+		defer op.cal.Close()
+
+		it := op.outputRows()
+		if len(op.plan.AutoLinks) > 0 {
+			it = autoLinkOutput(op.ctx, op.AutoLinks, it, op.plan.SelectList, func(row sqltypes.SQLRow) bool {
+				return op.satisfy(op.plan.Filter, row)
+			}, op.cal)
+		}
+
+		for row := range it.Range() {
+			if !yield(row) {
+				break
+			}
+		}
+
+		return it.Error()
+	})
 }
 
 func (op *IndexScanOp) outputRows() utils.Iter[sqltypes.SQLRow] {
@@ -204,9 +232,6 @@ func (op *IndexScanOp) outputRows() utils.Iter[sqltypes.SQLRow] {
 		} else {
 			op.cmp = sqltypes.CompareAscNF
 		}
-
-		op.cal, _ = formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
-		defer op.cal.Close()
 
 		err = op.scanIndex(kvIndex, yield)
 		if err != nil {
@@ -471,14 +496,14 @@ func (op *IndexScanOp) writeKVRows(yield func(sqltypes.SQLRow) bool, kvRows ...*
 	for _, kvRow := range kvRows {
 		row := sqltypes.SQLRow(kvRow)
 
-		if op.cal != nil {
+		if op.cal != nil && len(op.plan.AutoLinks) == 0 {
 			op.cal.Calc(row, nil, formula.FilterMode)
 		}
 		if len(op.plan.AutoLinks) == 0 && !op.satisfy(op.plan.Filter, row) {
 			continue
 		}
 
-		if op.cal != nil {
+		if op.cal != nil && len(op.plan.AutoLinks) == 0 {
 			op.cal.Calc(row, nil, formula.CalculateMode)
 		}
 

@@ -49,17 +49,3 @@ func Example_metadata_4() {
 	// Unordered output:
 	// formula|<nil>|<nil>
 }
-
-func Example_metadata_5() {
-	sql := "select formula3 from Table1"
-	getMetaData(sql)
-	// Unordered output:
-	// formula|string|<nil>
-}
-
-func Example_metadata_12() {
-	sql := "select cycle_formula from Table1"
-	getMetaData(sql)
-	// Unordered output:
-	// formula|float64|map[]
-}

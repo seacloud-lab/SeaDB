@@ -139,7 +139,7 @@ func (expr *DateExpr) Walk(walker Walker) {
 func (expr *DateExpr) CalcResultInfo() ResultInfo {
 	yRes := expr.Year.CalcResultInfo()
 	mRes := expr.Month.CalcResultInfo()
-	dRes := expr.Month.CalcResultInfo()
+	dRes := expr.Day.CalcResultInfo()
 
 	return ResultInfo{
 		OperatedColumns: append(append(yRes.OperatedColumns, mRes.OperatedColumns...), dRes.OperatedColumns...),
@@ -1774,9 +1774,11 @@ func (expr *NetWorkDaysExpr) Walk(walker Walker) {
 func (expr *NetWorkDaysExpr) CalcResultInfo() ResultInfo {
 	sRes := expr.Start.CalcResultInfo()
 	eRes := expr.End.CalcResultInfo()
-	var keys = make([]string, 0, len(sRes.OperatedColumns)+len(eRes.OperatedColumns))
-	for _, l := range expr.List.List {
-		keys = append(keys, l.CalcResultInfo().OperatedColumns...)
+	keys := append(sRes.OperatedColumns, eRes.OperatedColumns...)
+	if expr.List != nil {
+		for _, l := range expr.List.List {
+			keys = append(keys, l.CalcResultInfo().OperatedColumns...)
+		}
 	}
 	return ResultInfo{
 		OperatedColumns: keys,

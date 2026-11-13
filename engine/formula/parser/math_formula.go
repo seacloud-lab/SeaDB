@@ -273,7 +273,7 @@ func (expr *CeilingExpr) Walk(walker Walker) {
 
 func (expr *CeilingExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Significance.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Significance),
 		ResultType:      ResultTypeNumber,
 	}
 }
@@ -456,7 +456,7 @@ func (expr *EqualExpr) Walk(walker Walker) {
 func (expr *EqualExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
 		OperatedColumns: append(expr.V1.CalcResultInfo().OperatedColumns, expr.V2.CalcResultInfo().OperatedColumns...),
-		ResultType:      ResultTypeNumber,
+		ResultType:      ResultTypeBool,
 	}
 }
 
@@ -694,7 +694,7 @@ func (expr *FloorExpr) Walk(walker Walker) {
 
 func (expr *FloorExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Significance.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Significance),
 		ResultType:      ResultTypeNumber,
 	}
 }
@@ -795,7 +795,7 @@ func (expr *GreaterExpr) Walk(walker Walker) {
 func (expr *GreaterExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
 		OperatedColumns: append(expr.V1.CalcResultInfo().OperatedColumns, expr.V2.CalcResultInfo().OperatedColumns...),
-		ResultType:      ResultTypeNumber,
+		ResultType:      ResultTypeBool,
 	}
 }
 
@@ -894,7 +894,7 @@ func (expr *GreaterEqExpr) Walk(walker Walker) {
 func (expr *GreaterEqExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
 		OperatedColumns: append(expr.V1.CalcResultInfo().OperatedColumns, expr.V2.CalcResultInfo().OperatedColumns...),
-		ResultType:      ResultTypeNumber,
+		ResultType:      ResultTypeBool,
 	}
 }
 
@@ -1060,7 +1060,7 @@ func (expr *LessThanExpr) Walk(walker Walker) {
 func (expr *LessThanExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
 		OperatedColumns: append(expr.V1.CalcResultInfo().OperatedColumns, expr.V2.CalcResultInfo().OperatedColumns...),
-		ResultType:      ResultTypeNumber,
+		ResultType:      ResultTypeBool,
 	}
 }
 
@@ -1159,7 +1159,7 @@ func (expr *LessThanEqExpr) Walk(walker Walker) {
 func (expr *LessThanEqExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
 		OperatedColumns: append(expr.V1.CalcResultInfo().OperatedColumns, expr.V2.CalcResultInfo().OperatedColumns...),
-		ResultType:      ResultTypeNumber,
+		ResultType:      ResultTypeBool,
 	}
 }
 
@@ -1405,7 +1405,7 @@ func (expr *LogExpr) Walk(walker Walker) {
 
 func (expr *LogExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Base.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Base),
 		ResultType:      ResultTypeNumber,
 	}
 }
@@ -1877,7 +1877,7 @@ func (expr *RoundExpr) Walk(walker Walker) {
 
 func (expr *RoundExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Digits.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Digits),
 		ResultType:      ResultTypeNumber,
 	}
 }
@@ -1969,7 +1969,7 @@ func (expr *RoundDownExpr) Walk(walker Walker) {
 
 func (expr *RoundDownExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Digits.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Digits),
 		ResultType:      ResultTypeNumber,
 	}
 }
@@ -2061,7 +2061,7 @@ func (expr *RoundUpExpr) Walk(walker Walker) {
 
 func (expr *RoundUpExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Digits.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Digits),
 		ResultType:      ResultTypeNumber,
 	}
 }

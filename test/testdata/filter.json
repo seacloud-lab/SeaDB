@@ -498,31 +498,6 @@
                     "description": null
                 },
                 {
-                    "key": "C7GX",
-                    "type": "formula",
-                    "name": "formula-link-Name",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "{Link-Name.\u540d\u79f0}",
-                        "operated_columns": [
-                            "7gjA"
-                        ],
-                        "result_type": "array",
-                        "array_type": "text",
-                        "array_data": null
-                    },
-                    "permission_type": "",
-                    "permitted_users": [],
-                    "permitted_group": "",
-                    "edit_metadata_permission_type": "",
-                    "edit_metadata_permitted_users": [],
-                    "edit_metadata_permitted_group": "",
-                    "description": null
-                },
-                {
                     "key": "HKrO",
                     "type": "link",
                     "name": "Link-Number",
@@ -578,37 +553,6 @@
                             "Ytci"
                         ],
                         "result_type": "float64"
-                    },
-                    "permission_type": "",
-                    "permitted_users": [],
-                    "permitted_group": "",
-                    "edit_metadata_permission_type": "",
-                    "edit_metadata_permitted_users": [],
-                    "edit_metadata_permitted_group": "",
-                    "description": null
-                },
-                {
-                    "key": "X1D2",
-                    "type": "formula",
-                    "name": "formula-link-Number",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "{Link-Number.Number}",
-                        "operated_columns": [
-                            "HKrO"
-                        ],
-                        "result_type": "array",
-                        "array_type": "float64",
-                        "array_data": {
-                            "format": "number",
-                            "decimal": "dot",
-                            "enable_precision": false,
-                            "precision": 2,
-                            "thousands": "no"
-                        }
                     },
                     "permission_type": "",
                     "permitted_users": [],
@@ -688,33 +632,6 @@
                         "props": {},
                         "_owner": null
                     }
-                },
-                {
-                    "key": "diLo",
-                    "type": "formula",
-                    "name": "formula-link-Date",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "{Link-Date.Date}",
-                        "operated_columns": [
-                            "p233"
-                        ],
-                        "result_type": "array",
-                        "array_type": "datetime",
-                        "array_data": {
-                            "format": "YYYY-MM-DD"
-                        }
-                    },
-                    "permission_type": "",
-                    "permitted_users": [],
-                    "permitted_group": "",
-                    "edit_metadata_permission_type": "",
-                    "edit_metadata_permitted_users": [],
-                    "edit_metadata_permitted_group": "",
-                    "description": null
                 },
                 {
                     "key": "7YYR",
@@ -797,58 +714,6 @@
                     "description": null
                 },
                 {
-                    "key": "wvsY",
-                    "type": "formula",
-                    "name": "formula-link-select",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "{Link-Select.Select}",
-                        "operated_columns": [
-                            "7YYR"
-                        ],
-                        "result_type": "array",
-                        "array_type": "single-select",
-                        "array_data": {
-                            "options": [
-                                {
-                                    "name": "A",
-                                    "color": "#4ECCCB",
-                                    "textColor": "#FFFFFF",
-                                    "id": "898292"
-                                },
-                                {
-                                    "name": "B",
-                                    "color": "#ADDF84",
-                                    "textColor": "#FFFFFF",
-                                    "id": "617309"
-                                },
-                                {
-                                    "name": "C",
-                                    "color": "#EAA775",
-                                    "textColor": "#FFFFFF",
-                                    "id": "33836"
-                                },
-                                {
-                                    "name": "D",
-                                    "color": "#C2C2C2",
-                                    "textColor": "#FFFFFF",
-                                    "id": "73770"
-                                }
-                            ]
-                        }
-                    },
-                    "permission_type": "",
-                    "permitted_users": [],
-                    "permitted_group": "",
-                    "edit_metadata_permission_type": "",
-                    "edit_metadata_permitted_users": [],
-                    "edit_metadata_permitted_group": "",
-                    "description": null
-                },
-                {
                     "key": "5BGn",
                     "type": "formula",
                     "name": "formula-checkBox",
@@ -862,31 +727,6 @@
                             "vkAH"
                         ],
                         "result_type": "bool"
-                    },
-                    "permission_type": "",
-                    "permitted_users": [],
-                    "permitted_group": "",
-                    "edit_metadata_permission_type": "",
-                    "edit_metadata_permitted_users": [],
-                    "edit_metadata_permitted_group": "",
-                    "description": null
-                },
-                {
-                    "key": "3OEB",
-                    "type": "formula",
-                    "name": "formula-link-checkBox",
-                    "editable": true,
-                    "width": 200,
-                    "resizable": true,
-                    "draggable": true,
-                    "data": {
-                        "formula": "{Link-Name.CheckBox}",
-                        "operated_columns": [
-                            "7gjA"
-                        ],
-                        "result_type": "array",
-                        "array_type": "bool",
-                        "array_data": null
                     },
                     "permission_type": "",
                     "permitted_users": [],

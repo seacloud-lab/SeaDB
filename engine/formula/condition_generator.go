@@ -69,6 +69,12 @@ const (
 	FILTERTERM_THIS_WEEK                = "this_week"
 	FILTERTERM_THIS_MONTH               = "this_month"
 	FILTERTERM_THIS_YEAR                = "this_year"
+
+	FORMULARESULT_NUMBER = "float64"
+	FORMULARESULT_STRING = "string"
+	FORMULARESULT_DATE   = "datetime"
+	FORMULARESULT_BOOL   = "bool"
+	FORMULARESULT_ARRAY  = "array"
 )
 
 func FilterToDbSql(kvBase *bm.Base, tableID string, hiddenColumns, sorts []any, skipLimit bool, start, limit int, conditions []any, filterConj string) (string, []any, error) {

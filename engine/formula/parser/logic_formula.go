@@ -241,10 +241,9 @@ func (expr *IfExpr) Walk(walker Walker) {
 func (expr *IfExpr) CalcResultInfo() ResultInfo {
 	lgRes := expr.Logic.CalcResultInfo()
 	v1Res := expr.V1.CalcResultInfo()
-	v2Res := expr.V2.CalcResultInfo()
 
 	return ResultInfo{
-		OperatedColumns: append(lgRes.OperatedColumns, append(v1Res.OperatedColumns, v2Res.OperatedColumns...)...),
+		OperatedColumns: append(lgRes.OperatedColumns, collectOperatedColumns(expr.V1, expr.V2)...),
 		ResultType:      v1Res.ResultType,
 	}
 }
@@ -751,11 +750,13 @@ func (expr *SwitchExpr) CalcResultInfo() ResultInfo {
 		keys = append(keys, l.CalcResultInfo().OperatedColumns...)
 	}
 	keys = append(keys, expr.Logic.CalcResultInfo().OperatedColumns...)
-	keys = append(keys, expr.Default.CalcResultInfo().OperatedColumns...)
+	if expr.Default != nil {
+		keys = append(keys, expr.Default.CalcResultInfo().OperatedColumns...)
+	}
 
 	return ResultInfo{
 		OperatedColumns: keys,
-		ResultType:      ResultTypeBool,
+		ResultType:      expr.List.List[1].CalcResultInfo().ResultType,
 	}
 }
 
@@ -1007,6 +1008,9 @@ func (expr *IsAnyOfExpr) CalcResultInfo() ResultInfo {
 		keys = append(keys, l.CalcResultInfo().OperatedColumns...)
 	}
 	keys = append(keys, expr.Expr.CalcResultInfo().OperatedColumns...)
+	if expr.column != nil {
+		keys = append(keys, expr.column.Key)
+	}
 
 	return ResultInfo{
 		OperatedColumns: keys,
@@ -1155,6 +1159,9 @@ func (expr *IsNoneOfExpr) CalcResultInfo() ResultInfo {
 		keys = append(keys, l.CalcResultInfo().OperatedColumns...)
 	}
 	keys = append(keys, expr.Expr.CalcResultInfo().OperatedColumns...)
+	if expr.column != nil {
+		keys = append(keys, expr.column.Key)
+	}
 
 	return ResultInfo{
 		OperatedColumns: keys,
