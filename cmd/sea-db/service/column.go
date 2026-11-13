@@ -72,7 +72,7 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	if req.ColumnType == "formula" {
 		column := sqltypes.Column{Name: req.ColumnName, Type: req.ColumnType, Data: req.ColumnData}
-		if err := optimizer.CheckFormulaColumn(table, &column); err != nil {
+		if err := optimizer.ValidateFormulaColumn(table, &column); err != nil {
 			return &appError{
 				Error:   err,
 				Message: err.Error(),
@@ -274,7 +274,7 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		if req.NewColumnName != "" {
 			copyColumn.Name = req.NewColumnName
 		}
-		if err := optimizer.CheckFormulaColumn(table, copyColumn); err != nil {
+		if err := optimizer.ValidateFormulaColumn(table, copyColumn); err != nil {
 			return &appError{
 				Error:   err,
 				Message: err.Error(),

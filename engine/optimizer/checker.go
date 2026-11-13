@@ -553,7 +553,10 @@ func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
 
 var ErrInvalidFormula = errors.New("invalid formula")
 
-func CheckFormulaColumn(table *bm.Table, column *sqltypes.Column) error {
+// ValidateFormulaColumn validates a formula column before the create/update API
+// persists it. It initializes existing virtual-column metadata, checks the
+// expression, and rejects direct or indirect references to auto-link/link-formula.
+func ValidateFormulaColumn(table *bm.Table, column *sqltypes.Column) error {
 	formulaStr := column.DataString("formula")
 	if strings.TrimSpace(formulaStr) == "" {
 		return fmt.Errorf("%w: formula must be a non-empty string", ErrInvalidFormula)
@@ -610,12 +613,17 @@ func initFormulaColumns(table *bm.Table) {
 
 	for _, column := range table.Columns {
 		if column.Type == "formula" {
-			column.LinkResolveError = checkFormulaColumn(table, column, visited)
+			column.LinkResolveError = resolveFormulaColumn(table, column, visited)
 		}
 	}
 }
 
-func checkFormulaColumn(table *bm.Table, column *sqltypes.Column, visited map[string]bool) (err error) {
+// resolveFormulaColumn recursively checks an existing formula and fills its
+// result kind, inherited column data and operated_columns in the table cache.
+// visited marks columns already entered during this initialization, preventing
+// repeated checks and infinite recursion; cycle detection belongs to Calculator.
+// Dependency errors are cached in LinkResolveError.
+func resolveFormulaColumn(table *bm.Table, column *sqltypes.Column, visited map[string]bool) (err error) {
 	if column.Type != "formula" || visited[column.Key] {
 		return column.LinkResolveError
 	}
@@ -661,7 +669,7 @@ func checkFormulaColumn(table *bm.Table, column *sqltypes.Column, visited map[st
 		if depCol.Type == "auto-link" || depCol.Type == "link-formula" {
 			return fmt.Errorf("formula cannot reference %s column %s", depCol.Type, depCol.Name)
 		}
-		if err := checkFormulaColumn(table, depCol, visited); err != nil {
+		if err := resolveFormulaColumn(table, depCol, visited); err != nil {
 			return err
 		}
 	}
@@ -1710,6 +1718,10 @@ func extractRefColumnsFromFormulas(qc *queryContext) error {
 	return nil
 }
 
+// extractFormulas expands the requested column keys with all transitive formula
+// dependencies recorded in cached operated_columns. The deduplicated result lets
+// scans load indirectly referenced chunked values as well as explicit columns.
+// Missing columns and cached dependency errors are returned to query checking.
 func extractFormulas(table *bm.Table, keys []string) ([]string, error) {
 	visited := make(map[string]bool)
 	var result []string
