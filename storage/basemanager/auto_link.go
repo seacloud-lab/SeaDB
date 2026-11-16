@@ -37,8 +37,11 @@ func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*sqltypes.AutoLink
 		return nil, fmt.Errorf("auto-link %s: incompatible matching column types", column.Name)
 	}
 
-	if sqltypes.IsVirtual(displayColumn.Type) {
-		return nil, fmt.Errorf("auto-link %s: display column can't be virtual", column.Name)
+	if displayColumn.Type == "auto-link" || displayColumn.Type == "link-formula" {
+		return nil, fmt.Errorf("auto-link %s: display column can't be %s", column.Name, displayColumn.Type)
+	}
+	if displayColumn.LinkResolveError != nil {
+		return nil, displayColumn.LinkResolveError
 	}
 
 	info := &sqltypes.AutoLinkInfo{BaseID: table.Base.ID, ColumnKey: column.Key, TableID: table.Id, TableName: table.Name,
@@ -111,6 +114,9 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 	linkedColumn := otherTable.ColumnsByKey[linkedColumnKey]
 	if linkedColumn == nil {
 		return nil, info, fmt.Errorf("link-formula %s: linked column does not exist", column.Name)
+	}
+	if linkedColumn.LinkResolveError != nil {
+		return nil, info, linkedColumn.LinkResolveError
 	}
 
 	info, err = resolveLinkFormula(column, linkedColumn)
@@ -230,7 +236,7 @@ func resolveLinkFormula(linkColumn, linkedColumn *sqltypes.Column) (sqltypes.Lin
 	case "rollup":
 		switch info.SummaryMethod {
 		case "sum", "average":
-			if linkedColumn.Kind != sqltypes.KindFloat64 && linkedColumn.Kind != sqltypes.KindFloat32 && linkedColumn.Kind != sqltypes.KindInt {
+			if linkedColumn.Kind != sqltypes.KindFloat64 && linkedColumn.Kind != sqltypes.KindFloat32 && linkedColumn.Kind != sqltypes.KindInt && !(linkedColumn.Type == "formula" && linkedColumn.Kind == sqltypes.KindDefault) {
 				return info, fmt.Errorf("%s requires a numeric linked column", info.SummaryMethod)
 			}
 			info.Kind = sqltypes.KindFloat64

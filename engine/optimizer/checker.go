@@ -546,8 +546,31 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 }
 
 func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
-	table.InitLinkColumns()
 	initFormulaColumns(table)
+
+	visited := make(map[string]struct{})
+	visited[table.Id] = struct{}{}
+	// Link targets may be formulas even when the target table is absent from
+	// SQL FROM. Resolve their types before resolving source link metadata.
+	for _, column := range table.Columns {
+		if column.Type != "auto-link" {
+			continue
+		}
+		id := column.DataString("other_table_id")
+
+		if _, ok := visited[id]; ok {
+			continue
+		}
+		visited[id] = struct{}{}
+
+		target, err := table.Base.GetTableByID(id, false, nil)
+		if err != nil {
+			continue
+		}
+		initFormulaColumns(target)
+	}
+
+	table.InitLinkColumns()
 	return table.ColumnsByName, nil
 }
 
@@ -1619,6 +1642,24 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 			}
 			if !found {
 				qc.RefColumns[key] = append(qc.RefColumns[key], autoLinkInfo.SrcMatchColumn.Key)
+			}
+		}
+
+		for _, prepared := range qc.autoLinks[key] {
+			otherTable, err := table.Base.GetTableByID(prepared.OtherTableID, false, qc.tx)
+			if err != nil {
+				return err
+			}
+			keys := []string{"_pk", prepared.DstMatchColumn.Key}
+			if prepared.ComputeAutoLink {
+				keys = append(keys, prepared.DisplayColumn.Key)
+			}
+			for _, f := range prepared.LinkFormulas {
+				keys = append(keys, f.TargetColumnKey)
+			}
+			prepared.TargetRefColumns, err = extractFormulas(otherTable, keys)
+			if err != nil {
+				return err
 			}
 		}
 	}

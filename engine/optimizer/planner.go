@@ -248,6 +248,7 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		autoLinkPlan := plans.AutoLinkPlan{
 			ComputeAutoLink:       linkInfo.ComputeAutoLink,
 			LinkFormulas:          linkInfo.LinkFormulas,
+			TargetRefColumns:      linkInfo.TargetRefColumns,
 			JoinPlan:              joinPlan,
 			HashJoinBuildScanPlan: dstScanPlan,
 			ColumnKey:             linkInfo.ColumnKey,

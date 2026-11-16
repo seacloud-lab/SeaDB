@@ -133,7 +133,8 @@ type PreparedAutoLink struct {
 	// ComputeAutoLink is true if the source auto-link column itself is referenced.
 	ComputeAutoLink bool
 	// LinkFormulas contains only the referenced formulas using this auto-link.
-	LinkFormulas []LinkFormula
+	LinkFormulas     []LinkFormula
+	TargetRefColumns []string
 }
 
 type AutoLinkPlan struct {
@@ -142,6 +143,7 @@ type AutoLinkPlan struct {
 	// the JOIN still runs to compute LinkFormulas.
 	ComputeAutoLink       bool
 	LinkFormulas          []LinkFormula
+	TargetRefColumns      []string
 	JoinPlan              *PlanNode
 	HashJoinBuildScanPlan *PlanNode
 	ColumnKey             string
