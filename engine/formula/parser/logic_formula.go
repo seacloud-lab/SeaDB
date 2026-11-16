@@ -101,10 +101,11 @@ func (expr *AndExpr) CalcResultInfo() ResultInfo {
 }
 
 type IfExpr struct {
-	Logic ExprNode
-	V1    ExprNode
-	V2    ExprNode
-	Kind  sqltypes.Kind
+	Logic       ExprNode
+	V1          ExprNode
+	V2          ExprNode
+	Kind        sqltypes.Kind
+	resultIndex int // Selected result argument from the latest Eval; zero means no result argument.
 }
 
 func (expr *IfExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*ColumnNameExpr) error {
@@ -201,6 +202,7 @@ func (expr *IfExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltype
 }
 
 func (expr *IfExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
+	expr.resultIndex = 0
 	_, v1, _ := expr.Logic.Eval(row, formulas)
 	logic, _ := convertBool(v1)
 
@@ -209,6 +211,7 @@ func (expr *IfExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) 
 		if err != nil {
 			return sqltypes.KindError, nil, err
 		}
+		expr.resultIndex = 1
 		return k2, v2, nil
 	}
 
@@ -220,6 +223,7 @@ func (expr *IfExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) 
 		return sqltypes.KindError, nil, err
 	}
 
+	expr.resultIndex = 2
 	return k3, v3, nil
 }
 
@@ -249,8 +253,9 @@ func (expr *IfExpr) CalcResultInfo() ResultInfo {
 }
 
 type IfsExpr struct {
-	List *ExprList
-	Kind sqltypes.Kind
+	List        *ExprList
+	Kind        sqltypes.Kind
+	resultIndex int // Selected result index in List from the latest Eval; zero means no result.
 }
 
 func (expr *IfsExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*ColumnNameExpr) error {
@@ -332,10 +337,11 @@ func (expr *IfsExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sqltyp
 }
 
 func (expr *IfsExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
+	expr.resultIndex = 0
 	var logic bool
 	isLogic := true
 	// ifs(1>2, 1, 2>3, 2, 3>2, 3)
-	for _, e := range expr.List.List {
+	for i, e := range expr.List.List {
 		if isLogic {
 			_, v, _ := e.Eval(row, formulas)
 			b, _ := convertBool(v)
@@ -348,6 +354,7 @@ func (expr *IfsExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode)
 			if err != nil {
 				return sqltypes.KindError, nil, err
 			}
+			expr.resultIndex = i
 			return k, v, nil
 		}
 		isLogic = true
@@ -621,9 +628,10 @@ func (expr *XorExpr) CalcResultInfo() ResultInfo {
 }
 
 type SwitchExpr struct {
-	Logic   ExprNode
-	List    *ExprList
-	Default ExprNode
+	Logic       ExprNode
+	List        *ExprList
+	Default     ExprNode
+	resultIndex int // Selected result index in List from the latest Eval; -1 means no result.
 }
 
 func (expr *SwitchExpr) Check(tblID string, kvBase *bm.Base, refs map[string]*ColumnNameExpr) error {
@@ -684,6 +692,7 @@ func (expr *SwitchExpr) Translate(info *TranslationInfo, buf *bytes.Buffer) (sql
 }
 
 func (expr *SwitchExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNode) (sqltypes.Kind, interface{}, error) {
+	expr.resultIndex = -1
 	_, logic, _ := expr.Logic.Eval(row, formulas)
 
 	if logic == nil {
@@ -692,7 +701,7 @@ func (expr *SwitchExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNo
 
 	isMatch := false
 	isLogic := true
-	for _, e := range expr.List.List {
+	for i, e := range expr.List.List {
 		if isLogic {
 			_, v, _ := e.Eval(row, formulas)
 			if v == nil {
@@ -710,6 +719,7 @@ func (expr *SwitchExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNo
 			if err != nil {
 				return sqltypes.KindError, nil, err
 			}
+			expr.resultIndex = i
 			return k, v, nil
 		}
 		isLogic = true
@@ -722,6 +732,7 @@ func (expr *SwitchExpr) Eval(row sqltypes.SQLRow, formulas map[string]*FormulaNo
 		return sqltypes.KindError, nil, err
 	}
 
+	expr.resultIndex = len(expr.List.List) - 1
 	return deKind, de, nil
 }
 
@@ -745,18 +756,28 @@ func (expr *SwitchExpr) Walk(walker Walker) {
 }
 
 func (expr *SwitchExpr) CalcResultInfo() ResultInfo {
+	// Check appends the trailing List element to Default, so iterating List
+	// already covers it. List holds [case, value] pairs, which puts the first
+	// result branch at index 1, or at index 0 when the default is the only
+	// element.
+	resultIndex := 1
+	if len(expr.List.List) == 1 {
+		resultIndex = 0
+	}
+	var resultType ResultType
 	keys := make([]string, 0)
-	for _, l := range expr.List.List {
-		keys = append(keys, l.CalcResultInfo().OperatedColumns...)
+	for i, l := range expr.List.List {
+		info := l.CalcResultInfo()
+		if i == resultIndex {
+			resultType = info.ResultType
+		}
+		keys = append(keys, info.OperatedColumns...)
 	}
 	keys = append(keys, expr.Logic.CalcResultInfo().OperatedColumns...)
-	if expr.Default != nil {
-		keys = append(keys, expr.Default.CalcResultInfo().OperatedColumns...)
-	}
 
 	return ResultInfo{
 		OperatedColumns: keys,
-		ResultType:      expr.List.List[1].CalcResultInfo().ResultType,
+		ResultType:      resultType,
 	}
 }
 

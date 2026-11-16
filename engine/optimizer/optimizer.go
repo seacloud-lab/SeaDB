@@ -274,9 +274,6 @@ func buildAutoLinkOps(qc *queryContext, autoLinkPlans []*plans.AutoLinkPlan, bas
 }
 
 func autoLinkRefKeys(p *plans.AutoLinkPlan) []string {
-	if p.TargetRefColumns != nil {
-		return p.TargetRefColumns
-	}
 	keys := []string{"_pk", p.DstMatchColumnKey}
 	seen := map[string]bool{"_pk": true, p.DstMatchColumnKey: true}
 

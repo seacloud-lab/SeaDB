@@ -702,7 +702,7 @@ func (table *Table) AddColumns(added []*sqltypes.Column, strict bool) error {
 // schema. Strict mode keeps table creation atomic.
 func (table *Table) addColumns(added []*sqltypes.Column, strict bool) error {
 	for _, column := range added {
-		if sqltypes.IsVirtual(column.Type) && table.Base.IsTemplate() {
+		if (column.Type == "auto-link" || column.Type == "link-formula") && table.Base.IsTemplate() {
 			return ErrColumnInTemplate
 		}
 	}

@@ -2095,7 +2095,7 @@ func (expr *WeekDayExpr) Walk(walker Walker) {
 func (expr *WeekDayExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
 		ResultType:      ResultTypeNumber,
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Start.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Start),
 	}
 }
 
@@ -2256,7 +2256,7 @@ func (expr *WeekNumExpr) Walk(walker Walker) {
 func (expr *WeekNumExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
 		ResultType:      ResultTypeNumber,
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Start.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Start),
 	}
 }
 
@@ -2499,7 +2499,7 @@ func (expr *StartOfWeekExpr) ImplicitSortKey() (string, bool) {
 func (expr *StartOfWeekExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
 		ResultType:      ResultTypeDate,
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Start.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Start),
 	}
 }
 

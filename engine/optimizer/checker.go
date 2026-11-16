@@ -546,31 +546,8 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 }
 
 func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
-	initFormulaColumns(table)
-
-	visited := make(map[string]struct{})
-	visited[table.Id] = struct{}{}
-	// Link targets may be formulas even when the target table is absent from
-	// SQL FROM. Resolve their types before resolving source link metadata.
-	for _, column := range table.Columns {
-		if column.Type != "auto-link" {
-			continue
-		}
-		id := column.DataString("other_table_id")
-
-		if _, ok := visited[id]; ok {
-			continue
-		}
-		visited[id] = struct{}{}
-
-		target, err := table.Base.GetTableByID(id, false, nil)
-		if err != nil {
-			continue
-		}
-		initFormulaColumns(target)
-	}
-
 	table.InitLinkColumns()
+	initFormulaColumns(table)
 	return table.ColumnsByName, nil
 }
 
@@ -578,7 +555,7 @@ var ErrInvalidFormula = errors.New("invalid formula")
 
 // ValidateFormulaColumn validates a formula column before the create/update API
 // persists it. It initializes existing virtual-column metadata, checks the
-// expression, and rejects direct or indirect references to auto-link/link-formula.
+// expression, including dependencies on auto-link/link-formula columns.
 func ValidateFormulaColumn(table *bm.Table, column *sqltypes.Column) error {
 	formulaStr := column.DataString("formula")
 	if strings.TrimSpace(formulaStr) == "" {
@@ -614,10 +591,6 @@ func ValidateFormulaColumn(table *bm.Table, column *sqltypes.Column) error {
 
 	for key := range depKeys {
 		depCol := table.ColumnsByKey[key]
-		if depCol.Type == "auto-link" || depCol.Type == "link-formula" {
-			return fmt.Errorf("%w: formula cannot reference %s column %s", ErrInvalidFormula, depCol.Type, depCol.Name)
-		}
-
 		if depCol.LinkResolveError != nil {
 			return fmt.Errorf("%w: %v", ErrInvalidFormula, depCol.LinkResolveError)
 		}
@@ -689,9 +662,6 @@ func resolveFormulaColumn(table *bm.Table, column *sqltypes.Column, visited map[
 		if depCol == nil {
 			return fmt.Errorf("no such column %s", key)
 		}
-		if depCol.Type == "auto-link" || depCol.Type == "link-formula" {
-			return fmt.Errorf("formula cannot reference %s column %s", depCol.Type, depCol.Name)
-		}
 		if err := resolveFormulaColumn(table, depCol, visited); err != nil {
 			return err
 		}
@@ -703,11 +673,8 @@ func resolveFormulaColumn(table *bm.Table, column *sqltypes.Column, visited map[
 	column.Kind = sqltypes.ResultTypeToKind(string(info.ResultType))
 	column.ElmtKind = column.Kind
 
-	data, _ := column.Data.(map[string]any)
-	data = maps.Clone(data)
-	if data == nil {
-		data = make(map[string]any)
-	}
+	explicit, _ := column.Data.(map[string]any)
+	data := make(map[string]any)
 
 	dependencies := make([]string, 0, len(depKeys))
 	for key := range depKeys {
@@ -715,6 +682,8 @@ func resolveFormulaColumn(table *bm.Table, column *sqltypes.Column, visited map[
 	}
 
 	maps.Copy(data, info.InheritedColumnData)
+	// Explicit formula settings take precedence over inherited defaults.
+	maps.Copy(data, explicit)
 	data["formula"] = formulaStr
 	data["result_type"] = string(info.ResultType)
 	data["operated_columns"] = dependencies
@@ -1645,23 +1614,6 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 			}
 		}
 
-		for _, prepared := range qc.autoLinks[key] {
-			otherTable, err := table.Base.GetTableByID(prepared.OtherTableID, false, qc.tx)
-			if err != nil {
-				return err
-			}
-			keys := []string{"_pk", prepared.DstMatchColumn.Key}
-			if prepared.ComputeAutoLink {
-				keys = append(keys, prepared.DisplayColumn.Key)
-			}
-			for _, f := range prepared.LinkFormulas {
-				keys = append(keys, f.TargetColumnKey)
-			}
-			prepared.TargetRefColumns, err = extractFormulas(otherTable, keys)
-			if err != nil {
-				return err
-			}
-		}
 	}
 
 	return nil

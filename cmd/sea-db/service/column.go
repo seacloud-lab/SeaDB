@@ -285,6 +285,13 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	err = table.UpdateColumn(req.ColumnKey, req.ColumnName, req.NewColumnName, req.ColumnData)
 	if err != nil {
+		if errors.Is(err, basemanager.ErrColumnTypeNotSupported) {
+			return &appError{
+				Error:   err,
+				Message: err.Error(),
+				Code:    http.StatusBadRequest,
+			}
+		}
 		if errors.Is(err, basemanager.ErrColumnExist) {
 			return &appError{
 				Error:   err,

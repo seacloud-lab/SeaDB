@@ -1982,13 +1982,34 @@ func (expr *RowIdExpr) CalcResultInfo() ResultInfo {
 	}
 }
 
-// When converting duration and number types to string for concatenation, it requires special formatting.
-func formatForConcatenate(kind sqltypes.Kind, value interface{}, node ExprNode) (string, error) {
+// Column values retain their display formats when used in string concatenation.
+func formatForConcatenate(kind sqltypes.Kind, value any, node ExprNode) (string, error) {
+	var column *sqltypes.Column
+	switch e := node.(type) {
+	case *ColumnNameExpr:
+		column = e.column
+	case *IfExpr:
+		if e.resultIndex == 1 {
+			return formatForConcatenate(kind, value, e.V1)
+		}
+		if e.resultIndex == 2 {
+			return formatForConcatenate(kind, value, e.V2)
+		}
+	case *IfsExpr:
+		if e.resultIndex != 0 {
+			return formatForConcatenate(kind, value, e.List.List[e.resultIndex])
+		}
+	case *SwitchExpr:
+		if e.resultIndex != -1 {
+			return formatForConcatenate(kind, value, e.List.List[e.resultIndex])
+		}
+	}
+
 	var isNumber bool
 	var formatData map[string]any
-	if colNameExpr, ok := node.(*ColumnNameExpr); ok {
-		colType, data := colNameExpr.column.RealColumnTypeAndData()
-		formatData, _ = data.(map[string]interface{})
+	if column != nil {
+		colType, data := column.RealColumnTypeAndData()
+		formatData, _ = data.(map[string]any)
 
 		// Compatible with simple formulas that reference only one column
 		isNumberFormula := false
