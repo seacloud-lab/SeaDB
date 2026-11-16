@@ -604,6 +604,7 @@ func lookupColumnResultInfo(col *sqltypes.Column) ResultInfo {
 			// For link or formula that returns an array, the result is always converted to string.
 			// So the result_type is also set as string.
 			res.ResultType = ResultTypeString
+			res.InheritedColumnData = getValidColumnDataByLookColumn(col.Type, col.Data)
 			return res
 		}
 		//we just return the original result_type
@@ -653,7 +654,7 @@ func getValidColumnDataByLookColumn(col_type string, data any) map[string]any {
 		return nil
 	}
 	var validKeys []string
-	if col_type == "formula" || col_type == "link-formula" || col_type == "link" {
+	if col_type == "formula" || col_type == "link-formula" || col_type == "auto-link" {
 		result_type, _ := col_data["result_type"].(string)
 		if result_type == "array" {
 			if array_data, ok := col_data["array_data"]; ok {

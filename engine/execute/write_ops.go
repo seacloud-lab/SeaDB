@@ -51,7 +51,7 @@ func (op *InsertOp) Output() utils.Iter[sqltypes.SQLRow] {
 		dmlLog.RLock()
 		defer dmlLog.RUnlock()
 
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		}
@@ -74,8 +74,9 @@ func (op *InsertOp) Output() utils.Iter[sqltypes.SQLRow] {
 
 // UpdateOp updates a row in key value.
 type UpdateOp struct {
-	AutoLinks         []*AutoLinkOperator
-	autoLinkProcessor *autoLinkBatchProcessor
+	AutoLinks                  []*AutoLinkOperator
+	autoLinkProcessor          *autoLinkBatchProcessor
+	ResolveAutoLinkColumnKinds func(*bm.Table) (sqltypes.Columns, error)
 	basicOperator
 	plan   *plan.UpdateOp
 	kvBase *bm.Base
@@ -139,9 +140,14 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 			}
 		}
 
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
+		}
+
+		// The table cache is bypassed here to load the updated index. Therefore, the formula-related information needs to be reinitialized after retrieving the table again.
+		if op.ResolveAutoLinkColumnKinds != nil {
+			op.ResolveAutoLinkColumnKinds(table)
 		}
 
 		rowLock, err := table.CC.ModifyRows(op.ctx, candidateKeys)
@@ -247,8 +253,9 @@ func (op *UpdateOp) fillAutoLinks(inputRows []*sqltypes.KVRow) error {
 }
 
 type DeleteOp struct {
-	AutoLinks         []*AutoLinkOperator
-	autoLinkProcessor *autoLinkBatchProcessor
+	AutoLinks                  []*AutoLinkOperator
+	autoLinkProcessor          *autoLinkBatchProcessor
+	ResolveAutoLinkColumnKinds func(*bm.Table) (sqltypes.Columns, error)
 	basicOperator
 	plan   *plan.DeleteOp
 	kvBase *bm.Base
@@ -314,6 +321,11 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
+		}
+
+		// The table cache is bypassed here to load the updated index. Therefore, the formula-related information needs to be reinitialized after retrieving the table again.
+		if op.ResolveAutoLinkColumnKinds != nil {
+			op.ResolveAutoLinkColumnKinds(table)
 		}
 
 		rowLock, err := table.CC.ModifyRows(op.ctx, candidateKeys)
