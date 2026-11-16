@@ -29,6 +29,8 @@ type PlanCacheItem struct {
 	Tables      map[string]string
 	TableSizes  map[string]int64
 	StatsMTimes map[string]int64
+	// LinkFilters maps each filtered link-formula to its generated predicate text.
+	LinkFilters map[string]string
 
 	prev *PlanCacheItem
 	next *PlanCacheItem

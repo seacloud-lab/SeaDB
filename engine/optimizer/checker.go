@@ -6,8 +6,10 @@ import (
 	"reflect"
 
 	"github.com/bytedance/sonic"
+	"github.com/seafileltd/sea-db/engine/formula"
 	formulaAST "github.com/seafileltd/sea-db/engine/formula/parser"
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/parser"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
@@ -1424,8 +1426,18 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 				prepared.ComputeAutoLink = true
 			} else if column.Type == "link-formula" {
 				if !preparedFormulas[columnKey] {
+					linkedTable, err := table.Base.GetTableByID(autoLinkInfo.OtherTableID, false, qc.tx)
+					if err != nil {
+						return err
+					}
+					filter, filterSQL, keys, err := prepareLinkFormulaFilter(linkedTable, column, user)
+					if err != nil {
+						return fmt.Errorf("link-formula %s: %w", column.Name, err)
+					}
 					preparedFormulas[columnKey] = true
-					prepared.LinkFormulas = append(prepared.LinkFormulas, formulaInfo)
+					prepared.LinkFormulas = append(prepared.LinkFormulas, plan.LinkFormula{
+						LinkFormulaInfo: formulaInfo, Filter: filter, FilterSQL: filterSQL, FilterColumns: keys,
+					})
 				}
 			}
 
@@ -1454,6 +1466,58 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 	}
 
 	return nil
+}
+
+// prepareLinkFormulaFilter compiles the column's conditions into a predicate on
+// the linked table. It also returns the generated SQL text and referenced keys.
+func prepareLinkFormulaFilter(table *bm.Table, column *sqltypes.Column, user *utils.UserInfo) (ast.ExprNode, string, []string, error) {
+	data, _ := column.Data.(map[string]any)
+	enabled, _ := data["include_condition"].(bool)
+	if !enabled {
+		return nil, "", nil, nil
+	}
+	var conditions []any
+	if value := data["conditions"]; value != nil {
+		var ok bool
+		conditions, ok = value.([]any)
+		if !ok {
+			return nil, "", nil, fmt.Errorf("conditions must be an array")
+		}
+	}
+	// Target virtual columns require a separate dependency plan, not this JOIN's raw scan.
+	conditionTable := &bm.Table{Base: table.Base, Id: table.Id, Name: table.Name, ColumnsByKey: make(sqltypes.Columns)}
+	for key, targetColumn := range table.ColumnsByKey {
+		if !sqltypes.IsVirtual(targetColumn.Type) {
+			conditionTable.ColumnsByKey[key] = targetColumn
+		}
+	}
+	conjunction, _ := data["condition_conjunction"].(string)
+	condition, err := formula.FilterToTableCondition(conditionTable, conjunction, conditions, user)
+	if err != nil || condition == "" {
+		return nil, "", nil, err
+	}
+	// Only the generated predicate is needed; no target-table query is executed.
+	node, err := parser.Parse("SELECT 1 FROM `linked` WHERE " + condition)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	filter := node.(*ast.SelectStmt).Where
+	key := MakeTableKey(table.Base.ID, table.Name)
+	refs := map[string]*ast.TableNameRef{key: {BaseID: table.Base.ID, ID: table.Id, Name: table.Name}}
+	columns := map[string]sqltypes.Columns{key: table.ColumnsByName}
+	if _, _, err := filter.Check(refs, columns, nil); err != nil {
+		return nil, "", nil, err
+	}
+	keys := make([]string, 0)
+	filter.Walk(func(node formulaAST.Walkable) bool {
+		if expr, ok := node.(*ast.ColumnNameExpr); ok {
+			// The linked table is child 1 of the independent auto-link JOIN.
+			expr.JoinIndex = 1
+			keys = append(keys, expr.Key)
+		}
+		return true
+	})
+	return filter, condition, keys, nil
 }
 
 func checkInsertStmt(qc *queryContext, stmt *ast.InsertStmt, params []interface{}, kv bool) error {
@@ -1647,6 +1711,7 @@ func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any, flags
 	qc.planCacheItem.Tables = make(map[string]string)
 	qc.planCacheItem.TableSizes = make(map[string]int64)
 	qc.planCacheItem.StatsMTimes = make(map[string]int64)
+	qc.planCacheItem.LinkFilters = make(map[string]string)
 
 	for _, ref := range qc.tblRefs {
 		base, ok := qc.bases.KV[ref.BaseID]
@@ -1670,8 +1735,15 @@ func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any, flags
 
 	// Auto-link plans also depend on target indexes and statistics, although
 	// those tables are not explicitly present in the outer SQL statement.
-	for _, links := range qc.autoLinks {
+	for tableKey, links := range qc.autoLinks {
 		for _, linkInfo := range links {
+			// Relative-date predicates compile to fixed literals, so the cached plan
+			// is reusable only while each predicate still generates the same text.
+			for _, formula := range linkInfo.LinkFormulas {
+				if formula.Filter != nil {
+					qc.planCacheItem.LinkFilters[tableKey+"."+formula.ColumnKey] = formula.FilterSQL
+				}
+			}
 			base := qc.bases.KV[linkInfo.BaseID]
 			otherTable, err := base.GetTableByID(linkInfo.OtherTableID, false, qc.tx)
 			if err != nil {
@@ -1693,9 +1765,9 @@ func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any, flags
 	if !ok {
 		return nil
 	}
-	// If the parameters, tables, table sizes, or table stats mtime have
-	// changed significantly since the plan was cached, we consider the cached
-	// plan to be stale and do not use it.
+	// If the parameters, tables, link filters, table sizes, or table stats mtime
+	// have changed significantly since the plan was cached, we consider the
+	// cached plan to be stale and do not use it.
 	if qc.planCacheItem.Flags != old.Flags {
 		return nil
 	}
@@ -1703,6 +1775,9 @@ func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any, flags
 		return nil
 	}
 	if !reflect.DeepEqual(qc.planCacheItem.Tables, old.Tables) {
+		return nil
+	}
+	if !reflect.DeepEqual(qc.planCacheItem.LinkFilters, old.LinkFilters) {
 		return nil
 	}
 	if !reflect.DeepEqual(qc.planCacheItem.TableSizes, old.TableSizes) {

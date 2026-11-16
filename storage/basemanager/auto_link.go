@@ -68,8 +68,11 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 		return nil, info, err
 	}
 
+	formula := column.DataString("formula")
 	var linkedColumnKey string
-	if column.DataString("formula") == "rollup" {
+	if formula == "countlinks" || formula == "count_links" {
+		linkedColumnKey = "_pk"
+	} else if formula == "rollup" {
 		linkedColumnKey = column.DataString("column_key_in_linked_record")
 	} else {
 		linkedColumnKey = column.DataString("level1_linked_table_column_key")
@@ -144,6 +147,12 @@ func resolveLinkFormula(linkColumn, linkedColumn *sqltypes.Column) (sqltypes.Lin
 		SummaryMethod:   linkColumn.DataString("summary_method"),
 		TargetColumnKey: linkedColumn.Key,
 		TargetColumn:    linkedColumn,
+	}
+
+	if info.Formula == "countlinks" || info.Formula == "count_links" {
+		info.Formula = "countlinks"
+		info.Kind, info.ElmtKind = sqltypes.KindInt, sqltypes.KindInt
+		return info, nil
 	}
 
 	valid := linkedColumn.CanMatchAutoLink() || linkedColumn.Type == "multiple-select"

@@ -119,6 +119,15 @@ type TableScanOp struct {
 	Offset int64
 }
 
+// LinkFormula carries a resolved formula and its query-local linked-row predicate.
+type LinkFormula struct {
+	sqltypes.LinkFormulaInfo
+	Filter ast.ExprNode
+	// FilterSQL is the generated predicate text that Filter was compiled from.
+	FilterSQL     string
+	FilterColumns []string
+}
+
 // PreparedAutoLink groups the outputs requested from a single auto-link JOIN.
 // Unlike sqltypes.AutoLinkInfo, these flags and formulas are query-specific.
 type PreparedAutoLink struct {
@@ -126,7 +135,7 @@ type PreparedAutoLink struct {
 	// ComputeAutoLink is true if the source auto-link column itself is referenced.
 	ComputeAutoLink bool
 	// LinkFormulas contains only the referenced formulas using this auto-link.
-	LinkFormulas []sqltypes.LinkFormulaInfo
+	LinkFormulas []LinkFormula
 }
 
 type AutoLinkPlan struct {
@@ -134,7 +143,7 @@ type AutoLinkPlan struct {
 	// column itself. It is false when only its link-formula columns are referenced;
 	// the JOIN still runs to compute LinkFormulas.
 	ComputeAutoLink       bool
-	LinkFormulas          []sqltypes.LinkFormulaInfo
+	LinkFormulas          []LinkFormula
 	JoinPlan              *PlanNode
 	HashJoinBuildScanPlan *PlanNode
 	ColumnKey             string

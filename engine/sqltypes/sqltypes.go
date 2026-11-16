@@ -634,11 +634,11 @@ type AutoLinkInfo struct {
 	DisplayColumn *Column
 }
 
-// LinkFormulaInfo describes one resolved lookup or rollup column. It is also
+// LinkFormulaInfo describes one resolved lookup, rollup or countlinks column. It is also
 // passed to execution after query planning selects the formulas to compute.
 type LinkFormulaInfo struct {
 	ColumnKey       string
-	Formula         string // lookup or rollup
+	Formula         string // lookup, rollup or countlinks
 	SummaryMethod   string // Rollup method; unused by lookup.
 	Kind            Kind   // Result kind, inferred before expression checking.
 	ElmtKind        Kind   // Flattened lookup element kind, or the scalar result kind.

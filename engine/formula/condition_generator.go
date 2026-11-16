@@ -249,6 +249,14 @@ func escapeInputStr(s interface{}) interface{} {
 	}
 	return s
 }
+
+func escapeDBString(value any) any {
+	if text, ok := value.(string); ok {
+		return strings.ReplaceAll(text, "'", "''")
+	}
+	return value
+}
+
 func newCommonColumn(tableID string, col *sqltypes.Column, filterTerm interface{}, mode GenerateMode, info *parser.TranslationInfo) *CommonColumn {
 	return &CommonColumn{tableID, col, filterTerm, mode, info}
 }
@@ -270,7 +278,7 @@ func (c *TextColumn) contains() (string, error) {
 		v = regexp.QuoteMeta(v.(string))
 		return fmt.Sprintf("ilike('%s','%%%s%%')", escapeInputStr(c.column.Name), v), nil
 	} else if c.mode == GenDbSQL {
-		return fmt.Sprintf("`%s` ilike '%%%s%%'", c.column.Name, c.filterTerm), nil
+		return fmt.Sprintf("`%s` ilike '%%%s%%'", c.column.Name, escapeDBString(c.filterTerm)), nil
 	}
 	return fmt.Sprintf("\"%s\".\"%s\" ilike '%%%s%%'", c.tableID, c.column.Key, c.filterTerm), nil
 }
@@ -284,7 +292,7 @@ func (c *TextColumn) doesNotContain() (string, error) {
 		v = regexp.QuoteMeta(v.(string))
 		return fmt.Sprintf("notilike('%s','%%%s%%')", escapeInputStr(c.column.Name), v), nil
 	} else if c.mode == GenDbSQL {
-		return fmt.Sprintf("`%s` not ilike '%%%s%%'", c.column.Name, c.filterTerm), nil
+		return fmt.Sprintf("`%s` not ilike '%%%s%%'", c.column.Name, escapeDBString(c.filterTerm)), nil
 	}
 	return fmt.Sprintf("(\"%s\".\"%s\" is null or \"%s\".\"%s\" not ilike '%%%s%%')", c.tableID, c.column.Key, c.tableID, c.column.Key, c.filterTerm), nil
 }
@@ -296,7 +304,7 @@ func (c *TextColumn) is() (string, error) {
 	if c.mode == GenTargetFormula {
 		return fmt.Sprintf("{%s} = '%s'", escapeInputStr(c.column.Name), escapeInputStr(c.filterTerm)), nil
 	} else if c.mode == GenDbSQL {
-		return fmt.Sprintf("`%s` = '%s'", c.column.Name, escapeInputStr(c.filterTerm)), nil
+		return fmt.Sprintf("`%s` = '%s'", c.column.Name, escapeDBString(c.filterTerm)), nil
 	}
 	col, err := c.Translate()
 	if err != nil {
@@ -312,7 +320,7 @@ func (c *TextColumn) isNot() (string, error) {
 	if c.mode == GenTargetFormula {
 		return fmt.Sprintf("{%s} <> '%s'", escapeInputStr(c.column.Name), escapeInputStr(c.filterTerm)), nil
 	} else if c.mode == GenDbSQL {
-		return fmt.Sprintf("`%s` <> '%s'", c.column.Name, escapeInputStr(c.filterTerm)), nil
+		return fmt.Sprintf("`%s` <> '%s'", c.column.Name, escapeDBString(c.filterTerm)), nil
 	}
 	col, err := c.Translate()
 	if err != nil {
@@ -716,7 +724,8 @@ type SingleSelectColumn struct {
 
 func newSingleSelectColumn(tableID string, col *sqltypes.Column, filterTerm interface{}, mode GenerateMode, info *parser.TranslationInfo) *SingleSelectColumn {
 	_, data := col.RealColumnTypeAndData()
-	optionNames, optionIds := getOptionNameAndId(data.(map[string]interface{}), filterTerm)
+	optionData, _ := data.(map[string]any)
+	optionNames, optionIds := getOptionNameAndId(optionData, filterTerm, mode)
 	optionNameStr := strings.Join(optionNames, ", ")
 	optionIdStr := strings.Join(optionIds, ", ")
 	return &SingleSelectColumn{selectColumn{CommonColumn{tableID, col, filterTerm, mode, info}, optionNameStr, optionIdStr}}
@@ -792,7 +801,8 @@ type MultipleSelectColumn struct {
 
 func newMultipleSelectColumn(tableID string, col *sqltypes.Column, filterTerm interface{}, mode GenerateMode, info *parser.TranslationInfo) *MultipleSelectColumn {
 	_, data := col.RealColumnTypeAndData()
-	optionNames, optionIds := getOptionNameAndId(data.(map[string]interface{}), filterTerm)
+	optionData, _ := data.(map[string]any)
+	optionNames, optionIds := getOptionNameAndId(optionData, filterTerm, mode)
 	optionNameStr := strings.Join(optionNames, ", ")
 	optionIdStr := strings.Join(optionIds, ", ")
 	return &MultipleSelectColumn{selectColumn{CommonColumn{tableID, col, filterTerm, mode, info}, optionNameStr, optionIdStr}}
@@ -1567,6 +1577,14 @@ func newDepartmentSingleSelectColumn(tableID string, col *sqltypes.Column, filte
 }
 
 func GetFilterStringList(kvBase *bm.Base, conditionTableID string, conditions []interface{}, mode GenerateMode, info *parser.TranslationInfo, user *utils.UserInfo) ([]string, error) {
+	table, err := kvBase.GetTableByID(conditionTableID, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	return getFilterStringList(table, conditions, mode, info, user)
+}
+
+func getFilterStringList(table *bm.Table, conditions []any, mode GenerateMode, info *parser.TranslationInfo, user *utils.UserInfo) ([]string, error) {
 	filterStringList := make([]string, 0)
 	var userId string
 	var userDepartmentMap map[string][]int
@@ -1578,16 +1596,19 @@ func GetFilterStringList(kvBase *bm.Base, conditionTableID string, conditions []
 	}
 
 	for _, cond := range conditions {
-		condition := cond.(map[string]interface{})
+		condition, ok := cond.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("filter condition must be an object")
+		}
 		predicate := getStringValue(condition["filter_predicate"])
 		columnKey := getStringValue(condition["column_key"])
-		filterColumn := getColumnByKey(kvBase, conditionTableID, columnKey)
+		filterColumn := table.ColumnsByKey[columnKey]
 		if filterColumn == nil {
-			return nil, fmt.Errorf("can not get column %s from table %s", columnKey, conditionTableID)
+			return nil, fmt.Errorf("can not get column %s from table %s", columnKey, table.Id)
 		}
 		filterColumn = filterColumn.Copy()
 
-		c := genConditionColumn(filterColumn.Type, kvBase, conditionTableID, filterColumn, condition, mode, info, userId, userDepartmentMap)
+		c := genConditionColumn(filterColumn.Type, table.Base, table.Id, filterColumn, condition, mode, info, userId, userDepartmentMap)
 		filterString, err := genFilterCondition(predicate, c)
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate filter condition: %v", err)
@@ -1692,11 +1713,21 @@ func FilterToDbSql(kvBase *bm.Base, tableID string, hiddenColumns, sorts []inter
 }
 
 func FilterToConditionStr(filterConj string, conditions []interface{}, kvBase *bm.Base, tableID string, user *utils.UserInfo) (string, error) {
+	table, err := kvBase.GetTableByID(tableID, false, nil)
+	if err != nil {
+		return "", err
+	}
+	return FilterToTableCondition(table, filterConj, conditions, user)
+}
+
+// FilterToTableCondition generates a DB SQL predicate using resolved table metadata.
+func FilterToTableCondition(table *bm.Table, filterConj string, conditions []any, user *utils.UserInfo) (string, error) {
 	var condStr string
 	filterConjunction := fmt.Sprintf(" %s ", filterConj)
 
 	if len(conditions) > 0 {
-		cond := conditions[0].(map[string]interface{})
+		// A malformed first element is reported by getFilterStringList below.
+		cond, _ := conditions[0].(map[string]interface{})
 		if _, ok := cond["filters"]; ok {
 			// there are sub filters
 			subCondStr := make([]string, 0, len(conditions))
@@ -1705,7 +1736,7 @@ func FilterToConditionStr(filterConj string, conditions []interface{}, kvBase *b
 				subFilterConjunction := fmt.Sprintf(" %s ", subFilter_conjunctions)
 				subCondition, _ := c.(map[string]interface{})
 				subFilters, _ := subCondition["filters"].([]interface{})
-				subFilterStringList, err := GetFilterStringList(kvBase, tableID, subFilters, GenDbSQL, nil, user)
+				subFilterStringList, err := getFilterStringList(table, subFilters, GenDbSQL, nil, user)
 				if err != nil {
 					return "", err
 				}
@@ -1714,7 +1745,7 @@ func FilterToConditionStr(filterConj string, conditions []interface{}, kvBase *b
 			condStr = strings.Join(subCondStr, filterConjunction)
 		} else {
 			// no sub filter
-			filterStringList, err := GetFilterStringList(kvBase, tableID, conditions, GenDbSQL, nil, user)
+			filterStringList, err := getFilterStringList(table, conditions, GenDbSQL, nil, user)
 			if err != nil {
 				return "", err
 			}
@@ -1743,7 +1774,7 @@ func genConditionColumn(conditionColType string, kvBase *bm.Base, tableID string
 		return newCollaboratorColumn(tableID, filterColumn, filterTerm, mode, info, userId)
 	case COLUMN_DURATION:
 		return newDurationColumn(tableID, filterColumn, filterTerm, mode, info)
-	case COLUMN_NUMBER, COLUMN_RATE:
+	case COLUMN_NUMBER, COLUMN_RATE, "int64", "float32":
 		return newNumColumn(tableID, filterColumn, filterTerm, mode, info)
 	case COLUMN_FILE, COLUMN_IMAGE, COLUMN_DIGITAL_SIGN:
 		return newFileColumn(tableID, filterColumn, filterTerm, mode, info)
@@ -1906,41 +1937,30 @@ func getStringValue(t interface{}) string {
 	return ""
 }
 
-func getColumnByKey(kvBase *bm.Base, tableID string, columnKey string) *sqltypes.Column {
-	table, err := kvBase.GetTableByID(tableID, false, nil)
-	if err != nil {
-		return nil
-	}
-
-	column, ok := table.ColumnsByKey[columnKey]
-	if !ok {
-		return nil
-	}
-
-	return column
-}
-
-func getOptionNameAndId(data map[string]interface{}, v interface{}) ([]string, []string) {
+func getOptionNameAndId(data map[string]interface{}, v interface{}, mode GenerateMode) ([]string, []string) {
 	optionMap := sqltypes.OptionIDNameMapFromData(data)
 	var optionNames []string
 	var optionIds []string
+	appendOption := func(id string, escape bool) {
+		name := optionMap[id]
+		if mode == GenDbSQL {
+			name = escapeDBString(name).(string)
+		} else if escape {
+			name = escapeInputStr(name).(string)
+		}
+		optionNames = append(optionNames, "'"+name+"'")
+		optionIds = append(optionIds, "'"+id+"'")
+	}
 	switch res := v.(type) {
 	case float64:
-		id := strconv.FormatFloat(res, 'f', -1, 64)
-		optionNames = append(optionNames, "'"+optionMap[id]+"'")
-		optionIds = append(optionIds, "'"+id+"'")
+		appendOption(strconv.FormatFloat(res, 'f', -1, 64), false)
 	case string:
-		str := escapeInputStr(optionMap[res]).(string)
-		optionNames = append(optionNames, "'"+str+"'")
-		optionIds = append(optionIds, "'"+res+"'")
+		appendOption(res, true)
 	case []interface{}:
 		for _, val := range res {
-			id := fmt.Sprintf("%v", val)
-			optionNames = append(optionNames, "'"+optionMap[id]+"'")
-			optionIds = append(optionIds, "'"+id+"'")
+			appendOption(fmt.Sprintf("%v", val), false)
 		}
 	}
-
 	return optionNames, optionIds
 }
 
