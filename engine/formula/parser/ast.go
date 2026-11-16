@@ -213,7 +213,11 @@ func getDisplayValue(v interface{}) (sqltypes.Kind, interface{}) {
 	}
 
 	if len(sqlSlice.Elements) > 0 {
-		return sqlSlice.ElmtKind, sqlSlice.Elements[0]
+		if e, ok := sqlSlice.Elements[0].(*sqltypes.LinkedRow); ok {
+			return sqlSlice.DisplayValKind, e.DisplayValue
+		} else {
+			return sqlSlice.ElmtKind, sqlSlice.Elements[0]
+		}
 	}
 	return sqlSlice.ElmtKind, nil
 }

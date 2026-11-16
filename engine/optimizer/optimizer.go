@@ -220,9 +220,13 @@ func buildPhysicalPlan(qc *queryContext, node *plans.PlanNode, tx kv.Txn) *execu
 	case *plans.InsertOp:
 		execNode.Op = execute.NewInsertOp(x, qc.ctx, qc.kvBase, tx)
 	case *plans.UpdateOp:
-		execNode.Op = execute.NewUpdateOp(x, qc.ctx, qc.kvBase, tx)
+		updateOp := execute.NewUpdateOp(x, qc.ctx, qc.kvBase, tx)
+		updateOp.AutoLinks = buildAutoLinkOps(qc, x.AutoLinks, qc.kvBase, tx)
+		execNode.Op = updateOp
 	case *plans.DeleteOp:
-		execNode.Op = execute.NewDeleteOp(x, qc.ctx, qc.kvBase, tx)
+		deleteOp := execute.NewDeleteOp(x, qc.ctx, qc.kvBase, tx)
+		deleteOp.AutoLinks = buildAutoLinkOps(qc, x.AutoLinks, qc.kvBase, tx)
+		execNode.Op = deleteOp
 	default:
 		return nil
 	}

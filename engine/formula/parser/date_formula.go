@@ -372,8 +372,6 @@ func (expr *DateAddExpr) Walk(walker Walker) {
 
 func (expr *DateAddExpr) CalcResultInfo() ResultInfo {
 	vRes := expr.V.CalcResultInfo()
-	cRes := expr.Count.CalcResultInfo()
-	uRes := expr.Unit.CalcResultInfo()
 	var format string
 	if len(vRes.InheritedColumnData) > 0 {
 		format, _ = vRes.InheritedColumnData["format"].(string)
@@ -382,7 +380,7 @@ func (expr *DateAddExpr) CalcResultInfo() ResultInfo {
 		format = "YYYY-MM-DD"
 	}
 	return ResultInfo{
-		OperatedColumns: append(append(vRes.OperatedColumns, cRes.OperatedColumns...), uRes.OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Count, expr.Unit),
 		ResultType:      ResultTypeDate,
 		InheritedColumnData: map[string]any{
 			"format": format,
@@ -702,11 +700,8 @@ func (expr *DateDifExpr) Walk(walker Walker) {
 }
 
 func (expr *DateDifExpr) CalcResultInfo() ResultInfo {
-	sRes := expr.Start.CalcResultInfo()
-	eRes := expr.End.CalcResultInfo()
-	uRes := expr.Unit.CalcResultInfo()
 	return ResultInfo{
-		OperatedColumns: append(append(sRes.OperatedColumns, eRes.OperatedColumns...), uRes.OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.Start, expr.End, expr.Unit),
 		ResultType:      ResultTypeNumber,
 	}
 }

@@ -695,6 +695,7 @@ func (op *InsertOp) explain(buf *bytes.Buffer) {
 }
 
 type UpdateOp struct {
+	AutoLinks     []*AutoLinkPlan
 	TableID       string
 	TableName     string
 	Filter        ast.ExprNode
@@ -727,6 +728,7 @@ func (op *UpdateOp) explain(buf *bytes.Buffer) {
 }
 
 type DeleteOp struct {
+	AutoLinks     []*AutoLinkPlan
 	TableID       string
 	TableName     string
 	Filter        ast.ExprNode
