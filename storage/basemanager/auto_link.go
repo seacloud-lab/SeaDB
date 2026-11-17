@@ -97,6 +97,8 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 			Kind:      sqltypes.KindInt,
 			ElmtKind:  sqltypes.KindInt,
 		}
+		column.AutoLinkInfo, column.LinkFormulaInfo = linkInfo, &info
+		column.Kind, column.ElmtKind = info.Kind, info.ElmtKind
 
 		return linkInfo, info, nil
 	}
