@@ -69,10 +69,17 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 	}
 
 	var linkedColumnKey string
-	if column.DataString("formula") == "rollup" {
+	formulaStr := column.DataString("formula")
+	switch formulaStr {
+	case "rollup":
 		linkedColumnKey = column.DataString("column_key_in_linked_record")
-	} else {
+	case "lookup":
 		linkedColumnKey = column.DataString("level1_linked_table_column_key")
+	case "countlinks":
+		break
+	default:
+		return nil, info, fmt.Errorf("unsupported link formula: %s", formulaStr)
+
 	}
 
 	otherTable := table
@@ -82,6 +89,18 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 			return nil, info, err
 		}
 	}
+
+	if formulaStr == "countlinks" {
+		info = sqltypes.LinkFormulaInfo{
+			ColumnKey: column.Key,
+			Formula:   "countlinks",
+			Kind:      sqltypes.KindInt,
+			ElmtKind:  sqltypes.KindInt,
+		}
+
+		return linkInfo, info, nil
+	}
+
 	linkedColumn := otherTable.ColumnsByKey[linkedColumnKey]
 	if linkedColumn == nil {
 		return nil, info, fmt.Errorf("link-formula %s: linked column does not exist", column.Name)
