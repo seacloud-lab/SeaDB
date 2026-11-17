@@ -99,6 +99,7 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 		}
 		column.AutoLinkInfo, column.LinkFormulaInfo = linkInfo, &info
 		column.Kind, column.ElmtKind = info.Kind, info.ElmtKind
+		fillArrayData(column, sqltypes.KindToSeaTableType(info.Kind), nil)
 
 		return linkInfo, info, nil
 	}
@@ -136,7 +137,8 @@ func fillArrayData(column *sqltypes.Column, realType string, realData any) {
 	if data == nil {
 		data = make(map[string]any)
 	}
-	data["array_type"], data["array_data"] = realType, realData
+	data["array_type"] = realType
+	data["array_data"] = realData
 	data["result_type"] = sqltypes.KindToSeaTableType(column.Kind)
 	column.Data = data
 }
