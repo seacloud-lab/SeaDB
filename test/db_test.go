@@ -4271,11 +4271,44 @@ func TestAutoLinkQueries(t *testing.T) {
 }
 
 func TestLinkFormulaQueries(t *testing.T) {
+	base, err := bm.GetBase(testdata["basic"], false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
+
+	source, err := base.GetTableByName("auto_link_source", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	countKey, err := source.CreateColumn("link_count", "link-formula", map[string]any{
+		"formula": "countlinks", "link_column_key": "alnm",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() {
+		if err := source.DeleteColumn(countKey, ""); err != nil {
+			t.Error(err)
+		}
+	}()
+
 	for _, test := range []struct {
 		name string
 		sql  string
 		want string
 	}{
+		{"countlinks", "SELECT link_count FROM auto_link_source ORDER BY _pk",
+			`[{"link_count":2},{"link_count":1},{"link_count":0}]`},
+		{"countlinks_mixed_projection", "SELECT name, link_count, lookup_names AS names, total_number AS total, linked_names AS links FROM auto_link_source ORDER BY _pk",
+			`[{"name":"first","link_count":2,"names":["alpha","replica"],"total":30,"links":[{"_pk":1,"display_value":"alpha"},{"_pk":2,"display_value":"replica"}]},{"name":"second","link_count":1,"names":["beta"],"total":30,"links":[{"_pk":3,"display_value":"beta"}]},{"name":"unmatched","link_count":0,"names":[],"total":null,"links":[]}]`},
+		{"countlinks_filter_expression_and_order", "SELECT name, link_count + 1 AS adjusted FROM auto_link_source WHERE link_count > 0 ORDER BY link_count DESC",
+			`[{"name":"first","adjusted":3},{"name":"second","adjusted":2}]`},
+		{"countlinks_zero", "SELECT name FROM auto_link_source WHERE link_count = 0",
+			`[{"name":"unmatched"}]`},
+		{"countlinks_aggregate", "SELECT SUM(link_count) AS total, COUNT(link_count) AS counted FROM auto_link_source",
+			`[{"total":3,"counted":3}]`},
 		{"lookup", "SELECT lookup_names AS names, lookup_numbers AS numbers FROM auto_link_source ORDER BY _pk",
 			`[{"names":["alpha","replica"],"numbers":[10,20]},{"names":["beta"],"numbers":[30]},{"names":[],"numbers":[]}]`},
 		{"rollup", "SELECT total_number, average_number, number_count, min_number, max_number, joined_names FROM auto_link_source ORDER BY _pk",

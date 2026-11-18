@@ -41,7 +41,9 @@ func newLinkCalculator(p *plan.AutoLinkPlan) *linkCalculator {
 	}
 
 	for _, f := range p.LinkFormulas {
-		if f.Formula == "lookup" {
+		if f.Formula == "countlinks" {
+			continue
+		} else if f.Formula == "lookup" {
 			calc.rows = make([]sqltypes.SQLRow, 0)
 			continue
 		}
@@ -97,7 +99,10 @@ func (calc *linkCalculator) update(row sqltypes.SQLRow) error {
 
 func (calc *linkCalculator) finish(result *AutoLinkResult) error {
 	for _, f := range calc.plan.LinkFormulas {
-		if f.Formula != "rollup" {
+		if f.Formula == "countlinks" {
+			result.FormulaValues[f.ColumnKey] = append(result.FormulaValues[f.ColumnKey], calc.matchedRows)
+			continue
+		} else if f.Formula != "rollup" {
 			continue
 		}
 
