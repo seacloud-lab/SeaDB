@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/seafileltd/sea-db/engine/lexer"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
@@ -776,42 +777,50 @@ func startString(l *lexer.L) int {
 func scanString(l *lexer.L) int {
 	l.Rewind()
 	ending := l.Next()
+	l.Ignore()
 
 	useBuf := false
 	var buf bytes.Buffer
 
 	for {
-		ch0 := l.Next()
-		if ch0 == lexer.EOFRune {
+		ch := l.Next()
+		if ch == lexer.EOFRune {
 			l.Rewind()
 			l.Emit(invalid)
 			return invalid
 		}
 
-		if ch0 == ending {
-			if l.Peek() != ending {
-				if useBuf {
-					// Add EmitFromBuf to emit the analyzed values tnto the tokens chan.
-					l.EmitFromBuf(buf, stringLit)
-					return stringLit
+		if ch == ending {
+			end := len(l.Current())
+			next := l.Next()
+			if next != ending {
+				// Rewind would move back three bytes for a one-byte decoding error.
+				if next == utf8.RuneError && len(l.Current()) == end+1 {
+					l.Emit(invalid)
+					return invalid
 				}
-				l.Emit(stringLit)
+				l.Rewind()
+				if useBuf {
+					l.EmitFromBuf(buf, stringLit)
+				} else {
+					l.Rewind()
+					l.Emit(stringLit)
+					l.Next()
+					l.Ignore()
+				}
 				return stringLit
 			}
 
 			if !useBuf {
 				useBuf = true
-				buf.WriteString(l.Current()[1 : len(l.Current())-1])
+				buf.WriteString(l.Current()[:end-1])
 			}
-			ch0 = l.Next()
 		}
 
 		if useBuf {
-			buf.WriteRune(ch0)
+			buf.WriteRune(ch)
 		}
 	}
-
-	// unreachable
 }
 
 // Implement the yyLexer interface expected by yyParse().
@@ -864,15 +873,7 @@ func (l *SQLLexer) Lex(lval *yySymType) int {
 		lval.literal = nil
 		return null
 	case stringLit:
-		str := tok.Value
-		// Just remove the leading and trailing single or double quotes.
-		// For example, if the input is "'seatable'", then just remove the "" and keep the '', the output will be 'seatable'.
-		if tok.Value[0] == '\'' {
-			str = strings.Trim(tok.Value, "'")
-		} else if tok.Value[0] == '"' {
-			str = strings.Trim(tok.Value, "\"")
-		}
-		lval.ident = str
+		lval.ident = tok.Value
 		return stringLit
 	case quotedIdentifier:
 		lval.ident = tok.Value

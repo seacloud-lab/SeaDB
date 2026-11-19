@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -592,8 +593,16 @@ func (c *NumColumn) formatFloatTerm() (string, error) {
 	if !ok {
 		return "", errors.New("filterTerm type not allow")
 	}
-	strTerm := strconv.FormatFloat(term, 'f', -1, 64)
-	return strTerm, nil
+	if c.mode == GenDbSQL {
+		if math.Abs(term) >= 1<<63 {
+			// Sea-db lexes digits without a fraction or exponent as int64.
+			return strconv.FormatFloat(term, 'e', -1, 64), nil
+		}
+		if math.Trunc(term) == term {
+			return strconv.FormatInt(int64(term), 10), nil
+		}
+	}
+	return strconv.FormatFloat(term, 'f', -1, 64), nil
 }
 
 type DurationColumn struct {
@@ -1727,20 +1736,23 @@ func FilterToTableCondition(table *bm.Table, filterConj string, conditions []any
 
 	if len(conditions) > 0 {
 		// A malformed first element is reported by getFilterStringList below.
-		cond, _ := conditions[0].(map[string]interface{})
+		cond, _ := conditions[0].(map[string]any)
 		if _, ok := cond["filters"]; ok {
 			// there are sub filters
 			subCondStr := make([]string, 0, len(conditions))
 			for _, c := range conditions {
-				subFilter_conjunctions, _ := cond["filter_conjunction"].(string)
-				subFilterConjunction := fmt.Sprintf(" %s ", subFilter_conjunctions)
-				subCondition, _ := c.(map[string]interface{})
-				subFilters, _ := subCondition["filters"].([]interface{})
+				subCondition, _ := c.(map[string]any)
+				subFilters, _ := subCondition["filters"].([]any)
 				subFilterStringList, err := getFilterStringList(table, subFilters, GenDbSQL, nil, user)
 				if err != nil {
 					return "", err
 				}
-				subCondStr = append(subCondStr, "("+strings.Join(subFilterStringList, subFilterConjunction)+")")
+				subFilterConjunction, _ := subCondition["filter_conjunction"].(string)
+				subFilterConjunction = strings.TrimSpace(subFilterConjunction)
+				if len(subFilterStringList) > 1 && !strings.EqualFold(subFilterConjunction, "and") && !strings.EqualFold(subFilterConjunction, "or") {
+					return "", fmt.Errorf("invalid filter_conjunction: %q", subFilterConjunction)
+				}
+				subCondStr = append(subCondStr, "("+strings.Join(subFilterStringList, " "+subFilterConjunction+" ")+")")
 			}
 			condStr = strings.Join(subCondStr, filterConjunction)
 		} else {

@@ -69,6 +69,10 @@ func TestFilter(t *testing.T) {
 		{`'''a'''`, stringLit},
 		{`''a''`, stringLit},
 		{`""a""`, stringLit},
+		{"'a'\xff", invalid},
+		{"'a''b'\xff", invalid},
+		{`'a`, invalid},
+		{`"a""`, invalid},
 		{"0.2314", floatLit},
 		{"1234567890123456789012345678901234567890", invalid}, //over flow
 		{"132.313", floatLit},
@@ -118,5 +122,41 @@ func TestFilter(t *testing.T) {
 		if out != v.out.(int) {
 			t.Errorf("failed to assert %d != %d, input: %s", out, v.out, v.in)
 		}
+	}
+}
+
+func TestStringLiteral(t *testing.T) {
+	for _, v := range []struct {
+		in, out, nextIdent string
+	}{
+		{`'abc'`, "abc", ""},
+		{`''`, "", ""},
+		{`'O''Brien'`, "O'Brien", ""},
+		{`'''a'`, "'a", ""},
+		{`'a'''`, "a'", ""},
+		{`'"a''"'`, `"a'"`, ""},
+		{`"x""y"`, `x"y`, ""},
+		{`""""`, `"`, ""},
+		{"'原🙂'\ufffd列", "原🙂", "\ufffd列"},
+		{"'''前🙂''中''后'''\ufffd列", "'前🙂'中'后'", "\ufffd列"},
+		{"'a\xffb'", "a\xffb", ""},
+		{"'a\xff''b\xff'", "a\xff'b\ufffd", ""},
+	} {
+		lex := lexer.New(v.in, scan)
+		myLex := &SQLLexer{lex, bytes.Buffer{}, nil, nil}
+		myLex.Start()
+		lval := new(yySymType)
+		if out := myLex.Lex(lval); out != stringLit || lval.ident != v.out {
+			t.Errorf("input %q: got token %d value %q, want %q", v.in, out, lval.ident, v.out)
+		}
+		if v.nextIdent != "" {
+			if out := myLex.Lex(lval); out != identifier || lval.ident != v.nextIdent {
+				t.Errorf("input %q: got next token %d value %q, want identifier %q", v.in, out, lval.ident, v.nextIdent)
+			}
+		}
+		if out := myLex.Lex(lval); out != 0 {
+			t.Errorf("input %q: got extra token %d", v.in, out)
+		}
+		myLex.Stop()
 	}
 }

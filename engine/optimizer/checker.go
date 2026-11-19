@@ -3,6 +3,7 @@ package optimizer
 import (
 	"context"
 	"fmt"
+	"math"
 	"reflect"
 
 	"github.com/bytedance/sonic"
@@ -1486,10 +1487,16 @@ func prepareLinkFormulaFilter(table *bm.Table, column *sqltypes.Column, user *ut
 	}
 	// Target virtual columns require a separate dependency plan, not this JOIN's raw scan.
 	conditionTable := &bm.Table{Base: table.Base, Id: table.Id, Name: table.Name, ColumnsByKey: make(sqltypes.Columns)}
+	conditionColumns := make(sqltypes.Columns)
 	for key, targetColumn := range table.ColumnsByKey {
-		if !sqltypes.IsVirtual(targetColumn.Type) {
-			conditionTable.ColumnsByKey[key] = targetColumn
+		if sqltypes.IsVirtual(targetColumn.Type) {
+			continue
 		}
+		if targetColumn.Type == "single-select" || targetColumn.Type == "multiple-select" {
+			targetColumn = optionIDColumn(targetColumn)
+		}
+		conditionTable.ColumnsByKey[key] = targetColumn
+		conditionColumns[targetColumn.Name] = targetColumn
 	}
 	conjunction, _ := data["condition_conjunction"].(string)
 	condition, err := formula.FilterToTableCondition(conditionTable, conjunction, conditions, user)
@@ -1502,22 +1509,100 @@ func prepareLinkFormulaFilter(table *bm.Table, column *sqltypes.Column, user *ut
 		return nil, "", nil, err
 	}
 	filter := node.(*ast.SelectStmt).Where
+	// Negative terms are generated as unary minus, which Check rejects for
+	// integer literals and which would hide the literal from float32 binding.
+	filter.Walk(func(node formulaAST.Walkable) bool {
+		if expr, ok := node.(*ast.BinaryOpExpr); ok {
+			expr.R = negateLiteral(expr.R)
+		}
+		return true
+	})
 	key := MakeTableKey(table.Base.ID, table.Name)
 	refs := map[string]*ast.TableNameRef{key: {BaseID: table.Base.ID, ID: table.Id, Name: table.Name}}
-	columns := map[string]sqltypes.Columns{key: table.ColumnsByName}
+	columns := map[string]sqltypes.Columns{key: conditionColumns}
 	if _, _, err := filter.Check(refs, columns, nil); err != nil {
 		return nil, "", nil, err
 	}
 	keys := make([]string, 0)
 	filter.Walk(func(node formulaAST.Walkable) bool {
-		if expr, ok := node.(*ast.ColumnNameExpr); ok {
+		switch expr := node.(type) {
+		case *ast.ColumnNameExpr:
 			// The linked table is child 1 of the independent auto-link JOIN.
 			expr.JoinIndex = 1
 			keys = append(keys, expr.Key)
+		case *ast.BinaryOpExpr:
+			bindLinkFilterLiteral(expr)
 		}
 		return true
 	})
 	return filter, condition, keys, nil
+}
+
+func bindLinkFilterLiteral(expr *ast.BinaryOpExpr) {
+	column, isColumn := expr.L.(*ast.ColumnNameExpr)
+	value, isValue := expr.R.(*ast.ValueExpr)
+	if !isColumn || !isValue {
+		return
+	}
+	switch column.Kind {
+	case sqltypes.KindInt:
+		number, ok := value.V.(float64)
+		if !ok {
+			return
+		}
+		switch number {
+		case -1 << 63:
+			value.K, value.V = sqltypes.KindInt, int64(math.MinInt64)
+		case 1 << 63:
+			// MaxInt64 rounds to 1<<63 as float64, so use a bound above all int64 values.
+			value.V = math.Inf(1)
+		}
+	case sqltypes.KindFloat32:
+		// Compare at column precision unless narrowing would turn the bound into infinity.
+		if number, ok := sqltypes.ToFloat32(value.V); ok && !math.IsInf(float64(number), 0) {
+			value.K, value.V = sqltypes.KindFloat32, number
+		}
+	}
+}
+
+func negateLiteral(expr ast.ExprNode) ast.ExprNode {
+	unary, ok := expr.(*ast.UnaryOpExpr)
+	if !ok || unary.Op != ast.Minus {
+		return expr
+	}
+	value, ok := unary.V.(*ast.ValueExpr)
+	if !ok {
+		return expr
+	}
+	switch number := value.V.(type) {
+	case int64:
+		return &ast.ValueExpr{K: value.K, V: -number}
+	case float64:
+		return &ast.ValueExpr{K: value.K, V: -number}
+	}
+	return expr
+}
+
+// optionIDColumn names every option by its ID. Option names may repeat, while
+// conditions and stored cells identify options by ID, so the generated
+// predicate must not resolve options through their display names.
+func optionIDColumn(column *sqltypes.Column) *sqltypes.Column {
+	idColumn := column.Copy()
+	data, ok := idColumn.Data.(map[string]any)
+	if !ok {
+		data = make(map[string]any)
+		idColumn.Data = data
+	}
+	options, _ := data["options"].([]any)
+	idOptions := make([]any, 0, len(options))
+	for _, option := range options {
+		optionData, _ := option.(map[string]any)
+		id, _ := optionData["id"].(string)
+		idOptions = append(idOptions, map[string]any{"id": id, "name": id})
+	}
+	data["options"] = idOptions
+	idColumn.FillColumnKind(nil)
+	return idColumn
 }
 
 func checkInsertStmt(qc *queryContext, stmt *ast.InsertStmt, params []interface{}, kv bool) error {

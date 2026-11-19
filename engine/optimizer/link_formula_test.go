@@ -2,6 +2,7 @@ package optimizer
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -214,6 +215,9 @@ func linkFilterTable() *bm.Table {
 		{Key: "multi", Name: "Multi", Type: "multiple-select", Data: map[string]any{"options": []any{map[string]any{"id": "a", "name": "Alpha"}, map[string]any{"id": "b", "name": "Beta"}}}},
 		{Key: "unconfigured", Name: "Unconfigured", Type: "single-select"},
 		{Key: "quoted", Name: "Quoted", Type: "single-select", Data: map[string]any{"options": []any{map[string]any{"id": "q", "name": "O'Brien"}}}},
+		{Key: "same", Name: "Same", Type: "single-select", Data: map[string]any{"options": []any{map[string]any{"id": "a", "name": "Same"}, map[string]any{"id": "b", "name": "Same"}}}},
+		{Key: "sameMulti", Name: "SameMulti", Type: "multiple-select", Data: map[string]any{"options": []any{map[string]any{"id": "a", "name": "Same"}, map[string]any{"id": "b", "name": "Same"}}}},
+		{Key: "quotedID", Name: "QuotedID", Type: "single-select", Data: map[string]any{"options": []any{map[string]any{"id": "'a", "name": "Quote"}, map[string]any{"id": "a", "name": "Plain"}}}},
 		{Key: "virtual", Name: "Virtual", Type: "link-formula", Data: map[string]any{"result_type": "float64"}},
 	} {
 		column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
@@ -241,10 +245,32 @@ func TestLinkFormulaFilterCompilation(t *testing.T) {
 		{"contains quote", linkCondition("name", "contains", "O'Brien"), sqltypes.Row{"name": "Hi O'Brien"}, true},
 		{"number", linkCondition("number", "greater", float64(2)), sqltypes.Row{"number": float64(3)}, true},
 		{"integer", linkCondition("integer", "greater", float64(2)), sqltypes.Row{"integer": int64(3)}, true},
+		{"int64 maximum not equal to upper bound", linkCondition("integer", "equal", float64(1<<63)), sqltypes.Row{"integer": int64(math.MaxInt64)}, false},
+		{"int64 maximum less than upper bound", linkCondition("integer", "less", float64(1<<63)), sqltypes.Row{"integer": int64(math.MaxInt64)}, true},
+		{"int64 minimum equal to lower bound", linkCondition("integer", "equal", float64(math.MinInt64)), sqltypes.Row{"integer": int64(math.MinInt64)}, true},
+		{"int64 neighbor not equal to lower bound", linkCondition("integer", "equal", float64(math.MinInt64)), sqltypes.Row{"integer": int64(math.MinInt64 + 1)}, false},
+		{"int64 exact term near upper bound", linkCondition("integer", "equal", float64(1<<63-1024)), sqltypes.Row{"integer": int64(1<<63 - 1024)}, true},
 		{"float32", linkCondition("float", "less", float64(2)), sqltypes.Row{"float": float32(1)}, true},
+		{"float32 decimal", linkCondition("float", "equal", float64(0.1)), sqltypes.Row{"float": float32(0.1)}, true},
+		{"float32 decimal bound", linkCondition("float", "greater", float64(0.1)), sqltypes.Row{"float": float32(0.1)}, false},
+		{"float32 negative decimal", linkCondition("float", "equal", float64(-0.1)), sqltypes.Row{"float": float32(-0.1)}, true},
+		{"negative integer", linkCondition("integer", "greater", float64(-2)), sqltypes.Row{"integer": int64(-1)}, true},
+		{"float32 large", linkCondition("float", "equal", float64(1e20)), sqltypes.Row{"float": float32(1e20)}, true},
+		{"float32 positive infinity not equal to finite term", linkCondition("float", "equal", float64(1e40)), sqltypes.Row{"float": float32(math.Inf(1))}, false},
+		{"float32 negative infinity not equal to finite term", linkCondition("float", "equal", float64(-1e40)), sqltypes.Row{"float": float32(math.Inf(-1))}, false},
+		{"negative large number", linkCondition("number", "less", float64(-1e20)), sqltypes.Row{"number": float64(-2e20)}, true},
 		{"bool", linkCondition("flag", "is", true), sqltypes.Row{"flag": true}, true},
 		{"single select", linkCondition("select", "is", "a"), sqltypes.Row{"select": "a"}, true},
 		{"quoted select", linkCondition("quoted", "is", "q"), sqltypes.Row{"quoted": "q"}, true},
+		{"leading quote text", linkCondition("name", "is", "'a"), sqltypes.Row{"name": "'a"}, true},
+		{"leading quote text other", linkCondition("name", "is", "'a"), sqltypes.Row{"name": "a"}, false},
+		{"quoted option id", linkCondition("quotedID", "is", "'a"), sqltypes.Row{"quotedID": "'a"}, true},
+		{"quoted option id other", linkCondition("quotedID", "is", "'a"), sqltypes.Row{"quotedID": "a"}, false},
+		{"duplicate option", linkCondition("same", "is", "a"), sqltypes.Row{"same": "a"}, true},
+		{"duplicate option other", linkCondition("same", "is", "a"), sqltypes.Row{"same": "b"}, false},
+		{"duplicate option any", linkCondition("same", "is_any_of", []any{"a"}), sqltypes.Row{"same": "b"}, false},
+		{"duplicate multi option", linkCondition("sameMulti", "has_any_of", []any{"a"}), sqltypes.Row{"sameMulti": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindString, Elements: []any{"a"}}}, true},
+		{"duplicate multi option other", linkCondition("sameMulti", "has_any_of", []any{"a"}), sqltypes.Row{"sameMulti": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindString, Elements: []any{"b"}}}, false},
 		{"unconfigured select", linkCondition("unconfigured", "is_empty", nil), sqltypes.Row{}, true},
 		{"multi select", linkCondition("multi", "has_all_of", []any{"a", "b"}), sqltypes.Row{"multi": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindString, Elements: []any{"a", "b"}}}, true},
 		{"null", linkCondition("name", "is_empty", nil), sqltypes.Row{}, true},
@@ -293,6 +319,37 @@ func TestLinkFormulaFilterConjunction(t *testing.T) {
 	}
 }
 
+func linkConditionGroup(conjunction string, filters ...any) map[string]any {
+	return map[string]any{"filter_conjunction": conjunction, "filters": filters}
+}
+
+func TestLinkFormulaFilterGroups(t *testing.T) {
+	column := &sqltypes.Column{Data: map[string]any{"include_condition": true, "condition_conjunction": "And", "conditions": []any{
+		linkConditionGroup("\t And \n", linkCondition("integer", "greater", float64(0)), linkCondition("integer", "less", float64(2))),
+		linkConditionGroup("Or", linkCondition("number", "equal", float64(2)), linkCondition("number", "equal", float64(4))),
+		linkConditionGroup("", linkCondition("name", "is", "pass")),
+	}}}
+	filter, _, _, err := prepareLinkFormulaFilter(linkFilterTable(), column, nil)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		row  sqltypes.Row
+		want bool
+	}{
+		{sqltypes.Row{"integer": int64(1), "number": float64(2), "name": "pass"}, true},
+		{sqltypes.Row{"integer": int64(1), "number": float64(4), "name": "pass"}, true},
+		{sqltypes.Row{"integer": int64(1), "number": float64(3), "name": "pass"}, false},
+		{sqltypes.Row{"integer": int64(0), "number": float64(2), "name": "pass"}, false},
+		{sqltypes.Row{"integer": int64(2), "number": float64(2), "name": "pass"}, false},
+		{sqltypes.Row{"integer": int64(1), "number": float64(2), "name": "fail"}, false},
+	} {
+		row := sqltypes.NewJointRow()
+		row.AddChild(1, tc.row)
+		_, value, err := filter.Eval(row)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, value, "row %v", tc.row)
+	}
+}
+
 func TestLinkFormulaFilterConfiguration(t *testing.T) {
 	for _, data := range []map[string]any{
 		nil,
@@ -312,6 +369,7 @@ func TestLinkFormulaFilterConfiguration(t *testing.T) {
 		{"include_condition": true, "conditions": []any{linkCondition("missing", "is", "a")}},
 		{"include_condition": true, "conditions": []any{linkCondition("name", "unknown", "a")}},
 		{"include_condition": true, "conditions": []any{linkCondition("virtual", "greater", float64(2))}},
+		{"include_condition": true, "conditions": []any{linkConditionGroup("Xor", linkCondition("integer", "greater", float64(0)), linkCondition("name", "is", "a"))}},
 	} {
 		_, _, _, err := prepareLinkFormulaFilter(linkFilterTable(), &sqltypes.Column{Data: data}, nil)
 		require.Error(t, err)
