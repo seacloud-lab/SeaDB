@@ -32,7 +32,7 @@ func TestLinkFormulaCountLinksResolution(t *testing.T) {
 		_, info, err := table.ResolveLinkFormula(column)
 		require.NoError(t, err)
 		require.Equal(t, "countlinks", info.Formula)
-		require.Equal(t, "_pk", info.TargetColumnKey)
+		require.Empty(t, info.TargetColumnKey)
 		require.Equal(t, sqltypes.KindInt, column.Kind)
 		require.Equal(t, "int64", column.DataString("result_type"))
 		require.Equal(t, "int64", column.DataString("array_type"))

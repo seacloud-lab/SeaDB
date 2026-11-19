@@ -68,14 +68,17 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 		return nil, info, err
 	}
 
-	formula := column.DataString("formula")
+	formulaStr := column.DataString("formula")
 	var linkedColumnKey string
-	if formula == "countlinks" || formula == "count_links" {
-		linkedColumnKey = "_pk"
-	} else if formula == "rollup" {
+	switch formulaStr {
+	case "rollup":
 		linkedColumnKey = column.DataString("column_key_in_linked_record")
-	} else {
+	case "lookup":
 		linkedColumnKey = column.DataString("level1_linked_table_column_key")
+	case "countlinks", "count_links":
+		break
+	default:
+		return nil, info, fmt.Errorf("unsupported link formula: %s", formulaStr)
 	}
 
 	otherTable := table
@@ -85,6 +88,21 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 			return nil, info, err
 		}
 	}
+
+	if formulaStr == "countlinks" || formulaStr == "count_links" {
+		info = sqltypes.LinkFormulaInfo{
+			ColumnKey: column.Key,
+			Formula:   "countlinks",
+			Kind:      sqltypes.KindInt,
+			ElmtKind:  sqltypes.KindInt,
+		}
+		column.AutoLinkInfo, column.LinkFormulaInfo = linkInfo, &info
+		column.Kind, column.ElmtKind = info.Kind, info.ElmtKind
+		fillArrayData(column, sqltypes.KindToSeaTableType(info.Kind), nil)
+
+		return linkInfo, info, nil
+	}
+
 	linkedColumn := otherTable.ColumnsByKey[linkedColumnKey]
 	if linkedColumn == nil {
 		return nil, info, fmt.Errorf("link-formula %s: linked column does not exist", column.Name)
@@ -118,7 +136,8 @@ func fillArrayData(column *sqltypes.Column, realType string, realData any) {
 	if data == nil {
 		data = make(map[string]any)
 	}
-	data["array_type"], data["array_data"] = realType, realData
+	data["array_type"] = realType
+	data["array_data"] = realData
 	data["result_type"] = sqltypes.KindToSeaTableType(column.Kind)
 	column.Data = data
 }
@@ -147,12 +166,6 @@ func resolveLinkFormula(linkColumn, linkedColumn *sqltypes.Column) (sqltypes.Lin
 		SummaryMethod:   linkColumn.DataString("summary_method"),
 		TargetColumnKey: linkedColumn.Key,
 		TargetColumn:    linkedColumn,
-	}
-
-	if info.Formula == "countlinks" || info.Formula == "count_links" {
-		info.Formula = "countlinks"
-		info.Kind, info.ElmtKind = sqltypes.KindInt, sqltypes.KindInt
-		return info, nil
 	}
 
 	valid := linkedColumn.CanMatchAutoLink() || linkedColumn.Type == "multiple-select"
