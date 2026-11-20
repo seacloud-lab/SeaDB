@@ -22,18 +22,7 @@ func (base *KVBase) Add(key []byte, num int64) error {
 	}
 	defer wtx.Close()
 
-	val, found, err := wtx.Get(key)
-	if err != nil {
-		return err
-	} else if !found {
-		val = make([]byte, 8)
-	}
-
-	n := int64(binary.LittleEndian.Uint64(val))
-	n += num
-	binary.LittleEndian.PutUint64(val, uint64(n))
-	wtx.Set(key, val)
-
+	wtx.Add(key, num)
 	return wtx.Commit()
 }
 

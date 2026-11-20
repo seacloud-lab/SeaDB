@@ -190,12 +190,8 @@ func Verify(ctx context.Context, token, baseID string, supportJWT bool) (*utils.
 
 	userInfo.IsDBAdmin = isDBAdmin
 	userInfo.Roles = roles
-	if isDBAdmin {
-		return userInfo, nil
-	}
 	if baseID != "" {
-		err := checkBaseAccess(ctx, baseID, userInfo)
-		if err != nil {
+		if err := CheckBaseAccess(ctx, baseID, userInfo); err != nil {
 			return nil, err
 		}
 	}
@@ -276,7 +272,11 @@ func checkRoles(roles []string) (bool, error) {
 	return isDBAdmin, nil
 }
 
-func checkBaseAccess(ctx context.Context, baseID string, userInfo *utils.UserInfo) error {
+// CheckBaseAccess checks whether an authenticated user can access the given base.
+func CheckBaseAccess(ctx context.Context, baseID string, userInfo *utils.UserInfo) error {
+	if option.Testing.DisableAuthorization || userInfo.IsDBAdmin {
+		return nil
+	}
 	owner, err := getBaseOwner(ctx, baseID)
 	if err != nil {
 		return err

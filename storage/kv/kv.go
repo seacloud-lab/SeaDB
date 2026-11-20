@@ -11,6 +11,7 @@ import (
 
 var (
 	ErrBaseNotFound = driver.ErrBaseNotFound
+	ErrTxnTooLarge  = driver.ErrTxnTooLarge
 
 	backend driver.Driver
 )
@@ -69,6 +70,10 @@ func List() ([]string, error) {
 
 func IsTxConflict(err error) bool {
 	return backend.IsTxConflict(err)
+}
+
+func IsTxTimeout(err error) bool {
+	return backend.IsTxTimeout(err)
 }
 
 func Backup(name string) error {

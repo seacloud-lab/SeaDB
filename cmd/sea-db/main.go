@@ -17,6 +17,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
+	"github.com/seafileltd/sea-db/storage/sqltxn"
 	"github.com/seafileltd/sea-db/utils"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -123,6 +124,7 @@ func start() error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize basemanager: %v", err)
 	}
+	sqltxn.Init()
 
 	err = metabase.Init()
 	if err != nil {
@@ -161,6 +163,7 @@ func stop() {
 	execute.Shutdown()
 
 	metabase.Shutdown()
+	sqltxn.Shutdown()
 	// basemanager.Shutdown and kv.Shutdown must be the last to be called.
 	basemanager.Shutdown()
 	kv.Shutdown()

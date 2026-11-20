@@ -27,6 +27,14 @@ func (d *Driver) IsTxConflict(err error) bool {
 	return false
 }
 
+func (d *Driver) IsTxTimeout(err error) bool {
+	var e fdb.Error
+	if errors.As(err, &e) {
+		return e.Code == 1031 || e.Code == 1007
+	}
+	return false
+}
+
 func (d *Driver) Backup(string) error {
 	return fmt.Errorf("backup not implemented")
 }

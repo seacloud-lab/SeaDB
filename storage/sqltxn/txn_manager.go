@@ -14,7 +14,12 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-var ErrTxnNotFound = errors.New("the transaction not found, it may have expired")
+var (
+	ErrTxnNotFound         = errors.New("the transaction not found, it may have expired")
+	ErrTxnPermissionDenied = errors.New("permission denied")
+	ErrTxnBusy             = errors.New("transaction is busy")
+	ErrTxnNotSupported     = errors.New("transactions require the FoundationDB storage backend")
+)
 
 var manager *txnManager
 
@@ -39,7 +44,9 @@ func Init() {
 func Shutdown() {
 	manager.closer.SignalAndWait()
 	for _, txn := range manager.txnPool {
-		txn.txn.Close()
+		txn.execLock.Lock()
+		txn.discard()
+		txn.execLock.Unlock()
 	}
 }
 
@@ -47,9 +54,29 @@ type TxnWrap struct {
 	id        string
 	txn       kv.Txn
 	aTime     time.Time
+	userName  string
 	tableName map[string]struct{} // record updated tables for updating metadata
 	kvBase    *basemanager.Base
+	release   func()
 	lock      sync.RWMutex // sync for read/write txn info like aTime and tableName
+	// execLock serializes use of this transaction. Removal, done, close, and
+	// base release happen only while it is held.
+	execLock sync.Mutex
+	done     bool
+}
+
+// discard closes the transaction and releases its base. The caller must hold execLock.
+func (t *TxnWrap) discard() {
+	t.done = true
+	t.txn.Close()
+	t.release()
+}
+
+func (t *TxnWrap) checkUser(userName string, isJWT bool) error {
+	if isJWT || userName != t.userName {
+		return ErrTxnPermissionDenied
+	}
+	return nil
 }
 
 func (t *TxnWrap) SetTable(tableName string) {
@@ -69,13 +96,17 @@ func (t *TxnWrap) GetBase() *basemanager.Base {
 	return t.kvBase
 }
 
-func BeginTxn(base *basemanager.Base) (string, error) {
+func BeginTxn(base *basemanager.Base, userName string) (string, error) {
+	if option.Storage.Backend != "fdb" {
+		return "", ErrTxnNotSupported
+	}
+
 	id, err := uuid.NewUUID()
 	if err != nil {
 		return "", err
 	}
 
-	txn, err := base.NewWriteTx()
+	txn, err := base.NewExplicitWriteTx()
 	if err != nil {
 		return "", err
 	}
@@ -85,27 +116,38 @@ func BeginTxn(base *basemanager.Base) (string, error) {
 
 	strId := id.String()
 	manager.txnPool[strId] = &TxnWrap{
-		id:     strId,
-		aTime:  time.Now(),
-		txn:    txn,
-		kvBase: base,
+		id:       strId,
+		aTime:    time.Now(),
+		userName: userName,
+		txn:      txn,
+		kvBase:   base,
+		release:  base.Close,
 	}
 
 	return strId, nil
 }
 
-func Commit(txnId string) (map[string]struct{}, error) {
-	var txnWrap *TxnWrap
-	var ok bool
+func Commit(txnId, userName string, isJWT bool) (map[string]struct{}, error) {
 	manager.lock.Lock()
-	if txnWrap, ok = manager.txnPool[txnId]; ok {
-		delete(manager.txnPool, txnId)
-		manager.lock.Unlock()
-	} else {
+	txnWrap, ok := manager.txnPool[txnId]
+	if !ok {
 		manager.lock.Unlock()
 		return nil, ErrTxnNotFound
 	}
-	defer txnWrap.txn.Close()
+	if err := txnWrap.checkUser(userName, isJWT); err != nil {
+		manager.lock.Unlock()
+		return nil, err
+	}
+	if !txnWrap.execLock.TryLock() {
+		manager.lock.Unlock()
+		return nil, ErrTxnBusy
+	}
+	delete(manager.txnPool, txnId)
+	manager.lock.Unlock()
+	defer func() {
+		txnWrap.discard()
+		txnWrap.execLock.Unlock()
+	}()
 
 	// lock for txnWrap.tableName memory visible
 	txnWrap.lock.RLock()
@@ -116,27 +158,78 @@ func Commit(txnId string) (map[string]struct{}, error) {
 	return txnWrap.tableName, txnWrap.txn.Commit()
 }
 
-func Rollback(txnId string) {
+func Rollback(txnId, userName string, isJWT bool) error {
 	manager.lock.Lock()
-	if txnWrap, ok := manager.txnPool[txnId]; ok {
-		delete(manager.txnPool, txnId)
+	txnWrap, ok := manager.txnPool[txnId]
+	if !ok {
 		manager.lock.Unlock()
-		txnWrap.txn.Close()
-	} else {
-		manager.lock.Unlock()
+		return ErrTxnNotFound
 	}
+	if err := txnWrap.checkUser(userName, isJWT); err != nil {
+		manager.lock.Unlock()
+		return err
+	}
+	manager.lock.Unlock()
+
+	txnWrap.execLock.Lock()
+	if txnWrap.done {
+		txnWrap.execLock.Unlock()
+		return ErrTxnNotFound
+	}
+	manager.lock.Lock()
+	delete(manager.txnPool, txnWrap.id)
+	manager.lock.Unlock()
+	txnWrap.discard()
+	txnWrap.execLock.Unlock()
+	return nil
 }
 
-func GetTxn(txnId string) (*TxnWrap, error) {
+func StartExec(txnId, userName string, isJWT bool) (*TxnWrap, error) {
+	manager.lock.RLock()
+	txn, ok := manager.txnPool[txnId]
+	if !ok {
+		manager.lock.RUnlock()
+		return nil, ErrTxnNotFound
+	}
+	if err := txn.checkUser(userName, isJWT); err != nil {
+		manager.lock.RUnlock()
+		return nil, err
+	}
+	if !txn.execLock.TryLock() {
+		manager.lock.RUnlock()
+		return nil, ErrTxnBusy
+	}
+	manager.lock.RUnlock()
+	txn.lock.Lock()
+	txn.aTime = time.Now()
+	txn.lock.Unlock()
+	return txn, nil
+}
+
+func (t *TxnWrap) FinishExec(err error) {
+	if err == nil {
+		t.execLock.Unlock()
+		return
+	}
+	manager.lock.Lock()
+	delete(manager.txnPool, t.id)
+	manager.lock.Unlock()
+	t.discard()
+	t.execLock.Unlock()
+}
+
+// GetTxnBaseID looks up the base for authorization without refreshing the transaction.
+func GetTxnBaseID(txnId, userName string, isJWT bool) (string, error) {
 	manager.lock.RLock()
 	defer manager.lock.RUnlock()
-	if txn, ok := manager.txnPool[txnId]; ok {
-		txn.lock.Lock()
-		txn.aTime = time.Now()
-		txn.lock.Unlock()
-		return txn, nil
+	txn, ok := manager.txnPool[txnId]
+	if !ok {
+		return "", ErrTxnNotFound
 	}
-	return nil, ErrTxnNotFound
+	if err := txn.checkUser(userName, isJWT); err != nil {
+		return "", err
+	}
+	return txn.kvBase.ID, nil
 }
 
 func (m *txnManager) cleanTxn() {
@@ -175,8 +268,24 @@ func (m *txnManager) execClean() {
 	m.lock.Lock()
 	defer m.lock.Unlock()
 	for _, txn := range removeList {
-		txn.txn.Close()
-		log.Infof("clean expired transaction: %s, baseId: %s", txn.id, txn.kvBase.ID)
+		if !txn.execLock.TryLock() {
+			continue
+		}
+		if txn.done {
+			txn.execLock.Unlock()
+			continue
+		}
+		// StartExec can refresh aTime after this transaction was selected.
+		txn.lock.RLock()
+		fresh := now.Sub(txn.aTime) <= m.timeout
+		txn.lock.RUnlock()
+		if fresh {
+			txn.execLock.Unlock()
+			continue
+		}
 		delete(m.txnPool, txn.id)
+		txn.discard()
+		log.Infof("clean expired transaction: %s, baseId: %s", txn.id, txn.kvBase.ID)
+		txn.execLock.Unlock()
 	}
 }

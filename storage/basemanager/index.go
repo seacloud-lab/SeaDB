@@ -841,7 +841,7 @@ func (index *Index) ScanPrimaryKey(meta *sqltypes.KVRowMeta, startValues []any, 
 			}
 		}
 
-		chunkItersByKey, err := table.CreateChunkIters(meta.ChunkedColumnIndex, startPK, reverse)
+		chunkItersByKey, err := table.CreateChunkIters(meta.ChunkedColumnIndex, startPK, reverse, tx)
 		if err != nil {
 			return fmt.Errorf("failed to scan column chunks: %w", err)
 		}

@@ -835,15 +835,31 @@ func (table *Table) initializeColumns() error {
 	return nil
 }
 
-func (table *Table) updateRowCount(rowCount int) {
+func (table *Table) rowCountKey() []byte {
 	key := new(bytes.Buffer)
 	key.WriteByte(rowCountKeyFlag)
 	key.WriteString(table.Id)
 	key.WriteString("row_count")
+	return key.Bytes()
+}
 
-	table.updateRowCountWithKey(key.Bytes(), rowCount)
+func (table *Table) addTxnRowCount(wtx kv.WTX, delta int64) {
+	if delta == 0 {
+		return
+	}
+	wtx.Add(table.rowCountKey(), delta)
+	if tx, ok := wtx.(*explicitWTX); ok {
+		if tx.rowCountTables == nil {
+			tx.rowCountTables = make(map[string]*Table)
+		}
+		tx.rowCountTables[table.Id] = table
+	}
+}
 
-	if err := table.checkAndUpdateStatistics(); err != nil {
+func (table *Table) updateRowCount(rowCount int) {
+	table.updateRowCountWithKey(table.rowCountKey(), rowCount)
+
+	if err := table.checkAndUpdateStatistics(false); err != nil {
 		log.Errorf("failed to check and update statistics for base %s table %s: %v", table.Base.ID, table.Id, err)
 	}
 }
@@ -852,10 +868,15 @@ func (table *Table) updateRowCountWithKey(key []byte, rowCount int) {
 	table.Base.kv.Add(key, int64(rowCount))
 }
 
-func (table *Table) checkAndUpdateStatistics() error {
+func (table *Table) checkAndUpdateStatistics(repairNegativeRowCount bool) error {
 	currentRows, err := table.RowCount()
 	if err != nil {
 		return err
+	}
+	if repairNegativeRowCount && currentRows < 0 {
+		task := &UpdateRowCountTask{BaseId: table.Base.ID, TableId: table.Id}
+		go func() { RecalculateRowCountChannel <- task }()
+		return nil
 	}
 	stats, _ := table.GetColumnStats("_pk")
 
@@ -878,12 +899,7 @@ func (table *Table) checkAndUpdateStatistics() error {
 }
 
 func (table *Table) RowCount() (int64, error) {
-	key := new(bytes.Buffer)
-	key.WriteByte(rowCountKeyFlag)
-	key.WriteString(table.Id)
-	key.WriteString("row_count")
-
-	value, found, err := table.Base.kv.Get(key.Bytes())
+	value, found, err := table.Base.kv.Get(table.rowCountKey())
 	if err != nil {
 		return 0, err
 	} else if !found {
@@ -967,7 +983,7 @@ func (table *Table) ReadRow(key uint64, meta *sqltypes.KVRowMeta, tx kv.Txn) (*s
 		return nil, false, nil
 	}
 	row := sqltypes.NewKVRow(key, value, meta)
-	err = table.ReadRowsChunks([]*sqltypes.KVRow{row}, meta.ChunkedColumnIndex)
+	err = table.ReadRowsChunks([]*sqltypes.KVRow{row}, meta.ChunkedColumnIndex, tx)
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to get chunks: %w", err)
 	}
@@ -1007,7 +1023,7 @@ func (table *Table) ReadRows(pkeys []uint64, meta *sqltypes.KVRowMeta, tx kv.Txn
 		rows = append(rows, row)
 	}
 
-	err = table.ReadRowsChunks(rows, meta.ChunkedColumnIndex)
+	err = table.ReadRowsChunks(rows, meta.ChunkedColumnIndex, tx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get chunks: %w", err)
 	}
@@ -1020,7 +1036,7 @@ func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx kv.Txn) utils.Iter[*
 		valueDesc := table.rowSchema.Messages().ByName("Value")
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
 
-		chunkIters, err := table.CreateChunkIters(meta.ChunkedColumnIndex, 0, false)
+		chunkIters, err := table.CreateChunkIters(meta.ChunkedColumnIndex, 0, false, tx)
 		if err != nil {
 			return fmt.Errorf("failed to scan column chunks: %w", err)
 		}
@@ -1218,6 +1234,10 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx kv
 
 	var count int
 	defer func() {
+		if wtx != nil {
+			table.addTxnRowCount(wtx, int64(count))
+			return
+		}
 		table.updateRowCount(count)
 	}()
 
@@ -1536,6 +1556,10 @@ func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WT
 
 	var count int
 	defer func() {
+		if wtx != nil {
+			table.addTxnRowCount(wtx, -int64(count))
+			return
+		}
 		tableCount, err := table.RowCount()
 		if err != nil {
 			log.Errorf("failed to get base %s table %s row count: %v", table.Base.ID, table.Id, err)
@@ -1667,6 +1691,10 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx k
 
 	var count int
 	defer func() {
+		if wtx != nil {
+			table.addTxnRowCount(wtx, int64(count))
+			return
+		}
 		table.updateRowCount(count)
 	}()
 

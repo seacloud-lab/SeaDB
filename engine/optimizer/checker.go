@@ -78,6 +78,9 @@ type queryContext struct {
 
 	planCacheItem PlanCacheItem
 
+	// skipCountShortcut prevents planning or reusing a committed row-count shortcut.
+	skipCountShortcut bool
+
 	// autoLinks maps MakeTableKey(baseID, tableName) to the distinct JOIN
 	// tasks needed by that source table. Each task merges its referenced auto-link
 	// output and link-formula columns; aliases of the same table share this entry.
@@ -1636,8 +1639,8 @@ func fillParamsInDeleteStmt(stmt *ast.DeleteStmt, params []interface{}) error {
 }
 
 func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any, flags Flags) error {
-	// Multi-statement queries are not cached.
-	if stmt.Hash == "" {
+	// Multi-statement queries are not cached, and the count shortcut embeds committed data.
+	if stmt.Hash == "" || qc.skipCountShortcut {
 		return nil
 	}
 

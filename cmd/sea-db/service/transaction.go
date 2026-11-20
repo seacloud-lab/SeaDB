@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/bytedance/sonic"
+	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/storage/sqltxn"
@@ -41,8 +43,15 @@ func beginTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	id, err := sqltxn.BeginTxn(kvBase)
+	id, err := sqltxn.BeginTxn(kvBase, user.UserName)
 	if err != nil {
+		kvBase.Close()
+		if errors.Is(err, sqltxn.ErrTxnNotSupported) {
+			return &appError{
+				Message: err.Error(),
+				Code:    http.StatusBadRequest,
+			}
+		}
 		return &appError{
 			Message: "internal server error",
 			Error:   fmt.Errorf("failed to begin transaction for base %s, err: %w", uuid, err),
@@ -52,6 +61,36 @@ func beginTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	data, _ := sonic.Marshal(beginTxnResponse{TxnId: id})
 	_, _ = rsp.Write(data)
 	return nil
+}
+
+// txnAppError maps transaction state and storage errors, returning fallback for other errors.
+func txnAppError(err error, fallback *appError) *appError {
+	switch {
+	case errors.Is(err, sqltxn.ErrTxnNotFound):
+		return &appError{Error: err, Message: err.Error(), Code: http.StatusBadRequest}
+	case errors.Is(err, sqltxn.ErrTxnPermissionDenied):
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
+	case errors.Is(err, sqltxn.ErrTxnBusy):
+		return &appError{Message: "transaction is busy", Code: http.StatusConflict}
+	case kv.IsTxConflict(err):
+		return &appError{Error: err, Message: "conflict with another transaction", Code: http.StatusConflict}
+	case errors.Is(err, kv.ErrTxnTooLarge):
+		return &appError{Error: err, Message: "transaction too large", Code: http.StatusBadRequest}
+	case kv.IsTxTimeout(err):
+		return &appError{Error: err, Message: "transaction timed out", Code: http.StatusBadRequest}
+	}
+	return fallback
+}
+
+func authorizeTxnBase(ctx context.Context, txnId string, user *utils.UserInfo) (string, *appError) {
+	baseID, err := sqltxn.GetTxnBaseID(txnId, user.UserName, user.IsJWTAuth)
+	if err != nil {
+		return "", txnAppError(err, &appError{Message: err.Error(), Code: http.StatusBadRequest})
+	}
+	if err := auth.CheckBaseAccess(ctx, baseID, user); err != nil {
+		return "", &appError{Message: "permission denied", Code: http.StatusForbidden}
+	}
+	return baseID, nil
 }
 
 func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
@@ -65,12 +104,10 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Message: "invalid txn-id",
 		}
 	}
-	wrpTx, err := sqltxn.GetTxn(txnId)
-	if err != nil {
-		return &appError{Message: err.Error(), Code: http.StatusBadRequest}
+	uuid, authErr := authorizeTxnBase(r.Context(), txnId, user)
+	if authErr != nil {
+		return authErr
 	}
-	kvBase := wrpTx.GetBase()
-	uuid := kvBase.ID
 	info := "SQL:"
 	defer func() { logAccessInfo(start, r, user, uuid, info, requestStatus) }()
 
@@ -112,11 +149,19 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	req.Node = node
 
-	tx := wrpTx.GetTxn()
-	bases := optimizer.NewBases()
-	bases.KV[uuid] = kvBase
-	meta, data, err := RunQuery(r.Context(), bases, "", user.UserName, &req, false, tx)
+	wrpTx, err := sqltxn.StartExec(txnId, user.UserName, user.IsJWTAuth)
 	if err != nil {
+		return txnAppError(err, &appError{Message: err.Error(), Code: http.StatusBadRequest})
+	}
+	meta, data, err := func() (_ *sqltypes.OutputMetadata, _ []byte, execErr error) {
+		defer func() { wrpTx.FinishExec(execErr) }()
+
+		bases := optimizer.NewBases()
+		bases.KV[uuid] = wrpTx.GetBase()
+		return RunQuery(r.Context(), bases, "", user.UserName, &req, false, wrpTx.GetTxn())
+	}()
+	if err != nil {
+		var appErr *appError
 		switch {
 		case
 			errors.Is(err, ErrInsertPermissionDenied),
@@ -125,7 +170,7 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			errors.Is(err, ErrInsertBaseNotExist),
 			errors.Is(err, optimizer.ErrCheckFailure):
 
-			return &appError{
+			appErr = &appError{
 				Message: err.Error(),
 				Code:    http.StatusBadRequest,
 			}
@@ -136,30 +181,33 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			if errors.As(err, &e) {
 				log.Infof("failed to run query %q in base %s by user %s: %v\n%s", req.Sql, uuid, user.UserName, err, e.Explain)
 			}
-			return &appError{
+			appErr = &appError{
 				Message: "execution cost exceeded",
 				Code:    http.StatusBadRequest,
 			}
 
-		case kv.IsTxConflict(err):
-			return &appError{
-				Message: "please retry",
-				Code:    http.StatusBadRequest,
-			}
 		case errors.Is(err, context.Canceled):
 			requestStatus = RequestStatusCanceled
-			return &appError{
+			appErr = &appError{
 				Message: err.Error(),
 				Code:    http.StatusBadRequest,
 			}
+		case errors.Is(err, context.DeadlineExceeded):
+			requestStatus = RequestStatusTimeout
+			appErr = &appError{
+				Message: err.Error(),
+				Code:    http.StatusRequestTimeout,
+			}
 		default:
-			return &appError{
+			appErr = txnAppError(err, &appError{
 				Error:   fmt.Errorf("failed to exec transaction base: %s, err: %w", uuid, err),
 				Message: "internal server error",
 				Code:    http.StatusInternalServerError,
-			}
+			})
 
 		}
+		appErr.Message += ", transaction rolled back"
+		return appErr
 	}
 	writeResponse(rsp, true, meta, data)
 	requestStatus = RequestStatusSuccess
@@ -167,6 +215,7 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 func commitTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	txnId := mux.Vars(r)["txn-id"]
 	if txnId == "" {
 		return &appError{
@@ -174,38 +223,24 @@ func commitTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Message: "invalid txn-id",
 		}
 	}
-	wrpTx, err := sqltxn.GetTxn(txnId)
-	if err != nil {
-		return &appError{Message: err.Error(), Code: http.StatusBadRequest}
+	uuid, authErr := authorizeTxnBase(r.Context(), txnId, user)
+	if authErr != nil {
+		return authErr
 	}
-	uuid := wrpTx.GetBase().ID
 
-	_, err = sqltxn.Commit(txnId)
+	_, err := sqltxn.Commit(txnId, user.UserName, user.IsJWTAuth)
 	if err != nil {
-		if errors.Is(err, sqltxn.ErrTxnNotFound) {
-			return &appError{
-				Error:   err,
-				Message: err.Error(),
-				Code:    http.StatusBadRequest,
-			}
-		}
-		if kv.IsTxConflict(err) {
-			return &appError{
-				Error:   err,
-				Message: "please retry",
-				Code:    http.StatusBadRequest,
-			}
-		}
-		return &appError{
+		return txnAppError(err, &appError{
 			Error:   fmt.Errorf("failed to commit transaction base: %s, err: %w", uuid, err),
 			Message: "internal server error",
 			Code:    http.StatusInternalServerError,
-		}
+		})
 	}
 	return nil
 }
 
 func rollBackTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
 	txnId := mux.Vars(r)["txn-id"]
 	if txnId == "" {
 		return &appError{
@@ -213,6 +248,8 @@ func rollBackTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			Message: "invalid txn-id",
 		}
 	}
-	sqltxn.Rollback(txnId)
+	if err := sqltxn.Rollback(txnId, user.UserName, user.IsJWTAuth); err != nil {
+		return txnAppError(err, &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError})
+	}
 	return nil
 }

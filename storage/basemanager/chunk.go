@@ -299,6 +299,7 @@ func makeChunkKey(tableID string, chunk *Chunk) []byte {
 // ChunkIter is a pull-style iterator used to scan chunked values from FoundationDB.
 type ChunkIter struct {
 	tx   kv.Txn
+	scan utils.Iter2[[]byte, []byte]
 	next func() ([]byte, []byte, bool)
 	stop func()
 
@@ -317,10 +318,16 @@ type ChunkItem struct {
 	Value  []byte
 }
 
-func (table *Table) newChunkIter(columnKey string, startPK uint64, reverse bool) (*ChunkIter, error) {
-	tx, err := table.Base.NewReadTx()
-	if err != nil {
-		return nil, err
+func (table *Table) newChunkIter(columnKey string, startPK uint64, reverse bool, tx kv.Txn) (*ChunkIter, error) {
+	// ChunkIter owns and closes only a tx it created.
+	var owned kv.Txn
+	if tx == nil {
+		var err error
+		tx, err = table.Base.NewReadTx()
+		if err != nil {
+			return nil, err
+		}
+		owned = tx
 	}
 
 	key := new(bytes.Buffer)
@@ -344,7 +351,8 @@ func (table *Table) newChunkIter(columnKey string, startPK uint64, reverse bool)
 	next, stop := iter.Pull2(scan.Range())
 
 	return &ChunkIter{
-		tx:        tx,
+		tx:        owned,
+		scan:      scan,
 		next:      next,
 		stop:      stop,
 		columnKey: columnKey,
@@ -371,6 +379,7 @@ func (it *ChunkIter) Next() {
 		key, val, ok := it.next()
 		if !ok {
 			// No more data from the iterator, handle last item and return.
+			it.err = it.scan.Error()
 			if item != nil {
 				item.Value = mergeChunks(item.Chunks, item.Size)
 				item.Chunks = nil
@@ -428,13 +437,16 @@ func (it *ChunkIter) Close() {
 	}
 }
 
-func (table *Table) CreateChunkIters(chunkedColumnIndex map[string]int, startPK uint64, reverse bool) ([]*ChunkIter, error) {
+func (table *Table) CreateChunkIters(chunkedColumnIndex map[string]int, startPK uint64, reverse bool, tx kv.Txn) ([]*ChunkIter, error) {
 	if len(chunkedColumnIndex) == 0 {
 		return nil, nil
 	}
+	if _, ok := tx.(*explicitWTX); !ok {
+		tx = nil
+	}
 	var chunkIters []*ChunkIter
 	for key := range chunkedColumnIndex {
-		iter, err := table.newChunkIter(key, startPK, reverse)
+		iter, err := table.newChunkIter(key, startPK, reverse, tx)
 		if err != nil {
 			for _, chunkIter := range chunkIters {
 				chunkIter.Close()
@@ -446,6 +458,12 @@ func (table *Table) CreateChunkIters(chunkedColumnIndex map[string]int, startPK 
 
 	for _, chunkIter := range chunkIters {
 		chunkIter.Next()
+		if err := chunkIter.Error(); err != nil {
+			for _, opened := range chunkIters {
+				opened.Close()
+			}
+			return nil, err
+		}
 	}
 
 	return chunkIters, nil
@@ -467,6 +485,9 @@ func (table *Table) ScanRowsColumnChunks(desc protoreflect.MessageDescriptor, ro
 
 func (table *Table) LoadRowColumnChunks(desc protoreflect.MessageDescriptor, row *sqltypes.KVRow, chunkIters []*ChunkIter) error {
 	for _, iter := range chunkIters {
+		if err := iter.Error(); err != nil {
+			return err
+		}
 		item := iter.Item()
 		if item == nil {
 			continue
@@ -482,6 +503,9 @@ func (table *Table) LoadRowColumnChunks(desc protoreflect.MessageDescriptor, row
 
 		for item != nil && needAdvance(item.Id, pk) {
 			iter.Next()
+			if err := iter.Error(); err != nil {
+				return err
+			}
 			item = iter.Item()
 		}
 
@@ -495,6 +519,9 @@ func (table *Table) LoadRowColumnChunks(desc protoreflect.MessageDescriptor, row
 			}
 
 			iter.Next()
+			if err := iter.Error(); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -515,18 +542,32 @@ func decodeChunks(desc protoreflect.MessageDescriptor, data []byte) (any, error)
 	return v, nil
 }
 
-func (table *Table) ReadRowsChunks(rows []*sqltypes.KVRow, chunkedColumnIndex map[string]int) error {
+func (table *Table) ReadRowsChunks(rows []*sqltypes.KVRow, chunkedColumnIndex map[string]int, tx kv.Txn) error {
 	if len(chunkedColumnIndex) == 0 {
 		return nil
 	}
 
 	desc := table.rowSchema.Messages().ByName("Value")
+	// Only explicit transactions need to see chunks written by earlier statements.
+	if explicit, ok := tx.(*explicitWTX); ok {
+		for columnKey := range chunkedColumnIndex {
+			if err := table.readRowsColumnChunks(desc, columnKey, rows, explicit); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, len(chunkedColumnIndex))
 	for columnKey := range chunkedColumnIndex {
 		wg.Add(1)
-		go table.ReadRowsColumnChunks(&wg, desc, columnKey, rows, errCh)
+		go func() {
+			defer wg.Done()
+			if err := table.readRowsColumnChunks(desc, columnKey, rows, nil); err != nil {
+				errCh <- err
+			}
+		}()
 	}
 	wg.Wait()
 
@@ -539,9 +580,7 @@ func (table *Table) ReadRowsChunks(rows []*sqltypes.KVRow, chunkedColumnIndex ma
 	return nil
 }
 
-func (table *Table) ReadRowsColumnChunks(wg *sync.WaitGroup, desc protoreflect.MessageDescriptor, columnKey string, rows []*sqltypes.KVRow, errCh chan error) {
-	defer wg.Done()
-
+func (table *Table) readRowsColumnChunks(desc protoreflect.MessageDescriptor, columnKey string, rows []*sqltypes.KVRow, tx kv.Txn) error {
 	prefixKeys := make([][]byte, 0, len(rows))
 	rowIndexes := make([]int, 0, len(rows))
 
@@ -554,29 +593,30 @@ func (table *Table) ReadRowsColumnChunks(wg *sync.WaitGroup, desc protoreflect.M
 		rowIndexes = append(rowIndexes, i)
 	}
 
-	tx, err := table.Base.NewReadTx()
-	if err != nil {
-		errCh <- err
-		return
+	if tx == nil {
+		var err error
+		tx, err = table.Base.NewReadTx()
+		if err != nil {
+			return err
+		}
+		defer tx.Close()
 	}
-	defer tx.Close()
 
 	valsList, err := tx.GetPrefixValues(prefixKeys)
 	if err != nil {
-		errCh <- err
-		return
+		return err
 	}
 
 	for i, vals := range valsList {
 		value, err := readChunks(desc, vals)
 		if err != nil {
-			errCh <- err
-			return
+			return err
 		}
 		if value != nil {
 			rows[rowIndexes[i]].SetChunkValue(columnKey, value)
 		}
 	}
+	return nil
 }
 
 func readChunks(desc protoreflect.MessageDescriptor, vals [][]byte) (any, error) {
