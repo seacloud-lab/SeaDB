@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"maps"
+	"math"
 	"math/big"
 	"slices"
 	"sync/atomic"
@@ -371,52 +373,41 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 		dmlLog.Unlock()
 	}()
 
+	// Recorded ops are not replayed: their order may differ from commit order,
+	// the build scan may already include them, and ops from failed commits may
+	// hold stale values. Remove the entries of both the recorded values and the
+	// current rows, then reindex the current rows.
 	bw := table.NewBatchWriterWithUniqueIndex(nil)
-
-	// Since the write lock of DMLLog has been acquired, there are no DML operations in progress at this moment,
-	// and all accesses to ops are valid.
+	touched := make(map[uint64]struct{})
 	for _, op := range task.ops.items {
-		switch op.OpType {
-		case opTypeInsert:
-			for _, item := range op.Items {
-				bw.insertIndex(index, item)
-				select {
-				case <-ctx.Done():
-					return context.Canceled
-				default:
-				}
+		for _, pk := range op.RowPKs {
+			if _, ok := touched[pk]; ok {
+				continue
 			}
-		case opTypeDelete:
-			for _, item := range op.Items {
-				bw.deleteIndex(index, item)
-				select {
-				case <-ctx.Done():
-					return context.Canceled
-				default:
-				}
+			touched[pk] = struct{}{}
+			if pk < 1<<53 {
+				continue
 			}
-		case opTypeUpdate:
-			for i, item := range op.Items {
+			// Deleting an index entry can remove another row's entry
+			// if they share the same rounded primary key suffix.
+			roundedPK := float64(pk)
+			for candidate := pk; candidate > 0 && float64(candidate-1) == roundedPK; candidate-- {
+				touched[candidate-1] = struct{}{}
+			}
+			for candidate := pk; candidate < math.MaxUint64 && float64(candidate+1) == roundedPK; candidate++ {
+				touched[candidate+1] = struct{}{}
+			}
+		}
+		for _, items := range [][]sqltypes.SQLRow{op.Items, op.NewItems} {
+			for _, item := range items {
 				if item == nil {
 					continue
 				}
-				newItem := op.NewItems[i]
 				bw.deleteIndex(index, item)
-				bw.insertIndex(index, newItem)
 				select {
 				case <-ctx.Done():
 					return context.Canceled
 				default:
-				}
-			}
-		case opTypeReplace:
-			for i, item := range op.Items {
-				newItem := op.NewItems[i]
-				if item == nil {
-					bw.insertIndex(index, newItem)
-				} else {
-					bw.deleteIndex(index, item)
-					bw.insertIndex(index, newItem)
 				}
 			}
 		}
@@ -426,6 +417,46 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 		}
 	}
 
+	rowMeta := table.NewKVRowMeta(nil, BuildChunkedColumnIndex(index.columns))
+	var currentRows []*sqltypes.KVRow
+	for chunk := range slices.Chunk(slices.Sorted(maps.Keys(touched)), vectorizedFetchRows) {
+		rows, err := table.ReadRows(chunk, rowMeta, nil)
+		if err != nil {
+			return fmt.Errorf("failed to read rows: %w", err)
+		}
+		for _, row := range rows {
+			if row == nil {
+				continue
+			}
+			currentRows = append(currentRows, row)
+			bw.deleteIndex(index, row)
+			select {
+			case <-ctx.Done():
+				return context.Canceled
+			default:
+			}
+		}
+		err = bw.Error()
+		if err != nil {
+			return fmt.Errorf("failed to write index: %w", err)
+		}
+	}
+	if err := bw.Flush(); err != nil {
+		return fmt.Errorf("failed to commit WriteTx: %w", err)
+	}
+
+	bw = table.NewBatchWriterWithUniqueIndex(nil)
+	for _, row := range currentRows {
+		bw.insertIndex(index, row)
+		if err := bw.Error(); err != nil {
+			return fmt.Errorf("failed to write index: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return context.Canceled
+		default:
+		}
+	}
 	if err := bw.Flush(); err != nil {
 		return fmt.Errorf("failed to commit WriteTx: %w", err)
 	}

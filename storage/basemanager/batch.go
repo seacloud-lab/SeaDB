@@ -186,6 +186,7 @@ func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx kv.WTX) error {
 	}
 
 	items := make([]sqltypes.SQLRow, 0, len(bw.insertRowOps))
+	rowPKs := make([]uint64, 0, len(bw.insertRowOps))
 	for _, op := range bw.insertRowOps {
 		item, err := bw.table.insertRow(op.pk, op.row, wtx)
 		if err != nil {
@@ -193,11 +194,12 @@ func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx kv.WTX) error {
 			return err
 		}
 		items = append(items, item)
+		rowPKs = append(rowPKs, op.pk)
 		bw.rowCountDelta++
 	}
 
 	if bw.HasIndexTask() {
-		op := newDMLOperation(opTypeInsert, items, nil)
+		op := newDMLOperation(opTypeInsert, items, nil, rowPKs)
 		bw.ops = append(bw.ops, op)
 	}
 
@@ -210,6 +212,7 @@ func (bw *BatchWriterWithUniqueIndex) handleDeleteRow(wtx kv.WTX) error {
 	}
 
 	items := make([]sqltypes.SQLRow, 0, len(bw.deleteRowOps))
+	rowPKs := make([]uint64, 0, len(bw.deleteRowOps))
 	for _, op := range bw.deleteRowOps {
 		item, err := bw.table.deletePreparedRow(op.row, wtx)
 		if err != nil {
@@ -219,11 +222,12 @@ func (bw *BatchWriterWithUniqueIndex) handleDeleteRow(wtx kv.WTX) error {
 		if item != nil {
 			bw.rowCountDelta++
 			items = append(items, item)
+			rowPKs = append(rowPKs, op.row.PKey)
 		}
 	}
 
 	if bw.HasIndexTask() {
-		op := newDMLOperation(opTypeDelete, items, nil)
+		op := newDMLOperation(opTypeDelete, items, nil, rowPKs)
 		bw.ops = append(bw.ops, op)
 	}
 
@@ -237,6 +241,7 @@ func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx kv.WTX) error {
 
 	oldItems := make([]sqltypes.SQLRow, 0, len(bw.updateRowOps))
 	newItems := make([]sqltypes.SQLRow, 0, len(bw.updateRowOps))
+	rowPKs := make([]uint64, 0, len(bw.updateRowOps))
 	for _, op := range bw.updateRowOps {
 		oldItem, newItem, err := bw.table.updatePreparedRow(op.row, wtx)
 		if err != nil {
@@ -246,11 +251,12 @@ func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx kv.WTX) error {
 		if oldItem != nil {
 			oldItems = append(oldItems, oldItem)
 			newItems = append(newItems, newItem)
+			rowPKs = append(rowPKs, op.row.PKey)
 		}
 	}
 
 	if bw.HasIndexTask() {
-		op := newDMLOperation(opTypeUpdate, oldItems, newItems)
+		op := newDMLOperation(opTypeUpdate, oldItems, newItems, rowPKs)
 		bw.ops = append(bw.ops, op)
 	}
 
@@ -264,6 +270,7 @@ func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx kv.WTX) error {
 
 	oldItems := make([]sqltypes.SQLRow, 0, len(bw.replaceRowOps))
 	newItems := make([]sqltypes.SQLRow, 0, len(bw.replaceRowOps))
+	rowPKs := make([]uint64, 0, len(bw.replaceRowOps))
 	for _, op := range bw.replaceRowOps {
 		oldItem, newItem, err := bw.table.replaceRow(op.newPK, op.newRow, wtx)
 		if err != nil {
@@ -275,10 +282,14 @@ func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx kv.WTX) error {
 		}
 		oldItems = append(oldItems, oldItem)
 		newItems = append(newItems, newItem)
+		rowPKs = append(rowPKs, op.newPK)
+		if old, ok := oldItem.(*sqltypes.KVRow); ok && old != nil {
+			rowPKs = append(rowPKs, old.PKey)
+		}
 	}
 
 	if bw.HasIndexTask() {
-		op := newDMLOperation(opTypeReplace, oldItems, newItems)
+		op := newDMLOperation(opTypeReplace, oldItems, newItems, rowPKs)
 		bw.ops = append(bw.ops, op)
 	}
 

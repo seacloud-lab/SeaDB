@@ -50,7 +50,7 @@ func (table *Table) InsertRowsWithPK(ctx context.Context, pks []uint64, inputRow
 		}
 
 		if dmlLog.HasIndexTask() {
-			op := newDMLOperation(opTypeInsert, items, nil)
+			op := newDMLOperation(opTypeInsert, items, nil, pks)
 			dmlLog.Record(op)
 		}
 

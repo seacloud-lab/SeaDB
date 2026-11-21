@@ -856,6 +856,22 @@ func (table *Table) addTxnRowCount(wtx kv.WTX, delta int64) {
 	}
 }
 
+func (table *Table) recordTxnDML(wtx kv.WTX, dmlLog *DMLLog, op *DMLOperation) {
+	if tx, ok := wtx.(*explicitWTX); ok {
+		if tx.dmlOps == nil {
+			tx.dmlOps = make(map[string]*txnDMLOps)
+		}
+		entry := tx.dmlOps[table.Id]
+		if entry == nil {
+			entry = &txnDMLOps{dmlLog: dmlLog}
+			tx.dmlOps[table.Id] = entry
+		}
+		entry.ops = append(entry.ops, op)
+		return
+	}
+	dmlLog.Record(op)
+}
+
 func (table *Table) updateRowCount(rowCount int) {
 	table.updateRowCountWithKey(table.rowCountKey(), rowCount)
 
@@ -1270,10 +1286,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx kv
 			}
 		}
 
-		if dmlLog.HasIndexTask() {
-			op := newDMLOperation(opTypeInsert, items, nil)
-			dmlLog.Record(op)
-		}
+		table.recordTxnDML(wtx, dmlLog, newDMLOperation(opTypeInsert, items, nil, pks))
 
 		return pks, nil
 	}
@@ -1377,6 +1390,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) e
 	if wtx != nil {
 		oldItems := make([]sqltypes.SQLRow, 0, len(rows))
 		newItems := make([]sqltypes.SQLRow, 0, len(rows))
+		rowPKs := make([]uint64, 0, len(rows))
 		for _, row := range rows {
 			oldItem, newItem, err := table.updatePreparedRow(row, wtx)
 			if err != nil {
@@ -1385,6 +1399,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) e
 			if oldItem != nil {
 				oldItems = append(oldItems, oldItem)
 				newItems = append(newItems, newItem)
+				rowPKs = append(rowPKs, row.PKey)
 			}
 
 			select {
@@ -1393,10 +1408,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) e
 			default:
 			}
 		}
-		if dmlLog.HasIndexTask() {
-			op := newDMLOperation(opTypeUpdate, oldItems, newItems)
-			dmlLog.Record(op)
-		}
+		table.recordTxnDML(wtx, dmlLog, newDMLOperation(opTypeUpdate, oldItems, newItems, rowPKs))
 
 		return nil
 	}
@@ -1581,6 +1593,7 @@ func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WT
 
 	if wtx != nil {
 		items := make([]sqltypes.SQLRow, 0, len(rows))
+		rowPKs := make([]uint64, 0, len(rows))
 		for _, row := range rows {
 			item, err := table.deletePreparedRow(row, wtx)
 			if err != nil {
@@ -1589,6 +1602,7 @@ func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WT
 			if item != nil {
 				count++
 				items = append(items, item)
+				rowPKs = append(rowPKs, row.PKey)
 			}
 
 			select {
@@ -1598,10 +1612,7 @@ func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WT
 			}
 		}
 
-		if dmlLog.HasIndexTask() {
-			op := newDMLOperation(opTypeDelete, items, nil)
-			dmlLog.Record(op)
-		}
+		table.recordTxnDML(wtx, dmlLog, newDMLOperation(opTypeDelete, items, nil, rowPKs))
 
 		return nil
 	}
@@ -1709,6 +1720,7 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx k
 	if wtx != nil {
 		oldItems := make([]sqltypes.SQLRow, 0, len(inputRows))
 		newItems := make([]sqltypes.SQLRow, 0, len(inputRows))
+		rowPKs := make([]uint64, 0, len(inputRows))
 		for _, row := range inputRows {
 			primaryKey, err := pkCache.getPrimaryKey()
 			if err != nil {
@@ -1724,6 +1736,10 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx k
 			}
 			oldItems = append(oldItems, oldItem)
 			newItems = append(newItems, newItem)
+			rowPKs = append(rowPKs, primaryKey)
+			if old, ok := oldItem.(*sqltypes.KVRow); ok && old != nil {
+				rowPKs = append(rowPKs, old.PKey)
+			}
 
 			select {
 			case <-ctx.Done():
@@ -1732,10 +1748,7 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx k
 			}
 		}
 
-		if dmlLog.HasIndexTask() {
-			op := newDMLOperation(opTypeReplace, oldItems, newItems)
-			dmlLog.Record(op)
-		}
+		table.recordTxnDML(wtx, dmlLog, newDMLOperation(opTypeReplace, oldItems, newItems, rowPKs))
 
 		return pks, nil
 	}
