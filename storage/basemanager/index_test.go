@@ -1101,144 +1101,6 @@ func TestExplicitTxnIndexBuild(t *testing.T) {
 		}
 	})
 
-	const exactPK uint64 = 1 << 53
-	for _, tc := range []struct {
-		name          string
-		oldPK, latePK uint64
-		deleteLate    bool
-	}{
-		{
-			name:   "duplicate index values with colliding float64 primary keys fail the build",
-			oldPK:  exactPK,
-			latePK: exactPK + 1,
-		},
-		{
-			name:   "duplicate index values with an exact late primary key fail the build",
-			oldPK:  exactPK + 1,
-			latePK: exactPK,
-		},
-		{
-			name:   "duplicate index values without the rounded primary key fail the build",
-			oldPK:  exactPK + 3,
-			latePK: exactPK + 5,
-		},
-		{
-			name:       "deleting the late colliding row preserves the old index entry",
-			oldPK:      exactPK,
-			latePK:     exactPK + 1,
-			deleteLate: true,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			baseID := uuid.NewString()
-			defer kv.Drop(baseID)
-			base, table, col := mustUncompressedTextTable(t, baseID)
-			defer base.Close()
-
-			ctx := context.Background()
-			if err := table.InsertRowsWithPK(ctx, []uint64{tc.oldPK}, []sqltypes.Row{{col.Key: "x"}}, nil); err != nil {
-				t.Fatal(err)
-			}
-
-			dmlLog := base.GetDMLLog(table.Id)
-			index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", col)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer table.Base.releaseIndex("", index.Id)
-			defer rtx.Close()
-			if err := table.buildIndex(ctx, index, rtx); err != nil {
-				t.Fatal(err)
-			}
-
-			if err := table.InsertRowsWithPK(ctx, []uint64{tc.latePK}, []sqltypes.Row{{col.Key: "x"}}, nil); err != nil {
-				t.Fatal(err)
-			}
-			if tc.deleteLate {
-				if err := table.Delete(ctx, []uint64{tc.latePK}, nil); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			finishErr := table.finishBuildIndex(ctx, index, dmlLog)
-			if tc.deleteLate {
-				if finishErr != nil {
-					t.Fatal(finishErr)
-				}
-				table = mustIndexPublished(t, base, table.Id, index.Id)
-				rows := []sqltypes.Row{{col.Key: "x"}}
-				if err := checkIndexExists(table, rows, []uint64{tc.oldPK}); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := table.Insert(ctx, rows, nil); !errors.Is(err, ErrIndexEntryDuplicated) {
-					t.Fatalf("insert err = %v, want duplicated index entry", err)
-				}
-				return
-			}
-
-			reloaded, err := base.GetTableByID(table.Id, true, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			published := reloaded.Indexes[index.Id] != nil
-			if !errors.Is(finishErr, ErrIndexEntryDuplicated) {
-				t.Fatalf("finish err = %v, want duplicated index entry (index published: %t)", finishErr, published)
-			}
-			if published {
-				t.Fatal("index was published")
-			}
-		})
-	}
-
-	t.Run("non exact float64 primary key stays unique", func(t *testing.T) {
-		baseID := uuid.NewString()
-		defer kv.Drop(baseID)
-		base, table, col := mustUncompressedTextTable(t, baseID)
-		defer base.Close()
-
-		ctx := context.Background()
-		oldPK := uint64(1) << 53
-		if err := table.InsertRowsWithPK(ctx, []uint64{oldPK}, []sqltypes.Row{{col.Key: "old"}}, nil); err != nil {
-			t.Fatal(err)
-		}
-
-		dmlLog := base.GetDMLLog(table.Id)
-		index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", col)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer table.Base.releaseIndex("", index.Id)
-		defer rtx.Close()
-
-		newPK := oldPK + 1
-		if err := table.InsertRowsWithPK(ctx, []uint64{newPK}, []sqltypes.Row{{col.Key: "new"}}, nil); err != nil {
-			t.Fatal(err)
-		}
-		if err := table.buildIndex(ctx, index, rtx); err != nil {
-			t.Fatal(err)
-		}
-		if err := table.finishBuildIndex(ctx, index, dmlLog); err != nil {
-			t.Fatal(err)
-		}
-		table = mustIndexPublished(t, base, table.Id, index.Id)
-		rows, err := table.ReadRows([]uint64{newPK}, table.rowMeta, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(rows) != 1 || rows[0] == nil || rows[0].Get(col.Key) != "new" {
-			t.Fatalf("read pk %d = %v, want text new", newPK, rows)
-		}
-		if _, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "new"}}, nil); !errors.Is(err, ErrIndexEntryDuplicated) {
-			t.Fatalf("insert new err = %v, want duplicated index entry", err)
-		}
-		if _, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "old"}}, nil); !errors.Is(err, ErrIndexEntryDuplicated) {
-			t.Fatalf("insert old err = %v, want duplicated index entry", err)
-		}
-		if _, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "fresh"}}, nil); err != nil {
-			t.Fatal(err)
-		}
-	})
-
 	t.Run("failed replace keeps the moved-from row indexed", func(t *testing.T) {
 		baseID := uuid.NewString()
 		defer kv.Drop(baseID)
@@ -1310,79 +1172,41 @@ func TestExplicitTxnIndexBuild(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
 
-	t.Run("failed insert with a colliding primary key keeps the old row indexed", func(t *testing.T) {
-		baseID := uuid.NewString()
-		defer kv.Drop(baseID)
-		base, table, col := mustUncompressedTextTable(t, baseID)
-		defer base.Close()
+func TestPrimaryKeyOutOfRange(t *testing.T) {
+	baseID := uuid.NewString()
+	defer kv.Drop(baseID)
+	base, table, col := mustUncompressedTextTable(t, baseID)
+	defer base.Close()
 
-		ctx := context.Background()
-		if err := table.InsertRowsWithPK(ctx, []uint64{1 << 53}, []sqltypes.Row{{col.Key: "x"}}, nil); err != nil {
-			t.Fatal(err)
-		}
-		if err := table.InsertRowsWithPK(ctx, []uint64{1}, []sqltypes.Row{{col.Key: "other"}}, nil); err != nil {
-			t.Fatal(err)
-		}
-		if err := table.UpdatePrimaryKeySequence(1 << 53); err != nil {
-			t.Fatal(err)
-		}
-		table, err := base.GetTableByID(table.Id, true, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		col = table.ColumnsByName["text"]
+	if err := table.UpdatePrimaryKeySequence(MaxPrimaryKey - 1); err != nil {
+		t.Fatal(err)
+	}
+	table, err := base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col = table.ColumnsByName["text"]
 
-		txB, err := base.NewExplicitWriteTx()
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer txB.Close()
-		if err := table.Update(ctx, []UpdatedRow{{
-			PKey:          1,
-			UpdatedValues: sqltypes.Row{col.Key: "y"},
-		}}, txB); err != nil {
-			t.Fatal(err)
-		}
-		pks, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "x"}}, txB)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(pks) != 1 || pks[0] != (1<<53)+1 {
-			t.Fatalf("insert pk = %v, want %d", pks, uint64(1<<53)+1)
-		}
-
-		if err := table.Update(ctx, []UpdatedRow{{
-			PKey:          1,
-			UpdatedValues: sqltypes.Row{col.Key: "z"},
-		}}, nil); err != nil {
-			t.Fatal(err)
-		}
-
-		dmlLog := base.GetDMLLog(table.Id)
-		index, rtx, err := table.prepareBuildIndex(dmlLog, false, "", col)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer table.Base.releaseIndex("", index.Id)
-		defer rtx.Close()
-		if err := table.buildIndex(ctx, index, rtx); err != nil {
-			t.Fatal(err)
-		}
-		if err := txB.Commit(); !kv.IsTxConflict(err) {
-			t.Fatalf("commit err = %v, want conflict", err)
-		}
-		if err := table.finishBuildIndex(ctx, index, dmlLog); err != nil {
-			t.Fatal(err)
-		}
-		table = mustIndexPublished(t, base, table.Id, index.Id)
-		if err := checkIndexExists(table, []sqltypes.Row{{col.Key: "x"}}, []uint64{1 << 53}); err != nil {
-			t.Fatal(err)
-		}
-		if err := checkIndexNotExists(table, []sqltypes.Row{{col.Key: "y"}}); err != nil {
-			t.Fatal(err)
-		}
-	})
+	ctx := context.Background()
+	pks, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "a"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pks) != 1 || pks[0] != MaxPrimaryKey {
+		t.Fatalf("insert pk = %v, want %d", pks, MaxPrimaryKey)
+	}
+	if _, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "b"}}, nil); !errors.Is(err, ErrPrimaryKeyOutOfRange) {
+		t.Fatalf("insert err = %v, want %v", err, ErrPrimaryKeyOutOfRange)
+	}
+	_, found, err := table.ReadRow(MaxPrimaryKey+1, table.rowMeta, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found {
+		t.Fatalf("row %d exists", MaxPrimaryKey+1)
+	}
 }
 
 var errCommitUnknown = errors.New("unknown commit result")

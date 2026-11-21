@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"maps"
-	"math"
 	"math/big"
 	"slices"
 	"sync/atomic"
@@ -381,22 +380,7 @@ func (table *Table) finishBuildIndex(ctx context.Context, index *Index, dmlLog *
 	touched := make(map[uint64]struct{})
 	for _, op := range task.ops.items {
 		for _, pk := range op.RowPKs {
-			if _, ok := touched[pk]; ok {
-				continue
-			}
 			touched[pk] = struct{}{}
-			if pk < 1<<53 {
-				continue
-			}
-			// Deleting an index entry can remove another row's entry
-			// if they share the same rounded primary key suffix.
-			roundedPK := float64(pk)
-			for candidate := pk; candidate > 0 && float64(candidate-1) == roundedPK; candidate-- {
-				touched[candidate-1] = struct{}{}
-			}
-			for candidate := pk; candidate < math.MaxUint64 && float64(candidate+1) == roundedPK; candidate++ {
-				touched[candidate+1] = struct{}{}
-			}
 		}
 		for _, items := range [][]sqltypes.SQLRow{op.Items, op.NewItems} {
 			for _, item := range items {

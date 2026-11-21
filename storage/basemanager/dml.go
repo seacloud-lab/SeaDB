@@ -57,8 +57,7 @@ type DMLOperation struct {
 	OpType   string
 	Items    []sqltypes.SQLRow
 	NewItems []sqltypes.SQLRow
-	// RowPKs holds the exact primary keys of the affected rows; row values
-	// expose _pk as float64, which cannot represent every uint64.
+	// RowPKs holds the primary keys of the affected rows.
 	RowPKs []uint64
 }
 

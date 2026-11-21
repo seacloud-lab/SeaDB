@@ -27,10 +27,11 @@ import (
 )
 
 var (
-	ErrTableNotExist    = fmt.Errorf("table not exist")
-	ErrTableExist       = fmt.Errorf("table exist")
-	ErrTableLocked      = fmt.Errorf("table is locked")
-	ErrTableLockExpired = fmt.Errorf("table lock is expired")
+	ErrTableNotExist        = fmt.Errorf("table not exist")
+	ErrTableExist           = fmt.Errorf("table exist")
+	ErrTableLocked          = fmt.Errorf("table is locked")
+	ErrTableLockExpired     = fmt.Errorf("table lock is expired")
+	ErrPrimaryKeyOutOfRange = fmt.Errorf("primary key out of range")
 	// RecalculateRowCountChannel
 	// To avoid circular references between worker and basemanager package, we use a channel to send task to worker pool.
 	RecalculateRowCountChannel = make(chan *UpdateRowCountTask, 100)
@@ -103,6 +104,10 @@ type Table struct {
 func (table *Table) IsBoundTable() bool {
 	return table.TemplateBaseID != "" && table.TemplateTableID != ""
 }
+
+// MaxPrimaryKey is the largest primary key row values can expose.
+// Row values expose _pk as float64, so larger keys cannot be represented exactly.
+const MaxPrimaryKey uint64 = 1<<53 - 1
 
 type PKCache struct {
 	tableId  string
@@ -182,6 +187,9 @@ func (pkCache *PKCache) getPrimaryKey() (uint64, error) {
 	rsp := <-res
 	close(res)
 	if rsp != nil {
+		if rsp.err == nil && rsp.pk > MaxPrimaryKey {
+			return 0, ErrPrimaryKeyOutOfRange
+		}
 		return rsp.pk, rsp.err
 	}
 	return 0, nil
