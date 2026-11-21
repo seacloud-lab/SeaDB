@@ -1177,7 +1177,7 @@ func TestExplicitTxnIndexBuild(t *testing.T) {
 func TestPrimaryKeyOutOfRange(t *testing.T) {
 	baseID := uuid.NewString()
 	defer kv.Drop(baseID)
-	base, table, col := mustUncompressedTextTable(t, baseID)
+	base, table, _ := mustUncompressedTextTable(t, baseID)
 	defer base.Close()
 
 	if err := table.UpdatePrimaryKeySequence(MaxPrimaryKey - 1); err != nil {
@@ -1187,7 +1187,7 @@ func TestPrimaryKeyOutOfRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	col = table.ColumnsByName["text"]
+	col := table.ColumnsByName["text"]
 
 	ctx := context.Background()
 	pks, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "a"}}, nil)
