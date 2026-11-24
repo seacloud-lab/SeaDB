@@ -3148,16 +3148,10 @@ func (expr *ExtendedSliceExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interfa
 			return sqltypes.KindBool, true, nil
 		}
 
-		if _, ok := sqlSlice.Elements[0].(*sqltypes.LinkedRow); ok {
-			// Restore slice of LinkedRow order by _pk.
-			defer func() {
-				sort.Slice(sqlSlice.Elements, func(i, j int) bool {
-					return sqlSlice.Elements[i].(*sqltypes.LinkedRow).PrimaryKey < sqlSlice.Elements[j].(*sqltypes.LinkedRow).PrimaryKey
-				})
-			}()
-		}
-
-		err := sortSlice(sqlSlice)
+		// The row's slice may be shared with other expressions.
+		sortedSlice := *sqlSlice
+		sortedSlice.Elements = slices.Clone(sqlSlice.Elements)
+		err := sortSlice(&sortedSlice)
 		if err != nil {
 			return sqltypes.KindBool, false, nil
 		}
@@ -3167,7 +3161,7 @@ func (expr *ExtendedSliceExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interfa
 			if err != nil {
 				return sqltypes.KindBool, false, err
 			}
-			v2 := sqlSlice.Elements[i]
+			v2 := sortedSlice.Elements[i]
 			if r, ok := v2.(*sqltypes.LinkedRow); ok {
 				v2 = r.DisplayValue
 			}

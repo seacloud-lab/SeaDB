@@ -122,9 +122,7 @@ type TableScanOp struct {
 // LinkFormula carries a resolved formula and its query-local linked-row predicate.
 type LinkFormula struct {
 	sqltypes.LinkFormulaInfo
-	Filter ast.ExprNode
-	// FilterSQL is the generated predicate text that Filter was compiled from.
-	FilterSQL     string
+	Filter        ast.ExprNode
 	FilterColumns []string
 }
 

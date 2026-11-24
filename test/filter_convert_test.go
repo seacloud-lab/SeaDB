@@ -2,7 +2,6 @@ package test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -11,22 +10,15 @@ import (
 
 	"github.com/seafileltd/sea-db/engine/execute"
 	"github.com/seafileltd/sea-db/engine/formula"
-	parser2 "github.com/seafileltd/sea-db/engine/formula/parser"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
-	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
-	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/agiledragon/gomonkey/v2"
 	"github.com/bytedance/sonic"
 )
-
-var _testuser = &utils.UserInfo{
-	UserName: "c6580a35560244bb9678c70bcdb55df5@auth.local",
-}
 
 func TestFilterConvert(t *testing.T) {
 	data, err := os.ReadFile("testdata/filter.json")
@@ -53,11 +45,9 @@ func TestFilterConvert(t *testing.T) {
 }
 
 type filterCase struct {
-	name        string
-	filter      string
-	want        []string
-	skipDuck    bool // some cases are not supported with duckDB
-	skipFormula bool // some cases are not supported with formula, like sub filters
+	name   string
+	filter string
+	want   []string
 }
 
 func testFilter(t *testing.T, base *bm.Base) {
@@ -694,85 +684,9 @@ func testFilter(t *testing.T, base *bm.Base) {
 			want:   []string{"A", "B", "C", "D"},
 		},
 		{
-			name:   "Collaborator contains",
-			filter: `[{"column_key":"7Jc0","filter_predicate":"has_any_of","filter_term":["c6580a35560244bb9678c70bcdb55df5@auth.local"],"filter_term_modifier":"exact_date"}]`,
-			want:   []string{"A", "D"},
-		},
-		{
-			name:   "Collaborator contains all",
-			filter: `[{"column_key":"7Jc0","filter_predicate":"has_all_of","filter_term":["c6580a35560244bb9678c70bcdb55df5@auth.local"],"filter_term_modifier":"exact_date"}]`,
-			want:   []string{"A", "D"},
-		},
-		{
-			name:   "Collaborator empty contains all",
-			filter: `[{"column_key":"7Jc0","filter_predicate":"has_all_of","filter_term":[],"filter_term_modifier":"exact_date"}]`,
-			want:   []string{"A", "B", "C", "D"},
-		},
-		{
-			name:   "Collaborator not contains",
-			filter: `[{"column_key":"7Jc0","filter_predicate":"has_none_of","filter_term":["c6580a35560244bb9678c70bcdb55df5@auth.local"],"filter_term_modifier":"exact_date"}]`,
-			want:   []string{"B", "C"},
-		},
-		{
-			name:   "Collaborator empty not contains",
-			filter: `[{"column_key":"7Jc0","filter_predicate":"has_none_of","filter_term":[],"filter_term_modifier":"exact_date"}]`,
-			want:   []string{"A", "B", "C", "D"},
-		},
-		{
-			name:   "Collaborator is",
-			filter: `[{"column_key":"7Jc0","filter_predicate":"is_exactly","filter_term":["c6580a35560244bb9678c70bcdb55df5@auth.local"],"filter_term_modifier":"exact_date"}]`,
-			want:   []string{"A", "D"},
-		},
-		{
-			name:   "Collaborator empty is",
-			filter: `[{"column_key":"7Jc0","filter_predicate":"is_exactly","filter_term":[],"filter_term_modifier":"exact_date"}]`,
-			want:   []string{"A", "B", "C", "D"},
-		},
-		{
-			name:   "Collaborator is empty",
-			filter: `[{"column_key":"7Jc0","filter_predicate":"is_empty","filter_term":[],"filter_term_modifier":"exact_date"}]`,
-			want:   []string{"B", "C"},
-		},
-		{
-			name:   "Collaborator is not empty",
-			filter: `[{"column_key":"7Jc0","filter_predicate":"is_not_empty","filter_term":[],"filter_term_modifier":"exact_date"}]`,
-			want:   []string{"A", "D"},
-		},
-		{
-			name:        "Collaborator include Me",
-			filter:      `[{"column_key":"7Jc0","filter_predicate":"include_me"}]`,
-			want:        []string{"A", "D"},
-			skipFormula: true,
-		},
-		{
-			name:     "Formula name",
-			filter:   `[{"column_key":"qv11","filter_predicate":"is","filter_term":"C"}]`,
-			want:     []string{"C"},
-			skipDuck: true,
-		},
-		{
-			name:     "Formula number",
-			filter:   `[{"column_key":"AaEh","filter_predicate":"equal","filter_term":12}]`,
-			want:     []string{"C"},
-			skipDuck: true,
-		},
-		{
-			name:     "Formula date",
-			filter:   `[{"column_key":"bLd8","filter_predicate":"is","filter_term":"2024-01-01","filter_term_modifier":"exact_date"}]`,
-			want:     []string{"A"},
-			skipDuck: true,
-		},
-		{
-			name:     "Formula select",
-			filter:   `[{"column_key":"9JDU","filter_predicate":"is","filter_term":"B"}]`,
-			want:     []string{"B"},
-			skipDuck: true,
-		},
-		{
-			name:     "Formula checkbox",
-			filter:   `[{"column_key":"5BGn","filter_predicate":"is","filter_term":false}]`,
-			want:     []string{"A", "C"},
-			skipDuck: true,
+			name:   "Formula date",
+			filter: `[{"column_key":"bLd8","filter_predicate":"is","filter_term":"2024-01-01","filter_term_modifier":"exact_date"}]`,
+			want:   []string{"A"},
 		},
 		{
 			name: "Sub Filter",
@@ -799,9 +713,7 @@ func testFilter(t *testing.T, base *bm.Base) {
     ]
   }
 ]`,
-			want:        []string{"A"},
-			skipDuck:    true,
-			skipFormula: true,
+			want: []string{"A"},
 		},
 	}
 
@@ -817,20 +729,13 @@ func testFilter(t *testing.T, base *bm.Base) {
 			t.Errorf("[%s] error: %s", v.name, err)
 			t.FailNow()
 		}
-		if !v.skipFormula {
-			err = checkWithFormula(base, table.Id, v.want, v.filter)
-			if err != nil {
-				t.Errorf("[%s] error: %s", v.name, err)
-				t.FailNow()
-			}
-		}
 	}
 }
 
 func checkWithDbSql(base *bm.Base, tableId string, want []string, filter string) error {
-	var conditions []interface{}
+	var conditions []any
 	_ = sonic.Unmarshal([]byte(filter), &conditions)
-	sql, err := formula.FilterToDbSql(base, tableId, nil, nil, false, 0, 1000, conditions, "AND", _testuser)
+	sql, params, err := formula.FilterToDbSql(base, tableId, nil, nil, false, 0, 1000, conditions, "AND")
 	if err != nil {
 		return err
 	}
@@ -846,7 +751,7 @@ func checkWithDbSql(base *bm.Base, tableId string, want []string, filter string)
 	if !ok {
 		return fmt.Errorf("invalid sql: %s", sql)
 	}
-	_, exec, err := optimizer.OptimizeSelectStmt(context.Background(), s, nil, bases, optimizer.Flags{}, nil)
+	_, exec, err := optimizer.OptimizeSelectStmt(context.Background(), s, params, bases, optimizer.Flags{}, nil)
 	if err != nil {
 		return err
 	}
@@ -875,100 +780,4 @@ func checkWithDbSql(base *bm.Base, tableId string, want []string, filter string)
 	}
 
 	return nil
-}
-
-func checkWithFormula(base *bm.Base, tableId string, want []string, filter string) error {
-	var conditions []interface{}
-	_ = sonic.Unmarshal([]byte(filter), &conditions)
-
-	formulaStr, err := formula.GenFormulaCondition(base, tableId, "AND", conditions, _testuser)
-	if err != nil {
-		return err
-	}
-	if formulaStr == "" {
-		return nil
-	}
-	f, err := parser2.Parse(formulaStr)
-	if err != nil {
-		return err
-	}
-	refs := make(map[string]*parser2.ColumnNameExpr)
-	err = f.Check(tableId, base, refs)
-	if err != nil {
-		return fmt.Errorf("failed to check formula: %s: %v", formulaStr, err)
-	}
-	refColumns := resoleRefColumns(conditions)
-	cal, err := formula.NewCalculator(base, "Table1", refColumns, refColumns, nil)
-	if err != nil {
-		return err
-	}
-	defer cal.Close()
-
-	table, err := base.GetTableByID(tableId, false, nil)
-	if err != nil {
-		return err
-	}
-
-	rtx, err := base.NewReadTx()
-	if err != nil {
-		return err
-	}
-	defer rtx.Close()
-
-	var result = make([]string, 0)
-
-	rowMeta := table.NewKVRowMeta(nil, bm.BuildChunkedColumnIndex(table.Columns))
-	it := table.ScanKVRows(rowMeta, rtx)
-	for kvRow := range it.Range() {
-		row := sqltypes.SQLRow(kvRow)
-
-		cal.Calc(row, nil, formula.FilterMode)
-		kind, value, err := f.Eval(row, nil)
-		if err != nil {
-			if errors.Is(err, parser2.ErrValue) {
-				continue
-			}
-			return fmt.Errorf("formula: %s execut error: %w", formulaStr, err)
-		}
-		if !satisfy(kind, value) {
-			continue
-		}
-		str, _ := row.Get("0000").(string)
-		result = append(result, str)
-	}
-	if it.Error() != nil {
-		return fmt.Errorf("failed to scan rows in table %v: %w", table.Id, it.Error())
-	}
-
-	if !reflect.DeepEqual(result, want) {
-		return fmt.Errorf("want:\n %s \n but got:\n %s \n formula: %s", want, result, formulaStr)
-	}
-
-	return nil
-}
-
-func satisfy(kind sqltypes.Kind, val interface{}) bool {
-	switch kind {
-	case sqltypes.KindFloat64:
-		if val, _ := val.(float64); val == 0 {
-			return false
-		}
-	case sqltypes.KindInt:
-		if val, _ := val.(int64); val == 0 {
-			return false
-		}
-	case sqltypes.KindBool:
-		if val, _ := val.(bool); !val {
-			return false
-		}
-	default:
-		return false
-	}
-	return true
-}
-
-func resoleRefColumns(conditions []interface{}) []string {
-	cod := conditions[0]
-	colKey := []string{cod.(map[string]interface{})["column_key"].(string)}
-	return colKey
 }

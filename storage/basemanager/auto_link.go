@@ -75,7 +75,7 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 		linkedColumnKey = column.DataString("column_key_in_linked_record")
 	case "lookup":
 		linkedColumnKey = column.DataString("level1_linked_table_column_key")
-	case "countlinks", "count_links":
+	case "countlinks":
 		break
 	default:
 		return nil, info, fmt.Errorf("unsupported link formula: %s", formulaStr)
@@ -89,7 +89,7 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 		}
 	}
 
-	if formulaStr == "countlinks" || formulaStr == "count_links" {
+	if formulaStr == "countlinks" {
 		info = sqltypes.LinkFormulaInfo{
 			ColumnKey: column.Key,
 			Formula:   "countlinks",
