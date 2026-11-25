@@ -588,6 +588,12 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 	dmlLog.RLock()
 	defer dmlLog.RUnlock()
 
+	// Update table cache after lock DMLLog
+	_, err = kvBase.GetTableByName(stmt.Table.Name.Name, true, tx)
+	if err != nil {
+		return optimizer.NewCheckError(err)
+	}
+
 	plan, err := optimizer.OptimizeInsertStmt(ctx, stmt, params, kvBase, true, uid, token, tx)
 	if err != nil {
 		return err
@@ -610,6 +616,12 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 	dmlLog := kvBase.GetDMLLog(table.Id)
 	dmlLog.RLock()
 	defer dmlLog.RUnlock()
+
+	// Update table cache after lock DMLLog
+	_, err = kvBase.GetTableByName(stmt.Table.Name.Name, true, tx)
+	if err != nil {
+		return optimizer.NewCheckError(err)
+	}
 
 	plan, err := optimizer.OptimizeUpdateStmt(ctx, stmt, params, kvBase, uid, token, tx)
 	if err != nil {
@@ -634,6 +646,12 @@ func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteSt
 	dmlLog := kvBase.GetDMLLog(table.Id)
 	dmlLog.RLock()
 	defer dmlLog.RUnlock()
+
+	// Update table cache after lock DMLLog
+	_, err = kvBase.GetTableByName(stmt.Table.Name.Name, true, tx)
+	if err != nil {
+		return optimizer.NewCheckError(err)
+	}
 
 	plan, err := optimizer.OptimizeDeleteStmt(ctx, stmt, params, kvBase, token, tx)
 	if err != nil {
