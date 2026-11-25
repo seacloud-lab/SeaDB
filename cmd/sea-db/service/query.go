@@ -579,6 +579,15 @@ func hasJoinOp(plan *execute.ExecPlanNode) bool {
 }
 
 func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertStmt, params []interface{}, token, uid string, tx kv.Txn) error {
+	table, err := kvBase.GetTableByName(stmt.Table.Name.Name, false, tx)
+	if err != nil {
+		return optimizer.NewCheckError(err)
+	}
+	// Lock the target table's DML log before planning and hold it through writing.
+	dmlLog := kvBase.GetDMLLog(table.Id)
+	dmlLog.RLock()
+	defer dmlLog.RUnlock()
+
 	plan, err := optimizer.OptimizeInsertStmt(ctx, stmt, params, kvBase, true, uid, token, tx)
 	if err != nil {
 		return err
@@ -593,6 +602,15 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 }
 
 func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateStmt, params []interface{}, token, uid string, tx kv.Txn) error {
+	table, err := kvBase.GetTableByName(stmt.Table.Name.Name, false, tx)
+	if err != nil {
+		return optimizer.NewCheckError(err)
+	}
+	// Lock the target table's DML log before planning and hold it through writing.
+	dmlLog := kvBase.GetDMLLog(table.Id)
+	dmlLog.RLock()
+	defer dmlLog.RUnlock()
+
 	plan, err := optimizer.OptimizeUpdateStmt(ctx, stmt, params, kvBase, uid, token, tx)
 	if err != nil {
 		return err
@@ -608,6 +626,15 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 }
 
 func runDelete(ctx context.Context, kvBase *basemanager.Base, stmt *ast.DeleteStmt, params []interface{}, token string, tx kv.Txn) error {
+	table, err := kvBase.GetTableByName(stmt.Table.Name.Name, false, tx)
+	if err != nil {
+		return optimizer.NewCheckError(err)
+	}
+	// Lock the target table's DML log before planning and hold it through writing.
+	dmlLog := kvBase.GetDMLLog(table.Id)
+	dmlLog.RLock()
+	defer dmlLog.RUnlock()
+
 	plan, err := optimizer.OptimizeDeleteStmt(ctx, stmt, params, kvBase, token, tx)
 	if err != nil {
 		return err

@@ -47,11 +47,7 @@ func (op *InsertOp) Output() utils.Iter[sqltypes.SQLRow] {
 			}
 		}
 
-		dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
-		dmlLog.RLock()
-		defer dmlLog.RUnlock()
-
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		}
@@ -74,9 +70,8 @@ func (op *InsertOp) Output() utils.Iter[sqltypes.SQLRow] {
 
 // UpdateOp updates a row in key value.
 type UpdateOp struct {
-	AutoLinks                  []*AutoLinkOperator
-	autoLinkProcessor          *autoLinkBatchProcessor
-	ResolveAutoLinkColumnKinds func(*bm.Table) (sqltypes.Columns, error)
+	AutoLinks         []*AutoLinkOperator
+	autoLinkProcessor *autoLinkBatchProcessor
 	basicOperator
 	plan   *plan.UpdateOp
 	kvBase *bm.Base
@@ -119,10 +114,6 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 		default:
 		}
 
-		dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
-		dmlLog.RLock()
-		defer dmlLog.RUnlock()
-
 		if len(candidateKeys) == 0 {
 			return nil
 		}
@@ -140,14 +131,9 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 			}
 		}
 
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
-		}
-
-		// The table cache is bypassed here to load the updated index. Therefore, the formula-related information needs to be reinitialized after retrieving the table again.
-		if op.ResolveAutoLinkColumnKinds != nil {
-			op.ResolveAutoLinkColumnKinds(table)
 		}
 
 		rowLock, err := table.CC.ModifyRows(op.ctx, candidateKeys)
@@ -165,7 +151,6 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 		if err != nil {
 			return err
 		}
-		defer rowFilter.Close()
 
 		// Read referenced chunks for WHERE and SET first; matching rows need
 		// the remaining stored chunks for the update, indexes and DML log.
@@ -253,9 +238,8 @@ func (op *UpdateOp) fillAutoLinks(inputRows []*sqltypes.KVRow) error {
 }
 
 type DeleteOp struct {
-	AutoLinks                  []*AutoLinkOperator
-	autoLinkProcessor          *autoLinkBatchProcessor
-	ResolveAutoLinkColumnKinds func(*bm.Table) (sqltypes.Columns, error)
+	AutoLinks         []*AutoLinkOperator
+	autoLinkProcessor *autoLinkBatchProcessor
 	basicOperator
 	plan   *plan.DeleteOp
 	kvBase *bm.Base
@@ -297,10 +281,6 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 		default:
 		}
 
-		dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
-		dmlLog.RLock()
-		defer dmlLog.RUnlock()
-
 		if len(candidateKeys) == 0 {
 			return nil
 		}
@@ -323,11 +303,6 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		}
 
-		// The table cache is bypassed here to load the updated index. Therefore, the formula-related information needs to be reinitialized after retrieving the table again.
-		if op.ResolveAutoLinkColumnKinds != nil {
-			op.ResolveAutoLinkColumnKinds(table)
-		}
-
 		rowLock, err := table.CC.ModifyRows(op.ctx, candidateKeys)
 		if err != nil {
 			return fmt.Errorf("failed to lock rows for delete: %w", err)
@@ -343,7 +318,6 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 		if err != nil {
 			return err
 		}
-		defer rowFilter.Close()
 
 		// Read referenced chunks for WHERE first; matching rows need the
 		// remaining stored chunks for index maintenance and the DML log.
@@ -453,10 +427,6 @@ func newLockedRowFilter(
 	filter.calculator = calculator
 
 	return filter, nil
-}
-
-func (filter *lockedRowFilter) Close() {
-	filter.calculator.Close()
 }
 
 func (filter *lockedRowFilter) matches(row sqltypes.SQLRow, condition ast.ExprNode) (bool, error) {

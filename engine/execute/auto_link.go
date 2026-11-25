@@ -88,7 +88,7 @@ type autoLinkHashJoinBuildRows struct {
 
 func autoLinkOutput(ctx context.Context, autoLinkOperators []*AutoLinkOperator,
 	input utils.Iter[sqltypes.SQLRow], fields []*ast.SelectField,
-	satisfy func(sqltypes.SQLRow) bool, cal *formula.Calculator) utils.Iter[sqltypes.SQLRow] {
+	cal *formula.Calculator, satisfy func(sqltypes.SQLRow) bool) utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
 		processor := newAutoLinkBatchProcessor(autoLinkOperators)
 

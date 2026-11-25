@@ -781,3 +781,98 @@ func checkWithDbSql(base *bm.Base, tableId string, want []string, filter string)
 
 	return nil
 }
+
+func checkWithFormula(base *bm.Base, tableId string, want []string, filter string) error {
+	var conditions []interface{}
+	_ = sonic.Unmarshal([]byte(filter), &conditions)
+
+	formulaStr, err := formula.GenFormulaCondition(base, tableId, "AND", conditions, _testuser)
+	if err != nil {
+		return err
+	}
+	if formulaStr == "" {
+		return nil
+	}
+	f, err := parser2.Parse(formulaStr)
+	if err != nil {
+		return err
+	}
+	refs := make(map[string]*parser2.ColumnNameExpr)
+	err = f.Check(tableId, base, refs)
+	if err != nil {
+		return fmt.Errorf("failed to check formula: %s: %v", formulaStr, err)
+	}
+	refColumns := resoleRefColumns(conditions)
+	cal, err := formula.NewCalculator(base, "Table1", refColumns, refColumns, nil)
+	if err != nil {
+		return err
+	}
+
+	table, err := base.GetTableByID(tableId, false, nil)
+	if err != nil {
+		return err
+	}
+
+	rtx, err := base.NewReadTx()
+	if err != nil {
+		return err
+	}
+	defer rtx.Close()
+
+	var result = make([]string, 0)
+
+	rowMeta := table.NewKVRowMeta(nil, bm.BuildChunkedColumnIndex(table.Columns))
+	it := table.ScanKVRows(rowMeta, rtx)
+	for kvRow := range it.Range() {
+		row := sqltypes.SQLRow(kvRow)
+
+		cal.Calc(row, nil, formula.FilterMode)
+		kind, value, err := f.Eval(row, nil)
+		if err != nil {
+			if errors.Is(err, parser2.ErrValue) {
+				continue
+			}
+			return fmt.Errorf("formula: %s execut error: %w", formulaStr, err)
+		}
+		if !satisfy(kind, value) {
+			continue
+		}
+		str, _ := row.Get("0000").(string)
+		result = append(result, str)
+	}
+	if it.Error() != nil {
+		return fmt.Errorf("failed to scan rows in table %v: %w", table.Id, it.Error())
+	}
+
+	if !reflect.DeepEqual(result, want) {
+		return fmt.Errorf("want:\n %s \n but got:\n %s \n formula: %s", want, result, formulaStr)
+	}
+
+	return nil
+}
+
+func satisfy(kind sqltypes.Kind, val interface{}) bool {
+	switch kind {
+	case sqltypes.KindFloat64:
+		if val, _ := val.(float64); val == 0 {
+			return false
+		}
+	case sqltypes.KindInt:
+		if val, _ := val.(int64); val == 0 {
+			return false
+		}
+	case sqltypes.KindBool:
+		if val, _ := val.(bool); !val {
+			return false
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func resoleRefColumns(conditions []interface{}) []string {
+	cod := conditions[0]
+	colKey := []string{cod.(map[string]interface{})["column_key"].(string)}
+	return colKey
+}

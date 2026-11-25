@@ -43,28 +43,17 @@ func NewTableScanOp(plan *plan.TableScanOp, ctx context.Context, kvBase *bm.Base
 }
 
 func (op *TableScanOp) Output() utils.Iter[sqltypes.SQLRow] {
-	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
-		cal, err := formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
-		if err != nil {
-			return err
-		}
-		defer cal.Close()
+	cal, _ := formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
 
-		it := op.outputRows(cal)
-		if len(op.plan.AutoLinks) > 0 {
-			it = autoLinkOutput(op.ctx, op.AutoLinks, it, op.plan.SelectList, func(row sqltypes.SQLRow) bool {
-				return op.satisfy(op.plan.Filter, row)
-			}, cal)
-		}
+	it := op.outputRows(cal)
+	if len(op.plan.AutoLinks) > 0 {
+		// Since formula columns can reference linked formula columns, the linked formula columns must be calculated first before the calculator can be invoked.
+		it = autoLinkOutput(op.ctx, op.AutoLinks, it, op.plan.SelectList, cal, func(row sqltypes.SQLRow) bool {
+			return op.satisfy(op.plan.Filter, row)
+		})
+	}
 
-		for row := range it.Range() {
-			if !yield(row) {
-				break
-			}
-		}
-
-		return it.Error()
-	})
+	return it
 }
 
 func (op *TableScanOp) outputRows(cal *formula.Calculator) utils.Iter[sqltypes.SQLRow] {
@@ -99,19 +88,21 @@ func (op *TableScanOp) outputRows(cal *formula.Calculator) utils.Iter[sqltypes.S
 
 			row := sqltypes.SQLRow(kvRow)
 
-			if cal != nil && len(op.plan.AutoLinks) == 0 {
-				cal.Calc(row, nil, formula.FilterMode)
-			}
-			if len(op.plan.AutoLinks) == 0 && !op.satisfy(op.plan.Filter, row) {
-				continue
-			}
-
-			if cal != nil && len(op.plan.AutoLinks) == 0 {
-				cal.Calc(row, nil, formula.CalculateMode)
-			}
-
 			if len(op.plan.AutoLinks) == 0 {
+				if cal != nil {
+					cal.Calc(row, nil, formula.FilterMode)
+				}
+
+				if !op.satisfy(op.plan.Filter, row) {
+					continue
+				}
+
+				if cal != nil {
+					cal.Calc(row, nil, formula.CalculateMode)
+				}
+
 				evalExprs(row, op.plan.SelectList)
+
 			}
 
 			if !yield(row) {
@@ -177,29 +168,16 @@ func NewIndexScanOp(plan *plan.IndexScanOp, ctx context.Context, kvBase *bm.Base
 }
 
 func (op *IndexScanOp) Output() utils.Iter[sqltypes.SQLRow] {
-	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
-		var err error
-		op.cal, err = formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
-		if err != nil {
-			return err
-		}
-		defer op.cal.Close()
+	op.cal, _ = formula.NewCalculator(op.kvBase, op.plan.TableName, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
 
-		it := op.outputRows()
-		if len(op.plan.AutoLinks) > 0 {
-			it = autoLinkOutput(op.ctx, op.AutoLinks, it, op.plan.SelectList, func(row sqltypes.SQLRow) bool {
-				return op.satisfy(op.plan.Filter, row)
-			}, op.cal)
-		}
+	it := op.outputRows()
+	if len(op.plan.AutoLinks) > 0 {
+		it = autoLinkOutput(op.ctx, op.AutoLinks, it, op.plan.SelectList, op.cal, func(row sqltypes.SQLRow) bool {
+			return op.satisfy(op.plan.Filter, row)
+		})
+	}
 
-		for row := range it.Range() {
-			if !yield(row) {
-				break
-			}
-		}
-
-		return it.Error()
-	})
+	return it
 }
 
 func (op *IndexScanOp) outputRows() utils.Iter[sqltypes.SQLRow] {
@@ -496,19 +474,21 @@ func (op *IndexScanOp) writeKVRows(yield func(sqltypes.SQLRow) bool, kvRows ...*
 	for _, kvRow := range kvRows {
 		row := sqltypes.SQLRow(kvRow)
 
-		if op.cal != nil && len(op.plan.AutoLinks) == 0 {
-			op.cal.Calc(row, nil, formula.FilterMode)
-		}
-		if len(op.plan.AutoLinks) == 0 && !op.satisfy(op.plan.Filter, row) {
-			continue
-		}
-
-		if op.cal != nil && len(op.plan.AutoLinks) == 0 {
-			op.cal.Calc(row, nil, formula.CalculateMode)
-		}
-
 		if len(op.plan.AutoLinks) == 0 {
+			if op.cal != nil {
+				op.cal.Calc(row, nil, formula.FilterMode)
+			}
+
+			if !op.satisfy(op.plan.Filter, row) {
+				continue
+			}
+
+			if op.cal != nil {
+				op.cal.Calc(row, nil, formula.CalculateMode)
+			}
+
 			evalExprs(row, op.plan.SelectList)
+
 		}
 
 		if !yield(row) {

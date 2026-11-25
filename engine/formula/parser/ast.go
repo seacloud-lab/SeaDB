@@ -552,6 +552,7 @@ func (expr *ColumnNameExpr) convertToScalarValue(val interface{}) (sqltypes.Kind
 				return sqltypes.KindError, nil, err
 			}
 		}
+		// During formula calculations, referenced columns of type int and float32 are always converted to float64.
 		resultKind = sqltypes.KindFloat64
 	case sqltypes.KindTime:
 		format := expr.column.GetTimeFormat()
