@@ -6,16 +6,23 @@ import (
 
 	formula "github.com/seafileltd/sea-db/engine/formula/parser"
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
 
 const autoLinkDisplayLimit = 100
 
-// linkCalculator computes one source row's auto-link and link-formula values.
-// Rollups consume every matching target row; only auto-link and lookup retain
-// the first autoLinkDisplayLimit input rows, which finish sorts by target _pk.
+// linkCalculator computes one source row's outputs from a shared auto-link JOIN.
+// Each filtered formula has independent state; unfiltered formulas share a group.
 type linkCalculator struct {
-	plan        *plan.AutoLinkPlan
+	plan   *plan.AutoLinkPlan
+	rows   []sqltypes.SQLRow
+	groups []*linkFormulaGroup
+}
+
+type linkFormulaGroup struct {
+	filter      ast.ExprNode
+	formulas    []plan.LinkFormula
 	rows        []sqltypes.SQLRow
 	rollups     map[string]*linkRollup
 	matchedRows int64
@@ -35,23 +42,34 @@ type linkRollup struct {
 }
 
 func newLinkCalculator(p *plan.AutoLinkPlan) *linkCalculator {
-	calc := &linkCalculator{plan: p, rollups: make(map[string]*linkRollup)}
+	calc := &linkCalculator{plan: p}
+	var unfiltered *linkFormulaGroup
 	if p.ComputeAutoLink {
 		calc.rows = make([]sqltypes.SQLRow, 0)
 	}
 
 	for _, f := range p.LinkFormulas {
-		if f.Formula == "countlinks" {
+		group := unfiltered
+		if f.Filter != nil || group == nil {
+			group = &linkFormulaGroup{filter: f.Filter, rollups: make(map[string]*linkRollup)}
+			calc.groups = append(calc.groups, group)
+			if f.Filter == nil {
+				unfiltered = group
+			}
+		}
+		group.formulas = append(group.formulas, f)
+		if f.Formula == "lookup" {
+			group.rows = make([]sqltypes.SQLRow, 0)
 			continue
-		} else if f.Formula == "lookup" {
-			calc.rows = make([]sqltypes.SQLRow, 0)
+		}
+		if f.Formula == "countlinks" {
 			continue
 		}
 
-		rollup := calc.rollups[f.TargetColumnKey]
+		rollup := group.rollups[f.TargetColumnKey]
 		if rollup == nil {
 			rollup = &linkRollup{column: f.TargetColumn}
-			calc.rollups[f.TargetColumnKey] = rollup
+			group.rollups[f.TargetColumnKey] = rollup
 		}
 
 		method := f.SummaryMethod
@@ -84,11 +102,23 @@ func (calc *linkCalculator) update(row sqltypes.SQLRow) error {
 		return nil
 	}
 
-	calc.matchedRows++
-	for key, rollup := range calc.rollups {
-		value := normalizeLinkValue(row.Gets(1, key), rollup.column.Kind)
-		if err := rollup.update(value); err != nil {
+	for _, group := range calc.groups {
+		matches, err := (&basicOperator{}).satisfyWithError(group.filter, row)
+		if err != nil {
 			return err
+		}
+		if !matches {
+			continue
+		}
+		group.matchedRows++
+		for key, rollup := range group.rollups {
+			value := normalizeLinkValue(row.Gets(1, key), rollup.column.Kind)
+			if err := rollup.update(value); err != nil {
+				return err
+			}
+		}
+		if group.rows != nil && len(group.rows) < autoLinkDisplayLimit {
+			group.rows = append(group.rows, row)
 		}
 	}
 	if calc.rows != nil && len(calc.rows) < autoLinkDisplayLimit {
@@ -97,23 +127,24 @@ func (calc *linkCalculator) update(row sqltypes.SQLRow) error {
 	return nil
 }
 
-func (calc *linkCalculator) finish(result *AutoLinkResult) error {
-	for _, f := range calc.plan.LinkFormulas {
+func (group *linkFormulaGroup) finish(result *AutoLinkResult) {
+	for _, f := range group.formulas {
 		if f.Formula == "countlinks" {
-			result.FormulaValues[f.ColumnKey] = append(result.FormulaValues[f.ColumnKey], calc.matchedRows)
+			result.FormulaValues[f.ColumnKey] = append(result.FormulaValues[f.ColumnKey], group.matchedRows)
 			continue
-		} else if f.Formula != "rollup" {
+		}
+		if f.Formula != "rollup" {
 			continue
 		}
 
 		var value any
-		if calc.matchedRows > 0 {
-			rollup := calc.rollups[f.TargetColumnKey]
+		if group.matchedRows > 0 {
+			rollup := group.rollups[f.TargetColumnKey]
 			switch f.SummaryMethod {
 			case "sum":
 				value = rollup.sum
 			case "average":
-				value = rollup.sum / float64(calc.matchedRows)
+				value = rollup.sum / float64(group.matchedRows)
 			case "count":
 				value = rollup.count
 			case "min":
@@ -127,33 +158,16 @@ func (calc *linkCalculator) finish(result *AutoLinkResult) error {
 		result.FormulaValues[f.ColumnKey] = append(result.FormulaValues[f.ColumnKey], value)
 	}
 
-	if calc.rows == nil {
-		return nil
-	}
-
-	slices.SortStableFunc(calc.rows, func(x, y sqltypes.SQLRow) int {
+	slices.SortStableFunc(group.rows, func(x, y sqltypes.SQLRow) int {
 		return sqltypes.CompareAscNF(x.Gets(1, "_pk"), y.Gets(1, "_pk"))
 	})
-	displayRows := calc.rows
-
-	if calc.plan.ComputeAutoLink {
-		autoLinkValue := sqltypes.NewSQLSlice(sqltypes.KindLinkedRow)
-		autoLinkValue.DisplayValKind = calc.plan.DisplayColumnKind
-		for _, row := range displayRows {
-			pk, _ := sqltypes.ToInt64(row.Gets(1, "_pk"))
-			value := row.Gets(1, calc.plan.DisplayColumnKey)
-			autoLinkValue.Elements = append(autoLinkValue.Elements, &sqltypes.LinkedRow{PrimaryKey: pk, DisplayValue: value})
-		}
-		result.AutoLinkValues = append(result.AutoLinkValues, autoLinkValue)
-	}
-
-	for _, f := range calc.plan.LinkFormulas {
+	for _, f := range group.formulas {
 		if f.Formula != "lookup" {
 			continue
 		}
 
 		value := sqltypes.NewSQLSlice(f.ElmtKind)
-		for _, row := range displayRows {
+		for _, row := range group.rows {
 			displayValue := row.Gets(1, f.TargetColumnKey)
 			// An empty list displayValue contributes no elements, unlike a scalar bool NULL.
 			if displayValue == nil && f.TargetColumn.Kind == sqltypes.KindSlice {
@@ -162,6 +176,26 @@ func (calc *linkCalculator) finish(result *AutoLinkResult) error {
 			appendLookup(value, displayValue)
 		}
 		result.FormulaValues[f.ColumnKey] = append(result.FormulaValues[f.ColumnKey], value)
+	}
+}
+
+func (calc *linkCalculator) finish(result *AutoLinkResult) error {
+	for _, group := range calc.groups {
+		group.finish(result)
+	}
+	if calc.plan.ComputeAutoLink {
+		slices.SortStableFunc(calc.rows, func(x, y sqltypes.SQLRow) int {
+			return sqltypes.CompareAscNF(x.Gets(1, "_pk"), y.Gets(1, "_pk"))
+		})
+		value := sqltypes.NewSQLSlice(sqltypes.KindLinkedRow)
+		value.DisplayValKind = calc.plan.DisplayColumnKind
+		for _, row := range calc.rows {
+			pk, _ := sqltypes.ToInt64(row.Gets(1, "_pk"))
+			value.Elements = append(value.Elements, &sqltypes.LinkedRow{
+				PrimaryKey: pk, DisplayValue: row.Gets(1, calc.plan.DisplayColumnKey),
+			})
+		}
+		result.AutoLinkValues = append(result.AutoLinkValues, value)
 	}
 	return nil
 }

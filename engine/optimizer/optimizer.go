@@ -285,9 +285,11 @@ func autoLinkRefKeys(p *plans.AutoLinkPlan) []string {
 	}
 
 	for _, formula := range p.LinkFormulas {
-		if !seen[formula.TargetColumnKey] {
-			keys = append(keys, formula.TargetColumnKey)
-			seen[formula.TargetColumnKey] = true
+		for _, key := range append([]string{formula.TargetColumnKey}, formula.FilterColumns...) {
+			if !seen[key] {
+				keys = append(keys, key)
+				seen[key] = true
+			}
 		}
 	}
 

@@ -6,8 +6,10 @@ import (
 	"reflect"
 
 	"github.com/bytedance/sonic"
+	"github.com/seafileltd/sea-db/engine/formula"
 	formulaAST "github.com/seafileltd/sea-db/engine/formula/parser"
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
+	"github.com/seafileltd/sea-db/engine/parser"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
@@ -207,18 +209,12 @@ func CheckRefBaseList(node ast.Node, accessIDs []string) (map[string]struct{}, e
 }
 
 // CheckSelectStmt does the semantic check for a select statement.
-func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{}, flags Flags) error {
-	// Formulas have to be parsed before filling params.
-	err := parseFormulasInSelectStmt(stmt)
-	if err != nil {
-		return err
-	}
-	err = fillParamsInSelectStmt(stmt, params)
-	if err != nil {
+func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []any, flags Flags) error {
+	if err := bindSelectParams(stmt, params); err != nil {
 		return err
 	}
 
-	err = checkSQLFrom(qc, stmt.From)
+	err := checkSQLFrom(qc, stmt.From)
 	if err != nil {
 		return err
 	}
@@ -293,6 +289,14 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []interface{
 	}
 
 	return nil
+}
+
+func bindSelectParams(stmt *ast.SelectStmt, params []any) error {
+	// Formulas have to be parsed before filling params.
+	if err := parseFormulasInSelectStmt(stmt); err != nil {
+		return err
+	}
+	return fillParamsInSelectStmt(stmt, params)
 }
 
 func parseFormulasInSelectStmt(stmt *ast.SelectStmt) error {
@@ -1424,8 +1428,18 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 				prepared.ComputeAutoLink = true
 			} else if column.Type == "link-formula" {
 				if !preparedFormulas[columnKey] {
+					linkedTable, err := table.Base.GetTableByID(autoLinkInfo.OtherTableID, false, qc.tx)
+					if err != nil {
+						return err
+					}
+					filter, keys, err := prepareLinkFormulaFilter(linkedTable, column)
+					if err != nil {
+						return fmt.Errorf("link-formula %s: %w", column.Name, err)
+					}
 					preparedFormulas[columnKey] = true
-					prepared.LinkFormulas = append(prepared.LinkFormulas, formulaInfo)
+					prepared.LinkFormulas = append(prepared.LinkFormulas, plan.LinkFormula{
+						LinkFormulaInfo: formulaInfo, Filter: filter, FilterColumns: keys,
+					})
 				}
 			}
 
@@ -1454,6 +1468,82 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 	}
 
 	return nil
+}
+
+// prepareLinkFormulaFilter compiles a predicate on the target rows of an auto-link JOIN.
+func prepareLinkFormulaFilter(table *bm.Table, column *sqltypes.Column) (ast.ExprNode, []string, error) {
+	data, _ := column.Data.(map[string]any)
+	if !column.DataBool("include_condition") {
+		return nil, nil, nil
+	}
+	var conditions []any
+	if value := data["conditions"]; value != nil {
+		var ok bool
+		conditions, ok = value.([]any)
+		if !ok {
+			return nil, nil, fmt.Errorf("conditions must be an array")
+		}
+	}
+	if len(conditions) == 0 {
+		return nil, nil, nil
+	}
+
+	const name = "linked"
+	byKey := make(sqltypes.Columns, len(table.ColumnsByKey))
+	byName := make(sqltypes.Columns, len(table.ColumnsByKey))
+	for key, target := range table.ColumnsByKey {
+		// Conditions store option IDs, but the SELECT check resolves strings by option names, which can repeat.
+		if target.Type == formula.COLUMN_SINGLE_SELECT || target.Type == formula.COLUMN_MULTIPLE_SELECT {
+			target = optionIDColumn(target)
+		}
+		byKey[key], byName[target.Name] = target, target
+	}
+	conditionTable := &bm.Table{Id: table.Id, Name: name, ColumnsByKey: byKey}
+	condition, params, err := formula.FilterToTableCondition(conditionTable, column.DataString("condition_conjunction"), conditions)
+	if err != nil || condition == "" {
+		return nil, nil, err
+	}
+
+	node, err := parser.Parse("SELECT 1 FROM linked WHERE " + condition)
+	if err != nil {
+		return nil, nil, err
+	}
+	stmt := node.(*ast.SelectStmt)
+	if err := bindSelectParams(stmt, params); err != nil {
+		return nil, nil, err
+	}
+	key := MakeTableKey(table.Base.ID, name)
+	refs := map[string]*ast.TableNameRef{key: {BaseID: table.Base.ID, ID: table.Id, Name: name}}
+	if _, _, err := stmt.Where.Check(refs, map[string]sqltypes.Columns{key: byName}, nil); err != nil {
+		return nil, nil, err
+	}
+	var keys []string
+	stmt.Where.Walk(func(node formulaAST.Walkable) bool {
+		if expr, ok := node.(*ast.ColumnNameExpr); ok {
+			// Unlike an outer SQL scan, this JOIN needs values even for IS NULL.
+			expr.JoinIndex = 1
+			keys = append(keys, expr.Key)
+		}
+		return true
+	})
+	return stmt.Where, keys, nil
+}
+
+// optionIDColumn returns a query-local copy of a select column whose options are named by ID.
+func optionIDColumn(target *sqltypes.Column) *sqltypes.Column {
+	data, _ := target.Data.(map[string]any)
+	options, _ := data["options"].([]any)
+	idOptions := make([]any, 0, len(options))
+	for _, option := range options {
+		optionData, _ := option.(map[string]any)
+		id, _ := optionData["id"].(string)
+		if id != "" {
+			idOptions = append(idOptions, map[string]any{"id": id, "name": id})
+		}
+	}
+	column := &sqltypes.Column{Key: target.Key, Name: target.Name, Type: target.Type, Data: map[string]any{"options": idOptions}}
+	column.FillColumnKind(nil)
+	return column
 }
 
 func checkInsertStmt(qc *queryContext, stmt *ast.InsertStmt, params []interface{}, kv bool) error {
@@ -1639,6 +1729,17 @@ func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any, flags
 	// Multi-statement queries are not cached.
 	if stmt.Hash == "" {
 		return nil
+	}
+
+	// Linked predicates can depend on values outside the outer query's cache key.
+	for _, links := range qc.autoLinks {
+		for _, link := range links {
+			for _, formula := range link.LinkFormulas {
+				if formula.Filter != nil {
+					return nil
+				}
+			}
+		}
 	}
 
 	qc.planCacheItem.Key = stmt.Hash
