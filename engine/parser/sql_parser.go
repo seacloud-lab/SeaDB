@@ -744,6 +744,10 @@ func scanOct(l *lexer.L) {
 
 func scanQuotedIdent(l *lexer.L) int {
 	l.Ignore()
+
+	useBuf := false
+	var buf bytes.Buffer
+
 	for {
 		ch := l.Next()
 		if ch == lexer.EOFRune {
@@ -751,21 +755,41 @@ func scanQuotedIdent(l *lexer.L) int {
 			l.Emit(invalid)
 			return invalid
 		}
+
 		if ch == '`' {
-			if l.Peek() != '`' {
-				// 'quoted identifier'
-				l.Rewind()
-				if l.Current() == "" {
-					l.Next()
+			end := len(l.Current())
+			next := l.Next()
+			if next != '`' {
+				// Rewind would move back three bytes for a one-byte decoding error.
+				if next == utf8.RuneError && len(l.Current()) == end+1 {
 					l.Emit(invalid)
 					return invalid
 				}
-				l.Emit(quotedIdentifier)
-				l.Next()
-				l.Ignore()
+				l.Rewind()
+				if end == 1 {
+					l.Emit(invalid)
+					return invalid
+				}
+				if useBuf {
+					l.EmitFromBuf(buf, quotedIdentifier)
+				} else {
+					l.Rewind()
+					l.Emit(quotedIdentifier)
+					l.Next()
+					l.Ignore()
+				}
 				l.SetIdentDot(false)
 				return quotedIdentifier
 			}
+
+			if !useBuf {
+				useBuf = true
+				buf.WriteString(l.Current()[:end-1])
+			}
+		}
+
+		if useBuf {
+			buf.WriteRune(ch)
 		}
 	}
 }

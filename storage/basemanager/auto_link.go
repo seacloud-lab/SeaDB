@@ -89,6 +89,11 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 		}
 	}
 
+	err = checkLinkFormulaConditions(column, otherTable)
+	if err != nil {
+		return nil, info, err
+	}
+
 	if formulaStr == "countlinks" {
 		info = sqltypes.LinkFormulaInfo{
 			ColumnKey: column.Key,
@@ -128,6 +133,43 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 	fillArrayData(column, realType, realData)
 
 	return linkInfo, info, err
+}
+
+// checkLinkFormulaConditions rejects filters on missing or virtual columns, since the linked rows
+// do not contain virtual column values. Malformed shapes are left to the query-time filter compiler.
+func checkLinkFormulaConditions(column *sqltypes.Column, otherTable *Table) error {
+	if !column.DataBool("include_condition") {
+		return nil
+	}
+	data, _ := column.Data.(map[string]any)
+	conditions, _ := data["conditions"].([]any)
+	if len(conditions) == 0 {
+		return nil
+	}
+	first, _ := conditions[0].(map[string]any)
+	_, grouped := first["filters"]
+	for _, entry := range conditions {
+		filters := []any{entry}
+		if grouped {
+			group, _ := entry.(map[string]any)
+			filters, _ = group["filters"].([]any)
+		}
+		for _, filter := range filters {
+			condition, ok := filter.(map[string]any)
+			if !ok {
+				continue
+			}
+			key, _ := condition["column_key"].(string)
+			filterColumn := otherTable.ColumnsByKey[key]
+			if filterColumn == nil {
+				return fmt.Errorf("link-formula %s: filter column %s does not exist", column.Name, key)
+			}
+			if sqltypes.IsVirtual(filterColumn.Type) {
+				return fmt.Errorf("link-formula %s: unsupported filter column type %s", column.Name, filterColumn.Type)
+			}
+		}
+	}
+	return nil
 }
 
 func fillArrayData(column *sqltypes.Column, realType string, realData any) {

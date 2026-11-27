@@ -3148,7 +3148,7 @@ func (expr *ExtendedSliceExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interfa
 			return sqltypes.KindBool, true, nil
 		}
 
-		// The row's slice may be shared with other expressions.
+		// A row can return the same slice to every reader, such as a chunked value also read by lookups.
 		sortedSlice := *sqlSlice
 		sortedSlice.Elements = slices.Clone(sqlSlice.Elements)
 		err := sortSlice(&sortedSlice)

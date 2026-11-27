@@ -22,7 +22,7 @@ const (
 	COLUMN_NUMBER          = "float64"
 	COLUMN_INT64           = "int64"
 	COLUMN_FLOAT32         = "float32"
-	COLUMN_LINK_FORMULA    = "link-formula"
+	COLUMN_LIST            = "list"
 
 	PREDICATE_CONTAINS         = "contains"
 	PREDICATE_NOT_CONTAIN      = "does_not_contain"
@@ -145,21 +145,12 @@ func FilterToDbSql(kvBase *bm.Base, tableID string, hiddenColumns, sorts []any, 
 
 // FilterToTableCondition generates a SeaDB SQL predicate and its parameters.
 func FilterToTableCondition(table *bm.Table, conjunction string, conditions []any) (string, []any, error) {
-	return filterToTableCondition(table, conjunction, conditions, false)
-}
-
-// FilterToLinkedTableCondition only permits columns available in the linked row.
-func FilterToLinkedTableCondition(table *bm.Table, conjunction string, conditions []any) (string, []any, error) {
-	return filterToTableCondition(table, conjunction, conditions, true)
-}
-
-func filterToTableCondition(table *bm.Table, conjunction string, conditions []any, linked bool) (string, []any, error) {
 	if len(conditions) == 0 {
 		return "", nil, nil
 	}
 	first, _ := conditions[0].(map[string]any)
 	if _, grouped := first["filters"]; !grouped {
-		return filterConditionList(table, conjunction, conditions, linked)
+		return filterConditionList(table, conjunction, conditions)
 	}
 
 	var parts []string
@@ -171,7 +162,7 @@ func filterToTableCondition(table *bm.Table, conjunction string, conditions []an
 			return "", nil, fmt.Errorf("filter group filters must be an array")
 		}
 		groupConjunction, _ := group["filter_conjunction"].(string)
-		part, values, err := filterConditionList(table, groupConjunction, filters, linked)
+		part, values, err := filterConditionList(table, groupConjunction, filters)
 		if err != nil {
 			return "", nil, err
 		}
@@ -185,7 +176,7 @@ func filterToTableCondition(table *bm.Table, conjunction string, conditions []an
 	return condition, params, err
 }
 
-func filterConditionList(table *bm.Table, conjunction string, conditions []any, linked bool) (string, []any, error) {
+func filterConditionList(table *bm.Table, conjunction string, conditions []any) (string, []any, error) {
 	var parts []string
 	var params []any
 	for _, entry := range conditions {
@@ -197,9 +188,6 @@ func filterConditionList(table *bm.Table, conjunction string, conditions []any, 
 		column := table.ColumnsByKey[key]
 		if column == nil {
 			return "", nil, fmt.Errorf("can not get column %s from table %s", key, table.Id)
-		}
-		if linked && sqltypes.IsVirtual(column.Type) {
-			return "", nil, fmt.Errorf("unsupported linked filter column type %s", column.Type)
 		}
 		part, values, err := filterCondition(column, condition)
 		if err != nil {
@@ -233,11 +221,12 @@ func joinFilterConditions(parts []string, conjunction string) (string, error) {
 }
 
 func quoteFilterIdentifier(name string) (string, error) {
-	// The SQL lexer does not decode doubled backticks in identifiers.
-	if name == "" || strings.ContainsRune(name, '`') || !utf8.ValidString(name) {
+	// SQL has no empty quoted identifier, and the lexer replaces invalid UTF-8
+	// in identifiers that contain doubled backticks.
+	if name == "" || !utf8.ValidString(name) {
 		return "", fmt.Errorf("invalid SQL identifier: %q", name)
 	}
-	return "`" + name + "`", nil
+	return "`" + strings.ReplaceAll(name, "`", "``") + "`", nil
 }
 
 func filterCondition(column *sqltypes.Column, condition map[string]any) (string, []any, error) {
@@ -253,18 +242,14 @@ func filterCondition(column *sqltypes.Column, condition map[string]any) (string,
 		return "", nil, fmt.Errorf("unexpected predicate type %s", predicate)
 	}
 
-	columnType := column.Type
-	if columnType == COLUMN_LINK_FORMULA {
-		columnType = column.DataString("result_type")
-	}
 	name, err := quoteFilterIdentifier(column.Name)
 	if err != nil {
 		return "", nil, err
 	}
 	if predicate == PREDICATE_EMPTY || predicate == PREDICATE_NOT_EMPTY {
-		switch columnType {
+		switch column.Type {
 		case COLUMN_TEXT, COLUMN_DATE, COLUMN_NUMBER, COLUMN_INT64, COLUMN_FLOAT32,
-			COLUMN_SINGLE_SELECT, COLUMN_MULTIPLE_SELECT:
+			COLUMN_SINGLE_SELECT, COLUMN_MULTIPLE_SELECT, COLUMN_LIST:
 			if predicate == PREDICATE_EMPTY {
 				return name + " IS NULL", nil, nil
 			}
@@ -274,7 +259,7 @@ func filterCondition(column *sqltypes.Column, condition map[string]any) (string,
 	}
 
 	term := condition["filter_term"]
-	if columnType == COLUMN_DATE {
+	if column.Type == COLUMN_DATE {
 		modifier, _ := condition["filter_term_modifier"].(string)
 		return dateFilterCondition(name, predicate, modifier, term)
 	}
@@ -282,7 +267,7 @@ func filterCondition(column *sqltypes.Column, condition map[string]any) (string,
 		return "", nil, nil
 	}
 
-	switch columnType {
+	switch column.Type {
 	case COLUMN_TEXT:
 		text := fmt.Sprint(term)
 		switch predicate {
@@ -313,7 +298,7 @@ func filterCondition(column *sqltypes.Column, condition map[string]any) (string,
 		default:
 			return "", nil, nil
 		}
-		if value := numericFilterTerm(columnType, term); value != nil {
+		if value := numericFilterTerm(column.Type, term); value != nil {
 			return name + " " + op + " ?", []any{value}, nil
 		}
 	case COLUMN_CHECKBOX:
@@ -323,8 +308,8 @@ func filterCondition(column *sqltypes.Column, condition map[string]any) (string,
 			}
 			return "(" + name + " = ? OR " + name + " IS NULL)", []any{term}, nil
 		}
-	case COLUMN_SINGLE_SELECT, COLUMN_MULTIPLE_SELECT:
-		return optionFilterCondition(column, columnType, name, predicate, term)
+	case COLUMN_SINGLE_SELECT, COLUMN_MULTIPLE_SELECT, COLUMN_LIST:
+		return multiValueFilterCondition(column, name, predicate, term)
 	}
 	return "", nil, nil
 }
@@ -358,7 +343,7 @@ func numericFilterTerm(columnType string, term any) any {
 	return term
 }
 
-func optionFilterCondition(column *sqltypes.Column, columnType, name, predicate string, term any) (string, []any, error) {
+func multiValueFilterCondition(column *sqltypes.Column, name, predicate string, term any) (string, []any, error) {
 	var op string
 	switch predicate {
 	case PREDICATE_HAS_ANY_OF:
@@ -370,7 +355,7 @@ func optionFilterCondition(column *sqltypes.Column, columnType, name, predicate 
 	case PREDICATE_IS_EXACTLY:
 		op = "IS EXACTLY"
 	case PREDICATE_IS_ANY_OF, PREDICATE_IS_NONE_OF, PREDICATE_IS, PREDICATE_IS_NOT:
-		if columnType != COLUMN_SINGLE_SELECT {
+		if column.Type != COLUMN_SINGLE_SELECT {
 			return "", nil, nil
 		}
 		switch predicate {
@@ -388,18 +373,32 @@ func optionFilterCondition(column *sqltypes.Column, columnType, name, predicate 
 	}
 
 	var params []any
-	options := column.OptionIDNameMap()
-	switch value := term.(type) {
-	case string:
-		params = append(params, options[value])
-	case float64:
-		params = append(params, options[strconv.FormatFloat(value, 'f', -1, 64)])
-	case []any:
-		for _, item := range value {
-			params = append(params, options[fmt.Sprint(item)])
+	if column.Type == COLUMN_LIST {
+		items, ok := term.([]any)
+		if !ok {
+			items = []any{term}
 		}
-	default:
-		return "", nil, fmt.Errorf("filter predicate %s does not support option term type %T", predicate, term)
+		for _, item := range items {
+			value := listFilterTerm(column.ElmtKind, item)
+			if value == nil {
+				return "", nil, fmt.Errorf("filter predicate %s does not support list term type %T", predicate, item)
+			}
+			params = append(params, value)
+		}
+	} else {
+		options := column.OptionIDNameMap()
+		switch value := term.(type) {
+		case string:
+			params = append(params, options[value])
+		case float64:
+			params = append(params, options[strconv.FormatFloat(value, 'f', -1, 64)])
+		case []any:
+			for _, item := range value {
+				params = append(params, options[fmt.Sprint(item)])
+			}
+		default:
+			return "", nil, fmt.Errorf("filter predicate %s does not support option term type %T", predicate, term)
+		}
 	}
 	if op == "=" || op == "<>" {
 		if len(params) != 1 {
@@ -409,6 +408,26 @@ func optionFilterCondition(column *sqltypes.Column, columnType, name, predicate 
 	}
 	placeholders := strings.Repeat("?, ", len(params)-1) + "?"
 	return name + " " + op + " (" + placeholders + ")", params, nil
+}
+
+// listFilterTerm returns nil for a term that cannot be compared with the list elements.
+// Datetime elements take strings, which the SELECT check parses.
+func listFilterTerm(kind sqltypes.Kind, term any) any {
+	switch kind {
+	case sqltypes.KindString, sqltypes.KindTime:
+		if text, ok := term.(string); ok {
+			return text
+		}
+	case sqltypes.KindBool:
+		if flag, ok := term.(bool); ok {
+			return flag
+		}
+	case sqltypes.KindFloat32:
+		return numericFilterTerm(COLUMN_FLOAT32, term)
+	case sqltypes.KindFloat64, sqltypes.KindInt:
+		return numericFilterTerm(COLUMN_NUMBER, term)
+	}
+	return nil
 }
 
 func dateFilterCondition(name, predicate, modifier string, term any) (string, []any, error) {

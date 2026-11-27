@@ -3,6 +3,7 @@ package optimizer
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"testing"
 	"time"
@@ -41,6 +42,48 @@ func TestLinkFormulaCountLinksResolution(t *testing.T) {
 	column.Data.(map[string]any)["formula"] = "count_links"
 	_, _, err = table.ResolveLinkFormula(column)
 	require.ErrorContains(t, err, "unsupported link formula: count_links")
+}
+
+func TestLinkFormulaConditionResolution(t *testing.T) {
+	match := &sqltypes.Column{Key: "match", Name: "match", Type: "text", Kind: sqltypes.KindString}
+	link := &sqltypes.Column{Key: "link", Type: "auto-link", Data: map[string]any{
+		"other_table_id": "self", "table1_key": "match", "table2_key": "match", "display_column_key": "match",
+	}}
+	count := &sqltypes.Column{Key: "count", Type: "link-formula", Data: map[string]any{"formula": "countlinks", "link_column_key": "link"}}
+	table := &bm.Table{Base: &bm.Base{}, Id: "self", ColumnsByKey: map[string]*sqltypes.Column{"match": match, "link": link, "count": count}}
+	for _, formulaData := range []map[string]any{
+		{"formula": "countlinks"},
+		{"formula": "rollup", "summary_method": "count", "column_key_in_linked_record": "match"},
+		{"formula": "lookup", "level1_linked_table_column_key": "match"},
+	} {
+		for _, tc := range []struct {
+			name       string
+			include    bool
+			conditions []any
+			wantErr    string
+		}{
+			{"valid", true, []any{linkCondition("match", "is", "a")}, ""},
+			{"valid group", true, []any{linkConditionGroup("And", linkCondition("match", "is", "a"))}, ""},
+			{"auto-link", true, []any{linkCondition("link", "is_empty", nil)}, "link-formula Filtered: unsupported filter column type auto-link"},
+			{"link-formula", true, []any{linkCondition("count", "greater", float64(0))}, "link-formula Filtered: unsupported filter column type link-formula"},
+			{"grouped auto-link", true, []any{linkConditionGroup("And", linkCondition("match", "is", "a")), linkConditionGroup("Or", linkCondition("link", "is_empty", nil))}, "unsupported filter column type auto-link"},
+			{"grouped link-formula", true, []any{linkConditionGroup("And", linkCondition("match", "is", "a"), linkCondition("count", "greater", float64(0)))}, "unsupported filter column type link-formula"},
+			{"missing", true, []any{linkCondition("missing", "is", "a")}, "link-formula Filtered: filter column missing does not exist"},
+			{"not included", false, []any{linkCondition("link", "is_empty", nil), linkCondition("missing", "is", "a")}, ""},
+		} {
+			t.Run(formulaData["formula"].(string)+"/"+tc.name, func(t *testing.T) {
+				data := map[string]any{"link_column_key": "link", "include_condition": tc.include, "conditions": tc.conditions}
+				maps.Copy(data, formulaData)
+				column := &sqltypes.Column{Key: "filtered", Name: "Filtered", Type: "link-formula", Data: data}
+				_, _, err := table.ResolveLinkFormula(column)
+				if tc.wantErr == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, tc.wantErr)
+				}
+			})
+		}
+	}
 }
 
 func TestLinkFormulaFilteredQuery(t *testing.T) {
@@ -341,8 +384,11 @@ func linkFilterTable() *bm.Table {
 		{Key: "same", Name: "Same", Type: "single-select", Data: map[string]any{"options": []any{map[string]any{"id": "a", "name": "Same"}, map[string]any{"id": "b", "name": "Same"}}}},
 		{Key: "sameMulti", Name: "SameMulti", Type: "multiple-select", Data: map[string]any{"options": []any{map[string]any{"id": "a", "name": "Same"}, map[string]any{"id": "b", "name": "Same"}}}},
 		{Key: "quotedID", Name: "QuotedID", Type: "single-select", Data: map[string]any{"options": []any{map[string]any{"id": "'a", "name": "Quote"}, map[string]any{"id": "a", "name": "Plain"}}}},
-		{Key: "virtual", Name: "Virtual", Type: "link-formula", Data: map[string]any{"result_type": "float64"}},
-		{Key: "auto", Name: "Auto-link", Type: "auto-link"},
+		{Key: "texts", Name: "Texts", Type: "list", Data: map[string]any{"list_type": "text"}},
+		{Key: "integers", Name: "Integers", Type: "list", Data: map[string]any{"list_type": "int64"}},
+		{Key: "floats", Name: "Floats", Type: "list", Data: map[string]any{"list_type": "float32"}},
+		{Key: "flags", Name: "Flags", Type: "list", Data: map[string]any{"list_type": "bool"}},
+		{Key: "dates", Name: "Dates", Type: "list", Data: map[string]any{"list_type": "datetime"}},
 	} {
 		column.Kind = sqltypes.SeaTableTypeToKind(column.Type)
 		column.FillColumnKind(nil)
@@ -409,6 +455,18 @@ func TestLinkFormulaFilterCompilation(t *testing.T) {
 		{"date", map[string]any{"column_key": "date", "filter_predicate": "is", "filter_term": "2026-11-16", "filter_term_modifier": "exact_date"}, sqltypes.Row{"date": date}, true},
 		{"date is not", map[string]any{"column_key": "date", "filter_predicate": "is_not", "filter_term": "2026-11-16", "filter_term_modifier": "exact_date"}, sqltypes.Row{"date": date}, false},
 		{"rejected row", linkCondition("integer", "greater", float64(2)), sqltypes.Row{"integer": int64(1)}, false},
+		{"text list any", linkCondition("texts", "has_any_of", []any{"x", "b"}), sqltypes.Row{"texts": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindString, Elements: []any{"a", "b"}}}, true},
+		{"text list any other", linkCondition("texts", "has_any_of", []any{"x", "b"}), sqltypes.Row{"texts": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindString, Elements: []any{"a"}}}, false},
+		{"int64 list all", linkCondition("integers", "has_all_of", []any{float64(1), float64(2)}), sqltypes.Row{"integers": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindInt, Elements: []any{int64(1), int64(2), int64(3)}}}, true},
+		{"int64 list all missing", linkCondition("integers", "has_all_of", []any{float64(1), float64(2)}), sqltypes.Row{"integers": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindInt, Elements: []any{int64(1), int64(3)}}}, false},
+		{"float32 list decimal", linkCondition("floats", "has_any_of", []any{float64(0.1)}), sqltypes.Row{"floats": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindFloat32, Elements: []any{float32(0.1)}}}, true},
+		{"float32 list decimal other", linkCondition("floats", "has_any_of", []any{float64(0.1)}), sqltypes.Row{"floats": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindFloat32, Elements: []any{float32(0.2)}}}, false},
+		{"bool list none scalar", linkCondition("flags", "has_none_of", true), sqltypes.Row{"flags": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindBool, Elements: []any{false}}}, true},
+		{"bool list none scalar other", linkCondition("flags", "has_none_of", true), sqltypes.Row{"flags": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindBool, Elements: []any{false, true}}}, false},
+		{"datetime list exactly", linkCondition("dates", "is_exactly", []any{"2026-11-16T12:00:00Z"}), sqltypes.Row{"dates": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindTime, Elements: []any{date}}}, true},
+		{"datetime list exactly other", linkCondition("dates", "is_exactly", []any{"2026-11-16T12:00:00Z"}), sqltypes.Row{"dates": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindTime, Elements: []any{date, date.AddDate(0, 0, 1)}}}, false},
+		{"list empty", linkCondition("texts", "is_empty", nil), sqltypes.Row{}, true},
+		{"list empty other", linkCondition("texts", "is_empty", nil), sqltypes.Row{"texts": &sqltypes.SQLSlice{ElmtKind: sqltypes.KindString, Elements: []any{"a"}}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			column := &sqltypes.Column{Data: map[string]any{"include_condition": true, "conditions": []any{tc.condition}}}
@@ -505,6 +563,7 @@ func TestLinkFormulaFilterConfiguration(t *testing.T) {
 		{"group with missing terms", []any{linkConditionGroup("And", linkCondition("name", "is", nil), linkCondition("name", "contains", ""))}, "filter group 1 has no predicates"},
 		{"valid group and empty group", []any{linkConditionGroup("And", linkCondition("name", "is", "pass")), linkConditionGroup("And", []any{}...)}, "filter group 2 has no predicates"},
 		{"boolean option term", []any{linkCondition("select", "is", true)}, "filter predicate is does not support option term type bool"},
+		{"boolean text list term", []any{linkCondition("texts", "has_any_of", []any{"a", true})}, "filter predicate has_any_of does not support list term type bool"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			column := &sqltypes.Column{Data: map[string]any{
@@ -529,33 +588,26 @@ func TestLinkFormulaFilterConfiguration(t *testing.T) {
 		_, _, err := prepareLinkFormulaFilter(linkFilterTable(), &sqltypes.Column{Data: data})
 		require.Error(t, err)
 	}
-	for _, key := range []string{"virtual", "auto"} {
-		column := &sqltypes.Column{Data: map[string]any{
-			"include_condition": true, "conditions": []any{linkCondition(key, "is_empty", nil)},
-		}}
-		_, _, err := prepareLinkFormulaFilter(linkFilterTable(), column)
-		require.ErrorContains(t, err, "unsupported linked filter column type")
-	}
 }
 
 func TestLinkFormulaFilterPublicSQL(t *testing.T) {
 	table := linkFilterTable()
-	conditions := []any{linkCondition("name", "contains", "O'Brien")}
-	_, _, err := formula.FilterToTableCondition(table, "", conditions)
-	require.ErrorContains(t, err, "invalid SQL identifier")
-
-	text := *table.ColumnsByKey["name"]
-	text.Name = "Bob's Display Name"
-	table.ColumnsByKey["name"] = &text
-	conditions = append(conditions,
+	conditions := []any{
+		linkCondition("name", "contains", "O'Brien"),
 		linkCondition("quoted", "is", "q"),
 		linkCondition("multi", "has_all_of", []any{"b", "a"}),
 		map[string]any{"column_key": "date", "filter_predicate": "is_not", "filter_term": "2026-11-16", "filter_term_modifier": "exact_date"},
-	)
+	}
 	where, params, err := formula.FilterToTableCondition(table, " AnD ", conditions)
 	require.NoError(t, err)
-	require.Equal(t, "`Bob's Display Name` ILIKE ? AND `Quoted` = ? AND `Multi` HAS ALL OF (?, ?) AND (`Date` >= ? OR `Date` < ?)", where)
+	require.Equal(t, "`Bob's ``Display Name``` ILIKE ? AND `Quoted` = ? AND `Multi` HAS ALL OF (?, ?) AND (`Date` >= ? OR `Date` < ?)", where)
 	require.Equal(t, []any{"%O'Brien%", "O'Brien", "Beta", "Alpha", "2026-11-17", "2026-11-16"}, params)
+
+	text := *table.ColumnsByKey["name"]
+	text.Name = "Bob\xff"
+	table.ColumnsByKey["name"] = &text
+	_, _, err = formula.FilterToTableCondition(table, "", conditions[:1])
+	require.ErrorContains(t, err, "invalid SQL identifier")
 }
 
 func TestLinkFormulaFilterReadColumns(t *testing.T) {

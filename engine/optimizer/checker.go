@@ -3,9 +3,7 @@ package optimizer
 import (
 	"context"
 	"fmt"
-	"maps"
 	"reflect"
-	"slices"
 
 	"github.com/bytedance/sonic"
 	"github.com/seafileltd/sea-db/engine/formula"
@@ -1493,23 +1491,15 @@ func prepareLinkFormulaFilter(table *bm.Table, column *sqltypes.Column) (ast.Exp
 	const name = "linked"
 	byKey := make(sqltypes.Columns, len(table.ColumnsByKey))
 	byName := make(sqltypes.Columns, len(table.ColumnsByKey))
-	// The SQL uses synthetic names while the semantic check retains actual row keys.
-	for i, key := range slices.Sorted(maps.Keys(table.ColumnsByKey)) {
-		target := table.ColumnsByKey[key]
-		filterColumn := &sqltypes.Column{
-			Key: target.Key, Type: target.Type, Name: fmt.Sprintf("filter_col_%d", i),
+	for key, target := range table.ColumnsByKey {
+		// Conditions store option IDs, but the SELECT check resolves strings by option names, which can repeat.
+		if target.Type == formula.COLUMN_SINGLE_SELECT || target.Type == formula.COLUMN_MULTIPLE_SELECT {
+			target = optionIDColumn(target)
 		}
-		// The generator rejects virtual types without reading their shared resolution state.
-		if !sqltypes.IsVirtual(filterColumn.Type) {
-			filterColumn.Kind, filterColumn.ElmtKind = target.Kind, target.ElmtKind
-			if filterColumn.Type == formula.COLUMN_SINGLE_SELECT || filterColumn.Type == formula.COLUMN_MULTIPLE_SELECT {
-				useFilterOptionIDs(filterColumn, target.Data)
-			}
-		}
-		byKey[key], byName[filterColumn.Name] = filterColumn, filterColumn
+		byKey[key], byName[target.Name] = target, target
 	}
 	conditionTable := &bm.Table{Id: table.Id, Name: name, ColumnsByKey: byKey}
-	condition, params, err := formula.FilterToLinkedTableCondition(conditionTable, column.DataString("condition_conjunction"), conditions)
+	condition, params, err := formula.FilterToTableCondition(conditionTable, column.DataString("condition_conjunction"), conditions)
 	if err != nil || condition == "" {
 		return nil, nil, err
 	}
@@ -1539,10 +1529,9 @@ func prepareLinkFormulaFilter(table *bm.Table, column *sqltypes.Column) (ast.Exp
 	return stmt.Where, keys, nil
 }
 
-// useFilterOptionIDs makes the SELECT check resolve each ID to itself, even when
-// multiple options have the same display name. The column is query-local.
-func useFilterOptionIDs(column *sqltypes.Column, targetData any) {
-	data, _ := targetData.(map[string]any)
+// optionIDColumn returns a query-local copy of a select column whose options are named by ID.
+func optionIDColumn(target *sqltypes.Column) *sqltypes.Column {
+	data, _ := target.Data.(map[string]any)
 	options, _ := data["options"].([]any)
 	idOptions := make([]any, 0, len(options))
 	for _, option := range options {
@@ -1552,8 +1541,9 @@ func useFilterOptionIDs(column *sqltypes.Column, targetData any) {
 			idOptions = append(idOptions, map[string]any{"id": id, "name": id})
 		}
 	}
-	column.Data = map[string]any{"options": idOptions}
+	column := &sqltypes.Column{Key: target.Key, Name: target.Name, Type: target.Type, Data: map[string]any{"options": idOptions}}
 	column.FillColumnKind(nil)
+	return column
 }
 
 func checkInsertStmt(qc *queryContext, stmt *ast.InsertStmt, params []interface{}, kv bool) error {
