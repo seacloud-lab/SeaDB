@@ -199,7 +199,12 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 					continue
 				}
 
-				updatedValues, err := evaluateUpdatedRow(row, op.plan.SetColumnKeys, op.plan.SetValues)
+				// WHERE recheck only calculates formula columns used by the filter.
+				if err := rowFilter.calculator.Calc(row, nil, formula.CalculateMode); err != nil {
+					return fmt.Errorf("failed to calculate formulas for row %d: %w", key, err)
+				}
+
+				updatedValues, err := evaluateUpdatedRow(row, table, op.plan.SetColumnKeys, op.plan.SetValues)
 				if err != nil {
 					return fmt.Errorf("failed to evaluate SET for row %d: %w", key, err)
 				}
@@ -410,18 +415,39 @@ func (filter *lockedRowFilter) matches(row sqltypes.SQLRow, condition ast.ExprNo
 	return filter.satisfyWithError(condition, row)
 }
 
-func evaluateUpdatedRow(row sqltypes.SQLRow, columnKeys []string, values []*ast.ValueExpr) (sqltypes.Row, error) {
+func evaluateUpdatedRow(row sqltypes.SQLRow, table *bm.Table, columnKeys []string, values []ast.ExprNode) (sqltypes.Row, error) {
 	if len(columnKeys) != len(values) {
 		return nil, fmt.Errorf("update SET columns and values length mismatch")
 	}
 
 	updatedRow := make(sqltypes.Row, len(columnKeys))
-	for i, valueExpr := range values {
-		_, value, err := valueExpr.Eval(row)
-		if err != nil {
-			return nil, fmt.Errorf("failed to evaluate SET expression for column %s: %w", columnKeys[i], err)
+	for i, expr := range values {
+		switch expr := expr.(type) {
+		case *ast.ValueExpr:
+			_, value, err := expr.Eval(row)
+			if err != nil {
+				return nil, fmt.Errorf("failed to evaluate SET expression for column %s: %w", columnKeys[i], err)
+			}
+			updatedRow.Set(columnKeys[i], value)
+		case *ast.ListFuncExpr:
+			_, val, err := expr.Eval(row)
+			if err != nil {
+				return nil, fmt.Errorf("failed to evaluate SET expression for column %s: %w", columnKeys[i], err)
+			}
+			column := table.ColumnsByKey[columnKeys[i]]
+			var converted any
+			if slice, ok := val.(*sqltypes.SQLSlice); ok {
+				converted, err = bm.ConvertValue(column, slice.Elements, true)
+			} else {
+				converted, err = bm.ConvertValue(column, val, true)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("failed to evaluate SET expression for column %s: %w", columnKeys[i], err)
+			}
+			updatedRow.Set(columnKeys[i], converted)
+		default:
+			return nil, fmt.Errorf("invalid set value")
 		}
-		updatedRow.Set(columnKeys[i], value)
 	}
 	return updatedRow, nil
 }

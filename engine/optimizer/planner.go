@@ -2205,8 +2205,21 @@ func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) 
 		hjMemTracker.Release(planner.totalMemSize)
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
+	columnKeys := make([]string, 0, len(stmt.Set.ColumnKeys))
+	values := make([]ast.ExprNode, 0, len(stmt.Set.Values))
+	exprPos := make(map[string]int, len(stmt.Set.ColumnKeys))
+	for i, columnKey := range stmt.Set.ColumnKeys {
+		if pos, ok := exprPos[columnKey]; ok {
+			// Last assignment replaces the earlier expression so the replaced one is not evaluated.
+			values[pos] = stmt.Set.Values[i]
+			continue
+		}
+		exprPos[columnKey] = len(columnKeys)
+		columnKeys = append(columnKeys, columnKey)
+		values = append(values, stmt.Set.Values[i])
+	}
 	key := MakeTableKey(qc.kvBase.ID, stmt.Table.Name.Name)
-	plan = plans.NewUpdatePlan(kvTable.Id, subquery.Where, stmt.Table.Name.Name, qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key], stmt.Set.ColumnKeys, stmt.Set.Values, uid, token).AddChild(plan)
+	plan = plans.NewUpdatePlan(kvTable.Id, subquery.Where, stmt.Table.Name.Name, qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key], columnKeys, values, uid, token).AddChild(plan)
 	plan.MemSize = planner.totalMemSize
 	return plan, nil
 }

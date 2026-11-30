@@ -298,6 +298,18 @@ var aggFuncTokenMap = map[string]int{
 	"LIST_AGG": builtinListAgg,
 }
 
+var listFuncTokenMap = map[string]int{
+	"ARRAY_APPEND":    builtinArrayAppend,
+	"ARRAY_PREPEND":   builtinArrayPrepend,
+	"ARRAY_CAT":       builtinArrayCat,
+	"ARRAY_REMOVE":    builtinArrayRemove,
+	"ARRAY_REPLACE":   builtinArrayReplace,
+	"CARDINALITY":     builtinCardinality,
+	"ARRAY_POSITION":  builtinArrayPosition,
+	"ARRAY_TO_STRING": builtinArrayToString,
+	"STRING_TO_ARRAY": builtinStringToArray,
+}
+
 // isTokenKeyword returns 0 if the token is not a keyword else return keyword's token type.
 func isTokenKeyword(l *SQLLexer, tok *lexer.Token) int {
 	// A token before or after '.' means it is part of a qualified identifier
@@ -330,6 +342,10 @@ func isTokenKeyword(l *SQLLexer, tok *lexer.Token) int {
 	}
 	if checkAggFuncToken {
 		kw := aggFuncTokenMap[string(data)]
+		if kw > 0 {
+			return kw
+		}
+		kw = listFuncTokenMap[string(data)]
 		if kw > 0 {
 			return kw
 		}
@@ -509,14 +525,15 @@ func scanParam(l *lexer.L) {
 	left := 0
 	for {
 		ch := l.Next()
-		if ch == lexer.EOFRune {
+		switch ch {
+		case lexer.EOFRune:
 			return
-		} else if ch == ')' {
+		case ')':
 			if left == 0 {
 				return
 			}
 			left--
-		} else if ch == '(' {
+		case '(':
 			left++
 		}
 	}

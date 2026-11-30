@@ -702,12 +702,12 @@ type UpdateOp struct {
 	FilterColumns []string
 	ReusedColumns map[string]int
 	SetColumnKeys []string
-	SetValues     []*ast.ValueExpr
+	SetValues     []ast.ExprNode
 	UID           string
 	Token         string
 }
 
-func NewUpdatePlan(tableID string, filter ast.ExprNode, tableName string, refColumns, filterColumns []string, reusedColumns map[string]int, setColumnKeys []string, setValues []*ast.ValueExpr, uid, token string) *PlanNode {
+func NewUpdatePlan(tableID string, filter ast.ExprNode, tableName string, refColumns, filterColumns []string, reusedColumns map[string]int, setColumnKeys []string, setValues []ast.ExprNode, uid, token string) *PlanNode {
 	op := new(UpdateOp)
 	op.TableID = tableID
 	op.TableName = tableName
