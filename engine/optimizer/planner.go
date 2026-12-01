@@ -214,9 +214,14 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		joinPlan.Cost.OverallCost = joinPlan.Cost.StartUpCost + costHash(outputRows*srcElementsCount)
 		joinPlan.Cost.OutputRows = outputRows
 
-		// build loop join plan for auto-link.
+		// Text index keys may be truncated. The loop join compares the index
+		// value directly, so it cannot safely evaluate text membership.
+		var loopIndexes []*bm.Index
+		if opType != plans.JoinOpIn || (dstMatchColumn.Kind != sqltypes.KindString && dstMatchColumn.ElmtKind != sqltypes.KindString) {
+			loopIndexes = otherTable.GetIndexes(bm.IndexMatchExact, dstMatchColumn.Key)
+		}
 		var cheapestLoopPlan *plans.PlanNode
-		for _, index := range otherTable.GetIndexes(bm.IndexMatchExact, dstMatchColumn.Key) {
+		for _, index := range loopIndexes {
 			loopJoinPlan := plans.NewLoopJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
 				baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, index.Id, nil, nil, ast.LeftJoin, nil, opType)
 			loopJoinPlan.Cost.OverallCost = costLoopJoins(planner.qc, outerInputPlan, index.Id, index.IsPrimaryKey(), joinCondition, planner.tableStats)
