@@ -4431,7 +4431,7 @@ func TestAutoLinkListQueries(t *testing.T) {
 	}
 
 	if err := items.InsertRowsWithPK(ctx, []uint64{2, 1, 3}, []sqltypes.Row{
-		{items.ColumnsByName["sku"].Key: "S2", items.ColumnsByName["item_name"].Key: "Mouse", items.ColumnsByName["owners"].Key: strSlice("alice", "bob"), items.ColumnsByName["price"].Key: float64(20)},
+		{items.ColumnsByName["sku"].Key: "S2", items.ColumnsByName["item_name"].Key: "Mouse", items.ColumnsByName["owners"].Key: strSlice("alice", "bob", "alice"), items.ColumnsByName["price"].Key: float64(20)},
 		{items.ColumnsByName["sku"].Key: "S1", items.ColumnsByName["item_name"].Key: "Keyboard", items.ColumnsByName["owners"].Key: strSlice("alice"), items.ColumnsByName["price"].Key: float64(50)},
 		{items.ColumnsByName["sku"].Key: "S3", items.ColumnsByName["item_name"].Key: "Monitor", items.ColumnsByName["owners"].Key: strSlice("carol"), items.ColumnsByName["price"].Key: float64(200)},
 	}, nil); err != nil {
@@ -4439,7 +4439,7 @@ func TestAutoLinkListQueries(t *testing.T) {
 	}
 
 	if _, err := orders.Insert(ctx, []sqltypes.Row{
-		{orders.ColumnsByName["order_name"].Key: "OrderA", orders.ColumnsByName["sku_list"].Key: strSlice("S2", "S1"), orders.ColumnsByName["owner"].Key: "alice"},
+		{orders.ColumnsByName["order_name"].Key: "OrderA", orders.ColumnsByName["sku_list"].Key: strSlice("S2", "S1", "S2"), orders.ColumnsByName["owner"].Key: "alice"},
 		{orders.ColumnsByName["order_name"].Key: "OrderB", orders.ColumnsByName["sku_list"].Key: strSlice("S3"), orders.ColumnsByName["owner"].Key: "bob"},
 		{orders.ColumnsByName["order_name"].Key: "OrderEmpty", orders.ColumnsByName["sku_list"].Key: strSlice(), orders.ColumnsByName["owner"].Key: "nobody"},
 	}, nil); err != nil {
