@@ -272,6 +272,10 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []any, flags
 		return err
 	}
 
+	if err := extractRefColumnsFromFormulas(qc); err != nil {
+		return err
+	}
+
 	if err := prepareAutoLinks(qc, user); err != nil {
 		return err
 	}
@@ -578,11 +582,6 @@ func ValidateFormulaColumn(table *bm.Table, column *sqltypes.Column) error {
 	refs := make(map[string]*formulaAST.ColumnNameExpr)
 	if err := expr.Check(table.Id, table.Base, refs); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidFormula, err)
-	}
-
-	info := expr.CalcResultInfo()
-	if info.ResultType == "" {
-		return fmt.Errorf("%w: cannot calculate result type for %s", ErrInvalidFormula, column.Name)
 	}
 
 	for _, ref := range refs {
@@ -1490,9 +1489,6 @@ func traverseJoinTables(qc *queryContext, baseID, tableName string, exploredTabl
 }
 
 func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
-	if err := extractRefColumnsFromFormulas(qc); err != nil {
-		return err
-	}
 	qc.autoLinks = make(map[string][]*plan.PreparedAutoLink)
 
 	for _, ref := range qc.tblRefs {
@@ -1827,6 +1823,10 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
 	}
 
+	if err := extractRefColumnsFromFormulas(qc); err != nil {
+		return err
+	}
+
 	return prepareAutoLinks(qc, user)
 }
 
@@ -1893,6 +1893,10 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 		key := MakeTableKey(qc.kvBase.ID, tc.TableName)
 		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
 		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
+	}
+
+	if err := extractRefColumnsFromFormulas(qc); err != nil {
+		return err
 	}
 
 	return prepareAutoLinks(qc, user)
