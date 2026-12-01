@@ -733,6 +733,9 @@ type HashJoinOp struct {
 
 	base *bm.Base
 	tx   kv.Txn
+	// isInnerListColumn indicates whether the inner join column is a list column,
+	// allowing HashJoinOp to support IN joins where the inner row holds a list.
+	isInnerListColumn bool
 
 	ht HashTableIface
 }
@@ -794,12 +797,30 @@ func (op *HashJoinOp) build() error {
 		return fmt.Errorf("no such column %s", op.plan.InnerColumnKey)
 	}
 
-	op.ht = NewHashTable(column.Kind)
+	op.isInnerListColumn = column.Kind == sqltypes.KindSlice
+	if op.plan.OpType == plan.JoinOpIn && op.isInnerListColumn {
+		// For an IN join where the inner column is a list, outer rows probe with
+		// scalar values rather than a whole list, so key the hash table by the list's
+		// element kind and insert an entry for each element in the inner row's list.
+		op.ht = NewHashTable(column.ElmtKind)
+	} else {
+		op.ht = NewHashTable(column.Kind)
+	}
 
 	it := utils.Interrupt(op.inputs[1], op.ctx)
 	for row := range it.Range() {
 		value := row.Gets(op.plan.InnerJoinIndex, op.plan.InnerColumnKey)
-		op.ht.Set(value, row)
+		if op.plan.OpType == plan.JoinOpIn && op.isInnerListColumn {
+			slice, ok := value.(*sqltypes.SQLSlice)
+			if !ok {
+				continue
+			}
+			for _, e := range slice.Elements {
+				op.ht.Set(e, row)
+			}
+		} else {
+			op.ht.Set(value, row)
+		}
 	}
 	if it.Error() != nil {
 		return fmt.Errorf("failed to scan inner table: %w", it.Error())
@@ -817,7 +838,7 @@ func (op *HashJoinOp) getInner(outerRow sqltypes.SQLRow, yield func(sqltypes.SQL
 		return false
 	}
 
-	if op.plan.OpType == plan.JoinOpIn {
+	if op.plan.OpType == plan.JoinOpIn && !op.isInnerListColumn {
 		slice, ok := v.(*sqltypes.SQLSlice)
 		if !ok {
 			return false
@@ -870,7 +891,7 @@ func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow, yield func(sqlt
 
 	matched := false
 
-	if op.plan.OpType == plan.JoinOpIn {
+	if op.plan.OpType == plan.JoinOpIn && !op.isInnerListColumn {
 		slice, ok := v.(*sqltypes.SQLSlice)
 		if ok {
 			for _, e := range slice.Elements {

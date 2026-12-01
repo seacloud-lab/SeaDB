@@ -33,7 +33,7 @@ func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*sqltypes.AutoLink
 		return nil, fmt.Errorf("auto-link %s: matching or display column does not exist", column.Name)
 	}
 
-	if !srcMatchColumn.CanMatchAutoLink() || !dstMatchColumn.CanMatchAutoLink() || srcMatchColumn.Type != dstMatchColumn.Type {
+	if !srcMatchColumn.CanMatchAutoLinkWith(dstMatchColumn) {
 		return nil, fmt.Errorf("auto-link %s: incompatible matching column types", column.Name)
 	}
 

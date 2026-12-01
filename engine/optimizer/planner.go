@@ -188,23 +188,37 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		outerInputPlan := plans.NewResultPlan()
 		outerInputPlan.Cost.OutputRows = outputRows
 
+		opType := plans.JoinOpEqual
+		var listColumnKey string
+		if srcMatchColumn.Type == "list" {
+			opType = plans.JoinOpIn
+			listColumnKey = srcMatchColumn.Key
+		} else if dstMatchColumn.Type == "list" {
+			opType = plans.JoinOpIn
+			listColumnKey = dstMatchColumn.Key
+		}
+
 		joinCondition := &JoinCondition{Base1ID: baseID, Table1ID: table.Id, Column1Key: srcMatchColumn.Key,
-			Base2ID: baseID, Table2ID: otherTable.Id, Column2Key: dstMatchColumn.Key}
+			Base2ID: baseID, Table2ID: otherTable.Id, Column2Key: dstMatchColumn.Key,
+			ListColumnKey: listColumnKey, OpType: opType}
 		dstScanPlan := plans.NewTableScanPlan(1, baseID, otherTable.Id, otherTable.Name, nil)
 		dstScanPlan.Cost = plans.PlanCost{OverallCost: costTableScan(innerStats), OutputRows: float64(innerStats.RowCount), SizePerRow: innerStats.SizePerRow}
 
+		srcElementsCount := getElementsCount(planner.qc, baseID, table.Id, srcMatchColumn.Key)
+		dstElementsCount := getElementsCount(planner.qc, baseID, otherTable.Id, dstMatchColumn.Key)
+
 		// build hash join plan for auto-link.
 		joinPlan := plans.NewHashJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
-			baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, nil, ast.LeftJoin, nil, plans.JoinOpEqual)
-		joinPlan.Cost.StartUpCost = dstScanPlan.Cost.OverallCost + costHash(float64(innerStats.RowCount))
-		joinPlan.Cost.OverallCost = joinPlan.Cost.StartUpCost + costHash(outputRows)
+			baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, nil, ast.LeftJoin, nil, opType)
+		joinPlan.Cost.StartUpCost = dstScanPlan.Cost.OverallCost + costHash(float64(innerStats.RowCount)*dstElementsCount)
+		joinPlan.Cost.OverallCost = joinPlan.Cost.StartUpCost + costHash(outputRows*srcElementsCount)
 		joinPlan.Cost.OutputRows = outputRows
 
 		// build loop join plan for auto-link.
 		var cheapestLoopPlan *plans.PlanNode
 		for _, index := range otherTable.GetIndexes(bm.IndexMatchExact, dstMatchColumn.Key) {
 			loopJoinPlan := plans.NewLoopJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
-				baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, index.Id, nil, nil, ast.LeftJoin, nil, plans.JoinOpEqual)
+				baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, index.Id, nil, nil, ast.LeftJoin, nil, opType)
 			loopJoinPlan.Cost.OverallCost = costLoopJoins(planner.qc, outerInputPlan, index.Id, index.IsPrimaryKey(), joinCondition, planner.tableStats)
 			loopJoinPlan.Cost.StartUpCost = loopJoinPlan.Cost.OverallCost
 			loopJoinPlan.Cost.OutputRows = outputRows

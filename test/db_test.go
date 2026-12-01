@@ -4386,3 +4386,199 @@ func TestLinkFormulaQueries(t *testing.T) {
 		})
 	}
 }
+
+func TestAutoLinkListQueries(t *testing.T) {
+	ctx := context.Background()
+	base, err := bm.GetBase(testdata["basic"], false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
+
+	createTable := func(name string, columns []*sqltypes.Column) *bm.Table {
+		id, err := base.CreateTableWithColumns(name, nil, columns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		table, err := base.GetTableByID(id, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return table
+	}
+
+	orders := createTable("auto_link_list_orders", []*sqltypes.Column{
+		{Name: "order_name", Type: "text"},
+		{Name: "sku_list", Type: "list", Data: map[string]any{"list_type": "text"}},
+		{Name: "owner", Type: "text"},
+	})
+	defer func() {
+		_ = base.DeleteTable(orders.Id, "")
+	}()
+
+	items := createTable("auto_link_list_items", []*sqltypes.Column{
+		{Name: "sku", Type: "text"},
+		{Name: "item_name", Type: "text"},
+		{Name: "owners", Type: "list", Data: map[string]any{"list_type": "text"}},
+		{Name: "price", Type: "float64"},
+	})
+	defer func() {
+		_ = base.DeleteTable(items.Id, "")
+	}()
+
+	strSlice := func(vals ...any) *sqltypes.SQLSlice {
+		return &sqltypes.SQLSlice{ElmtKind: sqltypes.KindString, Elements: vals}
+	}
+
+	if err := items.InsertRowsWithPK(ctx, []uint64{2, 1, 3}, []sqltypes.Row{
+		{items.ColumnsByName["sku"].Key: "S2", items.ColumnsByName["item_name"].Key: "Mouse", items.ColumnsByName["owners"].Key: strSlice("alice", "bob"), items.ColumnsByName["price"].Key: float64(20)},
+		{items.ColumnsByName["sku"].Key: "S1", items.ColumnsByName["item_name"].Key: "Keyboard", items.ColumnsByName["owners"].Key: strSlice("alice"), items.ColumnsByName["price"].Key: float64(50)},
+		{items.ColumnsByName["sku"].Key: "S3", items.ColumnsByName["item_name"].Key: "Monitor", items.ColumnsByName["owners"].Key: strSlice("carol"), items.ColumnsByName["price"].Key: float64(200)},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := orders.Insert(ctx, []sqltypes.Row{
+		{orders.ColumnsByName["order_name"].Key: "OrderA", orders.ColumnsByName["sku_list"].Key: strSlice("S2", "S1"), orders.ColumnsByName["owner"].Key: "alice"},
+		{orders.ColumnsByName["order_name"].Key: "OrderB", orders.ColumnsByName["sku_list"].Key: strSlice("S3"), orders.ColumnsByName["owner"].Key: "bob"},
+		{orders.ColumnsByName["order_name"].Key: "OrderEmpty", orders.ColumnsByName["sku_list"].Key: strSlice(), orders.ColumnsByName["owner"].Key: "nobody"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// orders.linked_by_list: orders.sku_list (list) -> items.sku (text)
+	byListKey, err := orders.CreateColumn("linked_by_list", "auto-link", map[string]any{
+		"other_table_id":     items.Id,
+		"table1_key":         orders.ColumnsByName["sku_list"].Key,
+		"table2_key":         items.ColumnsByName["sku"].Key,
+		"display_column_key": items.ColumnsByName["item_name"].Key,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// orders.linked_by_owner: orders.owner (text) -> items.owners (list)
+	byOwnerKey, err := orders.CreateColumn("linked_by_owner", "auto-link", map[string]any{
+		"other_table_id":     items.Id,
+		"table1_key":         orders.ColumnsByName["owner"].Key,
+		"table2_key":         items.ColumnsByName["owners"].Key,
+		"display_column_key": items.ColumnsByName["item_name"].Key,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// items.linked_orders: items.sku (text) -> orders.sku_list (list)
+	if _, err := items.CreateColumn("linked_orders", "auto-link", map[string]any{
+		"other_table_id":     orders.Id,
+		"table1_key":         items.ColumnsByName["sku"].Key,
+		"table2_key":         orders.ColumnsByName["sku_list"].Key,
+		"display_column_key": orders.ColumnsByName["order_name"].Key,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := orders.CreateColumn("total_by_list", "link-formula", map[string]any{
+		"formula": "rollup", "summary_method": "sum", "link_column_key": byListKey,
+		"column_key_in_linked_record": items.ColumnsByName["price"].Key,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := orders.CreateColumn("owner_item_count", "link-formula", map[string]any{
+		"formula": "countlinks", "link_column_key": byOwnerKey,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := items.CreateIndex(ctx, false, []string{"sku"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := items.CreateIndex(ctx, false, []string{"owners"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := orders.CreateIndex(ctx, false, []string{"sku_list"}); err != nil {
+		t.Fatal(err)
+	}
+
+	const items12 = `[{"_pk":1,"display_value":"Keyboard"},{"_pk":2,"display_value":"Mouse"}]`
+	const item2 = `[{"_pk":2,"display_value":"Mouse"}]`
+	const item3 = `[{"_pk":3,"display_value":"Monitor"}]`
+
+	for _, tc := range []struct {
+		name string
+		sql  string
+		want string
+	}{
+		{
+			"both_directions_and_formulas",
+			"SELECT order_name, linked_by_list, linked_by_owner, total_by_list, owner_item_count FROM auto_link_list_orders ORDER BY _pk",
+			`[` +
+				`{"order_name":"OrderA","linked_by_list":` + items12 + `,"linked_by_owner":` + items12 + `,"total_by_list":70,"owner_item_count":2},` +
+				`{"order_name":"OrderB","linked_by_list":` + item3 + `,"linked_by_owner":` + item2 + `,"total_by_list":200,"owner_item_count":1},` +
+				`{"order_name":"OrderEmpty","linked_by_list":[],"linked_by_owner":[],"total_by_list":null,"owner_item_count":0}` +
+				`]`,
+		},
+		{
+			"filter_has_all_of",
+			"SELECT order_name FROM auto_link_list_orders WHERE linked_by_list HAS ALL OF ('Keyboard','Mouse')",
+			`[{"order_name":"OrderA"}]`,
+		},
+		{
+			"filter_has_any_of_scalar_to_list",
+			"SELECT order_name FROM auto_link_list_orders WHERE linked_by_owner HAS ANY OF ('Mouse') ORDER BY _pk",
+			`[{"order_name":"OrderA"},{"order_name":"OrderB"}]`,
+		},
+		{
+			"filter_is_null",
+			"SELECT order_name FROM auto_link_list_orders WHERE linked_by_list IS NULL",
+			`[{"order_name":"OrderEmpty"}]`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, _, err := execOnBase("basic", tc.sql, nil, optimizer.Flags{ConvertKeys: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := sonic.Marshal(rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var actual, expected any
+			if err := sonic.Unmarshal(got, &actual); err != nil {
+				t.Fatal(err)
+			}
+			if err := sonic.UnmarshalString(tc.want, &expected); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(actual, expected) {
+				t.Fatalf("query: %s\nwant: %s\ngot: %s", tc.sql, tc.want, got)
+			}
+		})
+	}
+
+	// Outer SQL LEFT JOIN using IN on list column while both tables compute list-backed auto-links.
+	for _, loopJoin := range []bool{false, true} {
+		t.Run(fmt.Sprintf("outer_in_join_loop=%v", loopJoin), func(t *testing.T) {
+			rows, metadata, err := execOnBase("basic",
+				"SELECT o.order_name, o.linked_by_list, i.item_name, i.linked_orders FROM auto_link_list_orders o LEFT JOIN auto_link_list_items i ON i.sku IN o.sku_list ORDER BY o._pk, i._pk",
+				nil, optimizer.Flags{OnlyLoopJoin: loopJoin, OnlyHashJoin: !loopJoin})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := [][]string{
+				{`"OrderA"`, items12, `"Keyboard"`, `[{"_pk":1,"display_value":"OrderA"}]`},
+				{`"OrderA"`, items12, `"Mouse"`, `[{"_pk":1,"display_value":"OrderA"}]`},
+				{`"OrderB"`, item3, `"Monitor"`, `[{"_pk":2,"display_value":"OrderB"}]`},
+				{`"OrderEmpty"`, `[]`, `null`, `null`},
+			}
+			if len(rows) != len(want) {
+				gotBytes, _ := sonic.Marshal(rows)
+				t.Fatalf("want %d rows, got %d: %s", len(want), len(rows), string(gotBytes))
+			}
+			for i, row := range rows {
+				for j, col := range metadata.Columns {
+					if got := string(row[col.ID]); got != want[i][j] {
+						t.Errorf("row %d col %s: want %s, got %s", i, col.Name, want[i][j], got)
+					}
+				}
+			}
+		})
+	}
+}
