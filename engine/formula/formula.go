@@ -92,10 +92,10 @@ func NewCalculator(kvBase *bm.Base, tableName string, refColumns []string, filte
 	return cal, nil
 }
 
-func (cal *Calculator) Close() {
-	if cal == nil {
-		return
-	}
+// FormulaNodes returns the calculable formulas in dependency order. Formulas
+// with cyclic dependencies are excluded by the topological sort.
+func (cal *Calculator) FormulaNodes() []*parser.FormulaNode {
+	return cal.queue
 }
 
 // createFormulaNodes creates formula nodes for column and its ancestors.
@@ -107,6 +107,7 @@ func createFormulaNodes(kvBase *bm.Base, tableID string, column *sqltypes.Column
 		data, _ := column.Data.(map[string]interface{})
 		formulaStr, _ = data["formula"].(string)
 		if formulaStr == "" {
+			column.LinkResolveError = fmt.Errorf("formula must be a non-empty string")
 			return
 		}
 		formula, err = parser.Parse(formulaStr)
@@ -115,12 +116,14 @@ func createFormulaNodes(kvBase *bm.Base, tableID string, column *sqltypes.Column
 	}
 
 	if err != nil {
+		column.LinkResolveError = err
 		log.Debugf("failed to parse formula %s in column %s of base %s table %s: %v", formulaStr, column.Name, kvBase.ID, tableID, err)
 		return
 	}
 	refs := make(map[string]*parser.ColumnNameExpr)
 	err = formula.Check(tableID, kvBase, refs)
 	if err != nil {
+		column.LinkResolveError = err
 		log.Debugf("failed to check formula %s in column %s of base %s table %s: %v", formulaStr, column.Name, kvBase.ID, tableID, err)
 		return
 	}

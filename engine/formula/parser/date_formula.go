@@ -139,7 +139,7 @@ func (expr *DateExpr) Walk(walker Walker) {
 func (expr *DateExpr) CalcResultInfo() ResultInfo {
 	yRes := expr.Year.CalcResultInfo()
 	mRes := expr.Month.CalcResultInfo()
-	dRes := expr.Month.CalcResultInfo()
+	dRes := expr.Day.CalcResultInfo()
 
 	return ResultInfo{
 		OperatedColumns: append(append(yRes.OperatedColumns, mRes.OperatedColumns...), dRes.OperatedColumns...),
@@ -372,8 +372,6 @@ func (expr *DateAddExpr) Walk(walker Walker) {
 
 func (expr *DateAddExpr) CalcResultInfo() ResultInfo {
 	vRes := expr.V.CalcResultInfo()
-	cRes := expr.Count.CalcResultInfo()
-	uRes := expr.Unit.CalcResultInfo()
 	var format string
 	if len(vRes.InheritedColumnData) > 0 {
 		format, _ = vRes.InheritedColumnData["format"].(string)
@@ -382,7 +380,7 @@ func (expr *DateAddExpr) CalcResultInfo() ResultInfo {
 		format = "YYYY-MM-DD"
 	}
 	return ResultInfo{
-		OperatedColumns: append(append(vRes.OperatedColumns, cRes.OperatedColumns...), uRes.OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Count, expr.Unit),
 		ResultType:      ResultTypeDate,
 		InheritedColumnData: map[string]any{
 			"format": format,
@@ -702,11 +700,8 @@ func (expr *DateDifExpr) Walk(walker Walker) {
 }
 
 func (expr *DateDifExpr) CalcResultInfo() ResultInfo {
-	sRes := expr.Start.CalcResultInfo()
-	eRes := expr.End.CalcResultInfo()
-	uRes := expr.Unit.CalcResultInfo()
 	return ResultInfo{
-		OperatedColumns: append(append(sRes.OperatedColumns, eRes.OperatedColumns...), uRes.OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.Start, expr.End, expr.Unit),
 		ResultType:      ResultTypeNumber,
 	}
 }
@@ -1774,9 +1769,11 @@ func (expr *NetWorkDaysExpr) Walk(walker Walker) {
 func (expr *NetWorkDaysExpr) CalcResultInfo() ResultInfo {
 	sRes := expr.Start.CalcResultInfo()
 	eRes := expr.End.CalcResultInfo()
-	var keys = make([]string, 0, len(sRes.OperatedColumns)+len(eRes.OperatedColumns))
-	for _, l := range expr.List.List {
-		keys = append(keys, l.CalcResultInfo().OperatedColumns...)
+	keys := append(sRes.OperatedColumns, eRes.OperatedColumns...)
+	if expr.List != nil {
+		for _, l := range expr.List.List {
+			keys = append(keys, l.CalcResultInfo().OperatedColumns...)
+		}
 	}
 	return ResultInfo{
 		OperatedColumns: keys,
@@ -2093,7 +2090,7 @@ func (expr *WeekDayExpr) Walk(walker Walker) {
 func (expr *WeekDayExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
 		ResultType:      ResultTypeNumber,
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Start.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Start),
 	}
 }
 
@@ -2254,7 +2251,7 @@ func (expr *WeekNumExpr) Walk(walker Walker) {
 func (expr *WeekNumExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
 		ResultType:      ResultTypeNumber,
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Start.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Start),
 	}
 }
 
@@ -2497,7 +2494,7 @@ func (expr *StartOfWeekExpr) ImplicitSortKey() (string, bool) {
 func (expr *StartOfWeekExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
 		ResultType:      ResultTypeDate,
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Start.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Start),
 	}
 }
 

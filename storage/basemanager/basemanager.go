@@ -181,9 +181,9 @@ type Base struct {
 	// treated as read-only: to modify a table, fetch a fresh copy with
 	// GetTableByID/GetTableByName (skipCache=true) instead of mutating the cached
 	// object in place.
-	// Init link columns during SQL Check is the exception:
-	// Table.IniLinkColumns fills derived kinds, option maps and
-	// array_type/array_data/result_type before expression checking and execution.
+	// Initializing virtual columns during SQL Check is the exception:
+	// the checker fills derived kinds, dependencies, parsed expressions and
+	// formatting metadata on the request's cached columns.
 	// Requests open fresh Base handles and initialize links serially during Check;
 	// formula checking and execution reuse that initialized columns.
 	// Both maps are guarded by tableCacheLock.

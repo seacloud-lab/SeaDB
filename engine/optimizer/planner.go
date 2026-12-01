@@ -2205,10 +2205,41 @@ func buildUpdatePlan(qc *queryContext, stmt *ast.UpdateStmt, uid, token string) 
 		hjMemTracker.Release(planner.totalMemSize)
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
+	autoLinkPlans := findAutoLinkPlans(plan)
 	key := MakeTableKey(qc.kvBase.ID, stmt.Table.Name.Name)
 	plan = plans.NewUpdatePlan(kvTable.Id, subquery.Where, stmt.Table.Name.Name, qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key], stmt.Set.ColumnKeys, stmt.Set.Values, uid, token).AddChild(plan)
 	plan.MemSize = planner.totalMemSize
+
+	updateOp, _ := plan.Op.(*plans.UpdateOp)
+	updateOp.AutoLinks = autoLinkPlans
+
 	return plan, nil
+}
+
+func findAutoLinkPlans(node *plans.PlanNode) []*plans.AutoLinkPlan {
+	for _, child := range node.Children {
+		autoLinkPlans := findAutoLinkPlans(child)
+		if len(autoLinkPlans) > 0 {
+			return autoLinkPlans
+		}
+	}
+
+	switch x := node.Op.(type) {
+	case *plans.TableScanOp:
+		if len(x.AutoLinks) > 0 {
+			return x.AutoLinks
+		}
+	case *plans.IndexScanOp:
+		if len(x.AutoLinks) > 0 {
+			return x.AutoLinks
+		}
+	case *plans.LoopJoinOp:
+		if len(x.AutoLinks) > 0 {
+			return x.AutoLinks
+		}
+	}
+
+	return nil
 }
 
 func buildDeletePlan(qc *queryContext, stmt *ast.DeleteStmt, token string) (*plans.PlanNode, error) {
@@ -2227,9 +2258,13 @@ func buildDeletePlan(qc *queryContext, stmt *ast.DeleteStmt, token string) (*pla
 		hjMemTracker.Release(planner.totalMemSize)
 		return nil, fmt.Errorf("failed to get table %v: %w", stmt.Table.Name.Name, err)
 	}
+	autoLinkPlans := findAutoLinkPlans(plan)
 	key := MakeTableKey(qc.kvBase.ID, stmt.Table.Name.Name)
 	plan = plans.NewDeletePlan(kvTable.Id, subquery.Where, stmt.Table.Name.Name, qc.RefColumns[key], qc.FilterColumns[key], qc.ReusedColumns[key], token).AddChild(plan)
 	plan.MemSize = planner.totalMemSize
+
+	deleteOp, _ := plan.Op.(*plans.DeleteOp)
+	deleteOp.AutoLinks = autoLinkPlans
 	return plan, nil
 }
 

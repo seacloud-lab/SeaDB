@@ -6132,25 +6132,6 @@
                     }
                 },
                 {
-                    "key": "t121",
-                    "name": "kv_link_formula",
-                    "type": "formula",
-                    "data": {
-                        "formula": "{kv_link.num}",
-                        "result_type": "array",
-                        "array_type": "float64"
-                    }
-                },
-                {
-                    "key": "t122",
-                    "name": "kv_deep_formula",
-                    "type": "formula",
-                    "data": {
-                        "formula": "{kv_link_formula}",
-                        "result_type": "float64"
-                    }
-                },
-                {
                     "key": "t106",
                     "name": "dc_link",
                     "type": "link",
@@ -6161,25 +6142,6 @@
                         "display_column_key": "t301",
                         "result_type": "array",
                         "array_type": "float64"
-                    }
-                },
-                {
-                    "key": "t123",
-                    "name": "dc_link_formula",
-                    "type": "formula",
-                    "data": {
-                        "formula": "{dc_link.num}",
-                        "result_type": "array",
-                        "array_type": "float64"
-                    }
-                },
-                {
-                    "key": "t124",
-                    "name": "dc_deep_formula",
-                    "type": "formula",
-                    "data": {
-                        "formula": "{dc_link_formula}",
-                        "result_type": "float64"
                     }
                 }
             ]

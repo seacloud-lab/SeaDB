@@ -403,7 +403,7 @@ func (expr *FindExpr) Walk(walker Walker) {
 
 func (expr *FindExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
-		OperatedColumns: append(expr.Pos.CalcResultInfo().OperatedColumns, append(expr.Find.CalcResultInfo().OperatedColumns, expr.Src.CalcResultInfo().OperatedColumns...)...),
+		OperatedColumns: collectOperatedColumns(expr.Find, expr.Src, expr.Pos),
 		ResultType:      ResultTypeNumber,
 	}
 }
@@ -593,7 +593,7 @@ func (expr *LeftExpr) Walk(walker Walker) {
 
 func (expr *LeftExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Count.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Count),
 		ResultType:      ResultTypeString,
 	}
 }
@@ -1090,7 +1090,7 @@ func (expr *ReptExpr) Walk(walker Walker) {
 }
 
 func (expr *ReptExpr) CalcResultInfo() ResultInfo {
-	keys := append(expr.V.CalcResultInfo().OperatedColumns, expr.Count.CalcResultInfo().OperatedColumns...)
+	keys := collectOperatedColumns(expr.V, expr.Count)
 	return ResultInfo{
 		OperatedColumns: keys,
 		ResultType:      ResultTypeString,
@@ -1215,7 +1215,7 @@ func (expr *RightExpr) Walk(walker Walker) {
 }
 
 func (expr *RightExpr) CalcResultInfo() ResultInfo {
-	keys := append(expr.V.CalcResultInfo().OperatedColumns, expr.Count.CalcResultInfo().OperatedColumns...)
+	keys := collectOperatedColumns(expr.V, expr.Count)
 	return ResultInfo{
 		OperatedColumns: keys,
 		ResultType:      ResultTypeString,
@@ -1373,11 +1373,13 @@ func (expr *SearchExpr) Walk(walker Walker) {
 
 func (expr *SearchExpr) CalcResultInfo() ResultInfo {
 	keys := append(expr.Find.CalcResultInfo().OperatedColumns, expr.Src.CalcResultInfo().OperatedColumns...)
-	keys = append(keys, expr.Pos.CalcResultInfo().OperatedColumns...)
+	if expr.Pos != nil {
+		keys = append(keys, expr.Pos.CalcResultInfo().OperatedColumns...)
+	}
 
 	return ResultInfo{
 		OperatedColumns: keys,
-		ResultType:      ResultTypeString,
+		ResultType:      ResultTypeNumber,
 	}
 }
 
@@ -1560,7 +1562,7 @@ func (expr *SubstituteExpr) Walk(walker Walker) {
 func (expr *SubstituteExpr) CalcResultInfo() ResultInfo {
 	keys := append(expr.V.CalcResultInfo().OperatedColumns, expr.Old.CalcResultInfo().OperatedColumns...)
 	keys = append(keys, expr.New.CalcResultInfo().OperatedColumns...)
-	keys = append(keys, expr.Index.CalcResultInfo().OperatedColumns...)
+	keys = append(keys, collectOperatedColumns(expr.Index)...)
 
 	return ResultInfo{
 		OperatedColumns: keys,
@@ -1733,7 +1735,7 @@ func (expr *TextExpr) Walk(walker Walker) {
 
 func (expr *TextExpr) CalcResultInfo() ResultInfo {
 	return ResultInfo{
-		OperatedColumns: append(expr.V.CalcResultInfo().OperatedColumns, expr.Format.CalcResultInfo().OperatedColumns...),
+		OperatedColumns: collectOperatedColumns(expr.V, expr.Format),
 		ResultType:      ResultTypeString,
 	}
 }
@@ -1980,13 +1982,34 @@ func (expr *RowIdExpr) CalcResultInfo() ResultInfo {
 	}
 }
 
-// When converting duration and number types to string for concatenation, it requires special formatting.
-func formatForConcatenate(kind sqltypes.Kind, value interface{}, node ExprNode) (string, error) {
+// Column values retain their display formats when used in string concatenation.
+func formatForConcatenate(kind sqltypes.Kind, value any, node ExprNode) (string, error) {
+	var column *sqltypes.Column
+	switch e := node.(type) {
+	case *ColumnNameExpr:
+		column = e.column
+	case *IfExpr:
+		if e.resultIndex == 1 {
+			return formatForConcatenate(kind, value, e.V1)
+		}
+		if e.resultIndex == 2 {
+			return formatForConcatenate(kind, value, e.V2)
+		}
+	case *IfsExpr:
+		if e.resultIndex != 0 {
+			return formatForConcatenate(kind, value, e.List.List[e.resultIndex])
+		}
+	case *SwitchExpr:
+		if e.resultIndex != -1 {
+			return formatForConcatenate(kind, value, e.List.List[e.resultIndex])
+		}
+	}
+
 	var isNumber bool
 	var formatData map[string]any
-	if colNameExpr, ok := node.(*ColumnNameExpr); ok {
-		colType, data := colNameExpr.column.RealColumnTypeAndData()
-		formatData, _ = data.(map[string]interface{})
+	if column != nil {
+		colType, data := column.RealColumnTypeAndData()
+		formatData, _ = data.(map[string]any)
 
 		// Compatible with simple formulas that reference only one column
 		isNumberFormula := false

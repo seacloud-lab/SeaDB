@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/seafileltd/sea-db/engine/formula"
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
@@ -87,7 +88,7 @@ type autoLinkHashJoinBuildRows struct {
 
 func autoLinkOutput(ctx context.Context, autoLinkOperators []*AutoLinkOperator,
 	input utils.Iter[sqltypes.SQLRow], fields []*ast.SelectField,
-	satisfy func(sqltypes.SQLRow) bool) utils.Iter[sqltypes.SQLRow] {
+	cal *formula.Calculator, satisfy func(sqltypes.SQLRow) bool) utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
 		processor := newAutoLinkBatchProcessor(autoLinkOperators)
 
@@ -103,8 +104,14 @@ func autoLinkOutput(ctx context.Context, autoLinkOperators []*AutoLinkOperator,
 			}
 
 			for _, row := range batchRows {
+				if cal != nil {
+					cal.Calc(row, nil, formula.FilterMode)
+				}
 				if !satisfy(row) {
 					continue
+				}
+				if cal != nil {
+					cal.Calc(row, nil, formula.CalculateMode)
 				}
 
 				evalExprs(row, fields)

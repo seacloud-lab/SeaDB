@@ -109,52 +109,6 @@
                     ]
                 },
                 {
-                    "key":"CtBg",
-                    "type":"formula",
-                    "name":"formula3",
-                    "editable":true,
-                    "width":200,
-                    "resizable":true,
-                    "draggable":true,
-                    "data":{
-                        "formula":"{link.ref_multi}",
-                        "operated_columns":[
-                            "EWyR"
-                        ],
-                        "result_type":"array",
-                        "array_type":"string",
-                        "array_data":null
-                    },
-                    "permission_type":"",
-                    "permitted_users":[
-
-                    ]
-                },
-                {
-                    "key":"3n1j",
-                    "type":"formula",
-                    "name":"cycle_formula",
-                    "editable":true,
-                    "width":200,
-                    "resizable":true,
-                    "draggable":true,
-                    "data":{
-                        "formula":"{link.cycle_formula}",
-                        "operated_columns":[
-                            "EWyR"
-                        ],
-                        "result_type":"array",
-                        "array_type":"float64",
-                        "array_data":{
-
-                        }
-                    },
-                    "permission_type":"",
-                    "permitted_users":[
-
-                    ]
-                },
-                {
                     "key":"iy29",
                     "type":"link",
                     "name":"link_link",
@@ -343,30 +297,6 @@
                         "link_id":"yIwU",
                         "array_type":"text",
                         "array_data":null
-                    },
-                    "permission_type":"",
-                    "permitted_users":[
-
-                    ]
-                },
-                {
-                    "key":"036D",
-                    "type":"formula",
-                    "name":"ref_formula",
-                    "editable":true,
-                    "width":200,
-                    "resizable":true,
-                    "draggable":true,
-                    "data":{
-                        "formula":"{link.multi}",
-                        "operated_columns":[
-                            "2PXu"
-                        ],
-                        "result_type":"array",
-                        "array_type":"datetime",
-                        "array_data":{
-                            "format":"YYYY-MM-DD"
-                        }
                     },
                     "permission_type":"",
                     "permitted_users":[

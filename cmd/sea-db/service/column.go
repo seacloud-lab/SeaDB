@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/seafileltd/sea-db/engine/optimizer"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/utils"
 
@@ -66,6 +68,17 @@ func createColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
+	}
+
+	if req.ColumnType == "formula" {
+		column := sqltypes.Column{Name: req.ColumnName, Type: req.ColumnType, Data: req.ColumnData}
+		if err := optimizer.ValidateFormulaColumn(table, &column); err != nil {
+			return &appError{
+				Error:   err,
+				Message: err.Error(),
+				Code:    http.StatusBadRequest,
+			}
+		}
 	}
 
 	columnKey, err := table.CreateColumn(req.ColumnName, req.ColumnType, req.ColumnData)
@@ -244,8 +257,41 @@ func updateColumnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
+	column := table.ColumnsByKey[req.ColumnKey]
+	if req.ColumnKey == "" {
+		column = table.ColumnsByName[req.ColumnName]
+	}
+	if column != nil && column.Type == "formula" {
+		copyColumn := column.Copy()
+		data, _ := copyColumn.Data.(map[string]any)
+		if data == nil {
+			data = make(map[string]any)
+		}
+		for key, value := range req.ColumnData {
+			data[key] = value
+		}
+		copyColumn.Data = data
+		if req.NewColumnName != "" {
+			copyColumn.Name = req.NewColumnName
+		}
+		if err := optimizer.ValidateFormulaColumn(table, copyColumn); err != nil {
+			return &appError{
+				Error:   err,
+				Message: err.Error(),
+				Code:    http.StatusBadRequest,
+			}
+		}
+	}
+
 	err = table.UpdateColumn(req.ColumnKey, req.ColumnName, req.NewColumnName, req.ColumnData)
 	if err != nil {
+		if errors.Is(err, basemanager.ErrColumnTypeNotSupported) {
+			return &appError{
+				Error:   err,
+				Message: err.Error(),
+				Code:    http.StatusBadRequest,
+			}
+		}
 		if errors.Is(err, basemanager.ErrColumnExist) {
 			return &appError{
 				Error:   err,

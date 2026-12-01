@@ -2,8 +2,11 @@ package optimizer
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"strings"
 
 	"github.com/bytedance/sonic"
 	"github.com/seafileltd/sea-db/engine/formula"
@@ -269,6 +272,10 @@ func CheckSelectStmt(qc *queryContext, stmt *ast.SelectStmt, params []any, flags
 		return err
 	}
 
+	if err := extractRefColumnsFromFormulas(qc); err != nil {
+		return err
+	}
+
 	if err := prepareAutoLinks(qc, user); err != nil {
 		return err
 	}
@@ -524,7 +531,7 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 	qc.tableJoinIndex[MakeTableKey(baseID, table.Id)] = *joinIndex
 	(*joinIndex)++
 
-	columns, err := resolveAutoLinkColumnKinds(table)
+	columns, err := resolveVirtualColumnKinds(table)
 	if err != nil {
 		return err
 	}
@@ -542,9 +549,114 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 	return nil
 }
 
-func resolveAutoLinkColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
+// resolveVirtualColumnKinds initializes auto-link/link-formula metadata and
+// resolves formula result kinds in dependency order for query checking.
+func resolveVirtualColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
 	table.InitLinkColumns()
+	if err := initFormulaColumns(table); err != nil {
+		return nil, err
+	}
 	return table.ColumnsByName, nil
+}
+
+var ErrInvalidFormula = errors.New("invalid formula")
+
+// ValidateFormulaColumn validates a formula column before the create/update API
+// persists it. It initializes existing virtual-column metadata, checks the
+// expression, including dependencies on auto-link/link-formula columns.
+func ValidateFormulaColumn(table *bm.Table, column *sqltypes.Column) error {
+	formulaStr := column.DataString("formula")
+	if strings.TrimSpace(formulaStr) == "" {
+		return fmt.Errorf("%w: formula must be a non-empty string", ErrInvalidFormula)
+	}
+
+	expr, err := formulaAST.Parse(formulaStr)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidFormula, err)
+	}
+
+	if _, err := resolveVirtualColumnKinds(table); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidFormula, err)
+	}
+
+	refs := make(map[string]*formulaAST.ColumnNameExpr)
+	if err := expr.Check(table.Id, table.Base, refs); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidFormula, err)
+	}
+
+	for _, ref := range refs {
+		depCol := table.ColumnsByKey[ref.Key]
+		if depCol.LinkResolveError != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidFormula, depCol.LinkResolveError)
+		}
+	}
+
+	return nil
+}
+
+func initFormulaColumns(table *bm.Table) error {
+	var keys []string
+	for _, column := range table.Columns {
+		if column.Type == "formula" {
+			column.LinkResolveError = nil
+			keys = append(keys, column.Key)
+		}
+	}
+
+	if len(keys) == 0 {
+		return nil
+	}
+
+	cal, err := formula.NewCalculator(table.Base, table.Name, keys, nil, nil)
+	if err != nil {
+		return err
+	}
+
+	for _, node := range cal.FormulaNodes() {
+		if node.TableID == table.Id {
+			column := table.ColumnsByKey[node.ColumnKey]
+			column.LinkResolveError = resolveFormulaColumn(table, column, node)
+		}
+	}
+	return nil
+}
+
+// resolveFormulaColumn fills result metadata after Calculator has ordered the
+// formulas, so dependency metadata is already available without recursion.
+func resolveFormulaColumn(table *bm.Table, column *sqltypes.Column, node *formulaAST.FormulaNode) error {
+	dependencies := make([]string, 0, len(node.Refs))
+	for _, ref := range node.Refs {
+		depCol := table.ColumnsByKey[ref.Key]
+		if depCol == nil {
+			return fmt.Errorf("no such column %s", ref.Key)
+		}
+		if depCol.LinkResolveError != nil {
+			return depCol.LinkResolveError
+		}
+		dependencies = append(dependencies, ref.Key)
+	}
+
+	info := node.Formula.CalcResultInfo()
+	if info.ResultType == "" {
+		return fmt.Errorf("cannot calculate result type for %s", column.Name)
+	}
+
+	column.Kind = sqltypes.ResultTypeToKind(string(info.ResultType))
+	column.ElmtKind = column.Kind
+
+	explicit, _ := column.Data.(map[string]any)
+	data := make(map[string]any)
+
+	maps.Copy(data, info.InheritedColumnData)
+	// Explicit formula settings take precedence over inherited defaults.
+	maps.Copy(data, explicit)
+	data["result_type"] = string(info.ResultType)
+	// Cache direct dependencies so extractFormulas can collect transitive
+	// non-formula references without rebuilding a Calculator.
+	data["operated_columns"] = dependencies
+	column.Data = data
+
+	return nil
 }
 
 func tableInBase(name string, bases *Bases) (string, error) {
@@ -1396,7 +1508,7 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 
 		for _, columnKey := range qc.RefColumns[key] {
 			column := table.ColumnsByKey[columnKey]
-			if column == nil || !sqltypes.IsVirtual(column.Type) {
+			if column == nil || (column.Type != "auto-link" && column.Type != "link-formula") {
 				continue
 			}
 			if column.LinkResolveError != nil {
@@ -1465,6 +1577,7 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 				qc.RefColumns[key] = append(qc.RefColumns[key], autoLinkInfo.SrcMatchColumn.Key)
 			}
 		}
+
 	}
 
 	return nil
@@ -1546,6 +1659,73 @@ func optionIDColumn(target *sqltypes.Column) *sqltypes.Column {
 	return column
 }
 
+func extractRefColumnsFromFormulas(qc *queryContext) error {
+	for _, ref := range qc.tblRefs {
+		key := MakeTableKey(ref.BaseID, ref.Name)
+		table, err := qc.bases.KV[ref.BaseID].GetTableByID(ref.ID, false, qc.tx)
+		if err != nil {
+			return err
+		}
+
+		qc.RefColumns[key], err = extractFormulas(table, qc.RefColumns[key])
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// extractFormulas collects non-formula dependencies from cached operated_columns,
+// including indirectly referenced chunked values and virtual link columns.
+// Only the requested formula keys need to remain in the query's reference list.
+func extractFormulas(table *bm.Table, keys []string) ([]string, error) {
+	requested := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		requested[key] = true
+	}
+
+	visited := make(map[string]bool)
+	var result []string
+	var visit func(string) error
+	visit = func(key string) error {
+		if visited[key] {
+			return nil
+		}
+
+		visited[key] = true
+		column := table.ColumnsByKey[key]
+		if column == nil {
+			return fmt.Errorf("no such column %s", key)
+		}
+		if column.LinkResolveError != nil {
+			return column.LinkResolveError
+		}
+
+		if column.Type != "formula" || requested[key] {
+			result = append(result, key)
+		}
+
+		if column.Type == "formula" {
+			data, _ := column.Data.(map[string]any)
+			dependencies, _ := data["operated_columns"].([]string)
+			for _, dependency := range dependencies {
+				if err := visit(dependency); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+
+	for _, key := range keys {
+		if err := visit(key); err != nil {
+			return nil, err
+		}
+	}
+
+	return result, nil
+}
+
 func checkInsertStmt(qc *queryContext, stmt *ast.InsertStmt, params []interface{}, kv bool) error {
 	err := fillParamsInInsertStmt(stmt, params)
 	if err != nil {
@@ -1623,7 +1803,7 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 		refs := make(map[string]*ast.TableNameRef)
 		refs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
 		tblCols := make(map[string]sqltypes.Columns)
-		columns, err := resolveAutoLinkColumnKinds(table)
+		columns, err := resolveVirtualColumnKinds(table)
 		if err != nil {
 			return err
 		}
@@ -1641,6 +1821,10 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 		key := MakeTableKey(qc.kvBase.ID, tc.TableName)
 		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
 		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
+	}
+
+	if err := extractRefColumnsFromFormulas(qc); err != nil {
+		return err
 	}
 
 	return prepareAutoLinks(qc, user)
@@ -1691,7 +1875,7 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 		refs := make(map[string]*ast.TableNameRef)
 		refs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
 		tblCols := make(map[string]sqltypes.Columns)
-		columns, err := resolveAutoLinkColumnKinds(table)
+		columns, err := resolveVirtualColumnKinds(table)
 		if err != nil {
 			return err
 		}
@@ -1709,6 +1893,10 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 		key := MakeTableKey(qc.kvBase.ID, tc.TableName)
 		qc.RefColumns[key] = append(qc.RefColumns[key], tc.ColumnKey)
 		qc.FilterColumns[key] = append(qc.FilterColumns[key], tc.ColumnKey)
+	}
+
+	if err := extractRefColumnsFromFormulas(qc); err != nil {
+		return err
 	}
 
 	return prepareAutoLinks(qc, user)

@@ -47,11 +47,7 @@ func (op *InsertOp) Output() utils.Iter[sqltypes.SQLRow] {
 			}
 		}
 
-		dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
-		dmlLog.RLock()
-		defer dmlLog.RUnlock()
-
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		}
@@ -74,6 +70,8 @@ func (op *InsertOp) Output() utils.Iter[sqltypes.SQLRow] {
 
 // UpdateOp updates a row in key value.
 type UpdateOp struct {
+	AutoLinks         []*AutoLinkOperator
+	autoLinkProcessor *autoLinkBatchProcessor
 	basicOperator
 	plan   *plan.UpdateOp
 	kvBase *bm.Base
@@ -92,6 +90,8 @@ func NewUpdateOp(plan *plan.UpdateOp, ctx context.Context, kvBase *bm.Base, tx k
 // Output implements the operator interface.
 func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		op.autoLinkProcessor = newAutoLinkBatchProcessor(op.AutoLinks)
+
 		var candidateKeys []uint64
 
 		input := op.input
@@ -114,10 +114,6 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 		default:
 		}
 
-		dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
-		dmlLog.RLock()
-		defer dmlLog.RUnlock()
-
 		if len(candidateKeys) == 0 {
 			return nil
 		}
@@ -135,7 +131,7 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 			}
 		}
 
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		}
@@ -155,7 +151,6 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 		if err != nil {
 			return err
 		}
-		defer rowFilter.Close()
 
 		// Read referenced chunks for WHERE and SET first; matching rows need
 		// the remaining stored chunks for the update, indexes and DML log.
@@ -174,7 +169,7 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 		updatedRows := make([]bm.UpdatedRow, 0, len(candidateKeys))
 
 		// GetValues expects fewer than 100 keys per request.
-		for batchKeys := range slices.Chunk(rowLock.PKeys(), vectorizedFetchRows) {
+		for batchKeys := range slices.Chunk(rowLock.PKeys(), autoLinkBatchSize) {
 			if err := op.ctx.Err(); err != nil {
 				return err
 			}
@@ -182,6 +177,11 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 			rows, err := table.ReadRows(batchKeys, rowMetaForFilter, op.tx)
 			if err != nil {
 				return fmt.Errorf("failed to reread rows for update: %w", err)
+			}
+
+			// Recalculate the link formula columns after reading new rows from storage.
+			if err := op.fillAutoLinks(rows); err != nil {
+				return err
 			}
 
 			batchOldRows := make([]*sqltypes.KVRow, 0, len(rows))
@@ -224,14 +224,29 @@ func (op *UpdateOp) Output() utils.Iter[sqltypes.SQLRow] {
 	})
 }
 
+func (op *UpdateOp) fillAutoLinks(inputRows []*sqltypes.KVRow) error {
+	if len(op.AutoLinks) == 0 {
+		return nil
+	}
+	rows := make([]sqltypes.SQLRow, 0, len(inputRows))
+	for _, innerRow := range inputRows {
+		if innerRow != nil {
+			rows = append(rows, innerRow)
+		}
+	}
+	return op.autoLinkProcessor.fillAutoLinks(op.ctx, rows)
+}
+
 type DeleteOp struct {
+	AutoLinks         []*AutoLinkOperator
+	autoLinkProcessor *autoLinkBatchProcessor
 	basicOperator
 	plan   *plan.DeleteOp
 	kvBase *bm.Base
 	tx     kv.Txn
 }
 
-func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, kvBase *bm.Base, tx kv.Txn) Operator {
+func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, kvBase *bm.Base, tx kv.Txn) *DeleteOp {
 	op := new(DeleteOp)
 	op.initBasicOperator(ctx)
 	op.plan = plan
@@ -243,6 +258,8 @@ func NewDeleteOp(plan *plan.DeleteOp, ctx context.Context, kvBase *bm.Base, tx k
 // Output implements the operator interface.
 func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
+		op.autoLinkProcessor = newAutoLinkBatchProcessor(op.AutoLinks)
+
 		var candidateKeys []uint64
 		input := op.input
 		for row := range input.Range() {
@@ -264,10 +281,6 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 		default:
 		}
 
-		dmlLog := op.kvBase.GetDMLLog(op.plan.TableID)
-		dmlLog.RLock()
-		defer dmlLog.RUnlock()
-
 		if len(candidateKeys) == 0 {
 			return nil
 		}
@@ -285,7 +298,7 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 			}
 		}
 
-		table, err := op.kvBase.GetTableByID(op.plan.TableID, true, op.tx)
+		table, err := op.kvBase.GetTableByID(op.plan.TableID, false, op.tx)
 		if err != nil {
 			return fmt.Errorf("failed to get table %s: %w", op.plan.TableID, err)
 		}
@@ -305,7 +318,6 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 		if err != nil {
 			return err
 		}
-		defer rowFilter.Close()
 
 		// Read referenced chunks for WHERE first; matching rows need the
 		// remaining stored chunks for index maintenance and the DML log.
@@ -324,7 +336,7 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 		lockedKeys := rowLock.PKeys()
 		deletedRows := make([]bm.DeletedRow, 0, len(lockedKeys))
 
-		for batchKeys := range slices.Chunk(lockedKeys, vectorizedFetchRows) {
+		for batchKeys := range slices.Chunk(lockedKeys, autoLinkBatchSize) {
 			if err := op.ctx.Err(); err != nil {
 				return err
 			}
@@ -332,6 +344,11 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 			rows, err := table.ReadRows(batchKeys, rowMetaForFilter, op.tx)
 			if err != nil {
 				return fmt.Errorf("failed to reread rows for delete: %w", err)
+			}
+
+			// Recalculate the link formula columns after reading new rows from storage.
+			if err := op.fillAutoLinks(rows); err != nil {
+				return err
 			}
 
 			batchOldRows := make([]*sqltypes.KVRow, 0, len(rows))
@@ -363,6 +380,19 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 
 		return table.DeleteRows(op.ctx, deletedRows, wtx)
 	})
+}
+
+func (op *DeleteOp) fillAutoLinks(inputRows []*sqltypes.KVRow) error {
+	if len(op.AutoLinks) == 0 {
+		return nil
+	}
+	rows := make([]sqltypes.SQLRow, 0, len(inputRows))
+	for _, innerRow := range inputRows {
+		if innerRow != nil {
+			rows = append(rows, innerRow)
+		}
+	}
+	return op.autoLinkProcessor.fillAutoLinks(op.ctx, rows)
 }
 
 type lockedRowFilter struct {
@@ -397,10 +427,6 @@ func newLockedRowFilter(
 	filter.calculator = calculator
 
 	return filter, nil
-}
-
-func (filter *lockedRowFilter) Close() {
-	filter.calculator.Close()
 }
 
 func (filter *lockedRowFilter) matches(row sqltypes.SQLRow, condition ast.ExprNode) (bool, error) {

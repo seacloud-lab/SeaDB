@@ -38,7 +38,7 @@ func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*sqltypes.AutoLink
 	}
 
 	if sqltypes.IsVirtual(displayColumn.Type) {
-		return nil, fmt.Errorf("auto-link %s: display column can't be virtual", column.Name)
+		return nil, fmt.Errorf("auto-link %s: display column can't be %s: %w", column.Name, displayColumn.Type, ErrColumnTypeNotSupported)
 	}
 
 	info := &sqltypes.AutoLinkInfo{BaseID: table.Base.ID, ColumnKey: column.Key, TableID: table.Id, TableName: table.Name,
@@ -111,6 +111,10 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 	linkedColumn := otherTable.ColumnsByKey[linkedColumnKey]
 	if linkedColumn == nil {
 		return nil, info, fmt.Errorf("link-formula %s: linked column does not exist", column.Name)
+	}
+
+	if sqltypes.IsVirtual(linkedColumn.Type) {
+		return nil, info, fmt.Errorf("link-formula %s: linked column can't be %s: %w", column.Name, linkedColumn.Type, ErrColumnTypeNotSupported)
 	}
 
 	info, err = resolveLinkFormula(column, linkedColumn)

@@ -63,12 +63,12 @@ func createJWTTokenStr(baseID string, tables, permissions []string) (string, err
 
 func TestAPI(t *testing.T) {
 	option.Testing.DisableAuthorization = true
-	originAccessWriter := service.AccessLog.Writer()
+	originAccessWriter := service.AccessLog.Out
 	service.AccessLog.SetOutput(os.Stdout)
 	defer func() {
 		service.AccessLog.SetOutput(originAccessWriter)
 	}()
-	originSlowWriter := service.SlowLog.Writer()
+	originSlowWriter := service.SlowLog.Out
 	service.SlowLog.SetOutput(os.Stdout)
 	defer func() {
 		service.SlowLog.SetOutput(originSlowWriter)

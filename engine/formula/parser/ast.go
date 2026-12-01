@@ -59,8 +59,8 @@ type ResultType string
 
 var (
 	ResultTypeString = ResultType("string")
-	ResultTypeNumber = ResultType("number")
-	ResultTypeDate   = ResultType("date")
+	ResultTypeNumber = ResultType("float64")
+	ResultTypeDate   = ResultType("datetime")
 	ResultTypeBool   = ResultType("bool")
 	ResultTypeArray  = ResultType("array")
 )
@@ -71,6 +71,16 @@ type ResultInfo struct {
 	// For other formulas like 'if()', the InheritedColumnData is nil.
 	InheritedColumnData map[string]any
 	OperatedColumns     []string
+}
+
+func collectOperatedColumns(exprs ...ExprNode) []string {
+	var keys []string
+	for _, expr := range exprs {
+		if expr != nil {
+			keys = append(keys, expr.CalcResultInfo().OperatedColumns...)
+		}
+	}
+	return keys
 }
 
 // ExprNode is ast expression interface.
@@ -203,7 +213,11 @@ func getDisplayValue(v interface{}) (sqltypes.Kind, interface{}) {
 	}
 
 	if len(sqlSlice.Elements) > 0 {
-		return sqlSlice.ElmtKind, sqlSlice.Elements[0]
+		if e, ok := sqlSlice.Elements[0].(*sqltypes.LinkedRow); ok {
+			return sqlSlice.DisplayValKind, e.DisplayValue
+		} else {
+			return sqlSlice.ElmtKind, sqlSlice.Elements[0]
+		}
 	}
 	return sqlSlice.ElmtKind, nil
 }
@@ -407,10 +421,6 @@ func (expr *ColumnNameExpr) Check(tblID string, kvBase *bm.Base, refs map[string
 		err := fmt.Errorf("no such column: %s", expr.Name)
 		return err
 	}
-	// Formula columns are not supported yet. Once they are supported,
-	// we can also check formula columns during SQL Check.
-	// When SQL Check has already initialized link column on the cached table,
-	// formula checking only needs to check the column's resolve error.
 	if column.LinkResolveError != nil {
 		return column.LinkResolveError
 	}
@@ -528,22 +538,30 @@ func (expr *ColumnNameExpr) convertToScalarValue(val interface{}) (sqltypes.Kind
 		}
 	}
 
-	if resultKind == sqltypes.KindOther {
+	switch resultKind {
+	case sqltypes.KindOther:
 		resultKind = sqltypes.KindString
 		val, err = ConvertKindOtherToStr(expr.colRealType, val, expr.colMetaData)
 		if err != nil {
 			return sqltypes.KindError, val, ErrValue
 		}
-	}
-
-	if resultKind == sqltypes.KindTime {
+	case sqltypes.KindInt, sqltypes.KindFloat32:
+		if val != nil {
+			val, err = convertNumber(val)
+			if err != nil {
+				return sqltypes.KindError, nil, err
+			}
+		}
+		// During formula calculations, referenced columns of type int and float32 are always converted to float64.
+		resultKind = sqltypes.KindFloat64
+	case sqltypes.KindTime:
 		format := expr.column.GetTimeFormat()
 		// reference another formula returns a date, we use the current column's format
-		if timeVal, ok := val.(sqltypes.Time); ok {
+		switch timeVal := val.(type) {
+		case sqltypes.Time:
 			return resultKind, sqltypes.Time{FormatStr: format, Time: timeVal.Time}, nil
-		}
 		// reference a date column
-		if timeVal, ok := val.(time.Time); ok {
+		case time.Time:
 			return resultKind, sqltypes.Time{FormatStr: format, Time: timeVal}, nil
 		}
 	}
@@ -566,7 +584,7 @@ func lookupColumnResultInfo(col *sqltypes.Column) ResultInfo {
 
 	res := ResultInfo{}
 	switch realType {
-	case "float64", "duration", "rate":
+	case "float64", "float32", "int64", "duration", "rate":
 		res.ResultType = ResultTypeNumber
 		res.InheritedColumnData = getValidColumnDataByLookColumn(col.Type, col.Data)
 		return res
@@ -578,20 +596,27 @@ func lookupColumnResultInfo(col *sqltypes.Column) ResultInfo {
 
 	data, _ := col.Data.(map[string]interface{})
 	switch col.Type {
-	case "link", "formula", "link-formula":
+	case "auto-link", "formula", "link-formula":
 		var result_type string
 		if len(data) > 0 {
 			result_type, _ = data["result_type"].(string)
 		}
-		if col.Type == "link" || result_type == "array" {
+		if col.Type == "auto-link" || result_type == "array" {
 			// For link or formula that returns an array, the result is always converted to string.
 			// So the result_type is also set as string.
 			res.ResultType = ResultTypeString
+			res.InheritedColumnData = getValidColumnDataByLookColumn(col.Type, col.Data)
 			return res
 		}
 		//we just return the original result_type
 		if result_type != "" {
-			res.ResultType = ResultType(result_type)
+			switch result_type {
+			case "float64", "float32", "int64":
+				res.ResultType = ResultTypeNumber
+			default:
+				res.ResultType = ResultType(result_type)
+			}
+			res.InheritedColumnData = getValidColumnDataByLookColumn(col.Type, col.Data)
 			return res
 		}
 		res.ResultType = ResultTypeString
@@ -625,12 +650,12 @@ func getValidColumnDataByLookColumn(col_type string, data any) map[string]any {
 	if col_type == "ctime" || col_type == "mtime" {
 		return map[string]any{"format": "YYYY-MM-DD HH:mm:ss"}
 	}
-	col_data := data.(map[string]any)
+	col_data, _ := data.(map[string]any)
 	if len(col_data) == 0 {
 		return nil
 	}
 	var validKeys []string
-	if col_type == "formula" || col_type == "link-formula" || col_type == "link" {
+	if col_type == "formula" || col_type == "link-formula" || col_type == "auto-link" {
 		result_type, _ := col_data["result_type"].(string)
 		if result_type == "array" {
 			if array_data, ok := col_data["array_data"]; ok {
@@ -1748,8 +1773,8 @@ func (expr *PatternLikeExpr) Walk(walker Walker) {
 	}
 }
 func (expr *PatternLikeExpr) CalcResultInfo() ResultInfo {
-	// it should never be called
-	return ResultInfo{}
+	return ResultInfo{ResultType: ResultTypeBool,
+		OperatedColumns: append(expr.Expr.CalcResultInfo().OperatedColumns, expr.Pattern.CalcResultInfo().OperatedColumns...)}
 }
 
 type ExtendedSliceExpr struct {
@@ -2025,8 +2050,14 @@ func (expr *ExtendedSliceExpr) Walk(walker Walker) {
 }
 
 func (expr *ExtendedSliceExpr) CalcResultInfo() ResultInfo {
-	// it should never be called
-	return ResultInfo{}
+	info := ResultInfo{ResultType: ResultTypeBool}
+	if expr.column != nil {
+		info.OperatedColumns = append(info.OperatedColumns, expr.column.Key)
+	}
+	for _, item := range expr.List.List {
+		info.OperatedColumns = append(info.OperatedColumns, item.CalcResultInfo().OperatedColumns...)
+	}
+	return info
 }
 
 func sortSlice(sqlSlice *sqltypes.SQLSlice) error {
@@ -2272,7 +2303,7 @@ func ConvertSelectToScalar(kind sqltypes.Kind, value interface{}, IDNameMap map[
 
 func convertSliceToScalar(typ string, s *sqltypes.SQLSlice) (sqltypes.Kind, interface{}) {
 
-	if typ == "number" || typ == "date" || typ == "duration" || typ == "rate" {
+	if typ == "float64" || typ == "float32" || typ == "int64" || typ == "datetime" || typ == "duration" || typ == "rate" {
 		kind, val := getDisplayValue(s)
 		return kind, val
 	}

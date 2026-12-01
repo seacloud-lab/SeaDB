@@ -77,7 +77,6 @@ func (op *LoopJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 
 		op.cmp = sqltypes.CompareAscNF
 		op.cal, _ = formula.NewCalculator(op.kvBase, op.kvTable.Name, op.queryColumns.RefColumns, op.queryColumns.FilterColumns, op.user)
-		defer op.cal.Close()
 
 		it := op.inputs.outerTableInput
 		it = utils.Interrupt(it, op.ctx)

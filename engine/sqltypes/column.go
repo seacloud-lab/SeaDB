@@ -157,7 +157,7 @@ func (column *Column) CanUpdate() bool {
 
 func IsVirtual(columnType string) bool {
 	switch columnType {
-	case "auto-link", "link-formula":
+	case "formula", "auto-link", "link-formula":
 		return true
 	}
 	return false
@@ -173,7 +173,7 @@ func (column *Column) CanMatchAutoLink() bool {
 
 func (column *Column) CanInsert(allowCompositeColumn bool) bool {
 	switch column.Type {
-	case "auto-link", "link-formula":
+	case "formula", "auto-link", "link-formula":
 		return false
 	}
 	return true
@@ -337,7 +337,7 @@ func (column *Column) RealColumnTypeAndData() (string, interface{}) {
 	colRealType := column.Type
 	colMetadata := column.Data
 
-	if column.Type == "auto-link" || column.Type == "link-formula" {
+	if column.Type == "formula" || column.Type == "auto-link" || column.Type == "link-formula" {
 		data, _ := column.Data.(map[string]any)
 		if arrayType, ok := data["array_type"]; ok {
 			if arrayTypeStr, ok := arrayType.(string); ok {
@@ -490,7 +490,7 @@ func SeaTableTypeToKind(t string) Kind {
 
 // VerifyColumnType checks if column type is supported.
 func VerifyColumnType(columnType string) bool {
-	return columnType == "link-formula" || SeaTableTypeToKind(columnType) != KindDefault
+	return columnType == "formula" || columnType == "link-formula" || SeaTableTypeToKind(columnType) != KindDefault
 }
 
 func KindToSeaTableType(kind Kind) string {
