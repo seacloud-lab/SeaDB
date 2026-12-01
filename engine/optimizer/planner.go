@@ -232,8 +232,8 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		if _, usesHash := joinPlan.Op.(*plans.HashJoinOp); usesHash {
 			// Retained KV rows include raw bytes and decoded/cache storage. Use
 			// the same conservative factor as ordinary hash joins, plus row refs.
-			cacheBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2)
-			hashBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2)
+			cacheBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2 * dstElementsCount)
+			hashBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2 * dstElementsCount)
 			reservedBytes := hashBytes
 			if !sharedScanMemory[otherTable.Id] {
 				reservedBytes += cacheBytes
