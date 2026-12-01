@@ -625,19 +625,8 @@ func initFormulaColumns(table *bm.Table) error {
 // resolveFormulaColumn fills result metadata after Calculator has ordered the
 // formulas, so dependency metadata is already available without recursion.
 func resolveFormulaColumn(table *bm.Table, column *sqltypes.Column, node *formulaAST.FormulaNode) error {
-	// Refresh expression bindings after dependency kinds have been resolved.
-	refs := make(map[string]*formulaAST.ColumnNameExpr)
-	if err := node.Formula.Check(table.Id, table.Base, refs); err != nil {
-		return err
-	}
-
-	info := node.Formula.CalcResultInfo()
-	if info.ResultType == "" {
-		return fmt.Errorf("cannot calculate result type for %s", column.Name)
-	}
-
-	dependencies := make([]string, 0, len(refs))
-	for _, ref := range refs {
+	dependencies := make([]string, 0, len(node.Refs))
+	for _, ref := range node.Refs {
 		depCol := table.ColumnsByKey[ref.Key]
 		if depCol == nil {
 			return fmt.Errorf("no such column %s", ref.Key)
@@ -646,6 +635,11 @@ func resolveFormulaColumn(table *bm.Table, column *sqltypes.Column, node *formul
 			return depCol.LinkResolveError
 		}
 		dependencies = append(dependencies, ref.Key)
+	}
+
+	info := node.Formula.CalcResultInfo()
+	if info.ResultType == "" {
+		return fmt.Errorf("cannot calculate result type for %s", column.Name)
 	}
 
 	column.Kind = sqltypes.ResultTypeToKind(string(info.ResultType))
