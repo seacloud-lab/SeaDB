@@ -26,24 +26,79 @@ func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*sqltypes.AutoLink
 		}
 	}
 
-	srcMatchColumn := table.ColumnsByKey[column.DataString("table1_key")]
-	dstMatchColumn := otherTable.ColumnsByKey[column.DataString("table2_key")]
 	displayColumn := otherTable.ColumnsByKey[column.DataString("display_column_key")]
-	if srcMatchColumn == nil || dstMatchColumn == nil || displayColumn == nil {
+	if displayColumn == nil {
 		return nil, fmt.Errorf("auto-link %s: matching or display column does not exist", column.Name)
-	}
-
-	if !srcMatchColumn.CanMatchAutoLinkWith(dstMatchColumn) {
-		return nil, fmt.Errorf("auto-link %s: incompatible matching column types", column.Name)
 	}
 
 	if sqltypes.IsVirtual(displayColumn.Type) {
 		return nil, fmt.Errorf("auto-link %s: display column can't be %s: %w", column.Name, displayColumn.Type, ErrColumnTypeNotSupported)
 	}
 
-	info := &sqltypes.AutoLinkInfo{BaseID: table.Base.ID, ColumnKey: column.Key, TableID: table.Id, TableName: table.Name,
-		OtherTableID: otherTable.Id, OtherTableName: otherTable.Name,
-		SrcMatchColumn: srcMatchColumn, DstMatchColumn: dstMatchColumn, DisplayColumn: displayColumn}
+	srcMatchKey := column.DataString("table1_key")
+	dstMatchKey := column.DataString("table2_key")
+
+	srcKeyList, err := column.DataStringSlice("table1_key_list")
+	if err != nil {
+		return nil, fmt.Errorf("auto-link %s: table1_key_list is invalid", column.Name)
+
+	}
+	dstKeyList, err := column.DataStringSlice("table2_key_list")
+	if err != nil {
+		return nil, fmt.Errorf("auto-link %s: table2_key_list is invalid", column.Name)
+
+	}
+
+	if len(srcKeyList) != len(dstKeyList) {
+		return nil, fmt.Errorf("auto-link %s: table1_key_list and table2_key_list length mismatch", column.Name)
+	}
+
+	matchConditions := make([]sqltypes.AutoLinkMatch, 0, len(srcKeyList)+1)
+
+	if srcMatchKey != "" || dstMatchKey != "" {
+		srcMatchColumn := table.ColumnsByKey[srcMatchKey]
+		dstMatchColumn := otherTable.ColumnsByKey[dstMatchKey]
+
+		if !srcMatchColumn.CanMatchAutoLinkWith(dstMatchColumn) {
+			return nil, fmt.Errorf("auto-link %s: incompatible matching column types", column.Name)
+		}
+
+		matchConditions = append(matchConditions, sqltypes.AutoLinkMatch{
+			SrcColumn: srcMatchColumn,
+			DstColumn: dstMatchColumn,
+		})
+	}
+
+	for i, srcKey := range srcKeyList {
+		dstKey := dstKeyList[i]
+
+		srcMatchColumn := table.ColumnsByKey[srcKey]
+		dstMatchColumn := otherTable.ColumnsByKey[dstKey]
+
+		if !srcMatchColumn.CanMatchAutoLinkWith(dstMatchColumn) {
+			return nil, fmt.Errorf("auto-link %s: incompatible matching column types", column.Name)
+		}
+
+		matchConditions = append(matchConditions, sqltypes.AutoLinkMatch{
+			SrcColumn: srcMatchColumn,
+			DstColumn: dstMatchColumn,
+		})
+	}
+
+	if len(matchConditions) == 0 {
+		return nil, fmt.Errorf("auto-link %s: matching column does not exist", column.Name)
+	}
+
+	info := &sqltypes.AutoLinkInfo{
+		BaseID:          table.Base.ID,
+		ColumnKey:       column.Key,
+		TableID:         table.Id,
+		TableName:       table.Name,
+		OtherTableID:    otherTable.Id,
+		OtherTableName:  otherTable.Name,
+		MatchConditions: matchConditions,
+		DisplayColumn:   displayColumn,
+	}
 	column.AutoLinkInfo = info
 	column.FillColumnKind(displayColumn)
 	column.OptionsByKey, column.OptionsByName = displayColumn.OptionsByKey, displayColumn.OptionsByName

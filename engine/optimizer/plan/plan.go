@@ -145,10 +145,9 @@ type AutoLinkPlan struct {
 	JoinPlan              *PlanNode
 	HashJoinBuildScanPlan *PlanNode
 	ColumnKey             string
-	SrcMatchColumnKey     string
 	OtherTableID          string
 	OtherTableName        string
-	DstMatchColumnKey     string
+	DstMatchColumnKeys    []string
 	DisplayColumnKey      string
 	DisplayColumnName     string
 	DisplayColumnKind     sqltypes.Kind

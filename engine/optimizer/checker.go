@@ -1560,21 +1560,23 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 			if qc.ReusedColumns[key] == nil {
 				qc.ReusedColumns[key] = make(map[string]int)
 			}
-			matchColumnKey := autoLinkInfo.SrcMatchColumn.Key
-			if _, exists := qc.ReusedColumns[key][matchColumnKey]; !exists {
-				qc.ReusedColumns[key][matchColumnKey] = len(qc.ReusedColumns[key])
-			}
-
-			refColumns := qc.RefColumns[key]
-			found := false
-			for _, key := range refColumns {
-				if key == autoLinkInfo.SrcMatchColumn.Key {
-					found = true
-					break
+			for _, cond := range autoLinkInfo.MatchConditions {
+				matchColumnKey := cond.SrcColumn.Key
+				if _, exists := qc.ReusedColumns[key][matchColumnKey]; !exists {
+					qc.ReusedColumns[key][matchColumnKey] = len(qc.ReusedColumns[key])
 				}
-			}
-			if !found {
-				qc.RefColumns[key] = append(qc.RefColumns[key], autoLinkInfo.SrcMatchColumn.Key)
+
+				refColumns := qc.RefColumns[key]
+				found := false
+				for _, refKey := range refColumns {
+					if refKey == matchColumnKey {
+						found = true
+						break
+					}
+				}
+				if !found {
+					qc.RefColumns[key] = append(qc.RefColumns[key], matchColumnKey)
+				}
 			}
 		}
 

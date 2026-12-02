@@ -622,16 +622,20 @@ type Bucket struct {
 // AutoLinkInfo describes one resolved auto-link column, independently of which
 // outputs a query requests.
 type AutoLinkInfo struct {
-	BaseID         string
-	ColumnKey      string
-	TableID        string
-	TableName      string
-	OtherTableID   string
-	OtherTableName string
-	SrcMatchColumn *Column
-	DstMatchColumn *Column
+	BaseID          string
+	ColumnKey       string
+	TableID         string
+	TableName       string
+	OtherTableID    string
+	OtherTableName  string
+	MatchConditions []AutoLinkMatch
 	// DisplayColumn supplies the auto-link's display value type and formatting.
 	DisplayColumn *Column
+}
+
+type AutoLinkMatch struct {
+	SrcColumn *Column
+	DstColumn *Column
 }
 
 // LinkFormulaInfo describes one resolved lookup, rollup or countlinks column. It is also

@@ -158,7 +158,7 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		if err != nil {
 			return err
 		}
-		srcMatchColumn, dstMatchColumn := linkInfo.SrcMatchColumn, linkInfo.DstMatchColumn
+		matchConditions := linkInfo.MatchConditions
 
 		innerStatsKey := MakeTableKey(baseID, otherTable.Id)
 		innerStats := planner.tableStats[innerStatsKey]
@@ -188,57 +188,75 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		outerInputPlan := plans.NewResultPlan()
 		outerInputPlan.Cost.OutputRows = outputRows
 
-		opType := plans.JoinOpEqual
-		var listColumnKey string
-		if srcMatchColumn.Type == "list" {
-			opType = plans.JoinOpIn
-			listColumnKey = srcMatchColumn.Key
-		} else if dstMatchColumn.Type == "list" {
-			opType = plans.JoinOpIn
-			listColumnKey = dstMatchColumn.Key
-		}
-
-		joinCondition := &JoinCondition{Base1ID: baseID, Table1ID: table.Id, Column1Key: srcMatchColumn.Key,
-			Base2ID: baseID, Table2ID: otherTable.Id, Column2Key: dstMatchColumn.Key,
-			ListColumnKey: listColumnKey, OpType: opType}
 		dstScanPlan := plans.NewTableScanPlan(1, baseID, otherTable.Id, otherTable.Name, nil)
 		dstScanPlan.Cost = plans.PlanCost{OverallCost: costTableScan(innerStats), OutputRows: float64(innerStats.RowCount), SizePerRow: innerStats.SizePerRow}
 
-		srcElementsCount := getElementsCount(planner.qc, baseID, table.Id, srcMatchColumn.Key)
-		dstElementsCount := getElementsCount(planner.qc, baseID, otherTable.Id, dstMatchColumn.Key)
-
-		// build hash join plan for auto-link.
-		joinPlan := plans.NewHashJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
-			baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, nil, ast.LeftJoin, nil, opType)
-		joinPlan.Cost.StartUpCost = dstScanPlan.Cost.OverallCost + costHash(float64(innerStats.RowCount)*dstElementsCount)
-		joinPlan.Cost.OverallCost = joinPlan.Cost.StartUpCost + costHash(outputRows*srcElementsCount)
-		joinPlan.Cost.OutputRows = outputRows
-
-		// Text index keys may be truncated. The loop join compares the index
-		// value directly, so it cannot safely evaluate text membership.
-		var loopIndexes []*bm.Index
-		if opType != plans.JoinOpIn || (dstMatchColumn.Kind != sqltypes.KindString && dstMatchColumn.ElmtKind != sqltypes.KindString) {
-			loopIndexes = otherTable.GetIndexes(bm.IndexMatchExact, dstMatchColumn.Key)
-		}
+		var joinPlan *plans.PlanNode
 		var cheapestLoopPlan *plans.PlanNode
-		for _, index := range loopIndexes {
-			loopJoinPlan := plans.NewLoopJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
-				baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, index.Id, nil, nil, ast.LeftJoin, nil, opType)
-			loopJoinPlan.Cost.OverallCost = costLoopJoins(planner.qc, outerInputPlan, index.Id, index.IsPrimaryKey(), joinCondition, planner.tableStats)
-			loopJoinPlan.Cost.StartUpCost = loopJoinPlan.Cost.OverallCost
-			loopJoinPlan.Cost.OutputRows = outputRows
-			if cheapestLoopPlan == nil || loopJoinPlan.Cost.OverallCost < cheapestLoopPlan.Cost.OverallCost {
-				cheapestLoopPlan = loopJoinPlan
+		for i, cond := range matchConditions {
+			opType := plans.JoinOpEqual
+			var listColumnKey string
+
+			srcMatchColumn, dstMatchColumn := cond.SrcColumn, cond.DstColumn
+
+			if srcMatchColumn.Type == "list" {
+				opType = plans.JoinOpIn
+				listColumnKey = srcMatchColumn.Key
+			} else if dstMatchColumn.Type == "list" {
+				opType = plans.JoinOpIn
+				listColumnKey = dstMatchColumn.Key
 			}
-			if loopJoinPlan.Cost.OverallCost < joinPlan.Cost.OverallCost {
-				joinPlan = loopJoinPlan
+
+			srcElementsCount := getElementsCount(planner.qc, baseID, table.Id, srcMatchColumn.Key)
+			dstElementsCount := getElementsCount(planner.qc, baseID, otherTable.Id, dstMatchColumn.Key)
+
+			onFilter := buildAutoLinkOnFilter(baseID, table, otherTable, matchConditions, i)
+			joinCondition := &JoinCondition{Base1ID: baseID, Table1ID: table.Id, Column1Key: srcMatchColumn.Key,
+				Base2ID: baseID, Table2ID: otherTable.Id, Column2Key: dstMatchColumn.Key,
+				ListColumnKey: listColumnKey, OpType: opType}
+			var filterCost float64
+			if onFilter != nil {
+				joinRows := estimateAutoLinkJoinRows(planner.qc, joinCondition, dstMatchColumn, planner.tableStats)
+				filterCost = costHash(outputRows * joinRows)
+			}
+
+			// build hash join plan for auto-link.
+			hashJoinPlan := plans.NewHashJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
+				baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, nil, ast.LeftJoin, onFilter, opType)
+			hashJoinPlan.Cost.StartUpCost = dstScanPlan.Cost.OverallCost + costHash(float64(innerStats.RowCount)*dstElementsCount)
+			hashJoinPlan.Cost.OverallCost = hashJoinPlan.Cost.StartUpCost + costHash(outputRows*srcElementsCount) + filterCost
+			hashJoinPlan.Cost.OutputRows = outputRows
+			if joinPlan == nil || hashJoinPlan.Cost.OverallCost < joinPlan.Cost.OverallCost {
+				joinPlan = hashJoinPlan
+			}
+
+			// Text index keys may be truncated. The loop join compares the index
+			// value directly, so it cannot safely evaluate text membership.
+			var loopIndexes []*bm.Index
+			if opType != plans.JoinOpIn || (dstMatchColumn.Kind != sqltypes.KindString && dstMatchColumn.ElmtKind != sqltypes.KindString) {
+				loopIndexes = otherTable.GetIndexes(bm.IndexMatchExact, dstMatchColumn.Key)
+			}
+
+			// build loop join plan for auto-link.
+			for _, index := range loopIndexes {
+				loopJoinPlan := plans.NewLoopJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
+					baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, index.Id, nil, nil, ast.LeftJoin, onFilter, opType)
+				loopJoinPlan.Cost.OverallCost = costLoopJoins(planner.qc, outerInputPlan, index.Id, index.IsPrimaryKey(), joinCondition, planner.tableStats) + filterCost
+				loopJoinPlan.Cost.StartUpCost = loopJoinPlan.Cost.OverallCost
+				loopJoinPlan.Cost.OutputRows = outputRows
+				if cheapestLoopPlan == nil || loopJoinPlan.Cost.OverallCost < cheapestLoopPlan.Cost.OverallCost {
+					cheapestLoopPlan = loopJoinPlan
+				}
+				if loopJoinPlan.Cost.OverallCost < joinPlan.Cost.OverallCost {
+					joinPlan = loopJoinPlan
+				}
 			}
 		}
 		if _, usesHash := joinPlan.Op.(*plans.HashJoinOp); usesHash {
 			// Retained KV rows include raw bytes and decoded/cache storage. Use
 			// the same conservative factor as ordinary hash joins, plus row refs.
 			cacheBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2)
-			hashBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2 * dstElementsCount)
+			hashBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2)
 			reservedBytes := hashBytes
 			if !sharedScanMemory[otherTable.Id] {
 				reservedBytes += cacheBytes
@@ -264,16 +282,20 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 			uniqueScanPlans[otherTable.Id] = dstScanPlan
 		}
 
+		dstMatchColumnKeys := make([]string, len(matchConditions))
+		for i, cond := range matchConditions {
+			dstMatchColumnKeys[i] = cond.DstColumn.Key
+		}
+
 		autoLinkPlan := plans.AutoLinkPlan{
 			ComputeAutoLink:       linkInfo.ComputeAutoLink,
 			LinkFormulas:          linkInfo.LinkFormulas,
 			JoinPlan:              joinPlan,
 			HashJoinBuildScanPlan: dstScanPlan,
 			ColumnKey:             linkInfo.ColumnKey,
-			SrcMatchColumnKey:     srcMatchColumn.Key,
 			OtherTableID:          otherTable.Id,
 			OtherTableName:        otherTable.Name,
-			DstMatchColumnKey:     dstMatchColumn.Key,
+			DstMatchColumnKeys:    dstMatchColumnKeys,
 			DisplayColumnKey:      linkInfo.DisplayColumn.Key,
 			DisplayColumnName:     linkInfo.DisplayColumn.Name,
 			DisplayColumnKind:     linkInfo.DisplayColumn.Kind,
@@ -287,6 +309,74 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 	}
 
 	return nil
+}
+
+func buildAutoLinkOnFilter(baseID string, srcTable, dstTable *bm.Table, conditions []sqltypes.AutoLinkMatch, currPos int) ast.ExprNode {
+	if len(conditions) <= 1 {
+		return nil
+	}
+
+	exprs := make([]ast.ExprNode, 0, len(conditions)-1)
+	for i, cond := range conditions {
+		if i == currPos {
+			continue
+		}
+
+		lExpr := &ast.ColumnNameExpr{
+			BaseID:    baseID,
+			TableID:   srcTable.Id,
+			Table:     srcTable.Name,
+			Name:      cond.SrcColumn.Name,
+			Key:       cond.SrcColumn.Key,
+			Type:      cond.SrcColumn.Type,
+			Kind:      cond.SrcColumn.Kind,
+			JoinIndex: 0,
+		}
+		rExpr := &ast.ColumnNameExpr{
+			BaseID:    baseID,
+			TableID:   dstTable.Id,
+			Table:     dstTable.Name,
+			Name:      cond.DstColumn.Name,
+			Key:       cond.DstColumn.Key,
+			Type:      cond.DstColumn.Type,
+			Kind:      cond.DstColumn.Kind,
+			JoinIndex: 1,
+		}
+
+		exprs = append(exprs, &ast.BinaryOpExpr{
+			Op: ast.EQ,
+			L:  lExpr,
+			R:  rExpr,
+		})
+	}
+	return mixPredicates(exprs)
+}
+
+func estimateAutoLinkJoinRows(qc *queryContext, cond *JoinCondition, dstColumn *sqltypes.Column, tableStats map[string]*plans.TableStats) float64 {
+	outerTableRowCount := float64(tableStats[MakeTableKey(cond.Base1ID, cond.Table1ID)].RowCount)
+	innerTableRowCount := float64(tableStats[MakeTableKey(cond.Base2ID, cond.Table2ID)].RowCount)
+
+	cardinality1, ok1 := getCardinality(qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
+	cardinality2, ok2 := getCardinality(qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
+
+	var cardinality float64
+	if !ok1 && !ok2 {
+		cardinality = min(outerTableRowCount, innerTableRowCount)
+		if dstColumn.Kind == sqltypes.KindBool {
+			cardinality = min(cardinality, 2)
+		}
+	} else if ok1 && ok2 {
+		cardinality = max(cardinality1, cardinality2)
+	} else if ok1 {
+		cardinality = cardinality1
+	} else {
+		cardinality = cardinality2
+	}
+
+	if cardinality <= 0 {
+		return 1
+	}
+	return innerTableRowCount / cardinality
 }
 
 func (planner *SelectPlanner) buildJoinPlans() error {

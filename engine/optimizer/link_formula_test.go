@@ -611,9 +611,9 @@ func TestLinkFormulaFilterPublicSQL(t *testing.T) {
 }
 
 func TestLinkFormulaFilterReadColumns(t *testing.T) {
-	p := &plan.AutoLinkPlan{DstMatchColumnKey: "match", LinkFormulas: []plan.LinkFormula{
+	p := &plan.AutoLinkPlan{DstMatchColumnKeys: []string{"match", "match2"}, LinkFormulas: []plan.LinkFormula{
 		{LinkFormulaInfo: sqltypes.LinkFormulaInfo{TargetColumnKey: "value"}, FilterColumns: []string{"condition", "value"}},
 		{LinkFormulaInfo: sqltypes.LinkFormulaInfo{TargetColumnKey: "_pk"}, FilterColumns: []string{"condition", "other"}},
 	}}
-	require.ElementsMatch(t, []string{"_pk", "match", "value", "condition", "other"}, autoLinkRefKeys(p))
+	require.ElementsMatch(t, []string{"_pk", "match", "match2", "value", "condition", "other"}, autoLinkRefKeys(p))
 }

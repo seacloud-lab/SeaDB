@@ -4206,6 +4206,8 @@ func TestAutoLinkQueries(t *testing.T) {
 	}{
 		{"single", "SELECT linked_names AS links FROM auto_link_source ORDER BY _pk",
 			`[{"links":` + namesA + `},{"links":` + namesB + `},{"links":[]}]`},
+		{"multi_column_and", "SELECT name, linked_by_code_and_number AS links FROM auto_link_source ORDER BY _pk",
+			`[{"name":"first","links":[{"_pk":1,"display_value":"alpha"}]},{"name":"second","links":` + namesB + `},{"name":"unmatched","links":[]}]`},
 		{"multiple_with_regular_columns", "SELECT name, code, linked_names AS links, linked_numbers AS numbers FROM auto_link_source WHERE _pk = 1",
 			`[{"name":"first","code":"a","links":` + namesA + `,"numbers":` + numbersA + `}]`},
 		{"filter_any", "SELECT name FROM auto_link_source WHERE linked_names HAS ANY OF ('alpha','beta') ORDER BY _pk",
