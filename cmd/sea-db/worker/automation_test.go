@@ -216,17 +216,17 @@ func TestPublishAutomationRESP(t *testing.T) {
 		{
 			name: "auth rejection is redacted", password: password,
 			exchanges: []exchange{{auth, "-ERR secret-密码 rejected\r\n"}},
-			wantErr:   "Redis AUTH: server rejected command",
+			wantErr:   "redis AUTH: server rejected command",
 		},
 		{
 			name:      "publish rejection is redacted",
 			exchanges: []exchange{{publish, "-ERR internal peer details\r\n"}},
-			wantErr:   "Redis PUBLISH: server rejected command",
+			wantErr:   "redis PUBLISH: server rejected command",
 		},
 		{
 			name:      "malformed reply is redacted",
 			exchanges: []exchange{{publish, ":peer details\r\n"}},
-			wantErr:   "Redis PUBLISH: invalid subscriber count",
+			wantErr:   "redis PUBLISH: invalid subscriber count",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

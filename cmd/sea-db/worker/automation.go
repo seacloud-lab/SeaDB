@@ -235,7 +235,7 @@ func (p automationRedisPublisher) publish(ctx context.Context, payload []byte) e
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "tcp", p.addr)
 	if err != nil {
-		return fmt.Errorf("Redis connect: %w", automationRedisIOError(ctx, err))
+		return fmt.Errorf("redis connect: %w", automationRedisIOError(ctx, err))
 	}
 	defer conn.Close()
 	return publishAutomationRESP(ctx, conn, p.password, payload)
@@ -244,7 +244,7 @@ func (p automationRedisPublisher) publish(ctx context.Context, payload []byte) e
 func publishAutomationRESP(ctx context.Context, conn net.Conn, password string, payload []byte) error {
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := conn.SetDeadline(deadline); err != nil {
-			return fmt.Errorf("Redis set deadline: %w", automationRedisIOError(ctx, err))
+			return fmt.Errorf("redis set deadline: %w", automationRedisIOError(ctx, err))
 		}
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -258,7 +258,7 @@ func publishAutomationRESP(ctx context.Context, conn net.Conn, password string, 
 			return err
 		}
 		if string(reply) != "+OK" {
-			return errors.New("Redis AUTH: invalid response")
+			return errors.New("redis AUTH: invalid response")
 		}
 	}
 
@@ -267,10 +267,10 @@ func publishAutomationRESP(ctx context.Context, conn net.Conn, password string, 
 		return err
 	}
 	if reply[0] != ':' {
-		return errors.New("Redis PUBLISH: invalid response")
+		return errors.New("redis PUBLISH: invalid response")
 	}
 	if count, err := strconv.ParseInt(string(reply[1:]), 10, 64); err != nil || count < 0 {
-		return errors.New("Redis PUBLISH: invalid subscriber count")
+		return errors.New("redis PUBLISH: invalid subscriber count")
 	}
 	return nil
 }
@@ -286,22 +286,22 @@ func exchangeAutomationRESP(ctx context.Context, reader *bufio.Reader, writer *b
 		writer.WriteString("\r\n")
 	}
 	if err := writer.Flush(); err != nil {
-		return nil, fmt.Errorf("Redis %s write: %w", command, automationRedisIOError(ctx, err))
+		return nil, fmt.Errorf("redis %s write: %w", command, automationRedisIOError(ctx, err))
 	}
 
 	// Only short simple strings, integers and errors are expected from Redis.
 	reply, err := reader.ReadSlice('\n')
 	if errors.Is(err, bufio.ErrBufferFull) {
-		return nil, fmt.Errorf("Redis %s: invalid response", command)
+		return nil, fmt.Errorf("redis %s: invalid response", command)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("Redis %s read: %w", command, automationRedisIOError(ctx, err))
+		return nil, fmt.Errorf("redis %s read: %w", command, automationRedisIOError(ctx, err))
 	}
 	if len(reply) < 3 || reply[len(reply)-2] != '\r' {
-		return nil, fmt.Errorf("Redis %s: invalid response", command)
+		return nil, fmt.Errorf("redis %s: invalid response", command)
 	}
 	if reply[0] == '-' {
-		return nil, fmt.Errorf("Redis %s: server rejected command", command)
+		return nil, fmt.Errorf("redis %s: server rejected command", command)
 	}
 	return reply[:len(reply)-2], nil
 }
