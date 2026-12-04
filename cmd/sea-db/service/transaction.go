@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/bytedance/sonic"
+	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser"
+	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/storage/sqltxn"
@@ -43,6 +45,7 @@ func beginTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 
 	id, err := sqltxn.BeginTxn(kvBase)
 	if err != nil {
+		kvBase.Close()
 		return &appError{
 			Message: "internal server error",
 			Error:   fmt.Errorf("failed to begin transaction for base %s, err: %w", uuid, err),
@@ -54,23 +57,41 @@ func beginTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	return nil
 }
 
-func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
-	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
-
-	start, requestStatus := time.Now(), RequestStatusFailed
+func handleTxnRequest(r *http.Request, allowMissing bool, run func(string, *sqltxn.TxnWrap) *appError) *appError {
 	txnId := mux.Vars(r)["txn-id"]
 	if txnId == "" {
-		return &appError{
-			Code:    http.StatusBadRequest,
-			Message: "invalid txn-id",
-		}
+		return &appError{Message: "invalid txn-id", Code: http.StatusBadRequest}
 	}
-	wrpTx, err := sqltxn.GetTxn(txnId)
+	wrpTx, err := sqltxn.LookupTxn(txnId)
 	if err != nil {
+		if allowMissing && errors.Is(err, sqltxn.ErrTxnNotFound) {
+			return nil
+		}
 		return &appError{Message: err.Error(), Code: http.StatusBadRequest}
 	}
-	kvBase := wrpTx.GetBase()
-	uuid := kvBase.ID
+	return withTxnBaseAccess(r.Context(), wrpTx.GetBase().ID, auth.CheckBaseAccess, func() *appError {
+		return run(txnId, wrpTx)
+	})
+}
+
+func withTxnBaseAccess(ctx context.Context, baseID string, check func(context.Context, string, *utils.UserInfo) error, run func() *appError) *appError {
+	user := ctx.Value(utils.UserInfoKey).(*utils.UserInfo)
+	if err := check(ctx, baseID, user); err != nil {
+		return &appError{Message: "permission denied", Code: http.StatusForbidden}
+	}
+	return run()
+}
+
+func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	return handleTxnRequest(r, false, func(_ string, wrpTx *sqltxn.TxnWrap) *appError {
+		return execTxn(rsp, r, wrpTx)
+	})
+}
+
+func execTxn(rsp http.ResponseWriter, r *http.Request, wrpTx *sqltxn.TxnWrap) *appError {
+	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
+	start, requestStatus := time.Now(), RequestStatusFailed
+	uuid := wrpTx.GetBase().ID
 	info := "SQL:"
 	defer func() { logAccessInfo(start, r, user, uuid, info, requestStatus) }()
 
@@ -112,13 +133,19 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	req.Node = node
 
-	tx := wrpTx.GetTxn()
-	bases := optimizer.NewBases()
-	bases.KV[uuid] = kvBase
-	meta, data, err := RunQuery(r.Context(), bases, "", user.UserName, &req, false, tx)
+	var meta *sqltypes.OutputMetadata
+	var data []byte
+	err = wrpTx.WithTxn(func(base *basemanager.Base, tx kv.Txn) error {
+		bases := optimizer.NewBases()
+		bases.KV[uuid] = base
+		var err error
+		meta, data, err = RunQuery(r.Context(), bases, "", user.UserName, &req, false, tx)
+		return err
+	})
 	if err != nil {
 		switch {
 		case
+			errors.Is(err, sqltxn.ErrTxnNotFound),
 			errors.Is(err, ErrInsertPermissionDenied),
 			errors.Is(err, ErrUpdatePermissionDenied),
 			errors.Is(err, ErrDeletePermissionDenied),
@@ -167,20 +194,12 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 func commitTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
-	txnId := mux.Vars(r)["txn-id"]
-	if txnId == "" {
-		return &appError{
-			Code:    http.StatusBadRequest,
-			Message: "invalid txn-id",
-		}
-	}
-	wrpTx, err := sqltxn.GetTxn(txnId)
-	if err != nil {
-		return &appError{Message: err.Error(), Code: http.StatusBadRequest}
-	}
-	uuid := wrpTx.GetBase().ID
+	return handleTxnRequest(r, false, commitTxn)
+}
 
-	_, err = sqltxn.Commit(txnId)
+func commitTxn(txnId string, wrpTx *sqltxn.TxnWrap) *appError {
+	uuid := wrpTx.GetBase().ID
+	_, err := sqltxn.Commit(txnId)
 	if err != nil {
 		if errors.Is(err, sqltxn.ErrTxnNotFound) {
 			return &appError{
@@ -206,13 +225,8 @@ func commitTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 func rollBackTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
-	txnId := mux.Vars(r)["txn-id"]
-	if txnId == "" {
-		return &appError{
-			Code:    http.StatusBadRequest,
-			Message: "invalid txn-id",
-		}
-	}
-	sqltxn.Rollback(txnId)
-	return nil
+	return handleTxnRequest(r, true, func(txnId string, _ *sqltxn.TxnWrap) *appError {
+		sqltxn.Rollback(txnId)
+		return nil
+	})
 }

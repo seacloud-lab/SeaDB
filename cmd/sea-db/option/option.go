@@ -3,9 +3,12 @@ package option
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/seafileltd/sea-db/utils"
 
@@ -25,6 +28,7 @@ var (
 	Cluster      = &config.Cluster
 	Testing      = &config.Testing
 	Auth         = &config.Auth
+	Redis        = &config.Redis
 
 	Others OtherConfig
 )
@@ -115,6 +119,12 @@ type Config struct {
 
 	Auth struct {
 		PrivateKey string `envconfig:"JWT_PRIVATE_KEY"`
+	}
+
+	Redis struct {
+		Host     string `envconfig:"SEADB_REDIS_HOST"`
+		Port     string `envconfig:"SEADB_REDIS_PORT" default:"6379"`
+		Password string `envconfig:"SEADB_REDIS_PASSWORD"`
 	}
 }
 
@@ -263,6 +273,25 @@ func Load() error {
 
 	if config.Auth.PrivateKey == "" {
 		return fmt.Errorf("invalid configuration: JWT_PRIVATE_KEY must be specified")
+	}
+
+	// Redis is optional; its port is only used when a host is configured.
+	Redis.Host = strings.TrimSpace(Redis.Host)
+	if Redis.Host != "" {
+		if strings.IndexFunc(Redis.Host, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+			return errors.New("invalid configuration: SEADB_REDIS_HOST must be a hostname or IP address")
+		}
+		if strings.ContainsAny(Redis.Host, "[]/@?#\\") {
+			return errors.New("invalid configuration: SEADB_REDIS_HOST must be a hostname or unbracketed IP address")
+		}
+		if strings.ContainsAny(Redis.Host, ":%") {
+			if _, err := netip.ParseAddr(Redis.Host); err != nil {
+				return errors.New("invalid configuration: SEADB_REDIS_HOST must be a hostname or IP address without a port")
+			}
+		}
+		if port, err := strconv.ParseUint(Redis.Port, 10, 16); err != nil || port == 0 {
+			return errors.New("invalid configuration: SEADB_REDIS_PORT must be between 1 and 65535")
+		}
 	}
 
 	return nil

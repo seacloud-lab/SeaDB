@@ -136,7 +136,21 @@ func (base *KVBase) NewRTX() (Txn, error) {
 	return base.db.NewRTX()
 }
 
+func (base *KVBase) NewFixedRTX() (Txn, error) {
+	if fixed, ok := base.db.(driver.FixedSnapshotBase); ok {
+		return fixed.NewFixedRTX()
+	}
+	// Pebble's regular RTX already holds a fixed snapshot.
+	return base.NewRTX()
+}
+
 type WTX driver.WTX
+
+type TxnCounters = driver.TxnCounters
+
+type SegmentCommitPreparer = driver.SegmentCommitPreparer
+type SegmentSnapshotReader = driver.SegmentSnapshotReader
+type SegmentPostCommitter = driver.SegmentPostCommitter
 
 func (base *KVBase) NewWTX() (WTX, error) {
 	return base.db.NewWTX()

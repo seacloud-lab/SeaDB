@@ -2,6 +2,7 @@ package driver
 
 import (
 	"errors"
+	"sync"
 
 	"github.com/seafileltd/sea-db/utils"
 )
@@ -65,6 +66,68 @@ type WTX interface {
 	Delete(key []byte)
 	DeletePrefix(prefix []byte)
 	ScanUniqueKey(prefix []byte) ([]byte, bool, error)
+}
+
+// TxnCounters stages sequence and counter changes in the current write transaction.
+type TxnCounters interface {
+	NextSequence(key []byte) (uint64, error)
+	// AddInt64 makes the transaction uncommittable on error so already staged rows cannot be left uncounted.
+	AddInt64(key []byte, delta int64) error
+}
+
+// FixedSnapshotBase opens a read transaction whose read version is never renewed.
+type FixedSnapshotBase interface {
+	NewFixedRTX() (RTX, error)
+}
+
+// SegmentCommitPreparer checks the estimated size before registering a complete write.
+// A true result means the current physical transaction was committed and replaced.
+type SegmentCommitPreparer interface {
+	PrepareSegment(size int, allowSplit bool) (bool, error)
+}
+
+// SegmentSnapshotReader reads pending writes without adding read conflicts or budget.
+type SegmentSnapshotReader interface {
+	GetSnapshotPrefixValues(prefixes [][]byte) ([][][]byte, error)
+}
+
+// SegmentPostCommitter owns one lazily initialized state per physical transaction.
+// The callback runs once, after the confirmed segment has released its resources.
+type SegmentPostCommitter interface {
+	SegmentPostCommitState(init func() (any, func())) any
+}
+
+// SegmentState is owned by a single physical write transaction.
+type SegmentState struct {
+	mu        sync.Mutex
+	state     any
+	callback  func()
+	committed bool
+}
+
+func (s *SegmentState) Get(init func() (any, func())) any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.callback == nil {
+		s.state, s.callback = init()
+	}
+	return s.state
+}
+
+func (s *SegmentState) CommitResult(err error) {
+	s.mu.Lock()
+	s.committed = err == nil
+	s.mu.Unlock()
+}
+
+func (s *SegmentState) Close() {
+	s.mu.Lock()
+	callback, committed := s.callback, s.committed
+	s.state, s.callback, s.committed = nil, nil, false
+	s.mu.Unlock()
+	if committed && callback != nil {
+		callback()
+	}
 }
 
 type Batch interface {
