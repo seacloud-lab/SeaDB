@@ -18,10 +18,14 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+// FoundationDB limits each value to 100,000 bytes.
+const automationRuleValueLimit = 100_000
+
 var (
 	ErrAutomationRuleNotExist   = errors.New("automation rule not found")
 	ErrInvalidAutomationRuleID  = errors.New("invalid rule_id")
 	ErrInvalidAutomationTableID = errors.New("invalid table_id")
+	ErrAutomationRuleValueLimit = fmt.Errorf("automation rule exceeds the %d byte value limit", automationRuleValueLimit)
 )
 
 type AutomationRule struct {
@@ -114,18 +118,19 @@ func (base *Base) CreateAutomationRule(tableID string, definition AutomationRule
 		return AutomationRule{}, err
 	}
 	rule := AutomationRule{TableID: tableID, RuleID: id.String(), AutomationRuleDefinition: definition}
-	if err := base.writeAutomationRule(tableID, id, &definition, false); err != nil {
+	if err := base.writeAutomationRule(tableID, id, &definition, false, nil); err != nil {
 		return AutomationRule{}, err
 	}
 	return rule, nil
 }
 
-func (base *Base) UpdateAutomationRule(tableID, ruleID string, definition AutomationRuleDefinition) (AutomationRule, error) {
+// UpdateAutomationRule runs validateCurrent, when supplied, against the rule read in the write transaction.
+func (base *Base) UpdateAutomationRule(tableID, ruleID string, definition AutomationRuleDefinition, validateCurrent func(AutomationRuleDefinition) error) (AutomationRule, error) {
 	id, err := parseAutomationRuleID(ruleID)
 	if err != nil {
 		return AutomationRule{}, err
 	}
-	if err := base.writeAutomationRule(tableID, id, &definition, true); err != nil {
+	if err := base.writeAutomationRule(tableID, id, &definition, true, validateCurrent); err != nil {
 		return AutomationRule{}, err
 	}
 	return AutomationRule{TableID: tableID, RuleID: ruleID, AutomationRuleDefinition: definition}, nil
@@ -136,10 +141,10 @@ func (base *Base) DeleteAutomationRule(tableID, ruleID string) error {
 	if err != nil {
 		return err
 	}
-	return base.writeAutomationRule(tableID, id, nil, true)
+	return base.writeAutomationRule(tableID, id, nil, true, nil)
 }
 
-func (base *Base) writeAutomationRule(tableID string, id uuid.UUID, definition *AutomationRuleDefinition, mustExist bool) error {
+func (base *Base) writeAutomationRule(tableID string, id uuid.UUID, definition *AutomationRuleDefinition, mustExist bool, validateCurrent func(AutomationRuleDefinition) error) error {
 	prefix, err := automationRuleTablePrefix(tableID)
 	if err != nil {
 		return err
@@ -154,6 +159,9 @@ func (base *Base) writeAutomationRule(tableID string, id uuid.UUID, definition *
 		if err != nil {
 			return fmt.Errorf("failed to encode automation rule: %w", err)
 		}
+		if err := checkAutomationRuleValueLimit(value, definition.Enabled); err != nil {
+			return err
+		}
 	}
 
 	tx, err := base.kv.NewWTX()
@@ -166,10 +174,21 @@ func (base *Base) writeAutomationRule(tableID string, id uuid.UUID, definition *
 		return err
 	}
 	if mustExist {
-		if _, exists, err := tx.Get(key); err != nil {
+		current, exists, err := tx.Get(key)
+		if err != nil {
 			return err
-		} else if !exists {
+		}
+		if !exists {
 			return ErrAutomationRuleNotExist
+		}
+		if validateCurrent != nil {
+			rule, err := decodeAutomationRule(tableID, id[:], current)
+			if err != nil {
+				return err
+			}
+			if err := validateCurrent(rule.AutomationRuleDefinition); err != nil {
+				return err
+			}
 		}
 	}
 	if definition == nil {
@@ -178,6 +197,18 @@ func (base *Base) writeAutomationRule(tableID string, id uuid.UUID, definition *
 		tx.Set(key, value)
 	}
 	return tx.Commit()
+}
+
+func checkAutomationRuleValueLimit(value []byte, enabled bool) error {
+	size := len(value)
+	if enabled {
+		// Leave room to disable the rule: JSON false is one byte longer than true.
+		size += len("false") - len("true")
+	}
+	if size > automationRuleValueLimit {
+		return ErrAutomationRuleValueLimit
+	}
+	return nil
 }
 
 // ReadAutomationRuleSnapshot uses a fresh read transaction instead of the

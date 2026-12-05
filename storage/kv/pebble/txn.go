@@ -142,6 +142,13 @@ func (wtx *WTX) Close() {
 	}
 }
 
+// Abort keeps the first error so a later failure cannot hide a partial write.
+func (wtx *WTX) Abort(err error) {
+	if wtx.err == nil {
+		wtx.err = err
+	}
+}
+
 func (wtx *WTX) Commit() error {
 	if wtx.err != nil {
 		wtx.postCommit.CommitResult(wtx.err)

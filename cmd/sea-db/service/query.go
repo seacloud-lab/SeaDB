@@ -874,6 +874,11 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 				Code:    http.StatusBadRequest,
 				Message: err.Error(),
 			}
+		case errors.Is(err, basemanager.ErrExplicitTxnInProgress):
+			return &appError{
+				Code:    http.StatusConflict,
+				Message: basemanager.ErrExplicitTxnInProgress.Error(),
+			}
 		case errors.Is(err, ErrTablePermissionDenied):
 			return &appError{
 				Code:    http.StatusForbidden,

@@ -46,6 +46,9 @@ func beginTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	id, err := sqltxn.BeginTxn(kvBase)
 	if err != nil {
 		kvBase.Close()
+		if errors.Is(err, basemanager.ErrIndexBuildInProgress) {
+			return &appError{Message: err.Error(), Code: http.StatusConflict}
+		}
 		return &appError{
 			Message: "internal server error",
 			Error:   fmt.Errorf("failed to begin transaction for base %s, err: %w", uuid, err),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,7 +13,106 @@ import (
 	"github.com/seafileltd/sea-db/storage/kv"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 )
+
+func TestIndexBuildAndExplicitTxnReservations(t *testing.T) {
+	meta := new(BaseMeta)
+	base := &Base{meta: meta}
+	otherHandle := &Base{meta: meta}
+
+	require.NoError(t, meta.reserveIndexBuild())
+	require.NoError(t, meta.reserveIndexBuild())
+	_, err := otherHandle.ReserveExplicitTxn()
+	require.ErrorIs(t, err, ErrIndexBuildInProgress)
+	meta.releaseIndexBuild()
+	_, err = base.ReserveExplicitTxn()
+	require.ErrorIs(t, err, ErrIndexBuildInProgress)
+
+	otherBase := &Base{meta: new(BaseMeta)}
+	releaseOther, err := otherBase.ReserveExplicitTxn()
+	require.NoError(t, err)
+	defer releaseOther()
+
+	meta.releaseIndexBuild()
+	releaseFirst, err := base.ReserveExplicitTxn()
+	require.NoError(t, err)
+	releaseSecond, err := otherHandle.ReserveExplicitTxn()
+	require.NoError(t, err)
+	require.ErrorIs(t, meta.reserveIndexBuild(), ErrExplicitTxnInProgress)
+	releaseFirst()
+	require.ErrorIs(t, meta.reserveIndexBuild(), ErrExplicitTxnInProgress)
+	releaseSecond()
+	require.NoError(t, meta.reserveIndexBuild())
+	meta.releaseIndexBuild()
+}
+
+func TestIndexReplayIncludesOnlyCommittedReplaceSegments(t *testing.T) {
+	baseID := uuid.NewString()
+	defer kv.Drop(baseID)
+	base, err := GetBase(baseID, true)
+	require.NoError(t, err)
+	defer base.Close()
+
+	columns := []*sqltypes.Column{
+		{Name: "phase", Type: "text"}, {Name: "first_key", Type: "text"}, {Name: "second_key", Type: "text"},
+	}
+	var payloadColumns []string
+	for i := range 48 {
+		name := fmt.Sprintf("payload_%d", i)
+		columns = append(columns, &sqltypes.Column{Name: name, Type: "text"})
+		payloadColumns = append(payloadColumns, name)
+	}
+	table := mustCreateTableWithColumns(t, base, "replace_replay", columns)
+	ctx := t.Context()
+	for _, name := range []string{"first_key", "second_key"} {
+		require.NoError(t, table.CreateIndex(ctx, true, []string{name}))
+	}
+	table, err = base.GetTableByID(table.Id, true, nil)
+	require.NoError(t, err)
+	phase := table.ColumnsByName["phase"]
+	firstKey, secondKey := table.ColumnsByName["first_key"].Key, table.ColumnsByName["second_key"].Key
+	_, err = table.Insert(ctx, []sqltypes.Row{
+		{phase.Key: "seed-a", firstKey: "a", secondKey: "x"},
+		{phase.Key: "seed-b", firstKey: "b", secondKey: "y"},
+	}, nil)
+	require.NoError(t, err)
+
+	dmlLog := base.GetDMLLog(table.Id)
+	index, rtx, err := table.prepareBuildIndex(dmlLog, false, "", phase)
+	require.NoError(t, err)
+	defer rtx.Close()
+	defer base.releaseIndex("", index.Id)
+	require.NoError(t, table.buildIndex(ctx, index, rtx))
+
+	committed := sqltypes.Row{phase.Key: "committed", firstKey: "c", secondKey: "z"}
+	pending := sqltypes.Row{phase.Key: "pending", firstKey: "d", secondKey: "w"}
+	payload := strings.Repeat("x", 98_000)
+	for _, name := range payloadColumns {
+		key := table.ColumnsByName[name].Key
+		committed[key], pending[key] = payload, payload
+	}
+	// Staging the second row rotates the first segment, but the third row prevents a final commit.
+	dmlLog.RLock()
+	pks, err := table.Replace(ctx, []sqltypes.Row{committed, pending, {
+		phase.Key: "conflict", firstKey: "a", secondKey: "y",
+	}}, nil)
+	dmlLog.RUnlock()
+	require.ErrorIs(t, err, ErrIndexEntryDuplicated)
+	require.Len(t, pks, 1)
+	require.NoError(t, table.finishBuildIndex(ctx, index, dmlLog))
+
+	read, err := base.NewReadTx()
+	require.NoError(t, err)
+	defer read.Close()
+	items := index.Scan(nil, false, read)
+	var phases []any
+	for item := range items.Range() {
+		phases = append(phases, item.Value[phase.Key])
+	}
+	require.NoError(t, items.Error())
+	require.ElementsMatch(t, []any{"seed-a", "seed-b", "committed"}, phases)
+}
 
 func TestRowsOperations(t *testing.T) {
 	baseID := uuid.NewString()

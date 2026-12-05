@@ -193,6 +193,8 @@ func TestTxnExecutionWaitsForCloseThenRejectsEnded(t *testing.T) {
 	m, txn := newTestTxnManager(tx)
 	baseClosed := false
 	txn.closeBase = func() { baseClosed = true }
+	reservationReleased := make(chan struct{})
+	txn.releaseExplicitTxn = func() { close(reservationReleased) }
 	commitDone := make(chan error, 1)
 	go func() {
 		_, err := m.end(txn.id, true)
@@ -216,8 +218,18 @@ func TestTxnExecutionWaitsForCloseThenRejectsEnded(t *testing.T) {
 	}
 	require.Same(t, txn, m.lookup(txn.id))
 	require.Nil(t, txn.GetTxn())
+	select {
+	case <-reservationReleased:
+		t.Fatal("released the explicit reservation before Close finished")
+	default:
+	}
 	release()
 	require.ErrorIs(t, <-commitDone, commitErr)
+	select {
+	case <-reservationReleased:
+	default:
+		t.Fatal("did not release the explicit reservation after Close")
+	}
 	require.ErrorIs(t, <-execDone, ErrTxnNotFound)
 	_, err := m.end(txn.id, false)
 	require.ErrorIs(t, err, ErrTxnNotFound)

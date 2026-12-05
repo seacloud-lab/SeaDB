@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"unicode/utf8"
 
@@ -36,7 +38,7 @@ type automationRuleListResponse struct {
 type automationRuleStore interface {
 	CreateAutomationRule(string, basemanager.AutomationRuleDefinition) (basemanager.AutomationRule, error)
 	ReadAutomationRuleSnapshot(string) ([]basemanager.AutomationRule, error)
-	UpdateAutomationRule(string, string, basemanager.AutomationRuleDefinition) (basemanager.AutomationRule, error)
+	UpdateAutomationRule(string, string, basemanager.AutomationRuleDefinition, func(basemanager.AutomationRuleDefinition) error) (basemanager.AutomationRule, error)
 	DeleteAutomationRule(string, string) error
 }
 
@@ -76,10 +78,16 @@ func serveAutomationRuleRequest(w http.ResponseWriter, method string, user *util
 	}
 
 	definition := req.AutomationRuleDefinition
-	if method == http.MethodPost || method == http.MethodPut {
+	compileFilter := func() error {
 		rule := basemanager.AutomationRule{TableID: table.Id, RuleID: req.RuleID, AutomationRuleDefinition: definition}
 		if _, _, err := optimizer.CompileAutomationRuleFilter(table, rule); err != nil {
-			return &appError{Error: err, Message: err.Error(), Code: http.StatusBadRequest}
+			return automationRuleFilterError{err}
+		}
+		return nil
+	}
+	if method == http.MethodPost || (method == http.MethodPut && definition.Enabled) {
+		if err := compileFilter(); err != nil {
+			return automationRuleAppError(err)
 		}
 	}
 
@@ -93,7 +101,16 @@ func serveAutomationRuleRequest(w http.ResponseWriter, method string, user *util
 		rules, err = store.ReadAutomationRuleSnapshot(table.Id)
 		response = automationRuleListResponse{Rules: rules}
 	case http.MethodPut:
-		response, err = store.UpdateAutomationRule(table.Id, req.RuleID, definition)
+		var validateCurrent func(basemanager.AutomationRuleDefinition) error
+		if !definition.Enabled {
+			validateCurrent = func(current basemanager.AutomationRuleDefinition) error {
+				if current.FilterConjunction == definition.FilterConjunction && sameAutomationFilters(current.Filters, definition.Filters) {
+					return nil
+				}
+				return compileFilter()
+			}
+		}
+		response, err = store.UpdateAutomationRule(table.Id, req.RuleID, definition, validateCurrent)
 	case http.MethodDelete:
 		err = store.DeleteAutomationRule(table.Id, req.RuleID)
 		response = map[string]bool{"success": true}
@@ -174,9 +191,51 @@ func readAutomationRuleRequest(r *http.Request) (string, string, automationRuleR
 	return tableID, tableName, req, nil
 }
 
+func sameAutomationFilters(left, right []basemanager.AutomationFilter) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i].ColumnKey != right[i].ColumnKey || left[i].FilterPredicate != right[i].FilterPredicate ||
+			left[i].FilterTermModifier != right[i].FilterTermModifier || !sameAutomationFilterTerms(left[i].FilterTerm, right[i].FilterTerm) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameAutomationFilterTerms(left, right json.RawMessage) bool {
+	if bytes.Equal(left, right) {
+		return true
+	}
+	if len(left) == 0 || len(right) == 0 {
+		return false
+	}
+	decode := func(raw json.RawMessage) (any, error) {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		var term any
+		err := decoder.Decode(&term)
+		return term, err
+	}
+	leftTerm, err := decode(left)
+	if err != nil {
+		return false
+	}
+	rightTerm, err := decode(right)
+	return err == nil && reflect.DeepEqual(leftTerm, rightTerm)
+}
+
+type automationRuleFilterError struct{ error }
+
+func (err automationRuleFilterError) Unwrap() error { return err.error }
+
 func automationRuleAppError(err error) *appError {
+	var filterErr automationRuleFilterError
 	switch {
-	case errors.Is(err, basemanager.ErrInvalidAutomationTableID), errors.Is(err, basemanager.ErrInvalidAutomationRuleID):
+	case errors.As(err, &filterErr):
+		return &appError{Error: filterErr.error, Message: filterErr.Error(), Code: http.StatusBadRequest}
+	case errors.Is(err, basemanager.ErrInvalidAutomationTableID), errors.Is(err, basemanager.ErrInvalidAutomationRuleID), errors.Is(err, basemanager.ErrAutomationRuleValueLimit):
 		return &appError{Error: err, Message: err.Error(), Code: http.StatusBadRequest}
 	case errors.Is(err, basemanager.ErrBaseNotExist):
 		return &appError{Error: err, Message: "base not found", Code: http.StatusNotFound}

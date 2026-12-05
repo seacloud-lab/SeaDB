@@ -30,6 +30,10 @@ func (base *Base) TemplateName() string {
 
 // UpgradeTableFromTemplate reconciles one bound table's local indexes and custom columns with its template table metadata.
 func (base *Base) UpgradeTableFromTemplate(ctx context.Context, tableID string, targetVersion int64) (int64, error) {
+	return base.upgradeTableFromTemplate(ctx, tableID, targetVersion, nil)
+}
+
+func (base *Base) upgradeTableFromTemplate(ctx context.Context, tableID string, targetVersion int64, templateTable *Table) (int64, error) {
 	base.meta.templateUpgradeMutex.Lock()
 	defer base.meta.templateUpgradeMutex.Unlock()
 
@@ -45,18 +49,20 @@ func (base *Base) UpgradeTableFromTemplate(ctx context.Context, tableID string, 
 		return table.TemplateVersion, nil
 	}
 
-	templateBase, err := base.getTemplateBase(table.TemplateBaseID)
-	if err != nil {
-		return 0, fmt.Errorf("failed to open template base %s: %w", table.TemplateBaseID, err)
-	}
+	if templateTable == nil {
+		templateBase, err := base.getTemplateBase(table.TemplateBaseID)
+		if err != nil {
+			return 0, fmt.Errorf("failed to open template base %s: %w", table.TemplateBaseID, err)
+		}
 
-	templateTable, err := templateBase.GetTableByID(table.TemplateTableID, true, nil)
-	if errors.Is(err, ErrTableNotExist) {
-		log.Warnf("template table %s no longer exists for base %s table %s", table.TemplateTableID, base.ID, table.Name)
-		return table.TemplateVersion, nil
-	}
-	if err != nil {
-		return 0, fmt.Errorf("failed to get template table %s: %w", table.TemplateTableID, err)
+		templateTable, err = templateBase.GetTableByID(table.TemplateTableID, true, nil)
+		if errors.Is(err, ErrTableNotExist) {
+			log.Warnf("template table %s no longer exists for base %s table %s", table.TemplateTableID, base.ID, table.Name)
+			return table.TemplateVersion, nil
+		}
+		if err != nil {
+			return 0, fmt.Errorf("failed to get template table %s: %w", table.TemplateTableID, err)
+		}
 	}
 
 	templateIndexByKey := make(map[string]*Index)

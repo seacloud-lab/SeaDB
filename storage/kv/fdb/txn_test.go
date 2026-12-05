@@ -39,3 +39,45 @@ func TestPrepareSegmentRejectsOversizedWriteWithoutRotation(t *testing.T) {
 		})
 	}
 }
+
+func TestAfterCommitCallbacksDiscardedOnAbort(t *testing.T) {
+	tx := &WTX{}
+	unexpected := func() { t.Fatal("callback ran on an aborted transaction") }
+	tx.AfterCommit("table", unexpected)
+	tx.AfterCommit("table", unexpected)
+	tx.AfterCommit("", unexpected)
+	if len(tx.afterCommit) != 2 {
+		t.Fatalf("registered %d callbacks, want 2", len(tx.afterCommit))
+	}
+
+	abortErr := errRowWriteExceedsBudget()
+	tx.Abort(abortErr)
+	if err := tx.Commit(); err != abortErr {
+		t.Fatalf("commit error = %v, want %v", err, abortErr)
+	}
+	if len(tx.afterCommit) != 0 {
+		t.Fatalf("retained %d callbacks after commit failure", len(tx.afterCommit))
+	}
+}
+
+func TestExplicitTransactionRejectsOversizedWriteWithoutRotation(t *testing.T) {
+	const budget = "row write exceeds fdb transaction size budget"
+	// txnSize is occupied and PrepareSegment allows a split, so a non-explicit
+	// transaction would rotate. Rotation commits the nil FoundationDB transaction.
+	tx := &WTX{txnSize: 100}
+	tx.DisableSegmentCommit()
+	if err := tx.CommitIfNeeded(txnSizeLimit - 100); err != nil || tx.err != nil || tx.txnSize != 100 {
+		t.Fatalf("fitting explicit write: error = %v, abort = %v, size = %d", err, tx.err, tx.txnSize)
+	}
+	budgetErr := tx.CommitIfNeeded(txnSizeLimit)
+	if budgetErr == nil || budgetErr.Error() != budget || tx.err != budgetErr || tx.txnSize != 100 {
+		t.Fatalf("CommitIfNeeded error = %v, abort = %v, size = %d", budgetErr, tx.err, tx.txnSize)
+	}
+	rotated, err := tx.PrepareSegment(txnSizeLimit-99, true)
+	if rotated || err == nil || err.Error() != budget || tx.err != budgetErr || tx.txnSize != 100 {
+		t.Fatalf("PrepareSegment rotated = %v, error = %v, abort = %v, size = %d", rotated, err, tx.err, tx.txnSize)
+	}
+	if commitErr := tx.Commit(); commitErr != budgetErr || tx.txnSize != 100 {
+		t.Fatalf("Commit = %v, abort = %v, size = %d", commitErr, tx.err, tx.txnSize)
+	}
+}

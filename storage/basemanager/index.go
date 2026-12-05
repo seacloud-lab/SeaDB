@@ -116,12 +116,17 @@ func (table *Table) createIndexInternal(ctx context.Context, unique bool, column
 		return ErrIndexDuplicated
 	}
 
+	meta := table.Base.meta
+	if err := meta.reserveIndexBuild(); err != nil {
+		return err
+	}
+	defer meta.releaseIndexBuild()
+
 	atomic.AddInt64(&indexAddingCount, 1)
 	defer func() {
 		atomic.AddInt64(&indexAddingCount, -1)
 	}()
 
-	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
 
 	index, rtx, err := table.prepareBuildIndex(dmlLog, unique, name, columns...)

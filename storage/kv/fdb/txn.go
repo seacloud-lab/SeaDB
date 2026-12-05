@@ -24,6 +24,15 @@ const (
 	txnSizeLimit int = 8 << 20
 )
 
+func errRowWriteExceedsBudget() error {
+	return fmt.Errorf("row write exceeds fdb transaction size budget")
+}
+
+type commitCallback struct {
+	id string
+	fn func()
+}
+
 // var (
 // 	txVersionIncrement = []byte("\x01\x00\x00\x00\x00\x00\x00\x00")
 // )
@@ -261,6 +270,10 @@ type WTX struct {
 	txnSize    int
 	closed     atomic.Bool
 	postCommit driver.SegmentState
+	// explicit is set when the caller owns the commit. Segment rotation would publish before that commit.
+	explicit    bool
+	err         error
+	afterCommit []commitCallback
 }
 
 func (base *KVBase) NewWTX() (driver.WTX, error) {
@@ -283,16 +296,47 @@ func (wtx *WTX) Close() {
 	if !wtx.closed.CompareAndSwap(false, true) {
 		return
 	}
+	wtx.afterCommit = nil
 	wtx.tx.Cancel()
 	wtx.postCommit.Close()
 }
 
+func (wtx *WTX) DisableSegmentCommit() {
+	wtx.explicit = true
+}
+
+// Abort keeps the first error so a later failure cannot hide a partial write.
+func (wtx *WTX) Abort(err error) {
+	if wtx.err == nil {
+		wtx.err = err
+	}
+}
+
+func (wtx *WTX) AfterCommit(id string, fn func()) {
+	for _, callback := range wtx.afterCommit {
+		if callback.id == id {
+			return
+		}
+	}
+	wtx.afterCommit = append(wtx.afterCommit, commitCallback{id: id, fn: fn})
+}
+
 func (wtx *WTX) Commit() error {
+	// A rotation reuses the WTX, not the current segment's callbacks.
+	callbacks := wtx.afterCommit
+	wtx.afterCommit = nil
+	if wtx.err != nil {
+		wtx.postCommit.CommitResult(wtx.err)
+		return wtx.err
+	}
 	wtx.txnSize = 0
 	err := wtx.tx.Commit().Get()
 	wtx.postCommit.CommitResult(err)
 	if err != nil {
 		return fmt.Errorf("failed to commit fdb tx: %w", err)
+	}
+	for _, callback := range callbacks {
+		callback.fn()
 	}
 	return nil
 }
@@ -302,6 +346,14 @@ func (wtx *WTX) SegmentPostCommitState(init func() (any, func())) any {
 }
 
 func (wtx *WTX) CommitIfNeeded(size int) error {
+	if wtx.explicit {
+		if size <= txnSizeLimit-wtx.txnSize {
+			return nil
+		}
+		err := errRowWriteExceedsBudget()
+		wtx.Abort(err)
+		return err
+	}
 	if wtx.txnSize == 0 || size <= txnSizeLimit-wtx.txnSize {
 		return nil
 	}
@@ -311,6 +363,11 @@ func (wtx *WTX) CommitIfNeeded(size int) error {
 func (wtx *WTX) PrepareSegment(size int, allowSplit bool) (bool, error) {
 	if size <= txnSizeLimit-wtx.txnSize {
 		return false, nil
+	}
+	if wtx.explicit {
+		err := errRowWriteExceedsBudget()
+		wtx.Abort(err)
+		return false, err
 	}
 	if size > txnSizeLimit || !allowSplit || wtx.txnSize == 0 {
 		return false, fmt.Errorf("row write exceeds fdb transaction size budget")
@@ -518,6 +575,14 @@ func (wtx *WTX) Add(key []byte, num int64) {
 	binary.LittleEndian.PutUint64(val, uint64(num))
 	wtx.txnSize += len(key) + len(val)
 	wtx.tx.Add(fdb.Key(wtx.base.makeDataKey(key)), val)
+}
+
+func (wtx *WTX) AddInt64(key []byte, delta int64) error {
+	if wtx.err != nil {
+		return wtx.err
+	}
+	wtx.Add(key, delta)
+	return nil
 }
 
 func (wtx *WTX) ScanUniqueKey(prefix []byte) ([]byte, bool, error) {

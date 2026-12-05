@@ -327,6 +327,9 @@ func createImportTable(ctx context.Context, username string, base *bm.Base, tabl
 
 		tableID, err := base.CreateTableFromTemplate(ctx, tableMeta.Name, tplInfo.ID, templateTableName)
 		if err != nil {
+			if errors.Is(err, bm.ErrExplicitTxnInProgress) {
+				return nil, &appError{Message: bm.ErrExplicitTxnInProgress.Error(), Code: http.StatusConflict}
+			}
 			if errors.Is(err, bm.ErrTemplateTableNotAvailable) {
 				msg := fmt.Sprintf("template table %s not found", templateTableName)
 				return nil, &appError{

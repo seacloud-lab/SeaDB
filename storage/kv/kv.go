@@ -147,6 +147,10 @@ func (base *KVBase) NewFixedRTX() (Txn, error) {
 type WTX driver.WTX
 
 type TxnCounters = driver.TxnCounters
+type ExplicitTransaction = driver.ExplicitTransaction
+type TxnAborter = driver.TxnAborter
+type InTxnAdder = driver.InTxnAdder
+type AfterCommitter = driver.AfterCommitter
 
 type SegmentCommitPreparer = driver.SegmentCommitPreparer
 type SegmentSnapshotReader = driver.SegmentSnapshotReader

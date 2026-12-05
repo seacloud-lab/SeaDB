@@ -75,6 +75,27 @@ type TxnCounters interface {
 	AddInt64(key []byte, delta int64) error
 }
 
+// ExplicitTransaction is owned by the caller. It must not commit a segment on its own.
+type ExplicitTransaction interface {
+	DisableSegmentCommit()
+}
+
+// TxnAborter keeps the first error that makes a write transaction uncommittable.
+type TxnAborter interface {
+	Abort(error)
+}
+
+// InTxnAdder stages a counter delta in the current write transaction.
+type InTxnAdder interface {
+	AddInt64(key []byte, delta int64) error
+}
+
+// AfterCommitter runs a callback after the current transaction commits successfully.
+// The first registration for an id wins.
+type AfterCommitter interface {
+	AfterCommit(id string, fn func())
+}
+
 // FixedSnapshotBase opens a read transaction whose read version is never renewed.
 type FixedSnapshotBase interface {
 	NewFixedRTX() (RTX, error)

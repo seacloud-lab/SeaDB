@@ -58,11 +58,12 @@ func (m *txnManager) shutdown() {
 }
 
 type TxnWrap struct {
-	id        string
-	txn       kv.Txn
-	kvBase    *basemanager.Base
-	closeBase func()
-	execLock  sync.Mutex
+	id                 string
+	txn                kv.Txn
+	kvBase             *basemanager.Base
+	closeBase          func()
+	releaseExplicitTxn func()
+	execLock           sync.Mutex
 
 	lock      sync.RWMutex // guards activity, ended and tableName
 	aTime     time.Time
@@ -124,9 +125,18 @@ func BeginTxn(base *basemanager.Base) (string, error) {
 		return "", err
 	}
 
-	txn, err := base.NewWriteTx()
+	releaseExplicitTxn, err := base.ReserveExplicitTxn()
 	if err != nil {
 		return "", err
+	}
+	txn, err := base.NewWriteTx()
+	if err != nil {
+		releaseExplicitTxn()
+		return "", err
+	}
+	// An explicit SQL transaction must not commit FoundationDB segments before COMMIT.
+	if explicit, ok := txn.(kv.ExplicitTransaction); ok {
+		explicit.DisableSegmentCommit()
 	}
 
 	strId := id.String()
@@ -135,14 +145,16 @@ func BeginTxn(base *basemanager.Base) (string, error) {
 	if m.stopping {
 		m.lock.Unlock()
 		txn.Close()
+		releaseExplicitTxn()
 		return "", ErrTxnNotFound
 	}
 	m.txnPool[strId] = &TxnWrap{
-		id:        strId,
-		aTime:     time.Now(),
-		txn:       txn,
-		kvBase:    base,
-		closeBase: base.Close,
+		id:                 strId,
+		aTime:              time.Now(),
+		txn:                txn,
+		kvBase:             base,
+		closeBase:          base.Close,
+		releaseExplicitTxn: releaseExplicitTxn,
 	}
 	m.lock.Unlock()
 	return strId, nil
@@ -227,6 +239,9 @@ func (m *txnManager) finish(txn *TxnWrap, commit bool, expiryCheck time.Time) (m
 	}()
 	if txn.closeBase != nil {
 		defer txn.closeBase()
+	}
+	if txn.releaseExplicitTxn != nil {
+		defer txn.releaseExplicitTxn()
 	}
 	defer txn.txn.Close()
 

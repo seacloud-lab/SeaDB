@@ -137,6 +137,12 @@ func (tx *automationWriteTx) PrepareSegment(size int, allowSplit bool) (bool, er
 	return false, nil
 }
 
+func (tx *automationWriteTx) Abort(err error) {
+	if tx.commitErr == nil {
+		tx.commitErr = err
+	}
+}
+
 func (tx *automationWriteTx) Commit() error {
 	tx.segment.CommitResult(tx.commitErr)
 	if tx.commitErr != nil {
@@ -505,12 +511,17 @@ func TestAutomationDoesNotRegisterIncompleteRow(t *testing.T) {
 	if _, found, _ := tx.Get(makeRowKey(table.Id, 2)); !found {
 		t.Fatal("test did not reach index failure after writing the row key")
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
+	if err := tx.Commit(); !errors.Is(err, ErrIndexEntryDuplicated) {
+		t.Fatalf("commit = %v, want abort error", err)
 	}
 	tx.Close()
-	if len(batches) != 1 || !slices.Equal(batches[0].RowPKs, []uint64{1}) {
+	if len(batches) != 0 {
 		t.Fatalf("incomplete write reached the publisher: %v", batches)
+	}
+	for _, pk := range []uint64{1, 2} {
+		if _, found := tx.confirmed[string(makeRowKey(table.Id, pk))]; found {
+			t.Fatalf("confirmed data contains staged row %d", pk)
+		}
 	}
 }
 
@@ -694,4 +705,53 @@ func TestAutomationRuleValueEncoding(t *testing.T) {
 
 	_, err = decodeAutomationRule("0001", id[:15], value)
 	require.Error(t, err)
+}
+
+func TestAutomationRuleValueLimit(t *testing.T) {
+	const valueLimit = 100_000
+	definition := AutomationRuleDefinition{
+		Name: "a", Enabled: true, Events: []string{"insert"},
+		FilterConjunction: "and", Filters: []AutomationFilter{},
+	}
+	encode := func(t *testing.T, definition AutomationRuleDefinition) []byte {
+		t.Helper()
+		encoded, err := json.Marshal(definition)
+		require.NoError(t, err)
+		return encoded
+	}
+	definition.Name += strings.Repeat("a", valueLimit-1-len(encode(t, definition)))
+	encoded := encode(t, definition)
+	require.Len(t, encoded, valueLimit-1)
+	require.NoError(t, checkAutomationRuleValueLimit(encoded, definition.Enabled))
+
+	definition.Enabled = false
+	encoded = encode(t, definition)
+	require.Len(t, encoded, valueLimit)
+	require.NoError(t, checkAutomationRuleValueLimit(encoded, definition.Enabled))
+
+	definition.Name += "a"
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		size    int
+	}{
+		{name: "enabled_at_limit", enabled: true, size: valueLimit},
+		{name: "disabled_over_limit", enabled: false, size: valueLimit + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oversized := definition
+			oversized.Enabled = tc.enabled
+			require.Len(t, encode(t, oversized), tc.size)
+
+			// Both writes must reject the rule before reaching the nil KV handle.
+			base := &Base{}
+			_, err := base.CreateAutomationRule("0001", oversized)
+			require.ErrorIs(t, err, ErrAutomationRuleValueLimit)
+			_, err = base.UpdateAutomationRule("0001", "b6e82a1c-fc36-4d7f-b724-f55150221f0e", oversized, func(AutomationRuleDefinition) error {
+				return errors.New("unexpected current rule validation")
+			})
+			require.ErrorIs(t, err, ErrAutomationRuleValueLimit)
+		})
+	}
+	require.EqualError(t, ErrAutomationRuleValueLimit, "automation rule exceeds the 100000 byte value limit")
 }
