@@ -22,10 +22,11 @@ import (
 const automationRuleValueLimit = 100_000
 
 var (
-	ErrAutomationRuleNotExist   = errors.New("automation rule not found")
-	ErrInvalidAutomationRuleID  = errors.New("invalid rule_id")
-	ErrInvalidAutomationTableID = errors.New("invalid table_id")
-	ErrAutomationRuleValueLimit = fmt.Errorf("automation rule exceeds the %d byte value limit", automationRuleValueLimit)
+	ErrAutomationRuleNotExist      = errors.New("automation rule not found")
+	ErrInvalidAutomationRuleID     = errors.New("invalid rule_id")
+	ErrInvalidAutomationTableID    = errors.New("invalid table_id")
+	ErrAutomationRuleValueLimit    = fmt.Errorf("automation rule exceeds the %d byte value limit", automationRuleValueLimit)
+	ErrAutomationRuleSchemaChanged = errors.New("table schema changed while saving automation rule")
 )
 
 type AutomationRule struct {
@@ -112,28 +113,30 @@ func ValidateAutomationRuleID(ruleID string) error {
 	return err
 }
 
-func (base *Base) CreateAutomationRule(tableID string, definition AutomationRuleDefinition) (AutomationRule, error) {
+// CreateAutomationRule saves a rule validated against the loaded table.
+func (base *Base) CreateAutomationRule(table *Table, definition AutomationRuleDefinition) (AutomationRule, error) {
 	id, err := uuid.NewRandom()
 	if err != nil {
 		return AutomationRule{}, err
 	}
-	rule := AutomationRule{TableID: tableID, RuleID: id.String(), AutomationRuleDefinition: definition}
-	if err := base.writeAutomationRule(tableID, id, &definition, false, nil); err != nil {
+	rule := AutomationRule{TableID: table.Id, RuleID: id.String(), AutomationRuleDefinition: definition}
+	if err := base.writeAutomationRule(table.Id, id, &definition, false, table, nil); err != nil {
 		return AutomationRule{}, err
 	}
 	return rule, nil
 }
 
-// UpdateAutomationRule runs validateCurrent, when supplied, against the rule read in the write transaction.
-func (base *Base) UpdateAutomationRule(tableID, ruleID string, definition AutomationRuleDefinition, validateCurrent func(AutomationRuleDefinition) error) (AutomationRule, error) {
+// UpdateAutomationRule runs validateCurrent, if supplied, against the rule read
+// in the write transaction. The callback reports whether it compiled the filter.
+func (base *Base) UpdateAutomationRule(table *Table, ruleID string, definition AutomationRuleDefinition, validateCurrent func(AutomationRuleDefinition) (bool, error)) (AutomationRule, error) {
 	id, err := parseAutomationRuleID(ruleID)
 	if err != nil {
 		return AutomationRule{}, err
 	}
-	if err := base.writeAutomationRule(tableID, id, &definition, true, validateCurrent); err != nil {
+	if err := base.writeAutomationRule(table.Id, id, &definition, true, table, validateCurrent); err != nil {
 		return AutomationRule{}, err
 	}
-	return AutomationRule{TableID: tableID, RuleID: ruleID, AutomationRuleDefinition: definition}, nil
+	return AutomationRule{TableID: table.Id, RuleID: ruleID, AutomationRuleDefinition: definition}, nil
 }
 
 func (base *Base) DeleteAutomationRule(tableID, ruleID string) error {
@@ -141,10 +144,10 @@ func (base *Base) DeleteAutomationRule(tableID, ruleID string) error {
 	if err != nil {
 		return err
 	}
-	return base.writeAutomationRule(tableID, id, nil, true, nil)
+	return base.writeAutomationRule(tableID, id, nil, true, nil, nil)
 }
 
-func (base *Base) writeAutomationRule(tableID string, id uuid.UUID, definition *AutomationRuleDefinition, mustExist bool, validateCurrent func(AutomationRuleDefinition) error) error {
+func (base *Base) writeAutomationRule(tableID string, id uuid.UUID, definition *AutomationRuleDefinition, mustExist bool, table *Table, validateCurrent func(AutomationRuleDefinition) (bool, error)) error {
 	prefix, err := automationRuleTablePrefix(tableID)
 	if err != nil {
 		return err
@@ -170,9 +173,11 @@ func (base *Base) writeAutomationRule(tableID string, id uuid.UUID, definition *
 	}
 	defer tx.Close()
 
-	if err := checkAutomationRuleTable(tx, tableID); err != nil {
+	tableValue, err := readAutomationRuleTable(tx, tableID)
+	if err != nil {
 		return err
 	}
+	needsSchemaCheck := table != nil
 	if mustExist {
 		current, exists, err := tx.Get(key)
 		if err != nil {
@@ -186,8 +191,31 @@ func (base *Base) writeAutomationRule(tableID string, id uuid.UUID, definition *
 			if err != nil {
 				return err
 			}
-			if err := validateCurrent(rule.AutomationRuleDefinition); err != nil {
+			needsSchemaCheck, err = validateCurrent(rule.AutomationRuleDefinition)
+			if err != nil {
 				return err
+			}
+		}
+	}
+	if needsSchemaCheck {
+		if tableMetadataHash(tableValue) != table.Hash {
+			return ErrAutomationRuleSchemaChanged
+		}
+		if table.IsBoundTable() {
+			templateBase, err := base.getTemplateBase(table.TemplateBaseID)
+			if err != nil {
+				return err
+			}
+			key := append([]byte{tableKeyFlag}, table.TemplateTableID...)
+			templateValue, found, release, err := kv.GetFromBase(tx, templateBase.kv, key)
+			if release != nil {
+				defer release()
+			}
+			if err != nil {
+				return err
+			}
+			if !found || tableMetadataHash(templateValue) != table.templateHash {
+				return ErrAutomationRuleSchemaChanged
 			}
 		}
 	}
@@ -256,23 +284,28 @@ func decodeAutomationRule(tableID string, idBytes, value []byte) (AutomationRule
 }
 
 func checkAutomationRuleTable(tx kv.Txn, tableID string) error {
+	_, err := readAutomationRuleTable(tx, tableID)
+	return err
+}
+
+func readAutomationRuleTable(tx kv.Txn, tableID string) ([]byte, error) {
 	value, exists, err := tx.Get(append([]byte{tableKeyFlag}, tableID...))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !exists {
-		return ErrTableNotExist
+		return nil, ErrTableNotExist
 	}
 	var table struct {
 		IsDeleted bool `json:"is_deleted"`
 	}
 	if err := json.Unmarshal(value, &table); err != nil {
-		return fmt.Errorf("failed to decode table metadata: %w", err)
+		return nil, fmt.Errorf("failed to decode table metadata: %w", err)
 	}
 	if table.IsDeleted {
-		return ErrTableNotExist
+		return nil, ErrTableNotExist
 	}
-	return nil
+	return value, nil
 }
 
 const (

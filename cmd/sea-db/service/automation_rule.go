@@ -7,16 +7,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/storage/kv"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/gorilla/mux"
@@ -36,9 +39,9 @@ type automationRuleListResponse struct {
 }
 
 type automationRuleStore interface {
-	CreateAutomationRule(string, basemanager.AutomationRuleDefinition) (basemanager.AutomationRule, error)
+	CreateAutomationRule(*basemanager.Table, basemanager.AutomationRuleDefinition) (basemanager.AutomationRule, error)
 	ReadAutomationRuleSnapshot(string) ([]basemanager.AutomationRule, error)
-	UpdateAutomationRule(string, string, basemanager.AutomationRuleDefinition, func(basemanager.AutomationRuleDefinition) error) (basemanager.AutomationRule, error)
+	UpdateAutomationRule(*basemanager.Table, string, basemanager.AutomationRuleDefinition, func(basemanager.AutomationRuleDefinition) (bool, error)) (basemanager.AutomationRule, error)
 	DeleteAutomationRule(string, string) error
 }
 
@@ -95,27 +98,30 @@ func serveAutomationRuleRequest(w http.ResponseWriter, method string, user *util
 	var err error
 	switch method {
 	case http.MethodPost:
-		response, err = store.CreateAutomationRule(table.Id, definition)
+		response, err = store.CreateAutomationRule(table, definition)
 	case http.MethodGet:
 		var rules []basemanager.AutomationRule
 		rules, err = store.ReadAutomationRuleSnapshot(table.Id)
 		response = automationRuleListResponse{Rules: rules}
 	case http.MethodPut:
-		var validateCurrent func(basemanager.AutomationRuleDefinition) error
+		var validateCurrent func(basemanager.AutomationRuleDefinition) (bool, error)
 		if !definition.Enabled {
-			validateCurrent = func(current basemanager.AutomationRuleDefinition) error {
+			validateCurrent = func(current basemanager.AutomationRuleDefinition) (bool, error) {
 				if current.FilterConjunction == definition.FilterConjunction && sameAutomationFilters(current.Filters, definition.Filters) {
-					return nil
+					return false, nil
 				}
-				return compileFilter()
+				return true, compileFilter()
 			}
 		}
-		response, err = store.UpdateAutomationRule(table.Id, req.RuleID, definition, validateCurrent)
+		response, err = store.UpdateAutomationRule(table, req.RuleID, definition, validateCurrent)
 	case http.MethodDelete:
 		err = store.DeleteAutomationRule(table.Id, req.RuleID)
 		response = map[string]bool{"success": true}
 	}
 	if err != nil {
+		if (method == http.MethodPost || method == http.MethodPut) && (errors.Is(err, kv.ErrCrossBaseReadBusy) || kv.IsTxConflict(err)) {
+			return &appError{Error: err, Message: "conflict with another transaction", Code: http.StatusConflict}
+		}
 		return automationRuleAppError(err)
 	}
 
@@ -223,7 +229,39 @@ func sameAutomationFilterTerms(left, right json.RawMessage) bool {
 		return false
 	}
 	rightTerm, err := decode(right)
-	return err == nil && reflect.DeepEqual(leftTerm, rightTerm)
+	if err != nil {
+		return false
+	}
+	leftNumber, leftNumeric := leftTerm.(json.Number)
+	rightNumber, rightNumeric := rightTerm.(json.Number)
+	if leftNumeric && rightNumeric {
+		leftNegative, leftDigits, leftScale := normalizeAutomationFilterNumber(leftNumber)
+		rightNegative, rightDigits, rightScale := normalizeAutomationFilterNumber(rightNumber)
+		return leftNegative == rightNegative && leftDigits == rightDigits && leftScale.Cmp(rightScale) == 0
+	}
+	return reflect.DeepEqual(leftTerm, rightTerm)
+}
+
+// normalizeAutomationFilterNumber keeps the decimal scale separate so large
+// exponents do not expand the digits. The JSON decoder validates the number.
+func normalizeAutomationFilterNumber(number json.Number) (bool, string, *big.Int) {
+	mantissa, negative := strings.CutPrefix(number.String(), "-")
+	var exponent string
+	if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
+		mantissa, exponent = mantissa[:i], mantissa[i+1:]
+	}
+	integer, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(integer+fraction, "0")
+	scale := new(big.Int)
+	if digits == "" {
+		return false, "", scale
+	}
+	if exponent != "" {
+		scale.SetString(exponent, 10)
+	}
+	significant := strings.TrimRight(digits, "0")
+	scale.Add(scale, big.NewInt(int64(len(digits)-len(significant)-len(fraction))))
+	return negative, significant, scale
 }
 
 type automationRuleFilterError struct{ error }
@@ -243,6 +281,8 @@ func automationRuleAppError(err error) *appError {
 		return &appError{Error: err, Message: "table not found", Code: http.StatusNotFound}
 	case errors.Is(err, basemanager.ErrAutomationRuleNotExist):
 		return &appError{Error: err, Message: "automation rule not found", Code: http.StatusNotFound}
+	case errors.Is(err, basemanager.ErrAutomationRuleSchemaChanged):
+		return &appError{Error: err, Message: basemanager.ErrAutomationRuleSchemaChanged.Error(), Code: http.StatusConflict}
 	default:
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}

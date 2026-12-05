@@ -22,12 +22,13 @@ type BatchWriterWithUniqueIndex struct {
 	deleteIndexOps []*DeleteIndexOp
 	opCount        int
 
-	flushed             bool
-	rowCountDelta       int
-	committedReplacePKs []uint64
-	ops                 []*DMLOperation
-	dmlLog              *DMLLog
-	observer            *AutomationRowObserver
+	flushed            bool
+	rowCountDelta      int
+	committedPKs       []uint64
+	trackInsertCommits bool
+	ops                []*DMLOperation
+	dmlLog             *DMLLog
+	observer           *AutomationRowObserver
 
 	err error
 }
@@ -127,7 +128,11 @@ func (bw *BatchWriterWithUniqueIndex) flush(force bool) error {
 	}
 	defer wtx.Close()
 
-	err = bw.handleInsertRow(wtx)
+	var insertAfterCommit kv.AfterCommitter
+	if bw.trackInsertCommits && len(bw.insertRowOps) > 0 {
+		insertAfterCommit = segmentCommitCallbacks(wtx)
+	}
+	err = bw.handleInsertRow(wtx, insertAfterCommit)
 	if err != nil {
 		bw.err = err
 		return err
@@ -167,6 +172,11 @@ func (bw *BatchWriterWithUniqueIndex) flush(force bool) error {
 		bw.err = err
 		return err
 	}
+	if bw.trackInsertCommits && insertAfterCommit == nil {
+		for _, op := range bw.insertRowOps {
+			bw.committedPKs = append(bw.committedPKs, op.pk)
+		}
+	}
 	if confirmReplace != nil {
 		confirmReplace()
 	}
@@ -185,25 +195,60 @@ func (bw *BatchWriterWithUniqueIndex) flush(force bool) error {
 	return nil
 }
 
-func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx kv.WTX) error {
+func segmentCommitCallbacks(wtx kv.WTX) kv.AfterCommitter {
+	if _, canSplit := wtx.(kv.SegmentCommitPreparer); canSplit && countsRowsInTxn(wtx) {
+		after, _ := wtx.(kv.AfterCommitter)
+		return after
+	}
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx kv.WTX, after kv.AfterCommitter) error {
 	if len(bw.insertRowOps) == 0 {
 		return nil
 	}
 
-	items := make([]sqltypes.SQLRow, 0, len(bw.insertRowOps))
+	hasIndexTask := bw.HasIndexTask()
+	var items []sqltypes.SQLRow
+	if hasIndexTask {
+		items = make([]sqltypes.SQLRow, 0, len(bw.insertRowOps))
+	}
+	var pendingPKs []uint64
+	confirm := func() {
+		bw.flushed = true
+		bw.committedPKs = append(bw.committedPKs, pendingPKs...)
+		pendingPKs = pendingPKs[:0]
+		if hasIndexTask {
+			bw.ops = append(bw.ops, newDMLOperation(opTypeInsert, items, nil))
+			// Replay keeps this segment's rows while the next segment is written.
+			items = nil
+		}
+	}
+
 	for _, op := range bw.insertRowOps {
 		item, err := bw.table.insertObservedRow(op.pk, op.row, wtx, bw.observer)
 		if err != nil {
-			bw.err = err
 			return err
 		}
-		items = append(items, item)
-		bw.rowCountDelta++
+		if after != nil {
+			if err := bw.table.addInTxnRowCount(wtx, 1); err != nil {
+				return err
+			}
+			if len(pendingPKs) == 0 {
+				// Receipt IDs are distinct from table IDs used by statistics callbacks.
+				after.AfterCommit("\x00insert", confirm)
+			}
+			pendingPKs = append(pendingPKs, op.pk)
+		} else {
+			bw.rowCountDelta++
+		}
+		if hasIndexTask {
+			items = append(items, item)
+		}
 	}
 
-	if bw.HasIndexTask() {
-		op := newDMLOperation(opTypeInsert, items, nil)
-		bw.ops = append(bw.ops, op)
+	if after == nil && hasIndexTask {
+		bw.ops = append(bw.ops, newDMLOperation(opTypeInsert, items, nil))
 	}
 
 	return nil
@@ -267,16 +312,15 @@ func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx kv.WTX) (confirmAfter
 		return nil, nil
 	}
 
-	after, hasAfterCommit := wtx.(kv.AfterCommitter)
-	_, canSplit := wtx.(kv.SegmentCommitPreparer)
-	segmented := canSplit && hasAfterCommit && countsRowsInTxn(wtx)
+	after := segmentCommitCallbacks(wtx)
+	segmented := after != nil
 	hasIndexTask := bw.HasIndexTask()
 	var pendingPKs []uint64
 	var oldItems, newItems []sqltypes.SQLRow
 	var legacyDelta int
 	confirm := func() {
 		bw.flushed = true
-		bw.committedReplacePKs = append(bw.committedReplacePKs, pendingPKs...)
+		bw.committedPKs = append(bw.committedPKs, pendingPKs...)
 		bw.rowCountDelta += legacyDelta
 		if hasIndexTask {
 			bw.ops = append(bw.ops, newDMLOperation(opTypeReplace, oldItems, newItems))
@@ -356,7 +400,7 @@ func (bw *BatchWriterWithUniqueIndex) isFlushed() bool {
 func (bw *BatchWriterWithUniqueIndex) resetFlushed() {
 	bw.flushed = false
 	bw.rowCountDelta = 0
-	bw.committedReplacePKs = bw.committedReplacePKs[:0]
+	bw.committedPKs = bw.committedPKs[:0]
 	bw.ops = bw.ops[:0]
 }
 

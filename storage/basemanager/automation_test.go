@@ -745,10 +745,11 @@ func TestAutomationRuleValueLimit(t *testing.T) {
 
 			// Both writes must reject the rule before reaching the nil KV handle.
 			base := &Base{}
-			_, err := base.CreateAutomationRule("0001", oversized)
+			table := &Table{Id: "0001"}
+			_, err := base.CreateAutomationRule(table, oversized)
 			require.ErrorIs(t, err, ErrAutomationRuleValueLimit)
-			_, err = base.UpdateAutomationRule("0001", "b6e82a1c-fc36-4d7f-b724-f55150221f0e", oversized, func(AutomationRuleDefinition) error {
-				return errors.New("unexpected current rule validation")
+			_, err = base.UpdateAutomationRule(table, "b6e82a1c-fc36-4d7f-b724-f55150221f0e", oversized, func(AutomationRuleDefinition) (bool, error) {
+				return false, errors.New("unexpected current rule validation")
 			})
 			require.ErrorIs(t, err, ErrAutomationRuleValueLimit)
 		})

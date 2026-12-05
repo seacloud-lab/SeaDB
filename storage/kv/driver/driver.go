@@ -8,8 +8,9 @@ import (
 )
 
 var (
-	ErrBaseNotFound = errors.New("base not found")
-	ErrBaseExists   = errors.New("base exists")
+	ErrBaseNotFound      = errors.New("base not found")
+	ErrBaseExists        = errors.New("base exists")
+	ErrCrossBaseReadBusy = errors.New("source base is busy")
 )
 
 type Driver interface {
@@ -66,6 +67,12 @@ type WTX interface {
 	Delete(key []byte)
 	DeletePrefix(prefix []byte)
 	ScanUniqueKey(prefix []byte) ([]byte, bool, error)
+}
+
+// CrossBaseReader reads a value in another base and protects it through commit.
+// The caller must defer the release callback if one is returned.
+type CrossBaseReader interface {
+	GetFromBase(source KVBase, key []byte) (value []byte, found bool, release func(), err error)
 }
 
 // TxnCounters stages sequence and counter changes in the current write transaction.

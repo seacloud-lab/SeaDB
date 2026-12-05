@@ -48,6 +48,15 @@ func TestIndexBuildAndExplicitTxnReservations(t *testing.T) {
 }
 
 func TestIndexReplayIncludesOnlyCommittedReplaceSegments(t *testing.T) {
+	testIndexReplayIncludesOnlyCommittedSegments(t, "replace_replay", true)
+}
+
+func TestIndexReplayIncludesOnlyCommittedInsertSegments(t *testing.T) {
+	testIndexReplayIncludesOnlyCommittedSegments(t, "insert_replay", false)
+}
+
+func testIndexReplayIncludesOnlyCommittedSegments(t *testing.T, name string, replace bool) {
+	t.Helper()
 	baseID := uuid.NewString()
 	defer kv.Drop(baseID)
 	base, err := GetBase(baseID, true)
@@ -63,20 +72,25 @@ func TestIndexReplayIncludesOnlyCommittedReplaceSegments(t *testing.T) {
 		columns = append(columns, &sqltypes.Column{Name: name, Type: "text"})
 		payloadColumns = append(payloadColumns, name)
 	}
-	table := mustCreateTableWithColumns(t, base, "replace_replay", columns)
+	table := mustCreateTableWithColumns(t, base, name, columns)
 	ctx := t.Context()
 	for _, name := range []string{"first_key", "second_key"} {
 		require.NoError(t, table.CreateIndex(ctx, true, []string{name}))
 	}
 	table, err = base.GetTableByID(table.Id, true, nil)
 	require.NoError(t, err)
+	const initialPK = uint64(1 << 53)
+	require.NoError(t, table.UpdatePrimaryKeySequence(initialPK))
+	table, err = base.GetTableByID(table.Id, true, nil)
+	require.NoError(t, err)
 	phase := table.ColumnsByName["phase"]
 	firstKey, secondKey := table.ColumnsByName["first_key"].Key, table.ColumnsByName["second_key"].Key
-	_, err = table.Insert(ctx, []sqltypes.Row{
+	seededPKs, err := table.Insert(ctx, []sqltypes.Row{
 		{phase.Key: "seed-a", firstKey: "a", secondKey: "x"},
 		{phase.Key: "seed-b", firstKey: "b", secondKey: "y"},
 	}, nil)
 	require.NoError(t, err)
+	require.Equal(t, []uint64{initialPK + 1, initialPK + 2}, seededPKs)
 
 	dmlLog := base.GetDMLLog(table.Id)
 	index, rtx, err := table.prepareBuildIndex(dmlLog, false, "", phase)
@@ -93,25 +107,35 @@ func TestIndexReplayIncludesOnlyCommittedReplaceSegments(t *testing.T) {
 		committed[key], pending[key] = payload, payload
 	}
 	// Staging the second row rotates the first segment, but the third row prevents a final commit.
+	rows := []sqltypes.Row{committed, pending, {phase.Key: "conflict", firstKey: "a", secondKey: "y"}}
+	write := table.Replace
+	if !replace {
+		// Exercise the automatic flush rather than the explicit final flush.
+		rows = append(rows, make([]sqltypes.Row, batchSize-len(rows))...)
+		write = table.Insert
+	}
 	dmlLog.RLock()
-	pks, err := table.Replace(ctx, []sqltypes.Row{committed, pending, {
-		phase.Key: "conflict", firstKey: "a", secondKey: "y",
-	}}, nil)
+	pks, err := write(ctx, rows, nil)
 	dmlLog.RUnlock()
 	require.ErrorIs(t, err, ErrIndexEntryDuplicated)
-	require.Len(t, pks, 1)
+	require.Equal(t, []uint64{initialPK + 3}, pks)
+	count, err := table.RowCount()
+	require.NoError(t, err)
+	require.EqualValues(t, 3, count)
 	require.NoError(t, table.finishBuildIndex(ctx, index, dmlLog))
 
 	read, err := base.NewReadTx()
 	require.NoError(t, err)
 	defer read.Close()
 	items := index.Scan(nil, false, read)
-	var phases []any
+	entries := make(map[any]uint64)
 	for item := range items.Range() {
-		phases = append(phases, item.Value[phase.Key])
+		value := item.Value[phase.Key]
+		require.NotContains(t, entries, value)
+		entries[value] = item.Key
 	}
 	require.NoError(t, items.Error())
-	require.ElementsMatch(t, []any{"seed-a", "seed-b", "committed"}, phases)
+	require.Equal(t, map[any]uint64{"seed-a": seededPKs[0], "seed-b": seededPKs[1], "committed": pks[0]}, entries)
 }
 
 func TestRowsOperations(t *testing.T) {

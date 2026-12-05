@@ -89,6 +89,8 @@ type Table struct {
 	// Hash is used to detect whether the table metadata has been changed. It
 	// is calculated by hashing the JSON representation of the table metadata.
 	Hash string `json:"-"`
+	// templateHash is the raw metadata fingerprint behind a bound table's overlay.
+	templateHash string
 
 	CC *ConcurrencyController `json:"-"`
 
@@ -681,14 +683,18 @@ func (base *Base) readTableByID(id string, tx kv.Txn) (*Table, error) {
 	return &table, nil
 }
 
+func tableMetadataHash(data []byte) string {
+	hash := sha1.Sum(data)
+	return hex.EncodeToString(hash[:])
+}
+
 func initializeTable(base *Base, table *Table, data []byte, tx kv.Txn) error {
 	if table.Indexes == nil {
 		table.Indexes = make(map[string]*Index)
 	}
 
 	table.Base = base
-	hash := sha1.Sum(data)
-	table.Hash = hex.EncodeToString(hash[:])
+	table.Hash = tableMetadataHash(data)
 
 	// We keep the deleted index out of the table.Indexes map because it's not
 	// a real index.
@@ -1214,6 +1220,7 @@ func (base *Base) applyTemplateMetadata(table *Table, skipCache, skipInvalidInde
 		}
 		return nil, err
 	}
+	table.templateHash = templateTable.Hash
 
 	customColumns := table.CustomColumnsByKey
 	table.Columns = make([]*sqltypes.Column, len(templateTable.Columns))
@@ -1267,19 +1274,19 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx kv
 	var count int
 	if !inTxnCount {
 		defer func() {
-			table.updateRowCount(count)
+			if count != 0 {
+				table.updateRowCount(count)
+			}
 		}()
 	}
 
 	meta := table.Base.meta
 	pkCache := table.pkCache
 	dmlLog := meta.GetDMLLog(table.Id)
-
-	pks := make([]uint64, 0, len(inputRows))
-	flushedPKs := make([]uint64, 0, len(inputRows))
 	observer := automationRowObserver(ctx)
 
 	if wtx != nil {
+		pks := make([]uint64, 0, len(inputRows))
 		items := make([]sqltypes.SQLRow, 0, len(inputRows))
 		var allocatedInTxn bool
 		defer func() {
@@ -1323,44 +1330,44 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx kv
 
 	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
 	bw.observer = observer
+	bw.trackInsertCommits = true
+	committedPKs := make([]uint64, 0, len(inputRows))
+	collectCommitted := func() {
+		if !bw.isFlushed() {
+			return
+		}
+		committedPKs = append(committedPKs, bw.committedPKs...)
+		count += bw.getRowCountDelta()
+		for _, op := range bw.dmlOps() {
+			dmlLog.Record(op)
+		}
+		bw.resetFlushed()
+	}
 
 	for _, row := range inputRows {
 		primaryKey, err := pkCache.getPrimaryKey()
 		if err != nil {
-			return flushedPKs, fmt.Errorf("failed to get next sequence: %w", err)
+			return committedPKs, fmt.Errorf("failed to get next sequence: %w", err)
 		}
-		pks = append(pks, primaryKey)
 		bw.insertRow(primaryKey, row)
-
-		if bw.isFlushed() {
-			count += bw.getRowCountDelta()
-			for _, op := range bw.dmlOps() {
-				dmlLog.Record(op)
-			}
-			bw.resetFlushed()
-			flushedPKs = append(flushedPKs, pks...)
-		}
-		err = bw.Error()
-		if err != nil {
-			return flushedPKs, fmt.Errorf("failed to write rows: %w", err)
+		collectCommitted()
+		if err := bw.Error(); err != nil {
+			return committedPKs, fmt.Errorf("failed to write rows: %w", err)
 		}
 
 		select {
 		case <-ctx.Done():
-			return flushedPKs, context.Canceled
+			return committedPKs, context.Canceled
 		default:
 		}
 	}
 
-	if err := bw.Flush(); err != nil {
-		return flushedPKs, fmt.Errorf("failed to commit rows: %w", err)
+	err = bw.Flush()
+	collectCommitted()
+	if err != nil {
+		return committedPKs, fmt.Errorf("failed to commit rows: %w", err)
 	}
-	count += bw.getRowCountDelta()
-	for _, op := range bw.dmlOps() {
-		dmlLog.Record(op)
-	}
-
-	return pks, nil
+	return committedPKs, nil
 }
 
 func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, wtx kv.WTX) (sqltypes.SQLRow, error) {
@@ -1837,7 +1844,7 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx k
 		if !bw.isFlushed() {
 			return
 		}
-		committedPKs = append(committedPKs, bw.committedReplacePKs...)
+		committedPKs = append(committedPKs, bw.committedPKs...)
 		count += bw.getRowCountDelta()
 		for _, op := range bw.dmlOps() {
 			dmlLog.Record(op)

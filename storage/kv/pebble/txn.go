@@ -223,6 +223,27 @@ func (wtx *WTX) Get(key []byte) ([]byte, bool, error) {
 	return wtx.get(wtx.base.makeDataKey(key))
 }
 
+func (wtx *WTX) GetFromBase(source driver.KVBase, key []byte) ([]byte, bool, func(), error) {
+	base, ok := source.(*KVBase)
+	if !ok {
+		return nil, false, nil, fmt.Errorf("incompatible base for pebble write transaction: %T", source)
+	}
+	var release func()
+	if base.wtxLock.lock != wtx.base.wtxLock.lock {
+		// Never wait for a second base lock while holding the first.
+		if !base.wtxLock.TryLock() {
+			return nil, false, nil, driver.ErrCrossBaseReadBusy
+		}
+		release = base.wtxLock.Unlock
+	}
+	value, found, err := wtx.get(base.makeDataKey(key))
+	if err != nil && release != nil {
+		release()
+		return nil, false, nil, err
+	}
+	return value, found, release, err
+}
+
 func (wtx *WTX) get(key []byte) ([]byte, bool, error) {
 	val, ref, err := wtx.tx.Get(key)
 	if err == pebble.ErrNotFound {

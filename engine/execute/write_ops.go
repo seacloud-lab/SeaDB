@@ -372,7 +372,7 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 			}
 
 			if len(batchOldRows) > 0 {
-				if err := table.ReadRowsChunks(batchOldRows, remainingChunkIndexes); err != nil {
+				if err := table.ReadRowsChunksWithTxn(batchOldRows, remainingChunkIndexes, wtx); err != nil {
 					return fmt.Errorf("failed to load remaining chunks for delete: %w", err)
 				}
 			}

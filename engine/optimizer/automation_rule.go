@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/seafileltd/sea-db/engine/formula"
 	formulaAST "github.com/seafileltd/sea-db/engine/formula/parser"
@@ -29,6 +31,12 @@ func CompileAutomationRuleFilter(table *bm.Table, rule bm.AutomationRule) (ast.E
 	}
 
 	const name = "automation_rule"
+	columnRef := func(column *sqltypes.Column) ast.ColumnNameExpr {
+		return ast.ColumnNameExpr{
+			Name: column.Name, Key: column.Key, Table: name, TableID: table.Id, BaseID: table.Base.ID,
+			Type: column.Type, Kind: column.Kind,
+		}
+	}
 	byKey := make(sqltypes.Columns, len(rule.Filters))
 	byName := make(sqltypes.Columns, len(rule.Filters))
 	conditions := make([]any, 0, len(rule.Filters))
@@ -51,11 +59,22 @@ func CompileAutomationRuleFilter(table *bm.Table, rule bm.AutomationRule) (ast.E
 		if date, ok := term.(time.Time); ok {
 			year, month, day := date.Date()
 			conditions = append(conditions, &automationExactDateExpr{
-				column: ast.ColumnNameExpr{
-					Name: column.Name, Key: column.Key, Table: name, TableID: table.Id, BaseID: table.Base.ID,
-					Type: column.Type, Kind: column.Kind,
-				},
-				year: year, month: month, day: day,
+				column: columnRef(column), year: year, month: month, day: day,
+			})
+			continue
+		}
+		switch filter.FilterPredicate {
+		case formula.PREDICATE_CONTAINS, formula.PREDICATE_NOT_CONTAIN:
+			if column.Name == "" || !utf8.ValidString(column.Name) {
+				return nil, nil, fmt.Errorf("filter %d: invalid SQL identifier %q", i+1, column.Name)
+			}
+			if column.Kind != sqltypes.KindString {
+				return nil, nil, fmt.Errorf("filter %d: contains predicates require a string column", i+1)
+			}
+			conditions = append(conditions, &automationTextContainsExpr{
+				column:  columnRef(column),
+				term:    strings.ToLower(term.(string)),
+				negated: filter.FilterPredicate == formula.PREDICATE_NOT_CONTAIN,
 			})
 			continue
 		}
@@ -86,11 +105,11 @@ func CompileAutomationRuleFilter(table *bm.Table, rule bm.AutomationRule) (ast.E
 	// Compile contiguous SQL conditions together without reordering the predicates.
 	start := 0
 	for i, condition := range conditions {
-		if date, ok := condition.(*automationExactDateExpr); ok {
+		if predicate, ok := condition.(ast.ExprNode); ok {
 			if err := appendSQLConditions(conditions[start:i]); err != nil {
 				return nil, nil, err
 			}
-			parts = append(parts, date)
+			parts = append(parts, predicate)
 			start = i + 1
 		}
 	}
@@ -150,6 +169,43 @@ func (*automationExactDateExpr) Translate(*formulaAST.TranslationInfo, *bytes.Bu
 }
 
 func (expr *automationExactDateExpr) Walk(walker formulaAST.Walker) {
+	if walker(expr) {
+		expr.column.Walk(walker)
+	}
+}
+
+// automationTextContainsExpr matches a literal term without SQL wildcard semantics.
+type automationTextContainsExpr struct {
+	column  ast.ColumnNameExpr
+	term    string
+	negated bool
+}
+
+func (expr *automationTextContainsExpr) Text() string {
+	op := "contains"
+	if expr.negated {
+		op = "does not contain"
+	}
+	return fmt.Sprintf("%s %s %q", expr.column.Text(), op, expr.term)
+}
+
+func (expr *automationTextContainsExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, any, error) {
+	_, value, _ := expr.column.Eval(row)
+	// NULL is a non-match before applying negation.
+	text, ok := value.(string)
+	matched := ok && strings.Contains(strings.ToLower(text), expr.term)
+	return sqltypes.KindBool, matched != expr.negated, nil
+}
+
+func (*automationTextContainsExpr) Check(map[string]*ast.TableNameRef, map[string]sqltypes.Columns, map[string]ast.AliasInfo) (sqltypes.Kind, sqltypes.Kind, error) {
+	return sqltypes.KindBool, sqltypes.KindBool, nil
+}
+
+func (*automationTextContainsExpr) Translate(*formulaAST.TranslationInfo, *bytes.Buffer) (sqltypes.Kind, error) {
+	return sqltypes.KindError, fmt.Errorf("contains automation predicate cannot be translated to SQL")
+}
+
+func (expr *automationTextContainsExpr) Walk(walker formulaAST.Walker) {
 	if walker(expr) {
 		expr.column.Walk(walker)
 	}

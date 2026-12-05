@@ -397,6 +397,16 @@ func (wtx *WTX) Get(key []byte) ([]byte, bool, error) {
 	return wtx.get(fdb.Key(wtx.base.makeDataKey(key)))
 }
 
+func (wtx *WTX) GetFromBase(source driver.KVBase, key []byte) ([]byte, bool, func(), error) {
+	base, ok := source.(*KVBase)
+	if !ok {
+		return nil, false, nil, fmt.Errorf("incompatible base for fdb write transaction: %T", source)
+	}
+	wtx.txnSize += len(key)
+	value, found, err := wtx.get(fdb.Key(base.makeDataKey(key)))
+	return value, found, nil, err
+}
+
 func (wtx *WTX) get(key fdb.KeyConvertible) ([]byte, bool, error) {
 	val, err := wtx.tx.Get(key).Get()
 	if err != nil {

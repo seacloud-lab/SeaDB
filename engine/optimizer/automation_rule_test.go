@@ -21,7 +21,18 @@ func TestCompileAutomationRuleFilter(t *testing.T) {
 		row                                  sqltypes.Row
 		want                                 bool
 	}{
-		{name: "escaped text column and wildcard", key: "name", predicate: "contains", term: `"A_C%"`, row: sqltypes.Row{"name": "pre abc suff"}, want: true},
+		{name: "percent matches literally", key: "name", predicate: "contains", term: `"%"`, row: sqltypes.Row{"name": "100%"}, want: true},
+		{name: "percent does not match plain text", key: "name", predicate: "contains", term: `"%"`, row: sqltypes.Row{"name": "plain"}},
+		{name: "underscore matches literally", key: "name", predicate: "contains", term: `"_"`, row: sqltypes.Row{"name": "a_b"}, want: true},
+		{name: "underscore does not match plain text", key: "name", predicate: "contains", term: `"_"`, row: sqltypes.Row{"name": "abc"}},
+		{name: "backslash matches literally", key: "name", predicate: "contains", term: `"\\"`, row: sqltypes.Row{"name": `a\b`}, want: true},
+		{name: "backslash does not match plain text", key: "name", predicate: "contains", term: `"\\"`, row: sqltypes.Row{"name": "ab"}},
+		{name: "mixed literal term ignores case", key: "name", predicate: "contains", term: `"A_C%\\X"`, row: sqltypes.Row{"name": `pre a_c%\x suff`}, want: true},
+		{name: "mixed literal term rejects wildcard match", key: "name", predicate: "contains", term: `"A_C%"`, row: sqltypes.Row{"name": "pre abc suff"}},
+		{name: "negation excludes literal match", key: "name", predicate: "does_not_contain", term: `"A_C%\\X"`, row: sqltypes.Row{"name": `pre a_c%\x suff`}},
+		{name: "negation accepts wildcard-only match", key: "name", predicate: "does_not_contain", term: `"A_C%"`, row: sqltypes.Row{"name": "pre abc suff"}, want: true},
+		{name: "contains excludes null", key: "name", predicate: "contains", term: `"%"`, row: sqltypes.Row{"name": nil}},
+		{name: "negation includes null", key: "name", predicate: "does_not_contain", term: `"%"`, row: sqltypes.Row{"name": nil}, want: true},
 		{name: "empty text", key: "name", predicate: "is_empty", row: sqltypes.Row{"name": ""}, want: true},
 		{name: "integer exact", key: "integer", predicate: "equal", term: `"9007199254740993"`, row: sqltypes.Row{"integer": int64(9007199254740993)}, want: true},
 		{name: "adjacent integer", key: "integer", predicate: "equal", term: `"9007199254740993"`, row: sqltypes.Row{"integer": int64(9007199254740992)}},
@@ -77,6 +88,38 @@ func TestCompileAutomationRuleFilterConjunction(t *testing.T) {
 	require.Error(t, err)
 	_, _, err = CompileAutomationRuleFilter(table, automationFilterRule("xor", []bm.AutomationFilter{}))
 	require.Error(t, err)
+}
+
+func TestCompileAutomationRuleFilterMixedContains(t *testing.T) {
+	filters := []bm.AutomationFilter{
+		{ColumnKey: "flag", FilterPredicate: "is", FilterTerm: json.RawMessage(`true`)},
+		{ColumnKey: "name", FilterPredicate: "contains", FilterTerm: json.RawMessage(`"%"`)},
+		{ColumnKey: "same", FilterPredicate: "is", FilterTerm: json.RawMessage(`"a"`)},
+		{ColumnKey: "name", FilterPredicate: "does_not_contain", FilterTerm: json.RawMessage(`"_"`)},
+	}
+	for _, tc := range []struct {
+		name, conjunction string
+		row               sqltypes.Row
+		want              bool
+		reads             []string
+	}{
+		{"and evaluates all predicates in order", "and", sqltypes.Row{"flag": true, "name": "50%", "same": "a"}, true, []string{"flag", "name", "same", "name"}},
+		{"and stops at literal mismatch", "and", sqltypes.Row{"flag": true, "name": "plain"}, false, []string{"flag", "name"}},
+		{"or stops at literal match", "or", sqltypes.Row{"name": "50%"}, true, []string{"flag", "name"}},
+		{"or reaches later SQL predicate", "or", sqltypes.Row{"name": "plain", "same": "a"}, true, []string{"flag", "name", "same"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			predicate, keys, err := CompileAutomationRuleFilter(linkFilterTable(), automationFilterRule(tc.conjunction, filters))
+			require.NoError(t, err)
+			require.Equal(t, []string{"flag", "name", "same"}, keys)
+			row := &automationFilterReadRow{Row: tc.row}
+			kind, matched, err := predicate.Eval(row)
+			require.NoError(t, err)
+			require.Equal(t, sqltypes.KindBool, kind)
+			require.Equal(t, tc.want, matched)
+			require.Equal(t, tc.reads, row.reads)
+		})
+	}
 }
 
 func TestCompileAutomationRuleFilterExactDateTransitions(t *testing.T) {
@@ -195,6 +238,8 @@ func TestCompileAutomationRuleFilterRejectsInvalidTerms(t *testing.T) {
 		{name: "missing term", key: "name", predicate: "is"},
 		{name: "null term", key: "name", predicate: "is", term: `null`},
 		{name: "empty text term", key: "name", predicate: "contains", term: `""`},
+		{name: "non-string negated contains term", key: "name", predicate: "does_not_contain", term: `1`},
+		{name: "contains requires a text column", key: "same", predicate: "contains", term: `"a"`},
 		{name: "non-string text term", key: "name", predicate: "is", term: `1`},
 		{name: "JSON integer instead of string", key: "integer", predicate: "equal", term: `9007199254740993`},
 		{name: "integer overflow", key: "integer", predicate: "equal", term: `"9223372036854775808"`},
@@ -223,6 +268,26 @@ func TestCompileAutomationRuleFilterRejectsInvalidTerms(t *testing.T) {
 			})
 			predicate, _, err := CompileAutomationRuleFilter(linkFilterTable(), rule)
 			require.Error(t, err)
+			require.Nil(t, predicate)
+		})
+	}
+}
+
+func TestCompileAutomationRuleFilterRejectsInvalidContainsColumn(t *testing.T) {
+	rule := automationFilterRule("and", []bm.AutomationFilter{{ColumnKey: "name", FilterPredicate: "contains", FilterTerm: json.RawMessage(`"%"`)}})
+	for _, tc := range []struct {
+		name, wantError string
+		alterColumn     func(*sqltypes.Column)
+	}{
+		{"empty name", "invalid SQL identifier", func(column *sqltypes.Column) { column.Name = "" }},
+		{"invalid UTF-8 name", "invalid SQL identifier", func(column *sqltypes.Column) { column.Name = "Bob\xff" }},
+		{"invalid kind", "require a string column", func(column *sqltypes.Column) { column.Kind = sqltypes.KindBool }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			table := linkFilterTable()
+			tc.alterColumn(table.ColumnsByKey["name"])
+			predicate, _, err := CompileAutomationRuleFilter(table, rule)
+			require.ErrorContains(t, err, tc.wantError)
 			require.Nil(t, predicate)
 		})
 	}
