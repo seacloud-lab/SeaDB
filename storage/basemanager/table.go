@@ -1473,18 +1473,20 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) (
 
 	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
 	bw.observer = observer
+	collectCommitted := func() {
+		if !bw.isFlushed() {
+			return
+		}
+		for _, op := range bw.dmlOps() {
+			dmlLog.Record(op)
+		}
+		bw.resetFlushed()
+	}
 
 	for _, row := range rows {
 		bw.updateRow(row)
-
-		if bw.isFlushed() {
-			for _, op := range bw.dmlOps() {
-				dmlLog.Record(op)
-			}
-			bw.resetFlushed()
-		}
-		err := bw.Error()
-		if err != nil {
+		collectCommitted()
+		if err := bw.Error(); err != nil {
 			return fmt.Errorf("failed to write rows: %w", err)
 		}
 
@@ -1495,13 +1497,11 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) (
 		}
 	}
 
-	if err := bw.Flush(); err != nil {
+	err = bw.Flush()
+	collectCommitted()
+	if err != nil {
 		return fmt.Errorf("failed to commit rows: %w", err)
 	}
-	for _, op := range bw.dmlOps() {
-		dmlLog.Record(op)
-	}
-
 	return nil
 }
 

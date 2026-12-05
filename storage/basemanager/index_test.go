@@ -138,6 +138,136 @@ func testIndexReplayIncludesOnlyCommittedSegments(t *testing.T, name string, rep
 	require.Equal(t, map[any]uint64{"seed-a": seededPKs[0], "seed-b": seededPKs[1], "committed": pks[0]}, entries)
 }
 
+func TestIndexReplayIncludesOnlyCommittedUpdateSegments(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		autoFlush bool
+		errPrefix string
+	}{
+		{name: "final_flush_failure", errPrefix: "failed to commit rows:"},
+		{name: "automatic_flush_failure", autoFlush: true, errPrefix: "failed to write rows:"},
+		{name: "two_committed_segments", autoFlush: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseID := uuid.NewString()
+			defer kv.Drop(baseID)
+			base, err := GetBase(baseID, true)
+			require.NoError(t, err)
+			defer base.Close()
+
+			columns := []*sqltypes.Column{{Name: "phase", Type: "text"}, {Name: "guard", Type: "text"}}
+			for i := range 48 {
+				columns = append(columns, &sqltypes.Column{Name: fmt.Sprintf("payload_%d", i), Type: "text"})
+			}
+			table := mustCreateTableWithColumns(t, base, "update_replay", columns)
+			ctx := t.Context()
+			require.NoError(t, table.CreateIndex(ctx, true, []string{"guard"}))
+			require.NoError(t, table.UpdatePrimaryKeySequence(1<<53))
+			table, err = base.GetTableByID(table.Id, true, nil)
+			require.NoError(t, err)
+			phase, guard := table.ColumnsByName["phase"], table.ColumnsByName["guard"]
+			activeIndexes := table.GetIndexes(IndexMatchExact, guard.Key)
+			require.Len(t, activeIndexes, 1)
+
+			var seeds []sqltypes.Row
+			var updates []UpdatedRow
+			payload := strings.Repeat("x", 98_000)
+			// The first two rows fill about 4.7 MB. The third rotates the segment,
+			// but the small fourth row fits in the segment with the third.
+			for i, count := range []int{24, 24, 48, 0} {
+				seeds = append(seeds, sqltypes.Row{phase.Key: fmt.Sprintf("old-%d", i), guard.Key: fmt.Sprintf("old-key-%d", i)})
+				values := sqltypes.Row{phase.Key: fmt.Sprintf("new-%d", i), guard.Key: fmt.Sprintf("new-key-%d", i)}
+				for j := range count {
+					column := table.ColumnsByName[fmt.Sprintf("payload_%d", j)]
+					values[column.Key] = payload
+				}
+				updates = append(updates, UpdatedRow{UpdatedValues: values})
+			}
+			pks, err := table.Insert(ctx, seeds, nil)
+			require.NoError(t, err)
+			const firstPK uint64 = 1<<53 + 1
+			require.Equal(t, []uint64{firstPK, firstPK + 1, firstPK + 2, firstPK + 3}, pks)
+			for i, pk := range pks {
+				updates[i].PKey = pk
+			}
+
+			dmlLog := base.GetDMLLog(table.Id)
+			index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", phase)
+			require.NoError(t, err)
+			defer rtx.Close()
+			defer base.releaseIndex("", index.Id)
+			require.NoError(t, table.buildIndex(ctx, index, rtx))
+
+			segmentSizes := []int{2, 2}
+			if tc.errPrefix != "" {
+				updates[3].UpdatedValues[guard.Key] = updates[0].UpdatedValues[guard.Key]
+				segmentSizes = segmentSizes[:1]
+			}
+			if tc.autoFlush {
+				updates = append(updates, make([]UpdatedRow, batchSize-len(updates))...)
+			}
+			dmlLog.RLock()
+			err = table.Update(ctx, updates, nil)
+			dmlLog.RUnlock()
+			if tc.errPrefix == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, ErrIndexEntryDuplicated)
+				require.True(t, strings.HasPrefix(err.Error(), tc.errPrefix), "unexpected error: %v", err)
+			}
+
+			ops := dmlLog.taskById[index.Id].ops.items
+			require.Len(t, ops, len(segmentSizes))
+			committed := 0
+			for i, size := range segmentSizes {
+				op := ops[i]
+				require.Equal(t, opTypeUpdate, op.OpType)
+				require.Len(t, op.Items, size)
+				require.Len(t, op.NewItems, size)
+				for j := range size {
+					require.Equal(t, pks[committed], indexRowPK(op.Items[j]))
+					require.Equal(t, pks[committed], indexRowPK(op.NewItems[j]))
+					require.Equal(t, seeds[committed][phase.Key], op.Items[j].Get(phase.Key))
+					require.Equal(t, updates[committed].UpdatedValues[phase.Key], op.NewItems[j].Get(phase.Key))
+					committed++
+				}
+			}
+			require.NoError(t, table.finishBuildIndex(ctx, index, dmlLog))
+
+			read, err := base.NewReadTx()
+			require.NoError(t, err)
+			defer read.Close()
+			rowMeta := table.NewKVRowMeta(nil, nil)
+			want := map[string]map[any]uint64{phase.Key: {}, guard.Key: {}}
+			for i, pk := range pks {
+				expected := seeds[i]
+				if i < committed {
+					expected = updates[i].UpdatedValues
+				}
+				row, found, err := table.ReadRow(pk, rowMeta, read)
+				require.NoError(t, err)
+				require.True(t, found)
+				for key, entries := range want {
+					require.Equal(t, expected[key], row.Get(key))
+					entries[expected[key]] = pk
+				}
+			}
+			for _, idx := range []*Index{activeIndexes[0], index} {
+				key := idx.ColumnKeys[0]
+				items := idx.Scan(nil, false, read)
+				entries := make(map[any]uint64)
+				for item := range items.Range() {
+					value := item.Value[key]
+					require.NotContains(t, entries, value)
+					entries[value] = item.Key
+				}
+				require.NoError(t, items.Error())
+				require.Equal(t, want[key], entries)
+			}
+		})
+	}
+}
+
 func TestRowsOperations(t *testing.T) {
 	baseID := uuid.NewString()
 	defer kv.Drop(baseID)

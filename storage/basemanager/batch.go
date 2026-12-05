@@ -285,23 +285,42 @@ func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx kv.WTX) error {
 		return nil
 	}
 
-	oldItems := make([]sqltypes.SQLRow, 0, len(bw.updateRowOps))
-	newItems := make([]sqltypes.SQLRow, 0, len(bw.updateRowOps))
+	type rowPairs struct {
+		oldItems, newItems []sqltypes.SQLRow
+	}
+	var pending *rowPairs
+	var after kv.AfterCommitter
+	var confirm func()
+	if bw.HasIndexTask() {
+		pairs := new(rowPairs)
+		pending = pairs
+		if after, _ = wtx.(kv.AfterCommitter); after != nil {
+			confirm = func() {
+				bw.flushed = true
+				bw.ops = append(bw.ops, newDMLOperation(opTypeUpdate, pairs.oldItems, pairs.newItems))
+				// Give replay ownership of these slices before collecting the next segment.
+				pairs.oldItems, pairs.newItems = nil, nil
+			}
+		}
+	}
 	for _, op := range bw.updateRowOps {
 		oldItem, newItem, err := bw.table.updatePreparedRow(op.row, wtx, bw.observer)
 		if err != nil {
 			bw.err = err
 			return err
 		}
-		if oldItem != nil {
-			oldItems = append(oldItems, oldItem)
-			newItems = append(newItems, newItem)
+		if pending == nil || oldItem == nil {
+			continue
 		}
+		if after != nil && len(pending.oldItems) == 0 {
+			after.AfterCommit("\x00update", confirm)
+		}
+		pending.oldItems = append(pending.oldItems, oldItem)
+		pending.newItems = append(pending.newItems, newItem)
 	}
 
-	if bw.HasIndexTask() {
-		op := newDMLOperation(opTypeUpdate, oldItems, newItems)
-		bw.ops = append(bw.ops, op)
+	if after == nil && pending != nil && len(pending.oldItems) > 0 {
+		bw.ops = append(bw.ops, newDMLOperation(opTypeUpdate, pending.oldItems, pending.newItems))
 	}
 
 	return nil
