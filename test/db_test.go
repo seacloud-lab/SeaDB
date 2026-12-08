@@ -259,6 +259,110 @@ func runOnBase(name, sql string, flags optimizer.Flags) {
 	}
 }
 
+func runCrossJoin(names []string, sql string, flags optimizer.Flags) {
+	rows, meta, err := execCrossJoin(names, sql, nil, flags)
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+
+	for _, row := range rows {
+		for i, col := range meta.Columns {
+			if col.Key == "_locked" || col.Key == "_locked_by" {
+				continue
+			}
+			if i > 0 {
+				fmt.Print(" | ")
+			}
+			fmt.Print(string(row[resultColumnKey(meta, col)]))
+		}
+		fmt.Print("\n")
+	}
+}
+
+func resultColumnKey(meta *sqltypes.OutputMetadata, col sqltypes.OutputColumn) string {
+	if meta.IsJoinStmt {
+		return col.ID
+	}
+
+	return col.Key
+}
+
+func execCrossJoin(names []string, sql string, params []interface{}, flags optimizer.Flags) ([]Row, *sqltypes.OutputMetadata, error) {
+	var baseIDs []string
+	for _, name := range names {
+		baseIDs = append(baseIDs, testdata[name])
+	}
+	node, err := parser.Parse(sql)
+	if err != nil {
+		err := fmt.Errorf("failed to parse sql statement %s: %v", sql, err)
+		return nil, nil, err
+	}
+
+	bases := optimizer.NewBases()
+	for _, baseID := range baseIDs {
+		kvBase, _ := bm.GetBase(baseID, false)
+		if kvBase != nil {
+			defer kvBase.Close()
+			bases.KV[baseID] = kvBase
+		}
+	}
+
+	var (
+		ctx  = context.Background()
+		meta *sqltypes.OutputMetadata
+		exec *execute.ExecPlanNode
+	)
+	switch x := node.(type) {
+	case *ast.SelectStmt:
+		meta, exec, err = optimizer.OptimizeSelectStmt(ctx, x, params, bases, flags, nil)
+	case *ast.ExplainStmt:
+		meta, exec, err = optimizer.OptimizeExplainStmt(ctx, x, params, bases, flags)
+	default:
+		err = fmt.Errorf("unsupported statement: %T", node)
+	}
+	if err != nil {
+		err := fmt.Errorf("failed to generate exec plan: %s: %v", sql, err)
+		return nil, nil, err
+	}
+
+	data, err := execute.Execute(exec)
+	if err != nil {
+		err := fmt.Errorf("failed to execute plan: %s: %v", sql, err)
+		return nil, nil, err
+	}
+	var rows []Row
+	switch node.(type) {
+	// Only SELECT and EXPLAIN statements return rows.
+	case *ast.SelectStmt, *ast.ExplainStmt:
+		if err := sonic.Unmarshal(data, &rows); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	return rows, meta, nil
+}
+
+func TestMultiBaseJoin(t *testing.T) {
+	names := []string{"basic", "join"}
+	sql := "SELECT `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name._pk, `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join._pk FROM `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name, `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join WHERE `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name.sum = `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join.size LIMIT 1"
+	_, meta, err := execCrossJoin(names, sql, nil, optimizer.Flags{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !meta.IsJoinStmt {
+		t.Fatal("expected join")
+	}
+	for i, col := range meta.Columns {
+		if col.ID == "" {
+			t.Fatalf("column %d: expected non-empty id for join", i)
+		}
+		if col.BaseID == "" {
+			t.Fatalf("column %d: expected non-empty base_id for multi-base join", i)
+		}
+	}
+}
+
 func Example_fields_1() {
 	run("SELECT sum + 1 FROM tb_name;")
 	// Unordered output:
@@ -3387,6 +3491,62 @@ func Example_inner_join_16() {
 	// [333,1] | 3 | 333
 	// [111.1,222.2] | 1 | 111.1
 	// [111.1,222.2] | 1 | 222.2
+}
+
+func Example_cross_join_1() {
+	names := []string{"basic", "join"}
+	runCrossJoin(names, "SELECT `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name._pk, `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name.sum, `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join._pk, `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join.size FROM `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name, `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join WHERE `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name.sum = `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join.size", optimizer.Flags{})
+	// Unordered output:
+	// 1 | 2 | 3 | 2
+	// 1 | 2 | 4 | 2
+	// 2 | 3 | 5 | 3
+	// 3 | 1 | 1 | 1
+	// 3 | 1 | 2 | 1
+	// 4 | 3 | 5 | 3
+}
+
+func Example_cross_join_2() {
+	names := []string{"basic", "join"}
+	runCrossJoin(names, "SELECT `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name._pk, `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name.sum, `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join._pk, `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join.size FROM `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name, `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join WHERE `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name.sum = `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join.size AND `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name.sum > 2", optimizer.Flags{})
+	// Unordered output:
+	// 2 | 3 | 5 | 3
+	// 4 | 3 | 5 | 3
+}
+
+func Example_cross_join_3() {
+	names := []string{"basic", "join"}
+	runCrossJoin(names, "SELECT `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name.sum, count(*) FROM `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name, `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join WHERE `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name.sum = `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join.size GROUP BY `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name.sum", optimizer.Flags{})
+	// Unordered output:
+	// 1 | 2
+	// 2 | 2
+	// 3 | 2
+}
+
+func Example_cross_join_4() {
+	names := []string{"basic", "join"}
+	runCrossJoin(names, "SELECT `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name.sum FROM `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name, `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join WHERE `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name.sum = `74eba434-2323-41f1-946b-07b92adc13a4`.tb_name_join.size ORDER BY `cc9466ee-6286-4244-a01d-ea76851577b4`.tb_name.sum", optimizer.Flags{})
+	// Output:
+	// 1
+	// 1
+	// 2
+	// 2
+	// 3
+	// 3
+}
+
+func Example_cross_join_5() {
+	names := []string{"basic", "join"}
+	runCrossJoin(names, "SELECT tb.size, tb_name_join.size FROM tb, tb_name_join WHERE tb.size = tb_name_join.size ORDER BY tb.size", optimizer.Flags{})
+	// Output:
+	// 1 | 1
+	// 1 | 1
+	// 1 | 1
+	// 1 | 1
+	// 2 | 2
+	// 2 | 2
+	// 2 | 2
+	// 2 | 2
+	// 3 | 3
 }
 
 func Example_m_select() {
