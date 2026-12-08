@@ -853,6 +853,9 @@ func SetBase(uuid string, jsonData []byte) error {
 	for i, table := range tables {
 		if len(autoLinkColumns[i]) > 0 {
 			for _, column := range autoLinkColumns[i] {
+				if otherBaseID := column.DataString("other_base_id"); otherBaseID != "" && otherBaseID != table.Base.ID {
+					continue
+				}
 				if targetID, ok := tableIDs[column.DataString("other_table_id")]; ok {
 					column.Data.(map[string]any)["other_table_id"] = targetID
 				}

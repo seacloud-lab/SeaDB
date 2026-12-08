@@ -121,7 +121,7 @@ type metadataResponse struct {
 func getMetadataCB(rsp http.ResponseWriter, req *http.Request) *appError {
 	uuid := mux.Vars(req)["dtable-uuid"]
 
-	metadataRes, err := getTablesMetadata(uuid, "")
+	metadataRes, err := getTablesMetadata(uuid)
 	if err != nil {
 		if errors.Is(err, bm.ErrBaseNotExist) {
 			return &appError{
@@ -142,7 +142,7 @@ func getMetadataCB(rsp http.ResponseWriter, req *http.Request) *appError {
 	return nil
 }
 
-func getTablesMetadata(uuid, token string) (*metadataResponse, error) {
+func getTablesMetadata(uuid string) (*metadataResponse, error) {
 	res := new(metadataResponse)
 
 	base, err := bm.GetBase(uuid, false)
@@ -167,7 +167,7 @@ func getTablesMetadata(uuid, token string) (*metadataResponse, error) {
 
 	for _, t := range tables {
 		if !t.IsDeleted {
-			t.InitLinkColumns()
+			t.InitLinkColumns(nil)
 			res.Tables = append(res.Tables, t)
 		}
 	}

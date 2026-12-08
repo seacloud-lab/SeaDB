@@ -8,41 +8,47 @@ import (
 )
 
 var (
-	ErrColumnInTemplate = errors.New("auto-link or link-formula columns are not supported in template tables")
+	ErrColumnInTemplate         = errors.New("auto-link or link-formula columns are not supported in template tables")
+	ErrCrossBaseLinkUnsupported = errors.New("cross-base links are not supported in this operation")
 )
 
 func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*sqltypes.AutoLinkInfo, error) {
+	bases := newLinkBases()
+	defer bases.Close()
+
+	info, _, err := table.resolveAutoLink(column, bases)
+	return info, err
+}
+
+func (table *Table) resolveAutoLink(column *sqltypes.Column, bases *Bases) (*sqltypes.AutoLinkInfo, *Table, error) {
+	otherBaseID := column.DataString("other_base_id")
 	otherTableID := column.DataString("other_table_id")
 	if otherTableID == "" {
-		return nil, fmt.Errorf("auto-link %s: missing other_table_id", column.Name)
+		return nil, nil, fmt.Errorf("auto-link %s: missing other_table_id", column.Name)
 	}
 
-	otherTable := table
-	if otherTableID != table.Id {
-		var err error
-		otherTable, err = table.Base.GetTableByID(otherTableID, false, nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get table %s: %w", otherTableID, err)
-		}
+	otherTable, err := table.getLinkedTable(bases, otherBaseID, otherTableID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get linked table %s: %w", otherTableID, err)
 	}
 
 	srcMatchColumn := table.ColumnsByKey[column.DataString("table1_key")]
 	dstMatchColumn := otherTable.ColumnsByKey[column.DataString("table2_key")]
 	displayColumn := otherTable.ColumnsByKey[column.DataString("display_column_key")]
 	if srcMatchColumn == nil || dstMatchColumn == nil || displayColumn == nil {
-		return nil, fmt.Errorf("auto-link %s: matching or display column does not exist", column.Name)
+		return nil, nil, fmt.Errorf("auto-link %s: matching or display column does not exist", column.Name)
 	}
 
 	if !srcMatchColumn.CanMatchAutoLink() || !dstMatchColumn.CanMatchAutoLink() || srcMatchColumn.Type != dstMatchColumn.Type {
-		return nil, fmt.Errorf("auto-link %s: incompatible matching column types", column.Name)
+		return nil, nil, fmt.Errorf("auto-link %s: incompatible matching column types", column.Name)
 	}
 
 	if sqltypes.IsVirtual(displayColumn.Type) {
-		return nil, fmt.Errorf("auto-link %s: display column can't be %s: %w", column.Name, displayColumn.Type, ErrColumnTypeNotSupported)
+		return nil, nil, fmt.Errorf("auto-link %s: display column can't be %s: %w", column.Name, displayColumn.Type, ErrColumnTypeNotSupported)
 	}
 
 	info := &sqltypes.AutoLinkInfo{BaseID: table.Base.ID, ColumnKey: column.Key, TableID: table.Id, TableName: table.Name,
-		OtherTableID: otherTable.Id, OtherTableName: otherTable.Name,
+		OtherBaseID: otherTable.Base.ID, OtherTableID: otherTable.Id, OtherTableName: otherTable.Name,
 		SrcMatchColumn: srcMatchColumn, DstMatchColumn: dstMatchColumn, DisplayColumn: displayColumn}
 	column.AutoLinkInfo = info
 	column.FillColumnKind(displayColumn)
@@ -50,22 +56,47 @@ func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*sqltypes.AutoLink
 
 	fillArrayData(column, displayColumn.Type, displayColumn.Data)
 
-	return info, nil
+	return info, otherTable, nil
+}
+
+func (table *Table) getLinkedTable(bases *Bases, baseID, tableID string) (*Table, error) {
+	base := table.Base
+	if baseID == "" || baseID == base.ID {
+		if tableID == table.Id {
+			return table, nil
+		}
+		return base.GetTableByID(tableID, false, nil)
+	}
+
+	if bases == nil {
+		return nil, ErrCrossBaseLinkUnsupported
+	}
+	base, err := bases.linkedBase(baseID)
+	if err != nil {
+		return nil, err
+	}
+
+	linkedTable, err := base.GetTableByID(tableID, false, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return linkedTable, nil
 }
 
 func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoLinkInfo, sqltypes.LinkFormulaInfo, error) {
-	var linkInfo *sqltypes.AutoLinkInfo
+	bases := newLinkBases()
+	defer bases.Close()
+
+	return table.resolveLinkFormulaColumn(column, bases)
+}
+
+func (table *Table) resolveLinkFormulaColumn(column *sqltypes.Column, bases *Bases) (*sqltypes.AutoLinkInfo, sqltypes.LinkFormulaInfo, error) {
 	var info sqltypes.LinkFormulaInfo
-	var err error
 
 	link := table.ColumnsByKey[column.DataString("link_column_key")]
 	if link == nil || link.Type != "auto-link" {
 		return nil, info, fmt.Errorf("link-formula %s: link_column_key must reference an auto-link", column.Name)
-	}
-
-	linkInfo, err = table.ResolveAutoLink(link)
-	if err != nil {
-		return nil, info, err
 	}
 
 	formulaStr := column.DataString("formula")
@@ -81,12 +112,9 @@ func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoL
 		return nil, info, fmt.Errorf("unsupported link formula: %s", formulaStr)
 	}
 
-	otherTable := table
-	if linkInfo.OtherTableID != table.Id {
-		otherTable, err = table.Base.GetTableByID(linkInfo.OtherTableID, false, nil)
-		if err != nil {
-			return nil, info, err
-		}
+	linkInfo, otherTable, err := table.resolveAutoLink(link.Copy(), bases)
+	if err != nil {
+		return nil, info, err
 	}
 
 	err = checkLinkFormulaConditions(column, otherTable)
@@ -190,14 +218,14 @@ func fillArrayData(column *sqltypes.Column, realType string, realData any) {
 
 // SQL Check calls table.InitLinkColumns  before checking expressions and before query execution reads the
 // cached columns. Failed resolved columns are checked only when referenced by a query.
-func (table *Table) InitLinkColumns() {
+func (table *Table) InitLinkColumns(bases *Bases) {
 	for _, column := range table.Columns {
 		var err error
 		switch column.Type {
 		case "auto-link":
-			_, err = table.ResolveAutoLink(column)
+			_, _, err = table.resolveAutoLink(column, bases)
 		case "link-formula":
-			_, _, err = table.ResolveLinkFormula(column)
+			_, _, err = table.resolveLinkFormulaColumn(column, bases)
 		default:
 			continue
 		}

@@ -351,6 +351,11 @@ func queryMultiBasesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 				Message: err.Error(),
 				Code:    http.StatusRequestTimeout,
 			}
+		case errors.Is(err, optimizer.ErrTablePermissionDenied):
+			return &appError{
+				Message: "permission denied",
+				Code:    http.StatusForbidden,
+			}
 		default:
 			return &appError{
 				Error:   err,
@@ -368,8 +373,8 @@ func queryMultiBasesCB(rsp http.ResponseWriter, r *http.Request) *appError {
 }
 
 // openAllBases opens all kvbase in order of baseID.
-func openAllBases(baseIDMap map[string]struct{}) (*optimizer.Bases, error) {
-	bases := optimizer.NewBases()
+func openAllBases(baseIDMap map[string]struct{}) (*basemanager.Bases, error) {
+	bases := basemanager.NewBases()
 
 	baseIDs := make([]string, len(baseIDMap))
 	i := 0
@@ -398,15 +403,8 @@ func openOneBase(uuid string) (*basemanager.Base, error) {
 	return kvBase, nil
 }
 
-func closeAllBases(bases *optimizer.Bases) {
-	if bases == nil {
-		return
-	}
-	for _, kvBase := range bases.KV {
-		if kvBase != nil {
-			kvBase.Close()
-		}
-	}
+func closeAllBases(bases *basemanager.Bases) {
+	bases.Close()
 }
 
 func writeResponse(writer http.ResponseWriter, success bool, meta *sqltypes.OutputMetadata, data []byte) {
@@ -431,7 +429,7 @@ func writeResponse(writer http.ResponseWriter, success bool, meta *sqltypes.Outp
 // RunQuery
 // If the given tx is not nil, all changes won't commit immediately.
 // This is only the case when this method is called in a SQL transaction.
-func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, req *QueryRequest, onlySelect bool, tx kv.Txn) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
+func RunQuery(ctx context.Context, bases *basemanager.Bases, token, uid string, req *QueryRequest, onlySelect bool, tx kv.Txn) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
 	if isDDLStatement(req.Node) {
 		return runDDL(ctx, bases, req.Node, onlySelect, tx)
 	}
@@ -443,7 +441,7 @@ func RunQuery(ctx context.Context, bases *optimizer.Bases, token, uid string, re
 	}
 }
 
-func runDML(ctx context.Context, bases *optimizer.Bases, token, uid string, req *QueryRequest, onlySelect bool, tx kv.Txn) (*sqltypes.OutputMetadata, []byte, error) {
+func runDML(ctx context.Context, bases *basemanager.Bases, token, uid string, req *QueryRequest, onlySelect bool, tx kv.Txn) (*sqltypes.OutputMetadata, []byte, error) {
 	var uuid string
 	for _, base := range bases.KV {
 		uuid = base.ID
@@ -495,7 +493,7 @@ func runDML(ctx context.Context, bases *optimizer.Bases, token, uid string, req 
 	return new(sqltypes.OutputMetadata), nil, nil
 }
 
-func runDDL(ctx context.Context, bases *optimizer.Bases, node ast.Node, onlySelect bool, tx kv.Txn) (*sqltypes.OutputMetadata, []byte, error) {
+func runDDL(ctx context.Context, bases *basemanager.Bases, node ast.Node, onlySelect bool, tx kv.Txn) (*sqltypes.OutputMetadata, []byte, error) {
 	if tx != nil {
 		return nil, nil, newDDLCheckError("DDL statements are not allowed in a transaction")
 	}
@@ -519,7 +517,7 @@ func runDDL(ctx context.Context, bases *optimizer.Bases, node ast.Node, onlySele
 	return new(sqltypes.OutputMetadata), data, nil
 }
 
-func runSelect(ctx context.Context, bases *optimizer.Bases, req *QueryRequest, tx kv.Txn) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
+func runSelect(ctx context.Context, bases *basemanager.Bases, req *QueryRequest, tx kv.Txn) (meta *sqltypes.OutputMetadata, bts []byte, err error) {
 	var (
 		plan    *execute.ExecPlanNode
 		flags   = optimizer.Flags{ConvertKeys: req.ConvertKeys, ConvertLink: req.convertLink, ConvertDate: req.convertDateColumn}

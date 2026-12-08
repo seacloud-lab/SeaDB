@@ -626,6 +626,7 @@ type AutoLinkInfo struct {
 	ColumnKey      string
 	TableID        string
 	TableName      string
+	OtherBaseID    string
 	OtherTableID   string
 	OtherTableName string
 	SrcMatchColumn *Column

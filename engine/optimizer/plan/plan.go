@@ -146,6 +146,7 @@ type AutoLinkPlan struct {
 	HashJoinBuildScanPlan *PlanNode
 	ColumnKey             string
 	SrcMatchColumnKey     string
+	OtherBaseID           string
 	OtherTableID          string
 	OtherTableName        string
 	DstMatchColumnKey     string
