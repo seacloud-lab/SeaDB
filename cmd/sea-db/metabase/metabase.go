@@ -159,7 +159,7 @@ func Query(ctx context.Context, sql string, params ...any) ([]sqltypes.Row, erro
 	selectStmt, _ := node.(*ast.SelectStmt)
 
 	flags := optimizer.Flags{ConvertKeys: true}
-	bases := optimizer.NewBases()
+	bases := bm.NewBases()
 	bases.KV[kvMetaBase.ID] = kvMetaBase
 	_, plan, err := optimizer.OptimizeSelectStmt(ctx, selectStmt, params, bases, flags, nil)
 	if err != nil {

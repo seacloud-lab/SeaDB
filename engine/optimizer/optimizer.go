@@ -52,14 +52,8 @@ type Flags struct {
 	OnlyHashJoin  bool
 }
 
-type Bases struct {
-	KV map[string]*bm.Base
-}
-
-func NewBases() *Bases {
-	bases := new(Bases)
-	bases.KV = make(map[string]*bm.Base)
-	return bases
+func NewBases() *bm.Bases {
+	return bm.NewBases()
 }
 
 func MakeTableKey(elements ...string) string {
@@ -76,8 +70,9 @@ func MakeTableKey(elements ...string) string {
 // Planner generates several logical plans from the SELECT statement and
 // returns the best one.
 // Finally, the physical plan is generated from the logical plan.
-func OptimizeSelectStmt(ctx context.Context, stmt *ast.SelectStmt, params []interface{}, bases *Bases, flags Flags, tx kv.Txn) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
+func OptimizeSelectStmt(ctx context.Context, stmt *ast.SelectStmt, params []interface{}, bases *bm.Bases, flags Flags, tx kv.Txn) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
 	qc := NewQueryContext(ctx, bases)
+	qc.hasExplicitTxn = tx != nil
 	err := CheckSelectStmt(qc, stmt, params, flags)
 	if err != nil {
 		return nil, nil, CheckError{err: err}
@@ -152,7 +147,7 @@ func OptimizeDeleteStmt(ctx context.Context, stmt *ast.DeleteStmt, params []inte
 	return execNode, nil
 }
 
-func OptimizeExplainStmt(ctx context.Context, stmt *ast.ExplainStmt, params []interface{}, bases *Bases, flags Flags) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
+func OptimizeExplainStmt(ctx context.Context, stmt *ast.ExplainStmt, params []interface{}, bases *bm.Bases, flags Flags) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
 	qc := NewQueryContext(ctx, bases)
 	err := CheckSelectStmt(qc, stmt.Select, params, flags)
 	if err != nil {
@@ -238,13 +233,20 @@ func buildAutoLinkOps(qc *queryContext, autoLinkPlans []*plans.AutoLinkPlan, bas
 	ops := make([]*execute.AutoLinkOperator, 0, len(autoLinkPlans))
 
 	for _, autoLinkPlan := range autoLinkPlans {
+		targetBase, targetTx := base, tx
+		if autoLinkPlan.OtherBaseID != base.ID {
+			targetBase = qc.bases.KV[autoLinkPlan.OtherBaseID]
+		}
+		if autoLinkPlan.OtherBaseID != qc.kvBase.ID {
+			targetTx = nil
+		}
 		queryColumns := sqltypes.NewQueryColumns(autoLinkRefKeys(autoLinkPlan), nil, nil)
 		var joinOp execute.Operator
 		switch joinPlan := autoLinkPlan.JoinPlan.Op.(type) {
 		case *plans.LoopJoinOp:
-			joinOp = execute.NewLoopJoinOp(joinPlan, qc.ctx, base, queryColumns, tx)
+			joinOp = execute.NewLoopJoinOp(joinPlan, qc.ctx, targetBase, queryColumns, targetTx)
 		case *plans.HashJoinOp:
-			joinOp = execute.NewHashJoinOp(joinPlan, qc.ctx, base, tx)
+			joinOp = execute.NewHashJoinOp(joinPlan, qc.ctx, targetBase, targetTx)
 		}
 
 		var hashJoinScanOp execute.Operator
@@ -255,7 +257,7 @@ func buildAutoLinkOps(qc *queryContext, autoLinkPlans []*plans.AutoLinkPlan, bas
 			keysMap["_pk"] = struct{}{}
 
 			for _, otherPlan := range autoLinkPlans {
-				if otherPlan.OtherTableID == autoLinkPlan.OtherTableID && otherPlan.HashJoinBuildScanPlan != nil {
+				if otherPlan.OtherBaseID == autoLinkPlan.OtherBaseID && otherPlan.OtherTableID == autoLinkPlan.OtherTableID && otherPlan.HashJoinBuildScanPlan != nil {
 					for _, key := range autoLinkRefKeys(otherPlan) {
 						keysMap[key] = struct{}{}
 					}
@@ -270,9 +272,9 @@ func buildAutoLinkOps(qc *queryContext, autoLinkPlans []*plans.AutoLinkPlan, bas
 				}
 			}
 			queryColumns = sqltypes.NewQueryColumns(keys, nil, reusedColumnIndex)
-			hashJoinScanOp = execute.NewTableScanOp(autoLinkPlan.HashJoinBuildScanPlan.Op.(*plans.TableScanOp), qc.ctx, base, queryColumns, tx)
+			hashJoinScanOp = execute.NewTableScanOp(autoLinkPlan.HashJoinBuildScanPlan.Op.(*plans.TableScanOp), qc.ctx, targetBase, queryColumns, targetTx)
 		}
-		ops = append(ops, execute.NewAutoLinkOperator(autoLinkPlan, joinOp, hashJoinScanOp, tx))
+		ops = append(ops, execute.NewAutoLinkOperator(autoLinkPlan, joinOp, hashJoinScanOp, targetTx))
 	}
 	return ops
 }

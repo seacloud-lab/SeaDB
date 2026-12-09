@@ -539,8 +539,16 @@ func getSortKeysFromGroup(qc *queryContext, group *ast.GroupByClause) (keys []pl
 		switch expr := item.Expr.(type) {
 		case *ast.ColumnNameExpr:
 			var singleGroup bool
+			kvBase := qc.kvBase
+			if expr.BaseID != "" {
+				kvBase = qc.bases.KV[expr.BaseID]
+				if kvBase == nil {
+					break
+				}
+
+			}
 			if expr.Table != "" {
-				tb, err := qc.kvBase.GetTableByID(expr.TableID, false, qc.tx)
+				tb, err := kvBase.GetTableByID(expr.TableID, false, qc.tx)
 				if err != nil {
 					break
 				}

@@ -154,13 +154,15 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		if err != nil {
 			return err
 		}
-		otherTable, err := base.GetTableByID(linkInfo.OtherTableID, false, planner.qc.tx)
+		otherBaseID := linkInfo.OtherBaseID
+		otherBase := planner.qc.bases.KV[otherBaseID]
+		otherTable, err := otherBase.GetTableByID(linkInfo.OtherTableID, false, planner.qc.txById[otherBaseID])
 		if err != nil {
 			return err
 		}
 		srcMatchColumn, dstMatchColumn := linkInfo.SrcMatchColumn, linkInfo.DstMatchColumn
 
-		innerStatsKey := MakeTableKey(baseID, otherTable.Id)
+		innerStatsKey := MakeTableKey(otherBaseID, otherTable.Id)
 		innerStats := planner.tableStats[innerStatsKey]
 		if innerStats == nil {
 			rowCount, err := otherTable.RowCount()
@@ -168,7 +170,7 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 				return err
 			}
 
-			innerStats = &plans.TableStats{BaseID: baseID, TableID: otherTable.Id, Name: otherTable.Name,
+			innerStats = &plans.TableStats{BaseID: otherBaseID, TableID: otherTable.Id, Name: otherTable.Name,
 				RowCount: rowCount, SizePerItem: make(map[string]float64)}
 			if stats, err := otherTable.GetTableStats(); err == nil && stats.RowCount > 0 {
 				if !EstimateRowSize {
@@ -189,13 +191,13 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		outerInputPlan.Cost.OutputRows = outputRows
 
 		joinCondition := &JoinCondition{Base1ID: baseID, Table1ID: table.Id, Column1Key: srcMatchColumn.Key,
-			Base2ID: baseID, Table2ID: otherTable.Id, Column2Key: dstMatchColumn.Key}
-		dstScanPlan := plans.NewTableScanPlan(1, baseID, otherTable.Id, otherTable.Name, nil)
+			Base2ID: otherBaseID, Table2ID: otherTable.Id, Column2Key: dstMatchColumn.Key}
+		dstScanPlan := plans.NewTableScanPlan(1, otherBaseID, otherTable.Id, otherTable.Name, nil)
 		dstScanPlan.Cost = plans.PlanCost{OverallCost: costTableScan(innerStats), OutputRows: float64(innerStats.RowCount), SizePerRow: innerStats.SizePerRow}
 
 		// build hash join plan for auto-link.
 		joinPlan := plans.NewHashJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
-			baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, nil, ast.LeftJoin, nil, plans.JoinOpEqual)
+			otherBaseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, nil, ast.LeftJoin, nil, plans.JoinOpEqual)
 		joinPlan.Cost.StartUpCost = dstScanPlan.Cost.OverallCost + costHash(float64(innerStats.RowCount))
 		joinPlan.Cost.OverallCost = joinPlan.Cost.StartUpCost + costHash(outputRows)
 		joinPlan.Cost.OutputRows = outputRows
@@ -204,7 +206,7 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		var cheapestLoopPlan *plans.PlanNode
 		for _, index := range otherTable.GetIndexes(bm.IndexMatchExact, dstMatchColumn.Key) {
 			loopJoinPlan := plans.NewLoopJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
-				baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, index.Id, nil, nil, ast.LeftJoin, nil, plans.JoinOpEqual)
+				otherBaseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, index.Id, nil, nil, ast.LeftJoin, nil, plans.JoinOpEqual)
 			loopJoinPlan.Cost.OverallCost = costLoopJoins(planner.qc, outerInputPlan, index.Id, index.IsPrimaryKey(), joinCondition, planner.tableStats)
 			loopJoinPlan.Cost.StartUpCost = loopJoinPlan.Cost.OverallCost
 			loopJoinPlan.Cost.OutputRows = outputRows
@@ -221,7 +223,7 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 			cacheBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2)
 			hashBytes := int64(float64(innerStats.RowCount) * innerStats.SizePerRow * 2)
 			reservedBytes := hashBytes
-			if !sharedScanMemory[otherTable.Id] {
+			if !sharedScanMemory[innerStatsKey] {
 				reservedBytes += cacheBytes
 			}
 
@@ -234,7 +236,7 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 				hjMemTracker.Consume(reservedBytes)
 				planner.totalMemSize += reservedBytes
 				joinPlan.MemSize = hashBytes
-				sharedScanMemory[otherTable.Id] = true
+				sharedScanMemory[innerStatsKey] = true
 			}
 		}
 		if _, ok := joinPlan.Op.(*plans.HashJoinOp); !ok {
@@ -242,7 +244,7 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		}
 
 		if dstScanPlan != nil {
-			uniqueScanPlans[otherTable.Id] = dstScanPlan
+			uniqueScanPlans[innerStatsKey] = dstScanPlan
 		}
 
 		autoLinkPlan := plans.AutoLinkPlan{
@@ -252,6 +254,7 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 			HashJoinBuildScanPlan: dstScanPlan,
 			ColumnKey:             linkInfo.ColumnKey,
 			SrcMatchColumnKey:     srcMatchColumn.Key,
+			OtherBaseID:           otherBaseID,
 			OtherTableID:          otherTable.Id,
 			OtherTableName:        otherTable.Name,
 			DstMatchColumnKey:     dstMatchColumn.Key,

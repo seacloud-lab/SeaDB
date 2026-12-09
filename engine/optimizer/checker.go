@@ -56,8 +56,9 @@ type queryContext struct {
 	kvTable *bm.Table
 
 	// The following fields are used for multi-table join queries.
-	bases  *Bases
-	txById map[string]kv.Txn
+	bases          *bm.Bases
+	txById         map[string]kv.Txn
+	hasExplicitTxn bool
 
 	tableJoinIndex map[string]int
 
@@ -129,12 +130,16 @@ func (err CheckError) Error() string {
 	return err.err.Error()
 }
 
+func (err CheckError) Unwrap() error {
+	return err.err
+}
+
 func (err CheckError) Is(target error) bool {
 	_, ok := target.(CheckError)
 	return ok
 }
 
-func NewQueryContext(ctx context.Context, bases *Bases) *queryContext {
+func NewQueryContext(ctx context.Context, bases *bm.Bases) *queryContext {
 	qc := &queryContext{
 		ctx:            ctx,
 		tblRefs:        make(map[string]*ast.TableNameRef),
@@ -531,11 +536,17 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 	qc.tableJoinIndex[MakeTableKey(baseID, table.Id)] = *joinIndex
 	(*joinIndex)++
 
-	columns, err := resolveVirtualColumnKinds(table)
+	bases := qc.bases
+	if qc.hasExplicitTxn {
+		bases = nil
+	}
+
+	columns, err := resolveVirtualColumnKinds(table, bases)
 	if err != nil {
 		return err
 	}
 	qc.tblCols[MakeTableKey(baseID, name)] = columns
+
 	if ref.AsName != "" {
 		qc.tblRefs[ref.AsName] = &ast.TableNameRef{
 			BaseID: baseID, ID: table.Id, Name: table.Name,
@@ -549,10 +560,10 @@ func checkTableRef(qc *queryContext, ref *ast.TableRef, joinIndex *int) error {
 	return nil
 }
 
-// resolveVirtualColumnKinds initializes auto-link/link-formula metadata and
-// resolves formula result kinds in dependency order for query checking.
-func resolveVirtualColumnKinds(table *bm.Table) (sqltypes.Columns, error) {
-	table.InitLinkColumns()
+// resolveVirtualColumnKinds initializes link metadata and resolves formula
+// result kinds in dependency order for query checking.
+func resolveVirtualColumnKinds(table *bm.Table, bases *bm.Bases) (sqltypes.Columns, error) {
+	table.InitLinkColumns(bases)
 	if err := initFormulaColumns(table); err != nil {
 		return nil, err
 	}
@@ -575,7 +586,7 @@ func ValidateFormulaColumn(table *bm.Table, column *sqltypes.Column) error {
 		return fmt.Errorf("%w: %v", ErrInvalidFormula, err)
 	}
 
-	if _, err := resolveVirtualColumnKinds(table); err != nil {
+	if _, err := resolveVirtualColumnKinds(table, nil); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidFormula, err)
 	}
 
@@ -587,7 +598,7 @@ func ValidateFormulaColumn(table *bm.Table, column *sqltypes.Column) error {
 	for _, ref := range refs {
 		depCol := table.ColumnsByKey[ref.Key]
 		if depCol.LinkResolveError != nil {
-			return fmt.Errorf("%w: %v", ErrInvalidFormula, depCol.LinkResolveError)
+			return fmt.Errorf("%w: %w", ErrInvalidFormula, depCol.LinkResolveError)
 		}
 	}
 
@@ -659,7 +670,7 @@ func resolveFormulaColumn(table *bm.Table, column *sqltypes.Column, node *formul
 	return nil
 }
 
-func tableInBase(name string, bases *Bases) (string, error) {
+func tableInBase(name string, bases *bm.Bases) (string, error) {
 	found := false
 	baseID := ""
 	for _, base := range bases.KV {
@@ -1540,7 +1551,8 @@ func prepareAutoLinks(qc *queryContext, user *utils.UserInfo) error {
 				prepared.ComputeAutoLink = true
 			} else if column.Type == "link-formula" {
 				if !preparedFormulas[columnKey] {
-					linkedTable, err := table.Base.GetTableByID(autoLinkInfo.OtherTableID, false, qc.tx)
+					base := qc.bases.KV[autoLinkInfo.OtherBaseID]
+					linkedTable, err := base.GetTableByID(autoLinkInfo.OtherTableID, false, nil)
 					if err != nil {
 						return err
 					}
@@ -1803,7 +1815,7 @@ func checkUpdateStmt(qc *queryContext, stmt *ast.UpdateStmt, params []interface{
 		refs := make(map[string]*ast.TableNameRef)
 		refs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
 		tblCols := make(map[string]sqltypes.Columns)
-		columns, err := resolveVirtualColumnKinds(table)
+		columns, err := resolveVirtualColumnKinds(table, nil)
 		if err != nil {
 			return err
 		}
@@ -1875,7 +1887,7 @@ func checkDeleteStmt(qc *queryContext, stmt *ast.DeleteStmt, params []interface{
 		refs := make(map[string]*ast.TableNameRef)
 		refs[MakeTableKey(qc.kvBase.ID, name)] = &ast.TableNameRef{BaseID: qc.kvBase.ID, Name: name}
 		tblCols := make(map[string]sqltypes.Columns)
-		columns, err := resolveVirtualColumnKinds(table)
+		columns, err := resolveVirtualColumnKinds(table, nil)
 		if err != nil {
 			return err
 		}
@@ -1961,7 +1973,7 @@ func checkCachedPlan(qc *queryContext, stmt *ast.SelectStmt, params []any, flags
 	// those tables are not explicitly present in the outer SQL statement.
 	for _, links := range qc.autoLinks {
 		for _, linkInfo := range links {
-			base := qc.bases.KV[linkInfo.BaseID]
+			base := qc.bases.KV[linkInfo.OtherBaseID]
 			otherTable, err := base.GetTableByID(linkInfo.OtherTableID, false, qc.tx)
 			if err != nil {
 				return err

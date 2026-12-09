@@ -1,0 +1,18 @@
+{
+    "version": 1,
+    "tables": [
+        {
+            "_id": "src0",
+            "name": "cross_link_source",
+            "columns": [
+                {"key": "0000", "name": "name", "type": "text"},
+                {"key": "mtch", "name": "match_value", "type": "float64"}
+            ],
+            "rows": [
+                {"0000": "single", "mtch": 1},
+                {"0000": "multiple", "mtch": 3},
+                {"0000": "unmatched", "mtch": 99}
+            ]
+        }
+    ]
+}

@@ -3,6 +3,7 @@ package execute
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/seafileltd/sea-db/engine/formula"
@@ -64,14 +65,15 @@ func newAutoLinkBatchProcessor(operators []*AutoLinkOperator) *autoLinkBatchProc
 		}
 
 		buildRows := op.hashJoinBuildRows
+		key := strings.Join([]string{op.Plan.OtherBaseID, op.Plan.OtherTableID}, ".")
 		if buildRows == nil {
-			buildRows = buildRowsByTable[op.Plan.OtherTableID]
+			buildRows = buildRowsByTable[key]
 			if buildRows == nil {
 				buildRows = &autoLinkHashJoinBuildRows{}
 			}
 		}
 
-		buildRowsByTable[op.Plan.OtherTableID] = buildRows
+		buildRowsByTable[key] = buildRows
 		op.hashJoinBuildRows = buildRows
 	}
 

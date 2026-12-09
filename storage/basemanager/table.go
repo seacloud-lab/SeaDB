@@ -717,13 +717,15 @@ func (table *Table) addColumns(added []*sqltypes.Column, strict bool) error {
 		col.FillColumnKind(nil)
 		tmpTable.ColumnsByKey[col.Key] = col
 	}
+	bases := NewLinkBases()
+	defer bases.Close()
 	for _, col := range added {
 		if col.Type == "auto-link" {
-			if _, err := tmpTable.ResolveAutoLink(col); err != nil {
+			if _, _, err := tmpTable.resolveAutoLink(col, bases); err != nil {
 				return err
 			}
 		} else if col.Type == "link-formula" {
-			if _, _, err := tmpTable.ResolveLinkFormula(col); err != nil {
+			if _, _, err := tmpTable.resolveLinkFormulaColumn(col, bases); err != nil {
 				return err
 			}
 		}

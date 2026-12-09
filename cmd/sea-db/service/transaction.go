@@ -113,7 +113,7 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	req.Node = node
 
 	tx := wrpTx.GetTxn()
-	bases := optimizer.NewBases()
+	bases := basemanager.NewBases()
 	bases.KV[uuid] = kvBase
 	meta, data, err := RunQuery(r.Context(), bases, "", user.UserName, &req, false, tx)
 	if err != nil {
