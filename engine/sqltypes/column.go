@@ -165,10 +165,34 @@ func IsVirtual(columnType string) bool {
 
 func (column *Column) CanMatchAutoLink() bool {
 	switch column.Type {
-	case "text", "single-select", "float64", "float32", "int64", "bool", "datetime":
+	case "text", "single-select", "float64", "float32", "int64", "bool", "datetime", "list":
 		return true
 	}
 	return false
+}
+
+func (column *Column) CanMatchAutoLinkWith(other *Column) bool {
+	if column == nil || other == nil {
+		return false
+	}
+
+	if !column.CanMatchAutoLink() || !other.CanMatchAutoLink() {
+		return false
+	}
+
+	if column.Type == "list" && other.Type == "list" {
+		return false
+	}
+
+	if column.Type == "list" {
+		return other.Type == KindToSeaTableType(column.ListType())
+	}
+
+	if other.Type == "list" {
+		return column.Type == KindToSeaTableType(other.ListType())
+	}
+
+	return column.Type == other.Type
 }
 
 func (column *Column) CanInsert(allowCompositeColumn bool) bool {

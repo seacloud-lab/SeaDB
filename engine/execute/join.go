@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"slices"
 
 	"github.com/seafileltd/sea-db/engine/formula"
 	"github.com/seafileltd/sea-db/engine/optimizer/plan"
@@ -111,7 +112,7 @@ func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow, yield func(sqltypes.S
 		if !ok || len(slice.Elements) == 0 {
 			return false, nil
 		}
-		for _, v := range slice.Elements {
+		for v := range distinctJoinElements(slice.Elements) {
 			stop, err := op.scanInnersByValue(outerRow, v, yield)
 			if err != nil {
 				return false, err
@@ -122,6 +123,28 @@ func (op *LoopJoinOp) scanInners(outerRow sqltypes.SQLRow, yield func(sqltypes.S
 		return false, nil
 	} else {
 		return op.scanInnersByValue(outerRow, v1, yield)
+	}
+}
+
+// distinctJoinElements visits each element in a list.
+// IN joins use stored list columns whose element types are comparable.
+func distinctJoinElements(elements []any) iter.Seq[any] {
+	if len(elements) <= 1 {
+		return slices.Values(elements)
+	}
+
+	return func(yield func(any) bool) {
+		seen := make(map[any]struct{})
+		for _, value := range elements {
+			if _, ok := seen[value]; ok {
+				continue
+			}
+
+			seen[value] = struct{}{}
+			if !yield(value) {
+				return
+			}
+		}
 	}
 }
 
@@ -275,7 +298,7 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow, yield func(sq
 	if op.plan.OpType == plan.JoinOpIn && !op.isInnerListColumn {
 		slice, ok := v1.(*sqltypes.SQLSlice)
 		if ok {
-			for _, v := range slice.Elements {
+			for v := range distinctJoinElements(slice.Elements) {
 				n, stop, err := op.scanLeftJoinInnersByValue(outerRow, v, yield)
 				if err != nil {
 					return false, err
@@ -732,6 +755,9 @@ type HashJoinOp struct {
 
 	base *bm.Base
 	tx   kv.Txn
+	// isInnerListColumn indicates whether the inner join column is a list column,
+	// allowing HashJoinOp to support IN joins where the inner row holds a list.
+	isInnerListColumn bool
 
 	ht HashTableIface
 }
@@ -793,12 +819,30 @@ func (op *HashJoinOp) build() error {
 		return fmt.Errorf("no such column %s", op.plan.InnerColumnKey)
 	}
 
-	op.ht = NewHashTable(column.Kind)
+	op.isInnerListColumn = column.Kind == sqltypes.KindSlice
+	if op.plan.OpType == plan.JoinOpIn && op.isInnerListColumn {
+		// For an IN join where the inner column is a list, outer rows probe with
+		// scalar values rather than a whole list, so key the hash table by the list's
+		// element kind and insert an entry for each element in the inner row's list.
+		op.ht = NewHashTable(column.ElmtKind)
+	} else {
+		op.ht = NewHashTable(column.Kind)
+	}
 
 	it := utils.Interrupt(op.inputs[1], op.ctx)
 	for row := range it.Range() {
 		value := row.Gets(op.plan.InnerJoinIndex, op.plan.InnerColumnKey)
-		op.ht.Set(value, row)
+		if op.plan.OpType == plan.JoinOpIn && op.isInnerListColumn {
+			slice, ok := value.(*sqltypes.SQLSlice)
+			if !ok {
+				continue
+			}
+			for e := range distinctJoinElements(slice.Elements) {
+				op.ht.Set(e, row)
+			}
+		} else {
+			op.ht.Set(value, row)
+		}
 	}
 	if it.Error() != nil {
 		return fmt.Errorf("failed to scan inner table: %w", it.Error())
@@ -816,12 +860,12 @@ func (op *HashJoinOp) getInner(outerRow sqltypes.SQLRow, yield func(sqltypes.SQL
 		return false
 	}
 
-	if op.plan.OpType == plan.JoinOpIn {
+	if op.plan.OpType == plan.JoinOpIn && !op.isInnerListColumn {
 		slice, ok := v.(*sqltypes.SQLSlice)
 		if !ok {
 			return false
 		}
-		for _, e := range slice.Elements {
+		for e := range distinctJoinElements(slice.Elements) {
 			stop := op.getInnerByValue(outerRow, e, yield)
 			if stop {
 				return true
@@ -869,10 +913,10 @@ func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow, yield func(sqlt
 
 	matched := false
 
-	if op.plan.OpType == plan.JoinOpIn {
+	if op.plan.OpType == plan.JoinOpIn && !op.isInnerListColumn {
 		slice, ok := v.(*sqltypes.SQLSlice)
 		if ok {
-			for _, e := range slice.Elements {
+			for e := range distinctJoinElements(slice.Elements) {
 				n, stop := op.getLeftJoinInnerByValue(outerRow, e, yield)
 				if stop {
 					return true
