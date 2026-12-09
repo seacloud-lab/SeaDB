@@ -165,9 +165,12 @@ func getTablesMetadata(uuid string) (*metadataResponse, error) {
 		return nil, err
 	}
 
+	bases := bm.NewLinkBases()
+	defer bases.Close()
+
 	for _, t := range tables {
 		if !t.IsDeleted {
-			t.InitLinkColumns(nil)
+			t.InitLinkColumns(bases)
 			res.Tables = append(res.Tables, t)
 		}
 	}

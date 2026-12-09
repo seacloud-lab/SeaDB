@@ -717,7 +717,7 @@ func (table *Table) addColumns(added []*sqltypes.Column, strict bool) error {
 		col.FillColumnKind(nil)
 		tmpTable.ColumnsByKey[col.Key] = col
 	}
-	bases := newLinkBases()
+	bases := NewLinkBases()
 	defer bases.Close()
 	for _, col := range added {
 		if col.Type == "auto-link" {

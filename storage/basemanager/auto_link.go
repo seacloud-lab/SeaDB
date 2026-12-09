@@ -13,7 +13,7 @@ var (
 )
 
 func (table *Table) ResolveAutoLink(column *sqltypes.Column) (*sqltypes.AutoLinkInfo, error) {
-	bases := newLinkBases()
+	bases := NewLinkBases()
 	defer bases.Close()
 
 	info, _, err := table.resolveAutoLink(column, bases)
@@ -85,7 +85,7 @@ func (table *Table) getLinkedTable(bases *Bases, baseID, tableID string) (*Table
 }
 
 func (table *Table) ResolveLinkFormula(column *sqltypes.Column) (*sqltypes.AutoLinkInfo, sqltypes.LinkFormulaInfo, error) {
-	bases := newLinkBases()
+	bases := NewLinkBases()
 	defer bases.Close()
 
 	return table.resolveLinkFormulaColumn(column, bases)

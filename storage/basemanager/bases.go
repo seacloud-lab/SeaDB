@@ -13,7 +13,7 @@ func NewBases() *Bases {
 	return &Bases{KV: make(map[string]*Base)}
 }
 
-func newLinkBases() *Bases {
+func NewLinkBases() *Bases {
 	bases := NewBases()
 	bases.openMissing = true
 	return bases
