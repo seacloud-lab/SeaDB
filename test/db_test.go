@@ -27,13 +27,14 @@ import (
 )
 
 var testdata = map[string]string{
-	"basic":    "cc9466ee-6286-4244-a01d-ea76851577b4",
-	"large":    "161573ac-ca54-4e2f-b42c-57b268f6dbae",
-	"update":   "33987221-1eb5-472f-8da7-c4b999410973",
-	"metadata": "cc9466ee-6286-4244-a01d-ea76851577b6",
-	"api-test": "16c93e0f-9f4a-49c0-b5eb-73cc6de8de4e",
-	"join":     "74eba434-2323-41f1-946b-07b92adc13a4",
-	"op_log":   "91a377f3-6bce-4e80-a894-b421b28010ce",
+	"basic":      "cc9466ee-6286-4244-a01d-ea76851577b4",
+	"large":      "161573ac-ca54-4e2f-b42c-57b268f6dbae",
+	"update":     "33987221-1eb5-472f-8da7-c4b999410973",
+	"metadata":   "cc9466ee-6286-4244-a01d-ea76851577b6",
+	"api-test":   "16c93e0f-9f4a-49c0-b5eb-73cc6de8de4e",
+	"join":       "74eba434-2323-41f1-946b-07b92adc13a4",
+	"op_log":     "91a377f3-6bce-4e80-a894-b421b28010ce",
+	"cross_link": "884621c5-5754-491a-b754-d81ffdad43ba",
 }
 
 func TestMain(m *testing.M) {
@@ -61,6 +62,10 @@ func testMain(m *testing.M) int {
 	optimizer.EstimateRowSize = true
 	if err := initBMBase(testdata); err != nil {
 		fmt.Println(err)
+		return 1
+	}
+	if err := initCrossBaseLinkColumns(); err != nil {
+		fmt.Println("failed to set up cross-base links:", err)
 		return 1
 	}
 	worker.Init()
@@ -131,6 +136,62 @@ func initBMBase(files map[string]string) error {
 	}
 
 	return nil
+}
+
+// SetBase assigns table IDs during import. Create the link after both bases
+// are loaded so it references the actual ID of basic.tb_name.
+func initCrossBaseLinkColumns() error {
+	sourceBase, err := bm.GetBase(testdata["cross_link"], false)
+	if err != nil {
+		return err
+	}
+	defer sourceBase.Close()
+	source, err := sourceBase.GetTableByName("cross_link_source", false, nil)
+	if err != nil {
+		return err
+	}
+	targetBase, err := bm.GetBase(testdata["basic"], false)
+	if err != nil {
+		return err
+	}
+	defer targetBase.Close()
+	target, err := targetBase.GetTableByName("tb_name", false, nil)
+	if err != nil {
+		return err
+	}
+
+	linkKey, err := source.CreateColumn("linked_records", "auto-link", map[string]any{
+		"other_base_id":      targetBase.ID,
+		"other_table_id":     target.Id,
+		"table1_key":         source.ColumnsByName["match_value"].Key,
+		"table2_key":         target.ColumnsByName["sum"].Key,
+		"display_column_key": target.ColumnsByName["name"].Key,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = source.CreateColumn("linked_names", "link-formula", map[string]any{
+		"link_column_key":                linkKey,
+		"formula":                        "lookup",
+		"level1_linked_table_column_key": target.ColumnsByName["name"].Key,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = source.CreateColumn("link_count", "link-formula", map[string]any{
+		"link_column_key": linkKey,
+		"formula":         "countlinks",
+	})
+	if err != nil {
+		return err
+	}
+	_, err = source.CreateColumn("linked_total", "link-formula", map[string]any{
+		"link_column_key":             linkKey,
+		"formula":                     "rollup",
+		"summary_method":              "sum",
+		"column_key_in_linked_record": target.ColumnsByName["sum"].Key,
+	})
+	return err
 }
 
 type Row map[string]sonic.NoCopyRawMessage
@@ -4352,6 +4413,15 @@ func TestFormulaFunctionsInSQLSelect(t *testing.T) {
 			}
 		}
 	})
+}
+
+func Example_cross_base_auto_link() {
+	runCrossJoin([]string{"cross_link", "basic"},
+		"SELECT name, linked_records, linked_names, link_count, linked_total FROM cross_link_source ORDER BY _pk", optimizer.Flags{})
+	// Output:
+	// "single" | [{"_pk":3,"display_value":"a"}] | ["a"] | 1 | 1
+	// "multiple" | [{"_pk":2,"display_value":"e"},{"_pk":4,"display_value":"b"}] | ["e","b"] | 2 | 6
+	// "unmatched" | [] | [] | 0 | null
 }
 
 func TestAutoLinkQueries(t *testing.T) {
