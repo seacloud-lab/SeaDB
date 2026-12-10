@@ -1351,7 +1351,7 @@ func extractJoinConditions(qc *queryContext, node ast.ExprNode) []JoinCondition 
 	var conds []JoinCondition
 	switch x := node.(type) {
 	case *ast.ParenthesesExpr:
-		extractJoinConditions(qc, x.Expr)
+		return extractJoinConditions(qc, x.Expr)
 	case *ast.BoolExpr:
 		if x.BoolOp != ast.AndExprType {
 			break

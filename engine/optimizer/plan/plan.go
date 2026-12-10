@@ -245,20 +245,22 @@ type TableStats struct {
 }
 
 type LoopJoinOp struct {
-	AutoLinks       []*AutoLinkPlan
-	OuterBaseID     string
-	OuterTableID    string
-	OuterTableName  string
-	OuterJoinIndex  int
-	OuterColumnKey  string
-	OuterColumnName string
-	InnerBaseID     string
-	InnerTableID    string
-	InnerTableName  string
-	InnerJoinIndex  int
-	InnerColumnKey  string
-	InnerColumnName string
-	IndexID         string
+	// Join columns are in index order, including for a single-column join.
+	OuterColumnKeys  []string
+	OuterColumnNames []string
+	InnerColumnKeys  []string
+	InnerColumnNames []string
+
+	AutoLinks      []*AutoLinkPlan
+	OuterBaseID    string
+	OuterTableID   string
+	OuterTableName string
+	OuterJoinIndex int
+	InnerBaseID    string
+	InnerTableID   string
+	InnerTableName string
+	InnerJoinIndex int
+	IndexID        string
 
 	// Filter conditions are spilt to two groups in JoinLoopOp:
 	//  1. inner table filter, which contains filters of inner table.
@@ -287,14 +289,14 @@ func NewLoopJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTable
 	op.OuterTableID = outerTableID
 	op.OuterTableName = outerTableName
 	op.OuterJoinIndex = outerJoinIndex
-	op.OuterColumnKey = outerColumnKey
-	op.OuterColumnName = outerColumnName
+	op.OuterColumnKeys = []string{outerColumnKey}
+	op.OuterColumnNames = []string{outerColumnName}
 	op.InnerBaseID = innerBaseID
 	op.InnerTableID = innerTableID
 	op.InnerTableName = innerTableName
 	op.InnerJoinIndex = innerJoinIndex
-	op.InnerColumnKey = innerColumnKey
-	op.InnerColumnName = innerColumnName
+	op.InnerColumnKeys = []string{innerColumnKey}
+	op.InnerColumnNames = []string{innerColumnName}
 	op.IndexID = indexID
 	op.InnerTableFilter = innerTableFilter
 	op.MultiTableFilter = multiTableFilter
@@ -305,13 +307,8 @@ func NewLoopJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTable
 }
 
 func (op *LoopJoinOp) explain(buf *bytes.Buffer) {
-	fmt.Fprintf(buf, "Loop Join on %s.%s = %s.%s with index %v",
-		op.OuterTableName,
-		op.OuterColumnName,
-		op.InnerTableName,
-		op.InnerColumnName,
-		op.IndexID,
-	)
+	explainJoinKeys(buf, "Loop Join", op.OuterTableName, op.InnerTableName, op.OuterColumnNames, op.InnerColumnNames)
+	fmt.Fprintf(buf, " with index %v", op.IndexID)
 }
 
 func (op *LoopJoinOp) IsLeftJoin() bool {
@@ -380,18 +377,20 @@ func (op *MergeJoinOp) IsLeftJoin() bool {
 }
 
 type HashJoinOp struct {
-	OuterBaseID     string
-	OuterTableID    string
-	OuterTableName  string
-	OuterJoinIndex  int
-	OuterColumnKey  string
-	OuterColumnName string
-	InnerBaseID     string
-	InnerTableID    string
-	InnerTableName  string
-	InnerJoinIndex  int
-	InnerColumnKey  string
-	InnerColumnName string
+	// Join keys, in matching order on both sides.
+	OuterColumnKeys  []string
+	OuterColumnNames []string
+	InnerColumnKeys  []string
+	InnerColumnNames []string
+
+	OuterBaseID    string
+	OuterTableID   string
+	OuterTableName string
+	OuterJoinIndex int
+	InnerBaseID    string
+	InnerTableID   string
+	InnerTableName string
+	InnerJoinIndex int
 
 	Filter ast.ExprNode
 
@@ -414,14 +413,14 @@ func NewHashJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTable
 	op.OuterTableID = outerTableID
 	op.OuterTableName = outerTableName
 	op.OuterJoinIndex = outerJoinIndex
-	op.OuterColumnKey = outerColumnKey
-	op.OuterColumnName = outerColumnName
 	op.InnerBaseID = innerBaseID
 	op.InnerTableID = innerTableID
 	op.InnerTableName = innerTableName
 	op.InnerJoinIndex = innerJoinIndex
-	op.InnerColumnKey = innerColumnKey
-	op.InnerColumnName = innerColumnName
+	op.OuterColumnKeys = []string{outerColumnKey}
+	op.OuterColumnNames = []string{outerColumnName}
+	op.InnerColumnKeys = []string{innerColumnKey}
+	op.InnerColumnNames = []string{innerColumnName}
 	op.Filter = filter
 	op.joinType = joinType
 	op.OnFilter = onFilter
@@ -430,12 +429,17 @@ func NewHashJoinPlan(outerJoinIndex, innerJoinIndex int, outerBaseID, outerTable
 }
 
 func (op *HashJoinOp) explain(buf *bytes.Buffer) {
-	fmt.Fprintf(buf, "Hash Join on %s.%s = %s.%s",
-		op.OuterTableName,
-		op.OuterColumnName,
-		op.InnerTableName,
-		op.InnerColumnName,
-	)
+	explainJoinKeys(buf, "Hash Join", op.OuterTableName, op.InnerTableName, op.OuterColumnNames, op.InnerColumnNames)
+}
+
+func explainJoinKeys(buf *bytes.Buffer, algorithm, outerTable, innerTable string, outerNames, innerNames []string) {
+	fmt.Fprintf(buf, "%s on ", algorithm)
+	for i, name := range outerNames {
+		if i > 0 {
+			buf.WriteString(" AND ")
+		}
+		fmt.Fprintf(buf, "%s.%s = %s.%s", outerTable, name, innerTable, innerNames[i])
+	}
 }
 
 func (op *HashJoinOp) IsLeftJoin() bool {
