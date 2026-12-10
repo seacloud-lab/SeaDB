@@ -111,14 +111,14 @@ func TestLinkFormulaFilteredQuery(t *testing.T) {
 		return table
 	}
 	const gateName = "Owner's `Gate`"
-	target := createTable("LinkedTarget", []*sqltypes.Column{{Name: "Match", Type: "text"}, {Name: "Value", Type: "float64"}, {Name: gateName, Type: "int64"}})
-	source := createTable("LinkedSource", []*sqltypes.Column{{Name: "Match", Type: "text"}})
+	target := createTable("LinkedTarget", []*sqltypes.Column{{Name: "Match", Type: "int64"}, {Name: "Value", Type: "float64"}, {Name: gateName, Type: "int64"}})
+	source := createTable("LinkedSource", []*sqltypes.Column{{Name: "Match", Type: "int64"}})
 	match, value, gate := target.ColumnsByName["Match"].Key, target.ColumnsByName["Value"].Key, target.ColumnsByName[gateName].Key
 	_, err = target.Insert(context.Background(), []sqltypes.Row{
-		{match: "a", value: float64(100), gate: int64(0)}, {match: "a", gate: int64(1)}, {match: "a", value: float64(2), gate: int64(1)}, {match: "a", value: float64(4), gate: int64(1)},
+		{match: int64(1), value: float64(100), gate: int64(0)}, {match: int64(1), gate: int64(1)}, {match: int64(1), value: float64(2), gate: int64(1)}, {match: int64(1), value: float64(4), gate: int64(1)},
 	}, nil)
 	require.NoError(t, err)
-	_, err = source.Insert(context.Background(), []sqltypes.Row{{source.ColumnsByName["Match"].Key: "a"}, {source.ColumnsByName["Match"].Key: "missing"}}, nil)
+	_, err = source.Insert(context.Background(), []sqltypes.Row{{source.ColumnsByName["Match"].Key: int64(1)}, {source.ColumnsByName["Match"].Key: int64(2)}}, nil)
 	require.NoError(t, err)
 	link, err := source.CreateColumn("Linked", "auto-link", map[string]any{"other_table_id": target.Id, "table1_key": source.ColumnsByName["Match"].Key, "table2_key": match, "display_column_key": value})
 	require.NoError(t, err)
