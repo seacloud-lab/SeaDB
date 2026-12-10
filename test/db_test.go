@@ -4468,6 +4468,14 @@ func TestAutoLinkListQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := orders.CreateColumn("linked_by_sku_and_owner", "auto-link", map[string]any{
+		"other_table_id":     items.Id,
+		"table1_key_list":    []string{orders.ColumnsByName["sku_list"].Key, orders.ColumnsByName["owner"].Key},
+		"table2_key_list":    []string{items.ColumnsByName["sku"].Key, items.ColumnsByName["owners"].Key},
+		"display_column_key": items.ColumnsByName["item_name"].Key,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// items.linked_orders: items.sku (text) -> orders.sku_list (list)
 	if _, err := items.CreateColumn("linked_orders", "auto-link", map[string]any{
 		"other_table_id":     orders.Id,
@@ -4508,6 +4516,11 @@ func TestAutoLinkListQueries(t *testing.T) {
 		sql  string
 		want string
 	}{
+		{
+			"multi_column_membership",
+			"SELECT linked_by_sku_and_owner AS links FROM auto_link_list_orders ORDER BY _pk",
+			`[{"links":` + items12 + `},{"links":[]},{"links":[]}]`,
+		},
 		{
 			"both_directions_and_formulas",
 			"SELECT order_name, linked_by_list, linked_by_owner, total_by_list, owner_item_count FROM auto_link_list_orders ORDER BY _pk",
