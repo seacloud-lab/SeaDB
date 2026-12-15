@@ -284,7 +284,7 @@ func (op *LoopJoinOp) writeInnerRow(outerRow sqltypes.SQLRow, innerRow *sqltypes
 
 func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) (bool, error) {
 	if len(op.plan.InnerColumnKeys) > 1 {
-		matched, stop, err := op.scanLeftJoinIndex(outerRow, yield)
+		matched, stop, err := op.ScanLeftJoinCompositeIndex(outerRow, yield)
 		if stop || err != nil || matched {
 			return stop, err
 		}
@@ -351,7 +351,7 @@ func (op *LoopJoinOp) scanLeftJoinInners(outerRow sqltypes.SQLRow, yield func(sq
 	return false, nil
 }
 
-func (op *LoopJoinOp) scanLeftJoinIndex(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) (matched, stop bool, err error) {
+func (op *LoopJoinOp) ScanLeftJoinCompositeIndex(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) (matched, stop bool, err error) {
 	outerKeys := op.plan.OuterColumnKeys
 	values := make([]any, len(outerKeys))
 	for i, key := range outerKeys {
@@ -948,7 +948,7 @@ func encodeJoinHashKey(buf *bytes.Buffer, row sqltypes.SQLRow, joinIndex int, ke
 	return buf.String(), true
 }
 
-func (op *HashJoinOp) outerValue(row sqltypes.SQLRow) any {
+func (op *HashJoinOp) genHashKey(row sqltypes.SQLRow) any {
 	if len(op.plan.OuterColumnKeys) > 1 {
 		if key, ok := encodeJoinHashKey(&op.buf, row, op.plan.OuterJoinIndex, op.plan.OuterColumnKeys); ok {
 			return key
@@ -962,7 +962,7 @@ func (op *HashJoinOp) getInner(outerRow sqltypes.SQLRow, yield func(sqltypes.SQL
 	if op.plan.IsLeftJoin() {
 		return op.getLeftJoinInner(outerRow, yield)
 	}
-	v := op.outerValue(outerRow)
+	v := op.genHashKey(outerRow)
 	if sqltypes.IsNull(v) {
 		return false
 	}
@@ -1008,7 +1008,7 @@ func (op *HashJoinOp) getInnerByValue(outerRow sqltypes.SQLRow, v any, yield fun
 }
 
 func (op *HashJoinOp) getLeftJoinInner(outerRow sqltypes.SQLRow, yield func(sqltypes.SQLRow) bool) bool {
-	v := op.outerValue(outerRow)
+	v := op.genHashKey(outerRow)
 	if sqltypes.IsNull(v) {
 		if !op.satisfy(op.plan.Filter, outerRow) {
 			return false

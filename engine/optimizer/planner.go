@@ -198,7 +198,7 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		// A composite hash key requires every condition to be a scalar equality.
 		// With an IN condition, hash join candidates use one key and filter the remaining conditions.
 		allEqual := true
-		var conditions []JoinCondition
+		var conditions []*JoinCondition
 		for _, match := range matchConditions {
 			cond := JoinCondition{Base1ID: baseID, Table1ID: table.Id, Table1Name: table.Name,
 				Column1Key: match.SrcColumn.Key, Column1Name: match.SrcColumn.Name,
@@ -212,9 +212,9 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 					cond.ListColumnKey = match.DstColumn.Key
 				}
 			}
-			conditions = append(conditions, cond)
+			conditions = append(conditions, &cond)
 		}
-		estimateRows := func(conditions []JoinCondition) float64 {
+		estimateRows := func(conditions []*JoinCondition) float64 {
 			return estimateAutoLinkJoinRows(planner.qc, outputRows, float64(outerStats.RowCount), float64(innerStats.RowCount), conditions)
 		}
 		joinOutputRows := max(outputRows, estimateRows(conditions))
@@ -238,17 +238,16 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 		}
 		_, _, columnKeys, _ := autoLinkJoinColumns(conditions)
 		for _, index := range otherTable.GetIndexes(bm.IndexMatchContains, columnKeys...) {
-			// An index with a list column can contain multiple entries for a row,
-			// even when only the scalar prefix is used for the lookup.
+			// To simplify implementation, we don't use composite indexes that contains a slice column.
 			if len(index.ColumnKeys) < 2 || slices.Contains(index.ColumnKinds, sqltypes.KindSlice) {
 				continue
 			}
-			ordered := make([]JoinCondition, 0, len(conditions))
+			ordered := make([]*JoinCondition, 0, len(conditions))
 			for _, key := range index.ColumnKeys {
-				i := slices.IndexFunc(conditions, func(c JoinCondition) bool {
+				i := slices.IndexFunc(conditions, func(c *JoinCondition) bool {
 					return c.Column2Key == key && c.OpType == plans.JoinOpEqual
 				})
-				if i < 0 || matchConditions[i].DstColumn.Kind == sqltypes.KindString {
+				if i < 0 {
 					break
 				}
 				ordered = append(ordered, conditions[i])
@@ -262,19 +261,16 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 				baseID, otherTable.Id, otherTable.Name, first.Column2Key, first.Column2Name, index.Id, nil, nil, ast.LeftJoin, onFilter, plans.JoinOpEqual)
 			op := p.Op.(*plans.LoopJoinOp)
 			op.OuterColumnKeys, op.OuterColumnNames, op.InnerColumnKeys, op.InnerColumnNames = autoLinkJoinColumns(ordered)
-			rows := estimateRows(ordered)
-			p.Cost.OverallCost = max(outputRows, rows)*(RandGetCost+innerStats.SizePerItem[index.Id]/100*RandIOCost) +
-				rows*(RandGetCost+innerStats.SizePerRow/100*RandIOCost) + costHash(rows*float64(len(conditions)))
+			p.Cost.OverallCost = costLoopJoins(planner.qc, outerInputPlan, index.Id, index.IsPrimaryKey(), ordered, planner.tableStats)
 			p.Cost.StartUpCost, p.Cost.OutputRows = p.Cost.OverallCost, joinOutputRows
-			if compositeLoopPlan == nil || len(ordered) > len(compositeLoopPlan.Op.(*plans.LoopJoinOp).InnerColumnKeys) ||
-				len(ordered) == len(compositeLoopPlan.Op.(*plans.LoopJoinOp).InnerColumnKeys) && p.Cost.OverallCost < compositeLoopPlan.Cost.OverallCost {
+			if compositeLoopPlan == nil || p.Cost.OverallCost < compositeLoopPlan.Cost.OverallCost {
 				compositeLoopPlan = p
 			}
 		}
 		compositeHash := joinPlan != nil
 		for i, cond := range matchConditions {
 			srcMatchColumn, dstMatchColumn := cond.SrcColumn, cond.DstColumn
-			joinCondition := &conditions[i]
+			joinCondition := conditions[i]
 			opType := joinCondition.OpType
 
 			onFilter := buildAutoLinkOnFilter(baseID, table, otherTable, matchConditions, i)
@@ -302,8 +298,8 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 				kind = dstMatchColumn.ElmtKind
 			}
 			// The single-key scan compares decoded index values before fetching rows.
-			// Text can be truncated and datetime index values lose sub-millisecond precision.
-			if kind == sqltypes.KindString || kind == sqltypes.KindTime {
+			// Datetime index values lose sub-millisecond precision.
+			if kind == sqltypes.KindTime {
 				continue
 			}
 
@@ -311,7 +307,7 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 			for _, index := range otherTable.GetIndexes(bm.IndexMatchExact, dstMatchColumn.Key) {
 				loopJoinPlan := plans.NewLoopJoinPlan(0, 1, baseID, table.Id, table.Name, srcMatchColumn.Key, srcMatchColumn.Name,
 					baseID, otherTable.Id, otherTable.Name, dstMatchColumn.Key, dstMatchColumn.Name, index.Id, nil, nil, ast.LeftJoin, onFilter, opType)
-				loopJoinPlan.Cost.OverallCost = costLoopJoins(planner.qc, outerInputPlan, index.Id, index.IsPrimaryKey(), joinCondition, planner.tableStats) + filterCost
+				loopJoinPlan.Cost.OverallCost = costLoopJoins(planner.qc, outerInputPlan, index.Id, index.IsPrimaryKey(), []*JoinCondition{joinCondition}, planner.tableStats) + filterCost
 				loopJoinPlan.Cost.StartUpCost = loopJoinPlan.Cost.OverallCost
 				loopJoinPlan.Cost.OutputRows = joinOutputRows
 				if cheapestLoopPlan == nil || loopJoinPlan.Cost.OverallCost < cheapestLoopPlan.Cost.OverallCost {
@@ -384,7 +380,7 @@ func (planner *SelectPlanner) buildAutoLinkPlans(node *plans.PlanNode) error {
 	return nil
 }
 
-func autoLinkJoinColumns(conditions []JoinCondition) (outerKeys, outerNames, innerKeys, innerNames []string) {
+func autoLinkJoinColumns(conditions []*JoinCondition) (outerKeys, outerNames, innerKeys, innerNames []string) {
 	for _, cond := range conditions {
 		outerKeys = append(outerKeys, cond.Column1Key)
 		outerNames = append(outerNames, cond.Column1Name)
@@ -395,7 +391,7 @@ func autoLinkJoinColumns(conditions []JoinCondition) (outerKeys, outerNames, inn
 }
 
 // estimateAutoLinkJoinRows estimates matching pairs for one source batch.
-func estimateAutoLinkJoinRows(qc *queryContext, batchRows, outerRows, innerRows float64, conditions []JoinCondition) float64 {
+func estimateAutoLinkJoinRows(qc *queryContext, batchRows, outerRows, innerRows float64, conditions []*JoinCondition) float64 {
 	rows := batchRows * innerRows
 	for _, cond := range conditions {
 		outerCardinality, outerKnown := getCardinality(qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
@@ -1338,7 +1334,7 @@ func (planner *SelectPlanner) buildJoinNodeLoopJoinPlans(root, outerTable, inner
 	innerJoinIndex := planner.qc.tableJoinIndex[MakeTableKey(cond.Base2ID, cond.Table2ID)]
 
 	for _, item := range outerTable.plans.OItems() {
-		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, isPrimaryKey, cond, planner.tableStats)
+		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, isPrimaryKey, []*JoinCondition{cond}, planner.tableStats)
 
 		plan := plans.NewLoopJoinPlan(
 			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, nil, mixPredicates(root.predicates), root.joinType, root.onExpr, cond.OpType,
@@ -1698,7 +1694,7 @@ func (planner *SelectPlanner) buildLoopJoinPlans(ts, outerTable, innerTable *Tab
 	// Presorting is not required for loop joins. So we only consider the
 	// minimum overall-cost plans.
 	for _, item := range outerTable.plans.OItems() {
-		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, isPrimaryKey, cond, planner.tableStats)
+		overallCost := costLoopJoins(planner.qc, item.Plan, indexID, isPrimaryKey, []*JoinCondition{cond}, planner.tableStats)
 
 		plan := plans.NewLoopJoinPlan(
 			outerJoinIndex, innerJoinIndex, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name, cond.Base2ID, cond.Table2ID, cond.Table2Name, cond.Column2Key, cond.Column2Name, indexID, mixPredicates(innerTable.predicates), mixPredicates(ts.predicates), ast.InnerJoin, nil, cond.OpType,
