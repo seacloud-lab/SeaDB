@@ -27,6 +27,10 @@ func (d *Driver) IsTxConflict(err error) bool {
 	return false
 }
 
+func (d *Driver) IsTxTimeout(err error) bool {
+	return false
+}
+
 func (rtx *RTX) Commit() error {
 	return nil
 }

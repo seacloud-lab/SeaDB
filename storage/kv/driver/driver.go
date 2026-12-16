@@ -9,6 +9,7 @@ import (
 var (
 	ErrBaseNotFound = errors.New("base not found")
 	ErrBaseExists   = errors.New("base exists")
+	ErrTxnTooLarge  = errors.New("transaction too large")
 )
 
 type Driver interface {
@@ -21,6 +22,7 @@ type Driver interface {
 
 	ListBases() ([]string, error)
 	IsTxConflict(error) bool
+	IsTxTimeout(error) bool
 	Backup(string) error
 }
 
@@ -64,6 +66,7 @@ type WTX interface {
 	Set(key, val []byte)
 	Delete(key []byte)
 	DeletePrefix(prefix []byte)
+	Add(key []byte, num int64)
 	ScanUniqueKey(prefix []byte) ([]byte, bool, error)
 }
 

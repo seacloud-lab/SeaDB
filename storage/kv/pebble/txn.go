@@ -2,6 +2,7 @@ package pebble
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"sync/atomic"
 
@@ -251,6 +252,24 @@ func (wtx *WTX) delete(key []byte) {
 
 func (wtx *WTX) DeletePrefix(prefix []byte) {
 	wtx.deletePrefix(wtx.base.makeDataKey(prefix))
+}
+
+func (wtx *WTX) Add(key []byte, num int64) {
+	if wtx.err != nil {
+		return
+	}
+	val, found, err := wtx.Get(key)
+	if err != nil {
+		wtx.err = fmt.Errorf("failed to add key %#v: %w", string(key), err)
+		return
+	} else if !found {
+		val = make([]byte, 8)
+	}
+
+	n := int64(binary.LittleEndian.Uint64(val))
+	n += num
+	binary.LittleEndian.PutUint64(val, uint64(n))
+	wtx.Set(key, val)
 }
 
 func (wtx *WTX) deletePrefix(prefix []byte) {

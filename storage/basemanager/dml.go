@@ -57,13 +57,16 @@ type DMLOperation struct {
 	OpType   string
 	Items    []sqltypes.SQLRow
 	NewItems []sqltypes.SQLRow
+	// RowPKs holds the primary keys of the affected rows.
+	RowPKs []uint64
 }
 
-func newDMLOperation(opType string, items, newItems []sqltypes.SQLRow) *DMLOperation {
+func newDMLOperation(opType string, items, newItems []sqltypes.SQLRow, rowPKs []uint64) *DMLOperation {
 	return &DMLOperation{
 		OpType:   opType,
 		Items:    items,
 		NewItems: newItems,
+		RowPKs:   rowPKs,
 	}
 }
 

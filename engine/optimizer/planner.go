@@ -809,24 +809,20 @@ func (planner *SelectPlanner) findInterestingSortOrders() {
 	planner.interestingOrders = orders
 }
 
+func isCountShortcutEligible(stmt *ast.SelectStmt) bool {
+	if stmt.From == nil || len(stmt.From.Refs.List) != 1 {
+		return false
+	}
+	if stmt.Fields == nil || len(stmt.Fields.Fields) != 1 {
+		return false
+	}
+	expr, ok := stmt.Fields.Fields[0].Expr.(*ast.AggCountFuncExpr)
+	return ok && expr.WildCard &&
+		stmt.Where == nil && stmt.GroupBy == nil && stmt.Having == nil && stmt.OrderBy == nil
+}
+
 func (planner *SelectPlanner) optimizeCountingTable() (*plans.PlanNode, bool) {
-	if len(planner.stmt.From.Refs.List) != 1 {
-		return nil, false
-	}
-	if planner.stmt.Fields == nil {
-		return nil, false
-	}
-	if len(planner.stmt.Fields.Fields) != 1 {
-		return nil, false
-	}
-	expr, ok := planner.stmt.Fields.Fields[0].Expr.(*ast.AggCountFuncExpr)
-	if !ok || !expr.WildCard {
-		return nil, false
-	}
-	if planner.stmt.Where != nil ||
-		planner.stmt.GroupBy != nil ||
-		planner.stmt.Having != nil ||
-		planner.stmt.OrderBy != nil {
+	if planner.qc.skipCountShortcut || !isCountShortcutEligible(planner.stmt) {
 		return nil, false
 	}
 

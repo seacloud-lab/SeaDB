@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"strings"
 
@@ -599,7 +598,7 @@ func parseImportRow(table *bm.Table, rowData map[string]any) (sqltypes.Row, uint
 	}
 
 	if f, ok := pkVal.(float64); ok {
-		if f > float64(math.MaxInt64) {
+		if f > float64(bm.MaxPrimaryKey) {
 			return nil, 0, &appError{
 				Message: "invalid _pk",
 				Code:    http.StatusBadRequest,

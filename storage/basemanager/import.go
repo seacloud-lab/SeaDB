@@ -15,6 +15,7 @@ import (
 //
 // len(pks) must equal len(inputRows). Each row must not carry a "_pk" column:
 // the primary key is taken from pks and applied internally.
+// pks must not exceed MaxPrimaryKey.
 func (table *Table) InsertRowsWithPK(ctx context.Context, pks []uint64, inputRows []sqltypes.Row, wtx kv.WTX) error {
 	if len(pks) != len(inputRows) {
 		return fmt.Errorf("primary keys count %d does not match rows count %d", len(pks), len(inputRows))
@@ -50,7 +51,7 @@ func (table *Table) InsertRowsWithPK(ctx context.Context, pks []uint64, inputRow
 		}
 
 		if dmlLog.HasIndexTask() {
-			op := newDMLOperation(opTypeInsert, items, nil)
+			op := newDMLOperation(opTypeInsert, items, nil, pks)
 			dmlLog.Record(op)
 		}
 

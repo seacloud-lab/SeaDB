@@ -27,10 +27,11 @@ import (
 )
 
 var (
-	ErrTableNotExist    = fmt.Errorf("table not exist")
-	ErrTableExist       = fmt.Errorf("table exist")
-	ErrTableLocked      = fmt.Errorf("table is locked")
-	ErrTableLockExpired = fmt.Errorf("table lock is expired")
+	ErrTableNotExist        = fmt.Errorf("table not exist")
+	ErrTableExist           = fmt.Errorf("table exist")
+	ErrTableLocked          = fmt.Errorf("table is locked")
+	ErrTableLockExpired     = fmt.Errorf("table lock is expired")
+	ErrPrimaryKeyOutOfRange = fmt.Errorf("primary key out of range")
 	// RecalculateRowCountChannel
 	// To avoid circular references between worker and basemanager package, we use a channel to send task to worker pool.
 	RecalculateRowCountChannel = make(chan *UpdateRowCountTask, 100)
@@ -103,6 +104,10 @@ type Table struct {
 func (table *Table) IsBoundTable() bool {
 	return table.TemplateBaseID != "" && table.TemplateTableID != ""
 }
+
+// MaxPrimaryKey is the largest primary key row values can expose.
+// Row values expose _pk as float64, so larger keys cannot be represented exactly.
+const MaxPrimaryKey uint64 = 1<<53 - 1
 
 type PKCache struct {
 	tableId  string
@@ -182,6 +187,9 @@ func (pkCache *PKCache) getPrimaryKey() (uint64, error) {
 	rsp := <-res
 	close(res)
 	if rsp != nil {
+		if rsp.err == nil && rsp.pk > MaxPrimaryKey {
+			return 0, ErrPrimaryKeyOutOfRange
+		}
 		return rsp.pk, rsp.err
 	}
 	return 0, nil
@@ -835,15 +843,47 @@ func (table *Table) initializeColumns() error {
 	return nil
 }
 
-func (table *Table) updateRowCount(rowCount int) {
+func (table *Table) rowCountKey() []byte {
 	key := new(bytes.Buffer)
 	key.WriteByte(rowCountKeyFlag)
 	key.WriteString(table.Id)
 	key.WriteString("row_count")
+	return key.Bytes()
+}
 
-	table.updateRowCountWithKey(key.Bytes(), rowCount)
+func (table *Table) addTxnRowCount(wtx kv.WTX, delta int64) {
+	if delta == 0 {
+		return
+	}
+	wtx.Add(table.rowCountKey(), delta)
+	if tx, ok := wtx.(*explicitWTX); ok {
+		if tx.rowCountTables == nil {
+			tx.rowCountTables = make(map[string]*Table)
+		}
+		tx.rowCountTables[table.Id] = table
+	}
+}
 
-	if err := table.checkAndUpdateStatistics(); err != nil {
+func (table *Table) recordTxnDML(wtx kv.WTX, dmlLog *DMLLog, op *DMLOperation) {
+	if tx, ok := wtx.(*explicitWTX); ok {
+		if tx.dmlOps == nil {
+			tx.dmlOps = make(map[string]*txnDMLOps)
+		}
+		entry := tx.dmlOps[table.Id]
+		if entry == nil {
+			entry = &txnDMLOps{dmlLog: dmlLog}
+			tx.dmlOps[table.Id] = entry
+		}
+		entry.ops = append(entry.ops, op)
+		return
+	}
+	dmlLog.Record(op)
+}
+
+func (table *Table) updateRowCount(rowCount int) {
+	table.updateRowCountWithKey(table.rowCountKey(), rowCount)
+
+	if err := table.checkAndUpdateStatistics(false); err != nil {
 		log.Errorf("failed to check and update statistics for base %s table %s: %v", table.Base.ID, table.Id, err)
 	}
 }
@@ -852,10 +892,15 @@ func (table *Table) updateRowCountWithKey(key []byte, rowCount int) {
 	table.Base.kv.Add(key, int64(rowCount))
 }
 
-func (table *Table) checkAndUpdateStatistics() error {
+func (table *Table) checkAndUpdateStatistics(repairNegativeRowCount bool) error {
 	currentRows, err := table.RowCount()
 	if err != nil {
 		return err
+	}
+	if repairNegativeRowCount && currentRows < 0 {
+		task := &UpdateRowCountTask{BaseId: table.Base.ID, TableId: table.Id}
+		go func() { RecalculateRowCountChannel <- task }()
+		return nil
 	}
 	stats, _ := table.GetColumnStats("_pk")
 
@@ -878,12 +923,7 @@ func (table *Table) checkAndUpdateStatistics() error {
 }
 
 func (table *Table) RowCount() (int64, error) {
-	key := new(bytes.Buffer)
-	key.WriteByte(rowCountKeyFlag)
-	key.WriteString(table.Id)
-	key.WriteString("row_count")
-
-	value, found, err := table.Base.kv.Get(key.Bytes())
+	value, found, err := table.Base.kv.Get(table.rowCountKey())
 	if err != nil {
 		return 0, err
 	} else if !found {
@@ -967,7 +1007,7 @@ func (table *Table) ReadRow(key uint64, meta *sqltypes.KVRowMeta, tx kv.Txn) (*s
 		return nil, false, nil
 	}
 	row := sqltypes.NewKVRow(key, value, meta)
-	err = table.ReadRowsChunks([]*sqltypes.KVRow{row}, meta.ChunkedColumnIndex)
+	err = table.ReadRowsChunks([]*sqltypes.KVRow{row}, meta.ChunkedColumnIndex, tx)
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to get chunks: %w", err)
 	}
@@ -1007,7 +1047,7 @@ func (table *Table) ReadRows(pkeys []uint64, meta *sqltypes.KVRowMeta, tx kv.Txn
 		rows = append(rows, row)
 	}
 
-	err = table.ReadRowsChunks(rows, meta.ChunkedColumnIndex)
+	err = table.ReadRowsChunks(rows, meta.ChunkedColumnIndex, tx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get chunks: %w", err)
 	}
@@ -1020,7 +1060,7 @@ func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx kv.Txn) utils.Iter[*
 		valueDesc := table.rowSchema.Messages().ByName("Value")
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
 
-		chunkIters, err := table.CreateChunkIters(meta.ChunkedColumnIndex, 0, false)
+		chunkIters, err := table.CreateChunkIters(meta.ChunkedColumnIndex, 0, false, tx)
 		if err != nil {
 			return fmt.Errorf("failed to scan column chunks: %w", err)
 		}
@@ -1218,6 +1258,10 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx kv
 
 	var count int
 	defer func() {
+		if wtx != nil {
+			table.addTxnRowCount(wtx, int64(count))
+			return
+		}
 		table.updateRowCount(count)
 	}()
 
@@ -1250,10 +1294,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx kv
 			}
 		}
 
-		if dmlLog.HasIndexTask() {
-			op := newDMLOperation(opTypeInsert, items, nil)
-			dmlLog.Record(op)
-		}
+		table.recordTxnDML(wtx, dmlLog, newDMLOperation(opTypeInsert, items, nil, pks))
 
 		return pks, nil
 	}
@@ -1357,6 +1398,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) e
 	if wtx != nil {
 		oldItems := make([]sqltypes.SQLRow, 0, len(rows))
 		newItems := make([]sqltypes.SQLRow, 0, len(rows))
+		rowPKs := make([]uint64, 0, len(rows))
 		for _, row := range rows {
 			oldItem, newItem, err := table.updatePreparedRow(row, wtx)
 			if err != nil {
@@ -1365,6 +1407,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) e
 			if oldItem != nil {
 				oldItems = append(oldItems, oldItem)
 				newItems = append(newItems, newItem)
+				rowPKs = append(rowPKs, row.PKey)
 			}
 
 			select {
@@ -1373,10 +1416,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) e
 			default:
 			}
 		}
-		if dmlLog.HasIndexTask() {
-			op := newDMLOperation(opTypeUpdate, oldItems, newItems)
-			dmlLog.Record(op)
-		}
+		table.recordTxnDML(wtx, dmlLog, newDMLOperation(opTypeUpdate, oldItems, newItems, rowPKs))
 
 		return nil
 	}
@@ -1536,6 +1576,10 @@ func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WT
 
 	var count int
 	defer func() {
+		if wtx != nil {
+			table.addTxnRowCount(wtx, -int64(count))
+			return
+		}
 		tableCount, err := table.RowCount()
 		if err != nil {
 			log.Errorf("failed to get base %s table %s row count: %v", table.Base.ID, table.Id, err)
@@ -1557,6 +1601,7 @@ func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WT
 
 	if wtx != nil {
 		items := make([]sqltypes.SQLRow, 0, len(rows))
+		rowPKs := make([]uint64, 0, len(rows))
 		for _, row := range rows {
 			item, err := table.deletePreparedRow(row, wtx)
 			if err != nil {
@@ -1565,6 +1610,7 @@ func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WT
 			if item != nil {
 				count++
 				items = append(items, item)
+				rowPKs = append(rowPKs, row.PKey)
 			}
 
 			select {
@@ -1574,10 +1620,7 @@ func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WT
 			}
 		}
 
-		if dmlLog.HasIndexTask() {
-			op := newDMLOperation(opTypeDelete, items, nil)
-			dmlLog.Record(op)
-		}
+		table.recordTxnDML(wtx, dmlLog, newDMLOperation(opTypeDelete, items, nil, rowPKs))
 
 		return nil
 	}
@@ -1667,6 +1710,10 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx k
 
 	var count int
 	defer func() {
+		if wtx != nil {
+			table.addTxnRowCount(wtx, int64(count))
+			return
+		}
 		table.updateRowCount(count)
 	}()
 
@@ -1681,6 +1728,7 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx k
 	if wtx != nil {
 		oldItems := make([]sqltypes.SQLRow, 0, len(inputRows))
 		newItems := make([]sqltypes.SQLRow, 0, len(inputRows))
+		rowPKs := make([]uint64, 0, len(inputRows))
 		for _, row := range inputRows {
 			primaryKey, err := pkCache.getPrimaryKey()
 			if err != nil {
@@ -1696,6 +1744,10 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx k
 			}
 			oldItems = append(oldItems, oldItem)
 			newItems = append(newItems, newItem)
+			rowPKs = append(rowPKs, primaryKey)
+			if old, ok := oldItem.(*sqltypes.KVRow); ok && old != nil {
+				rowPKs = append(rowPKs, old.PKey)
+			}
 
 			select {
 			case <-ctx.Done():
@@ -1704,10 +1756,7 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx k
 			}
 		}
 
-		if dmlLog.HasIndexTask() {
-			op := newDMLOperation(opTypeReplace, oldItems, newItems)
-			dmlLog.Record(op)
-		}
+		table.recordTxnDML(wtx, dmlLog, newDMLOperation(opTypeReplace, oldItems, newItems, rowPKs))
 
 		return pks, nil
 	}

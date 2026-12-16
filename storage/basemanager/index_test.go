@@ -640,3 +640,612 @@ func buildTestReplaceRows(columnsByName map[string]*sqltypes.Column, n int) []sq
 
 	return rows
 }
+
+func TestExplicitTxnIndexBuild(t *testing.T) {
+	t.Run("rollback is not indexed", func(t *testing.T) {
+		baseID := uuid.NewString()
+		defer kv.Drop(baseID)
+		base, table, col := mustUncompressedTextTable(t, baseID)
+		defer base.Close()
+
+		ctx := context.Background()
+		dmlLog := base.GetDMLLog(table.Id)
+		index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", col)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer table.Base.releaseIndex("", index.Id)
+		defer rtx.Close()
+
+		wtx, err := base.NewExplicitWriteTx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "dup"}}, wtx); err != nil {
+			wtx.Close()
+			t.Fatal(err)
+		}
+		wtx.Close()
+
+		if err := table.buildIndex(ctx, index, rtx); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.finishBuildIndex(ctx, index, dmlLog); err != nil {
+			t.Fatal(err)
+		}
+		table = mustIndexPublished(t, base, table.Id, index.Id)
+		pks, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "dup"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := checkIndexExists(table, []sqltypes.Row{{col.Key: "dup"}}, pks); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("failed commit is not indexed", func(t *testing.T) {
+		baseID := uuid.NewString()
+		defer kv.Drop(baseID)
+		base, table, col := mustUncompressedTextTable(t, baseID)
+		defer base.Close()
+
+		ctx := context.Background()
+		pks, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "old"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		dmlLog := base.GetDMLLog(table.Id)
+		index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", col)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer table.Base.releaseIndex("", index.Id)
+		defer rtx.Close()
+
+		txA, err := base.NewExplicitWriteTx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer txA.Close()
+		txB, err := base.NewExplicitWriteTx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer txB.Close()
+		if err := table.Update(ctx, []UpdatedRow{{
+			PKey:          pks[0],
+			UpdatedValues: sqltypes.Row{col.Key: "a"},
+		}}, txA); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.Update(ctx, []UpdatedRow{{
+			PKey:          pks[0],
+			UpdatedValues: sqltypes.Row{col.Key: "b"},
+		}}, txB); err != nil {
+			t.Fatal(err)
+		}
+		if err := txA.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := txB.Commit(); !kv.IsTxConflict(err) {
+			t.Fatalf("second commit err = %v, want conflict", err)
+		}
+
+		if err := table.buildIndex(ctx, index, rtx); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.finishBuildIndex(ctx, index, dmlLog); err != nil {
+			t.Fatal(err)
+		}
+		table = mustIndexPublished(t, base, table.Id, index.Id)
+		if err := checkIndexExists(table, []sqltypes.Row{{col.Key: "a"}}, pks); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkIndexNotExists(table, []sqltypes.Row{{col.Key: "b"}, {col.Key: "old"}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("commit after index snapshot is indexed", func(t *testing.T) {
+		baseID := uuid.NewString()
+		defer kv.Drop(baseID)
+		base, table, col := mustUncompressedTextTable(t, baseID)
+		defer base.Close()
+
+		ctx := context.Background()
+		wtx, err := base.NewExplicitWriteTx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer wtx.Close()
+		pks, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "late"}}, wtx)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		dmlLog := base.GetDMLLog(table.Id)
+		index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", col)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer table.Base.releaseIndex("", index.Id)
+		defer rtx.Close()
+
+		if err := wtx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.buildIndex(ctx, index, rtx); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.finishBuildIndex(ctx, index, dmlLog); err != nil {
+			t.Fatal(err)
+		}
+		table = mustIndexPublished(t, base, table.Id, index.Id)
+		if err := checkIndexExists(table, []sqltypes.Row{{col.Key: "late"}}, pks); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("ops recorded out of commit order", func(t *testing.T) {
+		baseID := uuid.NewString()
+		defer kv.Drop(baseID)
+		base, table, col := mustUncompressedTextTable(t, baseID)
+		defer base.Close()
+
+		ctx := context.Background()
+		dmlLog := base.GetDMLLog(table.Id)
+		index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", col)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer table.Base.releaseIndex("", index.Id)
+		defer rtx.Close()
+
+		fillers := make([]sqltypes.Row, batchSize-1)
+		for i := range fillers {
+			fillers[i] = sqltypes.Row{col.Key: fmt.Sprintf("f%d", i)}
+		}
+		fillerPKs, err := table.Insert(ctx, fillers, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wtx, err := base.NewExplicitWriteTx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pks, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "x"}}, wtx)
+		if err != nil {
+			wtx.Close()
+			t.Fatal(err)
+		}
+		if err := wtx.Commit(); err != nil {
+			wtx.Close()
+			t.Fatal(err)
+		}
+		wtx.Close()
+		if err := table.DeleteRows(ctx, []DeletedRow{{PKey: pks[0]}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		ops := dmlLog.taskById[index.Id].ops.items
+		if len(ops) < 2 {
+			t.Fatalf("ops = %d, want at least 2", len(ops))
+		}
+		// Simulate a writer recording between another transaction's commit and its Record.
+		ops[len(ops)-2], ops[len(ops)-1] = ops[len(ops)-1], ops[len(ops)-2]
+
+		if err := table.buildIndex(ctx, index, rtx); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.finishBuildIndex(ctx, index, dmlLog); err != nil {
+			t.Fatal(err)
+		}
+		table = mustIndexPublished(t, base, table.Id, index.Id)
+		if err := checkIndexNotExists(table, []sqltypes.Row{{col.Key: "x"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkIndexExists(table, fillers, fillerPKs); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "x"}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("unknown commit result is indexed", func(t *testing.T) {
+		baseID := uuid.NewString()
+		defer kv.Drop(baseID)
+		base, table, col := mustUncompressedTextTable(t, baseID)
+		defer base.Close()
+
+		ctx := context.Background()
+		dmlLog := base.GetDMLLog(table.Id)
+		index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", col)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer table.Base.releaseIndex("", index.Id)
+		defer rtx.Close()
+
+		inner, err := base.kv.NewWTX()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wtx := &explicitWTX{WTX: &commitUnknownWTX{WTX: inner}}
+		defer wtx.Close()
+		pks, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "x"}}, wtx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := wtx.Commit(); !errors.Is(err, errCommitUnknown) {
+			t.Fatalf("commit err = %v, want unknown commit result", err)
+		}
+
+		if err := table.buildIndex(ctx, index, rtx); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.finishBuildIndex(ctx, index, dmlLog); err != nil {
+			t.Fatal(err)
+		}
+		table = mustIndexPublished(t, base, table.Id, index.Id)
+		if err := checkIndexExists(table, []sqltypes.Row{{col.Key: "x"}}, pks); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("renewed scan and replay index a row once", func(t *testing.T) {
+		baseID := uuid.NewString()
+		defer kv.Drop(baseID)
+		base, table, col := mustUncompressedTextTable(t, baseID)
+		defer base.Close()
+
+		ctx := context.Background()
+		wtx, err := base.NewExplicitWriteTx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer wtx.Close()
+		pks, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "late"}}, wtx)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		dmlLog := base.GetDMLLog(table.Id)
+		index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", col)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer table.Base.releaseIndex("", index.Id)
+		defer rtx.Close()
+		if err := wtx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+
+		scanTx, err := base.NewReadTx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer scanTx.Close()
+		if err := table.buildIndex(ctx, index, scanTx); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.finishBuildIndex(ctx, index, dmlLog); err != nil {
+			t.Fatal(err)
+		}
+		table = mustIndexPublished(t, base, table.Id, index.Id)
+		if err := checkIndexExists(table, []sqltypes.Row{{col.Key: "late"}}, pks); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("repeated updates of one row", func(t *testing.T) {
+		baseID := uuid.NewString()
+		defer kv.Drop(baseID)
+		base, table, col := mustUncompressedTextTable(t, baseID)
+		defer base.Close()
+
+		ctx := context.Background()
+		pks, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "a"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		dmlLog := base.GetDMLLog(table.Id)
+		index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", col)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer table.Base.releaseIndex("", index.Id)
+		defer rtx.Close()
+
+		tx1, err := base.NewExplicitWriteTx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx1.Close()
+		if err := table.Update(ctx, []UpdatedRow{{
+			PKey:          pks[0],
+			UpdatedValues: sqltypes.Row{col.Key: "b"},
+		}}, tx1); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx1.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		tx2, err := base.NewExplicitWriteTx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx2.Close()
+		if err := table.Update(ctx, []UpdatedRow{{
+			PKey:          pks[0],
+			UpdatedValues: sqltypes.Row{col.Key: "a"},
+		}}, tx2); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx2.Commit(); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := table.buildIndex(ctx, index, rtx); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.finishBuildIndex(ctx, index, dmlLog); err != nil {
+			t.Fatal(err)
+		}
+		table = mustIndexPublished(t, base, table.Id, index.Id)
+		if err := checkIndexExists(table, []sqltypes.Row{{col.Key: "a"}}, pks); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkIndexNotExists(table, []sqltypes.Row{{col.Key: "b"}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("duplicates written during the build fail it", func(t *testing.T) {
+		baseID := uuid.NewString()
+		defer kv.Drop(baseID)
+		base, table, col := mustUncompressedTextTable(t, baseID)
+		defer base.Close()
+
+		ctx := context.Background()
+		dmlLog := base.GetDMLLog(table.Id)
+		index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", col)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer table.Base.releaseIndex("", index.Id)
+		defer rtx.Close()
+
+		if _, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "x"}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		wtx, err := base.NewExplicitWriteTx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer wtx.Close()
+		if _, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "x"}}, wtx); err != nil {
+			t.Fatal(err)
+		}
+		if err := wtx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.buildIndex(ctx, index, rtx); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.finishBuildIndex(ctx, index, dmlLog); !errors.Is(err, ErrIndexEntryDuplicated) {
+			t.Fatalf("finish err = %v, want duplicated index entry", err)
+		}
+		reloaded, err := base.GetTableByID(table.Id, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reloaded.Indexes[index.Id] != nil {
+			t.Fatal("index was published")
+		}
+	})
+
+	t.Run("stale failed commit does not fail the build", func(t *testing.T) {
+		baseID := uuid.NewString()
+		defer kv.Drop(baseID)
+		base, table, col := mustUncompressedTextTable(t, baseID)
+		defer base.Close()
+
+		ctx := context.Background()
+		pks, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "old"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		txB, err := base.NewExplicitWriteTx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer txB.Close()
+		if err := table.Update(ctx, []UpdatedRow{{
+			PKey:          pks[0],
+			UpdatedValues: sqltypes.Row{col.Key: "b"},
+		}}, txB); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.Update(ctx, []UpdatedRow{{
+			PKey:          pks[0],
+			UpdatedValues: sqltypes.Row{col.Key: "new"},
+		}}, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		dmlLog := base.GetDMLLog(table.Id)
+		index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", col)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer table.Base.releaseIndex("", index.Id)
+		defer rtx.Close()
+		if err := txB.Commit(); !kv.IsTxConflict(err) {
+			t.Fatalf("commit err = %v, want conflict", err)
+		}
+
+		if err := table.buildIndex(ctx, index, rtx); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.finishBuildIndex(ctx, index, dmlLog); err != nil {
+			t.Fatal(err)
+		}
+		table = mustIndexPublished(t, base, table.Id, index.Id)
+		if err := checkIndexExists(table, []sqltypes.Row{{col.Key: "new"}}, pks); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkIndexNotExists(table, []sqltypes.Row{{col.Key: "b"}, {col.Key: "old"}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("failed replace keeps the moved-from row indexed", func(t *testing.T) {
+		baseID := uuid.NewString()
+		defer kv.Drop(baseID)
+		base, err := GetBase(baseID, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer base.Close()
+
+		ctx := context.Background()
+		table := mustCreateTableWithColumns(t, base, "ReplaceRows", []*sqltypes.Column{
+			{Name: "key", Type: "text"},
+			{Name: "text", Type: "text"},
+		})
+		if err := table.CreateIndex(ctx, true, []string{"key"}); err != nil {
+			t.Fatal(err)
+		}
+		table, err = base.GetTableByID(table.Id, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyKey := table.ColumnsByName["key"].Key
+		textKey := table.ColumnsByName["text"].Key
+
+		pks, err := table.Insert(ctx, []sqltypes.Row{{keyKey: "k", textKey: "a"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldPK := pks[0]
+
+		txB, err := base.NewExplicitWriteTx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer txB.Close()
+		if _, err := table.Replace(ctx, []sqltypes.Row{{keyKey: "k", textKey: "b"}}, txB); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.Update(ctx, []UpdatedRow{{
+			PKey:          oldPK,
+			UpdatedValues: sqltypes.Row{keyKey: "k2"},
+		}}, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		dmlLog := base.GetDMLLog(table.Id)
+		textCol := table.ColumnsByName["text"]
+		index, rtx, err := table.prepareBuildIndex(dmlLog, true, "", textCol)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer table.Base.releaseIndex("", index.Id)
+		defer rtx.Close()
+		if err := txB.Commit(); !kv.IsTxConflict(err) {
+			t.Fatalf("commit err = %v, want conflict", err)
+		}
+
+		if err := table.buildIndex(ctx, index, rtx); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.finishBuildIndex(ctx, index, dmlLog); err != nil {
+			t.Fatal(err)
+		}
+		table = mustIndexPublished(t, base, table.Id, index.Id)
+		if err := checkIndexExists(table, []sqltypes.Row{{keyKey: "k2", textKey: "a"}}, []uint64{oldPK}); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkIndexNotExists(table, []sqltypes.Row{{keyKey: "k", textKey: "b"}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestPrimaryKeyOutOfRange(t *testing.T) {
+	baseID := uuid.NewString()
+	defer kv.Drop(baseID)
+	base, table, _ := mustUncompressedTextTable(t, baseID)
+	defer base.Close()
+
+	if err := table.UpdatePrimaryKeySequence(MaxPrimaryKey - 1); err != nil {
+		t.Fatal(err)
+	}
+	table, err := base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := table.ColumnsByName["text"]
+
+	ctx := context.Background()
+	pks, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "a"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pks) != 1 || pks[0] != MaxPrimaryKey {
+		t.Fatalf("insert pk = %v, want %d", pks, MaxPrimaryKey)
+	}
+	if _, err := table.Insert(ctx, []sqltypes.Row{{col.Key: "b"}}, nil); !errors.Is(err, ErrPrimaryKeyOutOfRange) {
+		t.Fatalf("insert err = %v, want %v", err, ErrPrimaryKeyOutOfRange)
+	}
+	_, found, err := table.ReadRow(MaxPrimaryKey+1, table.rowMeta, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found {
+		t.Fatalf("row %d exists", MaxPrimaryKey+1)
+	}
+}
+
+var errCommitUnknown = errors.New("unknown commit result")
+
+type commitUnknownWTX struct {
+	kv.WTX
+}
+
+func (w *commitUnknownWTX) Commit() error {
+	if err := w.WTX.Commit(); err != nil {
+		return err
+	}
+	return errCommitUnknown
+}
+
+func mustIndexPublished(t *testing.T, base *Base, tableID, indexID string) *Table {
+	t.Helper()
+	table, err := base.GetTableByID(tableID, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if table.Indexes[indexID] == nil {
+		t.Fatal("index was not published")
+	}
+	return table
+}
+
+func mustUncompressedTextTable(t *testing.T, baseID string) (*Base, *Table, *sqltypes.Column) {
+	t.Helper()
+	base, err := GetBase(baseID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := mustCreateTableWithColumns(t, base, "TextRows", []*sqltypes.Column{
+		{Name: "text", Type: "text"},
+	})
+	col := table.ColumnsByName["text"]
+	if col == nil {
+		t.Fatal("text column missing")
+	}
+	return base, table, col
+}

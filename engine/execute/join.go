@@ -782,7 +782,7 @@ func (op *HashJoinOp) Output() utils.Iter[sqltypes.SQLRow] {
 	return utils.NewIter(func(yield func(sqltypes.SQLRow) bool) error {
 		err := op.build()
 		if err != nil {
-			return fmt.Errorf("failed to build hash table: %v", err)
+			return fmt.Errorf("failed to build hash table: %w", err)
 		}
 
 		it := utils.Interrupt(op.inputs[0], op.ctx)

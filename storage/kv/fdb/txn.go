@@ -2,6 +2,7 @@ package fdb
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"time"
 
@@ -276,7 +277,7 @@ func (wtx *WTX) Commit() error {
 	// wtx.rawTx.Add(fdb.Key(key), txVersionIncrement)
 	err := wtx.tx.Commit().Get()
 	if err != nil {
-		return fmt.Errorf("failed to commit fdb tx: %w", err)
+		return wrapCommitError(err)
 	}
 	return nil
 }
@@ -298,6 +299,14 @@ func (wtx *WTX) CommitIfNeeded(size int) error {
 	}
 	wtx.tx = rawTx
 	return nil
+}
+
+func wrapCommitError(err error) error {
+	var e fdb.Error
+	if errors.As(err, &e) && e.Code == 2101 {
+		return fmt.Errorf("failed to commit fdb tx: %w: %w", driver.ErrTxnTooLarge, err)
+	}
+	return fmt.Errorf("failed to commit fdb tx: %w", err)
 }
 
 func (wtx *WTX) Get(key []byte) ([]byte, bool, error) {

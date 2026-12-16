@@ -78,6 +78,7 @@ func MakeTableKey(elements ...string) string {
 // Finally, the physical plan is generated from the logical plan.
 func OptimizeSelectStmt(ctx context.Context, stmt *ast.SelectStmt, params []interface{}, bases *Bases, flags Flags, tx kv.Txn) (*sqltypes.OutputMetadata, *execute.ExecPlanNode, error) {
 	qc := NewQueryContext(ctx, bases)
+	qc.skipCountShortcut = tx != nil && isCountShortcutEligible(stmt)
 	err := CheckSelectStmt(qc, stmt, params, flags)
 	if err != nil {
 		return nil, nil, CheckError{err: err}
