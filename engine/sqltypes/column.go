@@ -415,6 +415,36 @@ func (col *Column) DataString(key string) string {
 	return value
 }
 
+// DataStringSlice returns a string slice from column data by given key.
+func (col *Column) DataStringSlice(key string) ([]string, error) {
+	data, ok := col.Data.(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+
+	value, ok := data[key]
+	if !ok || value == nil {
+		return nil, nil
+	}
+
+	switch v := value.(type) {
+	case []string:
+		return v, nil
+	case []any:
+		res := make([]string, 0, len(v))
+		for _, elem := range v {
+			s, ok := elem.(string)
+			if !ok {
+				return nil, errors.New("array elements must be strings")
+			}
+			res = append(res, s)
+		}
+		return res, nil
+	default:
+		return nil, errors.New("expected an array of strings")
+	}
+}
+
 // SQL column types
 type Kind int
 
