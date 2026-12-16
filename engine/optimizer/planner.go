@@ -406,11 +406,6 @@ func (link *autoLinkJoinPlanner) buildSingleKeyHashPlan(cond *JoinCondition, onF
 }
 
 func (link *autoLinkJoinPlanner) buildSingleKeyLoopPlan(dstColumn *sqltypes.Column, cond *JoinCondition, onFilter ast.ExprNode, filterCost float64) *plans.PlanNode {
-	kind := dstColumn.Kind
-	if kind == sqltypes.KindSlice {
-		kind = dstColumn.ElmtKind
-	}
-
 	var cheapest *plans.PlanNode
 	for _, index := range link.dstTable.GetIndexes(bm.IndexMatchExact, cond.Column2Key) {
 		p := plans.NewLoopJoinPlan(0, 1, cond.Base1ID, cond.Table1ID, cond.Table1Name, cond.Column1Key, cond.Column1Name,
