@@ -322,17 +322,9 @@ func (link *autoLinkJoinPlanner) buildCompositeHashPlan() *plans.PlanNode {
 		return nil
 	}
 
-	var onFilter ast.ExprNode
-	// EncodeValue stores timestamps at millisecond precision.
-	if slices.ContainsFunc(link.matches, func(match sqltypes.AutoLinkMatch) bool {
-		return match.DstColumn.Kind == sqltypes.KindTime
-	}) {
-		onFilter = buildAutoLinkOnFilter(link.baseID, link.srcTable, link.dstTable, link.matches, -1)
-	}
-
 	first := link.conditions[0]
 	p := plans.NewHashJoinPlan(0, 1, first.Base1ID, first.Table1ID, first.Table1Name, first.Column1Key, first.Column1Name,
-		first.Base2ID, first.Table2ID, first.Table2Name, first.Column2Key, first.Column2Name, nil, ast.LeftJoin, onFilter, plans.JoinOpEqual)
+		first.Base2ID, first.Table2ID, first.Table2Name, first.Column2Key, first.Column2Name, nil, ast.LeftJoin, nil, plans.JoinOpEqual)
 	op := p.Op.(*plans.HashJoinOp)
 	op.OuterColumnKeys, op.OuterColumnNames, op.InnerColumnKeys, op.InnerColumnNames = autoLinkJoinColumns(link.conditions)
 	width := float64(len(link.conditions))
@@ -417,11 +409,6 @@ func (link *autoLinkJoinPlanner) buildSingleKeyLoopPlan(dstColumn *sqltypes.Colu
 	kind := dstColumn.Kind
 	if kind == sqltypes.KindSlice {
 		kind = dstColumn.ElmtKind
-	}
-	// The single-key scan compares decoded index values before fetching rows.
-	// Datetime index values lose sub-millisecond precision.
-	if kind == sqltypes.KindTime {
-		return nil
 	}
 
 	var cheapest *plans.PlanNode
