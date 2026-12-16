@@ -95,6 +95,9 @@ func createTableCB(rsp http.ResponseWriter, r *http.Request) *appError {
 			if errors.Is(err, basemanager.ErrTemplateTableNotAvailable) {
 				return &appError{Error: err, Message: "template table not found", Code: http.StatusBadRequest}
 			}
+			if errors.Is(err, basemanager.ErrExplicitTxnInProgress) {
+				return &appError{Message: basemanager.ErrExplicitTxnInProgress.Error(), Code: http.StatusConflict}
+			}
 			return &appError{
 				Error:   err,
 				Message: "internal server error",

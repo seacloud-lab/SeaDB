@@ -39,11 +39,13 @@ func Init() {
 	go restoreWorker.gc(RestoreWorkerPool.Closer)
 
 	StartTemplateUpgradeRecovery()
+	startAutomationWorker()
 }
 
 // Shutdown cancels remaiming tasks in the queue and waits for the workers to
 // stop.
 func Shutdown() {
+	stopAutomationWorker()
 	IndexBuilderPool.Shutdown()
 	UpdateRowCountPool.Shutdown()
 	UpdateStatisticsPool.Shutdown()

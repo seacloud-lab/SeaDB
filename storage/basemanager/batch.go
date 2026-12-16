@@ -22,10 +22,13 @@ type BatchWriterWithUniqueIndex struct {
 	deleteIndexOps []*DeleteIndexOp
 	opCount        int
 
-	flushed       bool
-	rowCountDelta int
-	ops           []*DMLOperation
-	dmlLog        *DMLLog
+	flushed            bool
+	rowCountDelta      int
+	committedPKs       []uint64
+	trackInsertCommits bool
+	ops                []*DMLOperation
+	dmlLog             *DMLLog
+	observer           *AutomationRowObserver
 
 	err error
 }
@@ -125,7 +128,11 @@ func (bw *BatchWriterWithUniqueIndex) flush(force bool) error {
 	}
 	defer wtx.Close()
 
-	err = bw.handleInsertRow(wtx)
+	var insertAfterCommit kv.AfterCommitter
+	if bw.trackInsertCommits && len(bw.insertRowOps) > 0 {
+		insertAfterCommit = segmentCommitCallbacks(wtx)
+	}
+	err = bw.handleInsertRow(wtx, insertAfterCommit)
 	if err != nil {
 		bw.err = err
 		return err
@@ -142,7 +149,7 @@ func (bw *BatchWriterWithUniqueIndex) flush(force bool) error {
 		return err
 	}
 
-	err = bw.handleReplaceRow(wtx)
+	confirmReplace, err := bw.handleReplaceRow(wtx)
 	if err != nil {
 		bw.err = err
 		return err
@@ -165,6 +172,14 @@ func (bw *BatchWriterWithUniqueIndex) flush(force bool) error {
 		bw.err = err
 		return err
 	}
+	if bw.trackInsertCommits && insertAfterCommit == nil {
+		for _, op := range bw.insertRowOps {
+			bw.committedPKs = append(bw.committedPKs, op.pk)
+		}
+	}
+	if confirmReplace != nil {
+		confirmReplace()
+	}
 
 	bw.insertRowOps = bw.insertRowOps[:0]
 	bw.deleteRowOps = bw.deleteRowOps[:0]
@@ -180,25 +195,60 @@ func (bw *BatchWriterWithUniqueIndex) flush(force bool) error {
 	return nil
 }
 
-func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx kv.WTX) error {
+func segmentCommitCallbacks(wtx kv.WTX) kv.AfterCommitter {
+	if _, canSplit := wtx.(kv.SegmentCommitPreparer); canSplit && countsRowsInTxn(wtx) {
+		after, _ := wtx.(kv.AfterCommitter)
+		return after
+	}
+	return nil
+}
+
+func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx kv.WTX, after kv.AfterCommitter) error {
 	if len(bw.insertRowOps) == 0 {
 		return nil
 	}
 
-	items := make([]sqltypes.SQLRow, 0, len(bw.insertRowOps))
-	for _, op := range bw.insertRowOps {
-		item, err := bw.table.insertRow(op.pk, op.row, wtx)
-		if err != nil {
-			bw.err = err
-			return err
+	hasIndexTask := bw.HasIndexTask()
+	var items []sqltypes.SQLRow
+	if hasIndexTask {
+		items = make([]sqltypes.SQLRow, 0, len(bw.insertRowOps))
+	}
+	var pendingPKs []uint64
+	confirm := func() {
+		bw.flushed = true
+		bw.committedPKs = append(bw.committedPKs, pendingPKs...)
+		pendingPKs = pendingPKs[:0]
+		if hasIndexTask {
+			bw.ops = append(bw.ops, newDMLOperation(opTypeInsert, items, nil))
+			// Replay keeps this segment's rows while the next segment is written.
+			items = nil
 		}
-		items = append(items, item)
-		bw.rowCountDelta++
 	}
 
-	if bw.HasIndexTask() {
-		op := newDMLOperation(opTypeInsert, items, nil)
-		bw.ops = append(bw.ops, op)
+	for _, op := range bw.insertRowOps {
+		item, err := bw.table.insertObservedRow(op.pk, op.row, wtx, bw.observer)
+		if err != nil {
+			return err
+		}
+		if after != nil {
+			if err := bw.table.addInTxnRowCount(wtx, 1); err != nil {
+				return err
+			}
+			if len(pendingPKs) == 0 {
+				// Receipt IDs are distinct from table IDs used by statistics callbacks.
+				after.AfterCommit("\x00insert", confirm)
+			}
+			pendingPKs = append(pendingPKs, op.pk)
+		} else {
+			bw.rowCountDelta++
+		}
+		if hasIndexTask {
+			items = append(items, item)
+		}
+	}
+
+	if after == nil && hasIndexTask {
+		bw.ops = append(bw.ops, newDMLOperation(opTypeInsert, items, nil))
 	}
 
 	return nil
@@ -235,54 +285,99 @@ func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx kv.WTX) error {
 		return nil
 	}
 
-	oldItems := make([]sqltypes.SQLRow, 0, len(bw.updateRowOps))
-	newItems := make([]sqltypes.SQLRow, 0, len(bw.updateRowOps))
+	type rowPairs struct {
+		oldItems, newItems []sqltypes.SQLRow
+	}
+	var pending *rowPairs
+	var after kv.AfterCommitter
+	var confirm func()
+	if bw.HasIndexTask() {
+		pairs := new(rowPairs)
+		pending = pairs
+		if after, _ = wtx.(kv.AfterCommitter); after != nil {
+			confirm = func() {
+				bw.flushed = true
+				bw.ops = append(bw.ops, newDMLOperation(opTypeUpdate, pairs.oldItems, pairs.newItems))
+				// Give replay ownership of these slices before collecting the next segment.
+				pairs.oldItems, pairs.newItems = nil, nil
+			}
+		}
+	}
 	for _, op := range bw.updateRowOps {
-		oldItem, newItem, err := bw.table.updatePreparedRow(op.row, wtx)
+		oldItem, newItem, err := bw.table.updatePreparedRow(op.row, wtx, bw.observer)
 		if err != nil {
 			bw.err = err
 			return err
 		}
-		if oldItem != nil {
-			oldItems = append(oldItems, oldItem)
-			newItems = append(newItems, newItem)
+		if pending == nil || oldItem == nil {
+			continue
 		}
+		if after != nil && len(pending.oldItems) == 0 {
+			after.AfterCommit("\x00update", confirm)
+		}
+		pending.oldItems = append(pending.oldItems, oldItem)
+		pending.newItems = append(pending.newItems, newItem)
 	}
 
-	if bw.HasIndexTask() {
-		op := newDMLOperation(opTypeUpdate, oldItems, newItems)
-		bw.ops = append(bw.ops, op)
+	if after == nil && pending != nil && len(pending.oldItems) > 0 {
+		bw.ops = append(bw.ops, newDMLOperation(opTypeUpdate, pending.oldItems, pending.newItems))
 	}
 
 	return nil
 }
 
-func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx kv.WTX) error {
+func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx kv.WTX) (confirmAfterCommit func(), err error) {
 	if len(bw.replaceRowOps) == 0 {
-		return nil
+		return nil, nil
 	}
 
-	oldItems := make([]sqltypes.SQLRow, 0, len(bw.replaceRowOps))
-	newItems := make([]sqltypes.SQLRow, 0, len(bw.replaceRowOps))
+	after := segmentCommitCallbacks(wtx)
+	segmented := after != nil
+	hasIndexTask := bw.HasIndexTask()
+	var pendingPKs []uint64
+	var oldItems, newItems []sqltypes.SQLRow
+	var legacyDelta int
+	confirm := func() {
+		bw.flushed = true
+		bw.committedPKs = append(bw.committedPKs, pendingPKs...)
+		bw.rowCountDelta += legacyDelta
+		if hasIndexTask {
+			bw.ops = append(bw.ops, newDMLOperation(opTypeReplace, oldItems, newItems))
+		}
+		pendingPKs = pendingPKs[:0]
+		// The DML log must retain this segment's row pairs across later writes.
+		oldItems, newItems = nil, nil
+	}
+
 	for _, op := range bw.replaceRowOps {
-		oldItem, newItem, err := bw.table.replaceRow(op.newPK, op.newRow, wtx)
+		oldItem, newItem, err := bw.table.replaceRow(op.newPK, op.newRow, wtx, bw.observer)
 		if err != nil {
-			bw.err = err
-			return err
+			return nil, err
 		}
 		if oldItem == nil {
-			bw.rowCountDelta++
+			if segmented {
+				if err := bw.table.addInTxnRowCount(wtx, 1); err != nil {
+					return nil, err
+				}
+			} else {
+				legacyDelta++
+			}
 		}
-		oldItems = append(oldItems, oldItem)
-		newItems = append(newItems, newItem)
+		if segmented && len(pendingPKs) == 0 {
+			// Reserve the empty id for the receipt; table ids used by stats are nonempty.
+			after.AfterCommit("", confirm)
+		}
+		pendingPKs = append(pendingPKs, op.newPK)
+		if hasIndexTask {
+			oldItems = append(oldItems, oldItem)
+			newItems = append(newItems, newItem)
+		}
 	}
 
-	if bw.HasIndexTask() {
-		op := newDMLOperation(opTypeReplace, oldItems, newItems)
-		bw.ops = append(bw.ops, op)
+	if segmented {
+		return nil, nil
 	}
-
-	return nil
+	return confirm, nil
 }
 
 func (bw *BatchWriterWithUniqueIndex) handleInsertIndex(wtx kv.WTX) error {
@@ -324,6 +419,7 @@ func (bw *BatchWriterWithUniqueIndex) isFlushed() bool {
 func (bw *BatchWriterWithUniqueIndex) resetFlushed() {
 	bw.flushed = false
 	bw.rowCountDelta = 0
+	bw.committedPKs = bw.committedPKs[:0]
 	bw.ops = bw.ops[:0]
 }
 

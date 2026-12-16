@@ -17,6 +17,7 @@ import (
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
+	"github.com/seafileltd/sea-db/storage/sqltxn"
 	"github.com/seafileltd/sea-db/utils"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -137,6 +138,10 @@ func start() error {
 	}
 
 	worker.Init()
+	if option.Redis.Host != "" {
+		service.ConfigureAutomationPublisher(worker.EnqueueAutomationBatches)
+	}
+	sqltxn.Init()
 	err = service.Init()
 	if err != nil {
 		return fmt.Errorf("failed to initialize service: %v", err)
@@ -155,6 +160,7 @@ func stop() {
 	utils.HttpReqCancel()
 
 	service.Shutdown()
+	sqltxn.Shutdown()
 	ShutDownCleanupData()
 
 	worker.Shutdown()

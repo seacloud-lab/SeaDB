@@ -2,6 +2,7 @@ package pebble
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"sync/atomic"
 
@@ -105,9 +106,10 @@ func (rtx *RTX) EstimateSize(prefix []byte) (int64, error) {
 }
 
 type WTX struct {
-	base *KVBase
-	tx   *pebble.Batch
-	err  error
+	base       *KVBase
+	tx         *pebble.Batch
+	err        error
+	postCommit driver.SegmentState
 
 	// closed is a guard to ensure that Close() is only called once.
 	closed atomic.Bool
@@ -131,25 +133,115 @@ func (base *KVBase) newWTX() (*WTX, error) {
 
 func (wtx *WTX) Close() {
 	if wtx.closed.CompareAndSwap(false, true) {
-		wtx.tx.Close()
+		err := wtx.tx.Close()
 		wtx.base.wtxLock.Unlock()
+		if err != nil {
+			wtx.postCommit.CommitResult(err)
+		}
+		wtx.postCommit.Close()
+	}
+}
+
+// Abort keeps the first error so a later failure cannot hide a partial write.
+func (wtx *WTX) Abort(err error) {
+	if wtx.err == nil {
+		wtx.err = err
 	}
 }
 
 func (wtx *WTX) Commit() error {
 	if wtx.err != nil {
+		wtx.postCommit.CommitResult(wtx.err)
 		return wtx.err
 	}
 
 	err := wtx.tx.Commit(pebble.Sync)
+	wtx.postCommit.CommitResult(err)
 	if err != nil {
 		return fmt.Errorf("failed to commit: %w", err)
 	}
 	return nil
 }
 
+// NextSequence allocates a sequence value in this indexed batch.
+func (wtx *WTX) NextSequence(key []byte) (uint64, error) {
+	n, err := wtx.addInt64(key, 1, true)
+	return uint64(n), err
+}
+
+// AddInt64 stages a counter update alongside the rows it describes.
+func (wtx *WTX) AddInt64(key []byte, delta int64) error {
+	_, err := wtx.addInt64(key, delta, false)
+	if err != nil {
+		// Rows already staged in this batch must not commit without their count.
+		wtx.err = err
+	}
+	return err
+}
+
+func (wtx *WTX) addInt64(key []byte, delta int64, sequence bool) (int64, error) {
+	if wtx.err != nil {
+		return 0, wtx.err
+	}
+	val, found, err := wtx.Get(key)
+	if err != nil {
+		return 0, err
+	}
+	if !found {
+		val = make([]byte, 8)
+	}
+	if sequence && len(val) != 8 {
+		return 0, fmt.Errorf("sequence key %#v has invalid value", string(key))
+	}
+	if len(val) < 8 {
+		return 0, fmt.Errorf("counter key %#v has invalid value", string(key))
+	}
+
+	n := int64(binary.LittleEndian.Uint64(val)) + delta
+	binary.LittleEndian.PutUint64(val, uint64(n))
+	wtx.Set(key, val)
+	if wtx.err != nil {
+		return 0, wtx.err
+	}
+	return n, nil
+}
+
+// PendingWriteError reports errors already encountered while staging mutations.
+func (wtx *WTX) PendingWriteError() error {
+	return wtx.err
+}
+
+func (wtx *WTX) SegmentPostCommitState(init func() (any, func())) any {
+	return wtx.postCommit.Get(init)
+}
+
+func (wtx *WTX) GetSnapshotPrefixValues(prefixes [][]byte) ([][][]byte, error) {
+	return wtx.GetPrefixValues(prefixes)
+}
+
 func (wtx *WTX) Get(key []byte) ([]byte, bool, error) {
 	return wtx.get(wtx.base.makeDataKey(key))
+}
+
+func (wtx *WTX) GetFromBase(source driver.KVBase, key []byte) ([]byte, bool, func(), error) {
+	base, ok := source.(*KVBase)
+	if !ok {
+		return nil, false, nil, fmt.Errorf("incompatible base for pebble write transaction: %T", source)
+	}
+	var release func()
+	if base.wtxLock.lock != wtx.base.wtxLock.lock {
+		// Never wait for a second base lock while holding the first.
+		if !base.wtxLock.TryLock() {
+			return nil, false, nil, driver.ErrCrossBaseReadBusy
+		}
+		release = base.wtxLock.Unlock
+	}
+	value, found, err := wtx.get(base.makeDataKey(key))
+	if err != nil && release != nil {
+		release()
+		return nil, false, nil, err
+	}
+	return value, found, release, err
 }
 
 func (wtx *WTX) get(key []byte) ([]byte, bool, error) {

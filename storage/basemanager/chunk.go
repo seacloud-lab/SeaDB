@@ -516,11 +516,26 @@ func decodeChunks(desc protoreflect.MessageDescriptor, data []byte) (any, error)
 }
 
 func (table *Table) ReadRowsChunks(rows []*sqltypes.KVRow, chunkedColumnIndex map[string]int) error {
-	if len(chunkedColumnIndex) == 0 {
+	return table.ReadRowsChunksWithTxn(rows, chunkedColumnIndex, nil)
+}
+
+// ReadRowsChunksWithTxn borrows a write transaction to see its pending writes.
+// Other reads retain the independently opened, per-column snapshots.
+func (table *Table) ReadRowsChunksWithTxn(rows []*sqltypes.KVRow, chunkedColumnIndex map[string]int, tx kv.Txn) error {
+	if len(chunkedColumnIndex) == 0 || len(rows) == 0 {
 		return nil
 	}
 
 	desc := table.rowSchema.Messages().ByName("Value")
+	if wtx, ok := tx.(kv.WTX); ok {
+		// A borrowed WTX must not be used by the per-column goroutines.
+		for columnKey := range chunkedColumnIndex {
+			if err := table.readRowsColumnChunks(wtx, desc, columnKey, rows); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, len(chunkedColumnIndex))
@@ -542,41 +557,63 @@ func (table *Table) ReadRowsChunks(rows []*sqltypes.KVRow, chunkedColumnIndex ma
 func (table *Table) ReadRowsColumnChunks(wg *sync.WaitGroup, desc protoreflect.MessageDescriptor, columnKey string, rows []*sqltypes.KVRow, errCh chan error) {
 	defer wg.Done()
 
-	prefixKeys := make([][]byte, 0, len(rows))
-	rowIndexes := make([]int, 0, len(rows))
-
-	for i, row := range rows {
-		if row == nil {
-			continue
-		}
-		prefix := makeChunkPrefixKey(table.Id, columnKey, uint64(row.PrimaryKey()))
-		prefixKeys = append(prefixKeys, prefix)
-		rowIndexes = append(rowIndexes, i)
-	}
-
 	tx, err := table.Base.NewReadTx()
 	if err != nil {
 		errCh <- err
 		return
 	}
 	defer tx.Close()
+	if err := table.readRowsColumnChunks(tx, desc, columnKey, rows); err != nil {
+		errCh <- err
+	}
+}
+
+func (table *Table) readRowsColumnChunks(tx kv.Txn, desc protoreflect.MessageDescriptor, columnKey string, rows []*sqltypes.KVRow) error {
+	prefixKeys := make([][]byte, 0, len(rows))
+	rowIndexes := make([]int, 0, len(rows))
+	for i, row := range rows {
+		if row == nil {
+			continue
+		}
+		prefixKeys = append(prefixKeys, makeChunkPrefixKey(table.Id, columnKey, row.PKey))
+		rowIndexes = append(rowIndexes, i)
+	}
 
 	valsList, err := tx.GetPrefixValues(prefixKeys)
 	if err != nil {
-		errCh <- err
-		return
+		return err
 	}
-
 	for i, vals := range valsList {
 		value, err := readChunks(desc, vals)
 		if err != nil {
-			errCh <- err
-			return
+			return err
 		}
 		if value != nil {
 			rows[rowIndexes[i]].SetChunkValue(columnKey, value)
 		}
 	}
+	return nil
+}
+
+func (table *Table) scanChunkLoader(meta *sqltypes.KVRowMeta, startPK uint64, reverse bool, tx kv.Txn) (func([]*sqltypes.KVRow) error, func(), error) {
+	if wtx, ok := tx.(kv.WTX); ok {
+		// Point-prefix reads see pending batch writes without a second scan cursor.
+		return func(rows []*sqltypes.KVRow) error {
+			return table.ReadRowsChunksWithTxn(rows, meta.ChunkedColumnIndex, wtx)
+		}, func() {}, nil
+	}
+	iters, err := table.CreateChunkIters(meta.ChunkedColumnIndex, startPK, reverse)
+	if err != nil {
+		return nil, nil, err
+	}
+	desc := table.rowSchema.Messages().ByName("Value")
+	return func(rows []*sqltypes.KVRow) error {
+			return table.ScanRowsColumnChunks(desc, rows, iters)
+		}, func() {
+			for _, it := range iters {
+				it.Close()
+			}
+		}, nil
 }
 
 func readChunks(desc protoreflect.MessageDescriptor, vals [][]byte) (any, error) {

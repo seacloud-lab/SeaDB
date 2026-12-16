@@ -276,6 +276,14 @@ func checkRoles(roles []string) (bool, error) {
 	return isDBAdmin, nil
 }
 
+// CheckBaseAccess checks access to a resolved base for an already verified user.
+func CheckBaseAccess(ctx context.Context, baseID string, userInfo *utils.UserInfo) error {
+	if userInfo.IsDBAdmin || option.Testing.DisableAuthorization {
+		return nil
+	}
+	return checkBaseAccess(ctx, baseID, userInfo)
+}
+
 func checkBaseAccess(ctx context.Context, baseID string, userInfo *utils.UserInfo) error {
 	owner, err := getBaseOwner(ctx, baseID)
 	if err != nil {

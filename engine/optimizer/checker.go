@@ -1619,21 +1619,12 @@ func prepareLinkFormulaFilter(table *bm.Table, column *sqltypes.Column) (ast.Exp
 		return nil, nil, err
 	}
 
-	node, err := parser.Parse("SELECT 1 FROM linked WHERE " + condition)
+	predicate, err := compileTablePredicate(table.Base.ID, table.Id, name, byName, condition, params)
 	if err != nil {
 		return nil, nil, err
 	}
-	stmt := node.(*ast.SelectStmt)
-	if err := bindSelectParams(stmt, params); err != nil {
-		return nil, nil, err
-	}
-	key := MakeTableKey(table.Base.ID, name)
-	refs := map[string]*ast.TableNameRef{key: {BaseID: table.Base.ID, ID: table.Id, Name: name}}
-	if _, _, err := stmt.Where.Check(refs, map[string]sqltypes.Columns{key: byName}, nil); err != nil {
-		return nil, nil, err
-	}
 	var keys []string
-	stmt.Where.Walk(func(node formulaAST.Walkable) bool {
+	predicate.Walk(func(node formulaAST.Walkable) bool {
 		if expr, ok := node.(*ast.ColumnNameExpr); ok {
 			// Unlike an outer SQL scan, this JOIN needs values even for IS NULL.
 			expr.JoinIndex = 1
@@ -1641,7 +1632,24 @@ func prepareLinkFormulaFilter(table *bm.Table, column *sqltypes.Column) (ast.Exp
 		}
 		return true
 	})
-	return stmt.Where, keys, nil
+	return predicate, keys, nil
+}
+
+func compileTablePredicate(baseID, tableID, name string, columns sqltypes.Columns, condition string, params []any) (ast.ExprNode, error) {
+	node, err := parser.Parse("SELECT 1 FROM " + name + " WHERE " + condition)
+	if err != nil {
+		return nil, err
+	}
+	stmt := node.(*ast.SelectStmt)
+	if err := bindSelectParams(stmt, params); err != nil {
+		return nil, err
+	}
+	key := MakeTableKey(baseID, name)
+	refs := map[string]*ast.TableNameRef{key: {BaseID: baseID, ID: tableID, Name: name}}
+	if _, _, err := stmt.Where.Check(refs, map[string]sqltypes.Columns{key: columns}, nil); err != nil {
+		return nil, err
+	}
+	return stmt.Where, nil
 }
 
 // optionIDColumn returns a query-local copy of a select column whose options are named by ID.

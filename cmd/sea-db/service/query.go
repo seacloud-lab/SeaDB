@@ -589,14 +589,22 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 	defer dmlLog.RUnlock()
 
 	// Update table cache after lock DMLLog
-	_, err = kvBase.GetTableByName(stmt.Table.Name.Name, true, tx)
+	table, err = kvBase.GetTableByName(stmt.Table.Name.Name, true, tx)
 	if err != nil {
 		return optimizer.NewCheckError(err)
 	}
 
+	events := []string{automationInsert}
+	if stmt.Replace {
+		events = append(events, automationUpdate)
+	}
+	ctx, bindObserver := prepareSQLAutomationObserver(ctx, table, events...)
 	plan, err := optimizer.OptimizeInsertStmt(ctx, stmt, params, kvBase, true, uid, token, tx)
 	if err != nil {
 		return err
+	}
+	if bindObserver != nil {
+		bindObserver()
 	}
 
 	_, err = execute.Execute(plan)
@@ -618,16 +626,20 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 	defer dmlLog.RUnlock()
 
 	// Update table cache after lock DMLLog
-	_, err = kvBase.GetTableByName(stmt.Table.Name.Name, true, tx)
+	table, err = kvBase.GetTableByName(stmt.Table.Name.Name, true, tx)
 	if err != nil {
 		return optimizer.NewCheckError(err)
 	}
 
+	ctx, bindObserver := prepareSQLAutomationObserver(ctx, table, automationUpdate)
 	plan, err := optimizer.OptimizeUpdateStmt(ctx, stmt, params, kvBase, uid, token, tx)
 	if err != nil {
 		return err
 	}
 	defer optimizer.ReleaseHashJoinMemory(plan.MemSize)
+	if bindObserver != nil {
+		bindObserver()
+	}
 
 	_, err = execute.Execute(plan)
 	if err != nil {
@@ -861,6 +873,11 @@ func addIndexCB(w http.ResponseWriter, r *http.Request) *appError {
 			return &appError{
 				Code:    http.StatusBadRequest,
 				Message: err.Error(),
+			}
+		case errors.Is(err, basemanager.ErrExplicitTxnInProgress):
+			return &appError{
+				Code:    http.StatusConflict,
+				Message: basemanager.ErrExplicitTxnInProgress.Error(),
 			}
 		case errors.Is(err, ErrTablePermissionDenied):
 			return &appError{

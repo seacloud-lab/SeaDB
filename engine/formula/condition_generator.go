@@ -156,7 +156,7 @@ func FilterToTableCondition(table *bm.Table, conjunction string, conditions []an
 	}
 	first, _ := conditions[0].(map[string]any)
 	if _, grouped := first["filters"]; !grouped {
-		return filterConditionList(table, conjunction, conditions)
+		return filterConditionList(table, conjunction, conditions, false)
 	}
 
 	var parts []string
@@ -168,7 +168,7 @@ func FilterToTableCondition(table *bm.Table, conjunction string, conditions []an
 			return "", nil, fmt.Errorf("filter group filters must be an array")
 		}
 		groupConjunction, _ := group["filter_conjunction"].(string)
-		part, values, err := filterConditionList(table, groupConjunction, filters)
+		part, values, err := filterConditionList(table, groupConjunction, filters, false)
 		if err != nil {
 			return "", nil, err
 		}
@@ -182,10 +182,15 @@ func FilterToTableCondition(table *bm.Table, conjunction string, conditions []an
 	return condition, params, err
 }
 
-func filterConditionList(table *bm.Table, conjunction string, conditions []any) (string, []any, error) {
+// StrictFlatFilterToTableCondition rejects conditions that would otherwise be omitted.
+func StrictFlatFilterToTableCondition(table *bm.Table, conjunction string, conditions []any) (string, []any, error) {
+	return filterConditionList(table, conjunction, conditions, true)
+}
+
+func filterConditionList(table *bm.Table, conjunction string, conditions []any, strict bool) (string, []any, error) {
 	var parts []string
 	var params []any
-	for _, entry := range conditions {
+	for i, entry := range conditions {
 		condition, ok := entry.(map[string]any)
 		if !ok {
 			return "", nil, fmt.Errorf("filter condition must be an object")
@@ -199,10 +204,14 @@ func filterConditionList(table *bm.Table, conjunction string, conditions []any) 
 		if err != nil {
 			return "", nil, err
 		}
-		if part != "" {
-			parts = append(parts, part)
-			params = append(params, values...)
+		if part == "" {
+			if strict {
+				return "", nil, fmt.Errorf("filter %d did not generate a predicate", i+1)
+			}
+			continue
 		}
+		parts = append(parts, part)
+		params = append(params, values...)
 	}
 	condition, err := joinFilterConditions(parts, conjunction)
 	return condition, params, err
@@ -334,6 +343,11 @@ func filterTermPresent(term any) bool {
 }
 
 func numericFilterTerm(columnType string, term any) any {
+	if columnType == COLUMN_INT64 {
+		if number, ok := term.(int64); ok {
+			return number
+		}
+	}
 	number, ok := sqltypes.ToFloat64(term)
 	if !ok {
 		return nil

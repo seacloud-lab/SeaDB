@@ -39,6 +39,7 @@ const (
 	tableLockKeyFlag byte = '\x07'
 	statsKeyFlag     byte = '\x08'
 	chunkKeyFlag     byte = '\x09'
+	autoRuleKeyFlag  byte = '\x0A'
 )
 
 var (
@@ -127,6 +128,12 @@ type BaseMeta struct {
 	indexNameAdding  map[string]struct{}
 	indexIDAdding    map[string]struct{}
 	indexAddingMutex sync.Mutex
+
+	// An online build replays statement DML, not explicit transaction commits.
+	// Keep their lifetimes disjoint without holding this mutex across storage calls.
+	indexTxnMutex sync.Mutex
+	indexBuilds   int
+	explicitTxns  int
 
 	ccCache      map[string]*ConcurrencyController
 	ccCacheMutex sync.Mutex
@@ -709,6 +716,10 @@ func (base *Base) cleanupTableData(tableID string) error {
 		append([]byte{statsKeyFlag, '\x01'}, tableID...),
 		append([]byte{statsKeyFlag, '\x02'}, tableID...),
 		append([]byte{chunkKeyFlag}, tableID...),
+	}
+	// Tables with IDs outside the rule key format cannot have rules.
+	if prefix, err := automationRuleTablePrefix(tableID); err == nil {
+		prefixes = append(prefixes, prefix)
 	}
 	for _, prefix := range prefixes {
 		if err := base.deleteByPrefix(prefix); err != nil {
