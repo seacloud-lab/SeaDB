@@ -923,6 +923,8 @@ func encodeJoinHashKey(buf *bytes.Buffer, row sqltypes.SQLRow, joinIndex int, ke
 	buf.Reset()
 	for _, key := range keys {
 		value := row.Gets(joinIndex, key)
+		// When evaluating JOIN conditions, NULL values are not considered equal.
+		// If either side of the condition is NULL (including when both sides are NULL), the rows are not considered a match.
 		if sqltypes.IsNull(value) {
 			return "", false
 		}
