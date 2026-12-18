@@ -497,7 +497,7 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	err = table.DeleteColumnOption(req.ColumnKey, req.ColumnName, optionIds, optionNames)
+	err = table.DeleteColumnOption(r.Context(), req.ColumnKey, req.ColumnName, optionIds, optionNames)
 	if err != nil {
 		if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
 			return &appError{
