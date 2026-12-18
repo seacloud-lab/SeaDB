@@ -408,11 +408,48 @@ func (table *Table) clearColumnOptions(ctx context.Context, column *sqltypes.Col
 	defer rtx.Close()
 
 	rowMeta := table.NewKVRowMeta(nil, BuildChunkedColumnIndex([]*sqltypes.Column{column}))
-	it := table.ScanKVRows(rowMeta, rtx)
-	updatedRows := make([]UpdatedRow, 0, vectorizedFetchRows)
+	// Scan only for primary keys. Read option values after acquiring the row locks.
+	it := table.ScanKVRows(table.NewKVRowMeta(nil, nil), rtx)
+	pkeys := make([]uint64, 0, vectorizedFetchRows)
 	for row := range it.Range() {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		pkeys = append(pkeys, row.PKey)
+		if len(pkeys) == vectorizedFetchRows {
+			if err := table.clearColumnOptionsBatch(ctx, column, optionIDs, rowMeta, pkeys); err != nil {
+				return err
+			}
+			pkeys = pkeys[:0]
+		}
+	}
+	if err := it.Error(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(pkeys) > 0 {
+		return table.clearColumnOptionsBatch(ctx, column, optionIDs, rowMeta, pkeys)
+	}
+	return nil
+}
+
+func (table *Table) clearColumnOptionsBatch(ctx context.Context, column *sqltypes.Column, optionIDs map[string]struct{}, rowMeta *sqltypes.KVRowMeta, pkeys []uint64) error {
+	rowLock, err := table.CC.ModifyRows(ctx, pkeys)
+	if err != nil {
+		return fmt.Errorf("failed to lock rows for option cleanup: %w", err)
+	}
+	defer rowLock.Close()
+
+	rows, err := table.ReadRows(rowLock.PKeys(), rowMeta, nil)
+	if err != nil {
+		return fmt.Errorf("failed to reread rows for option cleanup: %w", err)
+	}
+	updatedRows := make([]UpdatedRow, 0, len(rows))
+	for _, row := range rows {
+		if row == nil {
+			continue
 		}
 
 		var newValue any
@@ -450,15 +487,6 @@ func (table *Table) clearColumnOptions(ctx context.Context, column *sqltypes.Col
 			PKey:          row.PKey,
 			UpdatedValues: sqltypes.Row{column.Key: newValue},
 		})
-		if len(updatedRows) >= vectorizedFetchRows {
-			if err := table.Update(ctx, updatedRows, nil); err != nil {
-				return fmt.Errorf("failed to clear column options: %w", err)
-			}
-			updatedRows = updatedRows[:0]
-		}
-	}
-	if err := it.Error(); err != nil {
-		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
