@@ -319,15 +319,16 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 			return err
 		}
 
-		// Read referenced chunks for WHERE first; matching rows need the
-		// remaining stored chunks for index maintenance and the DML log.
+		// Read referenced chunks for WHERE first; matching rows only need
+		// remaining chunks referenced by active indexes or running index builds.
 		referencedChunkIndexes := buildChunkedColumnIndex(table, op.plan.RefColumns)
 		rowMetaForFilter := table.NewKVRowMeta(op.plan.ReusedColumns, referencedChunkIndexes)
-		storedChunkIndexes := bm.BuildChunkedColumnIndex(table.Columns)
-		storedRowMeta := table.NewKVRowMeta(nil, storedChunkIndexes)
+		dmlLog := op.kvBase.GetDMLLog(table.Id)
+		requiredChunkIndexes := table.DeleteChunkColumns(dmlLog)
+		storedRowMeta := table.NewKVRowMeta(nil, requiredChunkIndexes)
 
 		remainingChunkIndexes := make(map[string]int)
-		for key, index := range storedChunkIndexes {
+		for key, index := range requiredChunkIndexes {
 			if _, loaded := rowMetaForFilter.ChunkedColumnIndex[key]; !loaded {
 				remainingChunkIndexes[key] = index
 			}
@@ -371,7 +372,7 @@ func (op *DeleteOp) Output() utils.Iter[sqltypes.SQLRow] {
 				deletedRows = append(deletedRows, bm.DeletedRow{PKey: key, OldRow: oldRow})
 			}
 
-			if len(batchOldRows) > 0 {
+			if len(batchOldRows) > 0 && len(remainingChunkIndexes) > 0 {
 				if err := table.ReadRowsChunks(batchOldRows, remainingChunkIndexes); err != nil {
 					return fmt.Errorf("failed to load remaining chunks for delete: %w", err)
 				}

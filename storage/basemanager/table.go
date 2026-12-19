@@ -1510,15 +1510,55 @@ func (table *Table) updateRowFromOld(row *sqltypes.KVRow, newPK uint64, updatedR
 
 type DeletedRow struct {
 	PKey uint64
-	// OldRow optionally supplies the complete stored row, without expression
-	// results. The caller must hold the row lock from reading it until DeleteRows
-	// returns. All chunked columns must have been loaded.
+	// OldRow optionally supplies the stored row, without expression results.
+	// The caller must hold the row lock from reading it until DeleteRows
+	// returns. Only chunked columns returned by DeleteChunkColumns need to be
+	// loaded.
 	OldRow *sqltypes.KVRow
 }
 
-// Delete
-// If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-// if record is true, it will create an operation log.
+// DeleteChunkColumns returns the chunked columns needed to maintain existing
+// secondary indexes and replay deletes for indexes currently being built.
+// Other chunked values do not need to be loaded before deleting a row.
+//
+// The caller must already hold dmlLog's read lock when dmlLog is non-nil.
+// The returned map is read-only because the fallback path shares table metadata.
+func (table *Table) DeleteChunkColumns(dmlLog *DMLLog) map[string]int {
+	chunkedColumnIndex := make(map[string]int)
+	addIndexChunks := func(index *Index) {
+		if index.IsPrimaryKey() || !index.isKindMatched() {
+			return
+		}
+		for _, col := range index.columns {
+			if !col.NeedChunk() {
+				continue
+			}
+			if _, exists := chunkedColumnIndex[col.Key]; exists {
+				continue
+			}
+			chunkedColumnIndex[col.Key] = len(chunkedColumnIndex)
+		}
+	}
+
+	if dmlLog != nil {
+		for _, task := range dmlLog.taskById {
+			if task == nil || task.index == nil {
+				// Preserve full row data for synthetic or untyped index tasks.
+				return table.rowMeta.ChunkedColumnIndex
+			}
+			addIndexChunks(task.index)
+		}
+	}
+
+	for _, index := range table.Indexes {
+		addIndexChunks(index)
+	}
+
+	return chunkedColumnIndex
+}
+
+// Delete deletes rows by primary key. The caller must hold the table's DML log
+// read lock as described in DeleteRows. A non-nil wtx is committed by the caller.
 func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx kv.WTX) error {
 	rows := make([]DeletedRow, len(primaryKeys))
 	for i, key := range primaryKeys {
@@ -1529,6 +1569,13 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx kv.WTX
 
 // DeleteRows deletes rows, reusing supplied locked old rows when available.
 // Like Delete, a non-nil wtx is committed by the caller.
+//
+// The caller must hold the table's DML log read lock until this method returns,
+// covering deletion and DML recording. When supplying OldRow, the caller must
+// acquire this lock before determining the required chunked columns or reading
+// the old rows. This keeps index tasks from starting or finishing in between:
+// a new task could need old column values that were not loaded, while a finishing
+// task could miss the recorded deletes. This method does not acquire the lock.
 func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WTX) error {
 	if len(rows) == 0 {
 		return nil
@@ -1556,16 +1603,16 @@ func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WT
 	dmlLog := meta.GetDMLLog(table.Id)
 
 	if wtx != nil {
+		requiredChunkIndexes := table.DeleteChunkColumns(dmlLog)
+		deleteRowMeta := table.NewKVRowMeta(nil, requiredChunkIndexes)
 		items := make([]sqltypes.SQLRow, 0, len(rows))
-		for _, row := range rows {
-			item, err := table.deletePreparedRow(row, wtx)
+		for batch := range slices.Chunk(rows, batchSize) {
+			batchItems, err := table.deleteRowsBatch(batch, deleteRowMeta, wtx)
 			if err != nil {
 				return fmt.Errorf("failed to delete row: %w", err)
 			}
-			if item != nil {
-				count++
-				items = append(items, item)
-			}
+			count += len(batchItems)
+			items = append(items, batchItems...)
 
 			select {
 			case <-ctx.Done():
@@ -1618,24 +1665,101 @@ func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WT
 	return nil
 }
 
-func (table *Table) deletePreparedRow(deletion DeletedRow, wtx kv.WTX) (sqltypes.SQLRow, error) {
-	if deletion.OldRow != nil {
-		if deletion.OldRow.PKey != deletion.PKey {
-			return nil, fmt.Errorf("old row primary key %d does not match delete key %d", deletion.OldRow.PKey, deletion.PKey)
-		}
-		return table.deleteRowFromOld(deletion.OldRow, wtx)
-	}
-	return table.deleteRow(deletion.PKey, wtx)
-}
+// deleteRowsBatch reads missing old rows and their required chunks inside wtx
+// in pipelined batches, then deletes each existing row once.
+func (table *Table) deleteRowsBatch(rows []DeletedRow, deleteRowMeta *sqltypes.KVRowMeta, wtx kv.WTX) ([]sqltypes.SQLRow, error) {
+	var fetchPKs []uint64
+	var rowKeys [][]byte
+	var seenFetch map[uint64]struct{}
 
-func (table *Table) deleteRow(primaryKey uint64, wtx kv.WTX) (sqltypes.SQLRow, error) {
-	row, found, err := table.ReadRow(primaryKey, table.rowMeta, wtx)
-	if err != nil {
-		return nil, err
-	} else if !found {
-		return nil, nil
+	for _, deletion := range rows {
+		if deletion.OldRow != nil {
+			if deletion.OldRow.PKey != deletion.PKey {
+				return nil, fmt.Errorf("old row primary key %d does not match delete key %d", deletion.OldRow.PKey, deletion.PKey)
+			}
+			continue
+		}
+		if seenFetch == nil {
+			seenFetch = make(map[uint64]struct{}, len(rows))
+		}
+		if _, exists := seenFetch[deletion.PKey]; exists {
+			continue
+		}
+		seenFetch[deletion.PKey] = struct{}{}
+		fetchPKs = append(fetchPKs, deletion.PKey)
+		rowKeys = append(rowKeys, makeRowKey(table.Id, deletion.PKey))
 	}
-	return table.deleteRowFromOld(row, wtx)
+
+	var fetchedByPK map[uint64]*sqltypes.KVRow
+	if len(fetchPKs) > 0 {
+		vals, err := wtx.GetValues(rowKeys)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get db items: %w", err)
+		}
+
+		fetchedByPK = make(map[uint64]*sqltypes.KVRow, len(fetchPKs))
+		fetchedRows := make([]*sqltypes.KVRow, 0, len(fetchPKs))
+		for i, val := range vals {
+			if val == nil {
+				continue
+			}
+			row := sqltypes.NewKVRow(fetchPKs[i], val, deleteRowMeta)
+			fetchedByPK[fetchPKs[i]] = row
+			fetchedRows = append(fetchedRows, row)
+		}
+
+		if len(fetchedRows) > 0 && len(deleteRowMeta.ChunkedColumnIndex) > 0 {
+			colKeys := slices.Collect(maps.Keys(deleteRowMeta.ChunkedColumnIndex))
+			prefixKeys := make([][]byte, 0, len(fetchedRows)*len(colKeys))
+			for _, row := range fetchedRows {
+				for _, colKey := range colKeys {
+					prefixKeys = append(prefixKeys, makeChunkPrefixKey(table.Id, colKey, row.PKey))
+				}
+			}
+			// Read chunks through wtx so uncommitted writes in the same
+			// transaction remain visible and all ranges are issued together.
+			valsList, err := wtx.GetPrefixValues(prefixKeys)
+			if err != nil {
+				return nil, fmt.Errorf("failed to get chunks: %w", err)
+			}
+			desc := table.rowSchema.Messages().ByName("Value")
+			for i, row := range fetchedRows {
+				base := i * len(colKeys)
+				for j, colKey := range colKeys {
+					value, err := readChunks(desc, valsList[base+j])
+					if err != nil {
+						return nil, fmt.Errorf("failed to get chunks: %w", err)
+					}
+					if value != nil {
+						row.SetChunkValue(colKey, value)
+					}
+				}
+			}
+		}
+	}
+
+	deleted := make(map[uint64]struct{}, len(rows))
+	items := make([]sqltypes.SQLRow, 0, len(rows))
+	for _, deletion := range rows {
+		if _, exists := deleted[deletion.PKey]; exists {
+			continue
+		}
+		oldRow := deletion.OldRow
+		if oldRow == nil {
+			oldRow = fetchedByPK[deletion.PKey]
+		}
+		if oldRow == nil {
+			continue
+		}
+		item, err := table.deleteRowFromOld(oldRow, wtx)
+		if err != nil {
+			return nil, err
+		}
+		deleted[deletion.PKey] = struct{}{}
+		items = append(items, item)
+	}
+
+	return items, nil
 }
 
 func (table *Table) deleteRowFromOld(row *sqltypes.KVRow, wtx kv.WTX) (sqltypes.SQLRow, error) {
