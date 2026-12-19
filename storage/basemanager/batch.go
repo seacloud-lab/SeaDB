@@ -209,18 +209,18 @@ func (bw *BatchWriterWithUniqueIndex) handleDeleteRow(wtx kv.WTX) error {
 		return nil
 	}
 
-	items := make([]sqltypes.SQLRow, 0, len(bw.deleteRowOps))
-	for _, op := range bw.deleteRowOps {
-		item, err := bw.table.deletePreparedRow(op.row, wtx)
-		if err != nil {
-			bw.err = err
-			return err
-		}
-		if item != nil {
-			bw.rowCountDelta++
-			items = append(items, item)
-		}
+	rows := make([]DeletedRow, len(bw.deleteRowOps))
+	for i, op := range bw.deleteRowOps {
+		rows[i] = op.row
 	}
+	requiredChunkIndexes := bw.table.DeleteChunkColumns(bw.dmlLog)
+	deleteRowMeta := bw.table.NewKVRowMeta(nil, requiredChunkIndexes)
+	items, err := bw.table.deleteRowsBatch(rows, deleteRowMeta, wtx)
+	if err != nil {
+		bw.err = err
+		return err
+	}
+	bw.rowCountDelta += len(items)
 
 	if bw.HasIndexTask() {
 		op := newDMLOperation(opTypeDelete, items, nil)
