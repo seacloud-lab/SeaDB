@@ -115,7 +115,12 @@ func execTxnCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	tx := wrpTx.GetTxn()
 	bases := optimizer.NewBases()
 	bases.KV[uuid] = kvBase
-	meta, data, err := RunQuery(r.Context(), bases, "", user.UserName, &req, false, tx)
+	reservation, appErr := quotaForReadQuery(node).checkAndReserve(rsp, uuid)
+	if appErr != nil {
+		requestStatus = RequestStatusRateLimited
+		return appErr
+	}
+	meta, data, err := reservation.runQuery(r.Context(), bases, user.UserName, &req, tx)
 	if err != nil {
 		switch {
 		case

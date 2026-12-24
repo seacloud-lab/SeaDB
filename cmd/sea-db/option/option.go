@@ -3,6 +3,7 @@ package option
 import (
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"time"
@@ -45,6 +46,13 @@ type Config struct {
 		QueryPerMinuteLimit        int64  `envconfig:"SEADB_QUERY_PER_MINUTE_LIMIT" default:"50000"`
 		RequestTimeout             int    // unit: second
 		RequestTimeoutDuration     string `envconfig:"SEADB_REQUEST_TIMEOUT" default:"30s"`
+
+		// The five-minute per-base read query quota controls admission. Admitted queries
+		// retain the existing request timeout setting and may exceed their reservation or
+		// the window budget. Their full elapsed time is charged on completion, blocking
+		// further reads while the budget is exhausted.
+		EnableQueryRateLimit  bool    `envconfig:"SEADB_ENABLE_QUERY_RATE_LIMIT" default:"false"`
+		QueryRateLimitPercent float64 `envconfig:"SEADB_QUERY_RATE_LIMIT_PERCENT" default:"0.25"`
 	}
 
 	Profile struct {
@@ -153,6 +161,13 @@ func Load() error {
 		return fmt.Errorf("invalid configuration: SEADB_LOG_DIR must be specified")
 	}
 
+	if General.EnableQueryRateLimit {
+		percent := General.QueryRateLimitPercent
+		if math.IsNaN(percent) || percent <= 0 || percent > 1 {
+			return fmt.Errorf("invalid configuration: SEADB_QUERY_RATE_LIMIT_PERCENT must be in (0, 1], got %g", percent)
+		}
+	}
+
 	// validate storage section
 	if Storage.Backend != "fdb" && Storage.Backend != "pebble" {
 		return fmt.Errorf("invalid configuration: SEADB_STORAGE_BACKEND must be fdb or pebble")
@@ -251,7 +266,7 @@ func Load() error {
 		}
 	}
 
-	// valudate cluster section
+	// validate cluster section
 	if config.Cluster.Enable {
 		if config.Cluster.NodeID == 0 {
 			return fmt.Errorf("invalid configuration: SEADB_CLUSTER_NODE_ID must be specified")

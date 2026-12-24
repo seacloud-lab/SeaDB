@@ -29,6 +29,11 @@ var (
 		Help: "Total request duration",
 	}, []string{"request", "method"})
 
+	readQueryLimitedTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "sea_db_read_query_limited_total",
+		Help: "Total read queries rejected by the per-base time quota",
+	})
+
 	indexAddingCount = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "sea_db_index_adding_count",
 		Help: "Number of currently running index adding",
