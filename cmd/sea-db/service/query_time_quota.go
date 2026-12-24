@@ -32,9 +32,10 @@ type queryTimeQuota struct {
 }
 
 type queryReservation struct {
-	quota     *queryTimeQuota
-	baseID    string
-	startTime time.Time
+	quota        *queryTimeQuota
+	baseID       string
+	reservedTime time.Duration
+	startTime    time.Time
 }
 
 func initReadQueryQuota() {
@@ -95,18 +96,19 @@ func (q *queryTimeQuota) reserve(baseID string) (*queryReservation, int) {
 	q.advanceWindow(now)
 	occupied := q.usage[baseID]
 	for reservation := range q.active[baseID] {
-		reserved := q.reserveTime
+		reserved := reservation.reservedTime
 		if !reservation.startTime.IsZero() {
 			reserved = max(reserved, now.Sub(reservation.startTime))
 		}
 		occupied += reserved
 	}
-	if q.budget-occupied < q.reserveTime {
+	available := q.budget - occupied
+	if available <= 0 {
 		remaining := q.windowStart.Add(queryTimeWindow).Sub(now)
 		return nil, int((remaining + time.Second - 1) / time.Second)
 	}
 
-	reservation := &queryReservation{quota: q, baseID: baseID}
+	reservation := &queryReservation{quota: q, baseID: baseID, reservedTime: min(q.reserveTime, available)}
 	if q.active[baseID] == nil {
 		q.active[baseID] = make(map[*queryReservation]struct{})
 	}

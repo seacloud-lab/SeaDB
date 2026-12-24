@@ -116,6 +116,48 @@ func TestQueryTimeQuotaConcurrentAdmission(t *testing.T) {
 	reserveQuery(t, quota, "base").releaseIfNotStarted()
 }
 
+func TestQueryTimeQuotaLowBudgetAdmission(t *testing.T) {
+	const queries = 20
+	const budget = 6 * time.Second
+	quota := newQueryTimeQuota(budget, 30*time.Second, func() time.Time { return time.Unix(0, 0) })
+	first := reserveQuery(t, quota, "base")
+	require.Equal(t, budget, first.reservedTime)
+	first.finish(time.Millisecond)
+
+	admitted := make(chan *queryReservation, queries)
+	var wg sync.WaitGroup
+	for range queries {
+		wg.Go(func() {
+			reservation, retry := quota.reserve("base")
+			if reservation == nil {
+				if retry != 300 {
+					t.Errorf("unexpected retry after %d", retry)
+				}
+				return
+			}
+			reservation.begin()
+			admitted <- reservation
+		})
+	}
+	wg.Wait()
+	close(admitted)
+
+	require.Len(t, admitted, 1)
+	second := <-admitted
+	require.Equal(t, budget-time.Millisecond, second.reservedTime)
+	requireQuotaRetry(t, quota, 300, "base")
+	other := reserveQuery(t, quota, "other")
+	require.Equal(t, budget, other.reservedTime)
+	other.releaseIfNotStarted()
+	second.finish(time.Millisecond)
+
+	third := reserveQuery(t, quota, "base")
+	require.Equal(t, budget-2*time.Millisecond, third.reservedTime)
+	third.finish(time.Millisecond)
+	require.Equal(t, 3*time.Millisecond, quota.usage["base"])
+	require.Empty(t, quota.active)
+}
+
 func TestQueryTimeQuotaReservationSettlement(t *testing.T) {
 	start := time.Unix(0, 0)
 	now := start
@@ -124,17 +166,30 @@ func TestQueryTimeQuotaReservationSettlement(t *testing.T) {
 	running := reserveQuery(t, quota, "a")
 	running.begin()
 	opening := reserveQuery(t, quota, "a")
+	partial := reserveQuery(t, quota, "a")
+	require.Equal(t, 2*time.Second, partial.reservedTime)
 	requireQuotaRetry(t, quota, 300, "a")
 	opening.releaseIfNotStarted()
+	replacement := reserveQuery(t, quota, "a")
+	require.Equal(t, 4*time.Second, replacement.reservedTime)
+	requireQuotaRetry(t, quota, 300, "a")
+	replacement.releaseIfNotStarted()
+	partial.releaseIfNotStarted()
 	require.Len(t, quota.active["a"], 1)
 	require.Empty(t, quota.usage)
 
 	now = start.Add(7 * time.Second)
+	partial = reserveQuery(t, quota, "a")
+	require.Equal(t, 3*time.Second, partial.reservedTime)
 	requireQuotaRetry(t, quota, 293, "a")
+	partial.releaseIfNotStarted()
 	running.finish(now.Sub(running.startTime))
 	require.Equal(t, 7*time.Second, quota.usage["a"])
 	require.Empty(t, quota.active)
+	partial = reserveQuery(t, quota, "a")
+	require.Equal(t, 3*time.Second, partial.reservedTime)
 	requireQuotaRetry(t, quota, 293, "a")
+	partial.releaseIfNotStarted()
 
 	// An actual duration smaller than the reservation releases the unused time.
 	short := reserveQuery(t, quota, "b")
@@ -155,26 +210,37 @@ func TestQueryTimeQuotaActiveAcrossWindow(t *testing.T) {
 	start := time.Unix(0, 0)
 	now := start
 	quota := newQueryTimeQuota(10*time.Second, 4*time.Second, func() time.Time { return now })
-	reserveQuery(t, quota, "a").finish(6 * time.Second)
+	reserveQuery(t, quota, "a").finish(7 * time.Second)
 
 	now = start.Add(queryTimeWindow - 2*time.Second)
 	running := reserveQuery(t, quota, "a")
+	require.Equal(t, 3*time.Second, running.reservedTime)
 	running.begin()
 	requireQuotaRetry(t, quota, 2, "a")
 
 	now = start.Add(queryTimeWindow + time.Second)
 	other := reserveQuery(t, quota, "a")
+	require.Equal(t, 4*time.Second, other.reservedTime)
+	partial := reserveQuery(t, quota, "a")
+	require.Equal(t, 3*time.Second, partial.reservedTime)
 	require.Empty(t, quota.usage)
-	require.Len(t, quota.active["a"], 2)
+	require.Len(t, quota.active["a"], 3)
 	requireQuotaRetry(t, quota, 299, "a")
 	other.releaseIfNotStarted()
+	partial.releaseIfNotStarted()
 
 	now = start.Add(queryTimeWindow + 5*time.Second)
+	partial = reserveQuery(t, quota, "a")
+	require.Equal(t, 3*time.Second, partial.reservedTime)
 	requireQuotaRetry(t, quota, 295, "a")
+	partial.releaseIfNotStarted()
 	running.finish(now.Sub(running.startTime))
 	require.Empty(t, quota.active)
 	require.Equal(t, 7*time.Second, quota.usage["a"])
+	partial = reserveQuery(t, quota, "a")
+	require.Equal(t, 3*time.Second, partial.reservedTime)
 	requireQuotaRetry(t, quota, 295, "a")
+	partial.releaseIfNotStarted()
 
 	now = start.Add(2 * queryTimeWindow)
 	reserveQuery(t, quota, "a").releaseIfNotStarted()
@@ -377,4 +443,18 @@ func TestQueryTimeQuotaBaseQueryLifecycle(t *testing.T) {
 	readQueryQuota = nil
 	rsp, appErr = callQuotaTestQuery(t, baseA, "SELECT score AS quota_value FROM quota_a")
 	requireResult(rsp, appErr, 12)
+
+	now = time.Unix(0, 0)
+	quota = newQueryTimeQuota(6*time.Second, 30*time.Second, func() time.Time {
+		current := now
+		now = now.Add(time.Millisecond)
+		return current
+	})
+	readQueryQuota = quota
+	for range 2 {
+		rsp, appErr = callQuotaTestQuery(t, baseA, "SELECT score AS quota_value FROM quota_a")
+		requireResult(rsp, appErr, 12)
+	}
+	require.Equal(t, 2*time.Millisecond, quota.usage[baseA])
+	require.Empty(t, quota.active)
 }
