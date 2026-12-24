@@ -32,6 +32,7 @@ func Init() error {
 	SlowLog.SetFormatter(utils.NewLogFormatterWithStdout("sea-db-access", utils.AccessLog, option.General.LogToStdout))
 	enableStdLogOut = option.General.LogToStdout
 
+	initReadQueryQuota()
 	server = newServer()
 	go serve()
 
@@ -86,6 +87,7 @@ const RequestStatusSuccess RequestStatus = "success"
 const RequestStatusCanceled RequestStatus = "canceled"
 const RequestStatusFailed RequestStatus = "failed"
 const RequestStatusTimeout RequestStatus = "timeout"
+const RequestStatusRateLimited RequestStatus = "rate-limited"
 
 func (fn appHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var (

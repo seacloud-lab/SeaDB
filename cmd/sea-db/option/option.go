@@ -3,6 +3,7 @@ package option
 import (
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"time"
@@ -45,6 +46,9 @@ type Config struct {
 		QueryPerMinuteLimit        int64  `envconfig:"SEADB_QUERY_PER_MINUTE_LIMIT" default:"50000"`
 		RequestTimeout             int    // unit: second
 		RequestTimeoutDuration     string `envconfig:"SEADB_REQUEST_TIMEOUT" default:"30s"`
+
+		EnableQueryRateLimit  bool    `envconfig:"SEADB_ENABLE_QUERY_RATE_LIMIT" default:"false"`
+		QueryRateLimitPercent float64 `envconfig:"SEADB_QUERY_RATE_LIMIT_PERCENT" default:"0.25"`
 	}
 
 	Profile struct {
@@ -151,6 +155,13 @@ func Load() error {
 	// validate general section
 	if General.LogDir == "" {
 		return fmt.Errorf("invalid configuration: SEADB_LOG_DIR must be specified")
+	}
+
+	if General.EnableQueryRateLimit {
+		percent := General.QueryRateLimitPercent
+		if math.IsNaN(percent) || percent <= 0 || percent > 1 {
+			return fmt.Errorf("invalid configuration: SEADB_QUERY_RATE_LIMIT_PERCENT must be in (0, 1], got %g", percent)
+		}
 	}
 
 	// validate storage section
