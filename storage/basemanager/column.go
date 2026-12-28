@@ -15,6 +15,7 @@ var (
 	ErrColumnNotExist         = fmt.Errorf("column not exist")
 	ErrOptionExist            = fmt.Errorf("option exist")
 	ErrOptionNotExist         = fmt.Errorf("option not exist")
+	ErrOptionMissingID        = fmt.Errorf("option has no id and cannot be deleted asynchronously")
 )
 
 // CreateColumn creates a new column named columnname in table.
@@ -326,8 +327,65 @@ func (table *Table) CreateColumnOption(columnKey, columnName, optionName string,
 	return optionId, nil
 }
 
-func (table *Table) DeleteColumnOption(ctx context.Context, columnKey, columnName string, optionIds, optionNames map[string]struct{}) error {
+// PrepareDeleteColumnOption fixes the deletion targets to a column key and option
+// IDs under the metadata lock. The returned set belongs to the caller.
+// Missing targets are ignored; matching options without IDs are rejected.
+func (table *Table) PrepareDeleteColumnOption(columnKey, columnName string, optionIDs, optionNames map[string]struct{}) (string, map[string]struct{}, error) {
 	meta := table.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
+	currentTable, err := table.Base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		return "", nil, err
+	}
+
+	column, ok := currentTable.getColumnByKeyOrName(columnKey, columnName)
+	if !ok {
+		return "", nil, nil
+	}
+
+	if column.Type != "single-select" && column.Type != "multiple-select" {
+		return "", nil, fmt.Errorf("column is neither single-select nor multiple-select: %w", ErrColumnTypeNotSupported)
+	}
+
+	columnData, ok := column.Data.(map[string]any)
+	if !ok {
+		return column.Key, nil, nil
+	}
+	options, ok := columnData["options"].([]any)
+	if !ok {
+		return column.Key, nil, nil
+	}
+
+	targetOptionIDs := make(map[string]struct{})
+	for _, option := range options {
+		optionData, ok := option.(map[string]any)
+		if !ok {
+			continue
+		}
+
+		optionID, _ := optionData["id"].(string)
+		optionName, _ := optionData["name"].(string)
+		_, matchesID := optionIDs[optionID]
+		_, matchesName := optionNames[optionName]
+		if !matchesID && !matchesName {
+			continue
+		}
+
+		if optionID == "" {
+			return "", nil, ErrOptionMissingID
+		}
+		targetOptionIDs[optionID] = struct{}{}
+	}
+
+	return column.Key, targetOptionIDs, nil
+}
+
+func (table *Table) DeleteColumnOption(ctx context.Context, columnKey string, optionIDs map[string]struct{}) error {
+	meta := table.Base.meta
+	// Hold the metadata lock through row cleanup and metadata saving so concurrent
+	// DDL cannot make the schema used to rewrite rows stale.
 	meta.Lock()
 	defer meta.Unlock()
 
@@ -336,7 +394,7 @@ func (table *Table) DeleteColumnOption(ctx context.Context, columnKey, columnNam
 		return err
 	}
 
-	column, ok := t.getColumnByKeyOrName(columnKey, columnName)
+	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
 		return nil
 	}
@@ -356,10 +414,8 @@ func (table *Table) DeleteColumnOption(ctx context.Context, columnKey, columnNam
 	for _, option := range options {
 		if optMap, ok := option.(map[string]any); ok {
 			id, _ := optMap["id"].(string)
-			name, _ := optMap["name"].(string)
-			_, matchID := optionIds[id]
-			_, matchName := optionNames[name]
-			if matchID || matchName {
+			_, matchID := optionIDs[id]
+			if matchID {
 				found = true
 				if id != "" {
 					deletedOptionIDs[id] = struct{}{}
@@ -375,8 +431,8 @@ func (table *Table) DeleteColumnOption(ctx context.Context, columnKey, columnNam
 	}
 
 	if !t.Base.IsTemplate() && !t.IsBoundTable() {
-		// Template bases and bound tables will not be clean up for now.
-		if err := t.clearColumnOptions(ctx, column, deletedOptionIDs); err != nil {
+		err = t.clearColumnOptions(ctx, column, deletedOptionIDs)
+		if err != nil {
 			return err
 		}
 	}
@@ -388,12 +444,7 @@ func (table *Table) DeleteColumnOption(ctx context.Context, columnKey, columnNam
 		return t.saveColumnDataOverride(column)
 	}
 
-	err = t.SaveMetadata(false)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return t.SaveMetadata(false)
 }
 
 func (table *Table) clearColumnOptions(ctx context.Context, column *sqltypes.Column, optionIDs map[string]struct{}) error {

@@ -312,6 +312,7 @@ func NewHTTPRouter() *mux.Router {
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/columns/copy{stash:\/?}`).Handler(newAppHandler("COPY COLUMN", copyColumnCB))
 	r.Methods("POST").Path(`/api/v1/{dtable-uuid:[^/]+}/column-options{stash:\/?}`).Handler(newAppHandler("CREATE COLUMN OPTION", createColumnOptionCB))
 	r.Methods("DELETE").Path(`/api/v1/{dtable-uuid:[^/]+}/column-options{stash:\/?}`).Handler(newAppHandler("DELETE COLUMN OPTION", deleteColumnOptionCB))
+	r.Methods("GET").Path(`/api/v1/{dtable-uuid:[^/]+}/column-options/task{stash:\/?}`).Handler(newReadOnlyAppHandler("QUERY DELETE COLUMN OPTION TASK", queryDeleteColumnOptionTaskCB))
 	r.Methods("PUT").Path(`/api/v1/{dtable-uuid:[^/]+}/column-options{stash:\/?}`).Handler(newAppHandler("UPDATE COLUMN OPTION", updateColumnOptionCB))
 
 	r.Methods("Get").Path(`/api/v1/requests{stash:\/?}`).Handler(newReadOnlyAppHandler("REQUEST INFO", requestInfoCB))
