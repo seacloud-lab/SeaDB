@@ -1,10 +1,29 @@
 package execute
 
 import (
+	"context"
+	"errors"
 	"testing"
 
+	"github.com/seafileltd/sea-db/engine/optimizer/plan"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 )
+
+func TestHashJoinBuildCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	op := NewHashJoinOp(&plan.HashJoinOp{InnerColumnKeys: []string{"n1", "n2"}}, ctx, nil, nil)
+	op.SetInput(0, sendMultiValues(nil))
+	op.SetInput(1, sendMultiValues([]int{1}))
+
+	it := op.Output()
+	for range it.Range() {
+		t.Fatal("unexpected row")
+	}
+	if !errors.Is(it.Error(), context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", it.Error())
+	}
+}
 
 func TestFifoBuffer1(t *testing.T) {
 	buf := newFifoBuffer(1 << 20)
