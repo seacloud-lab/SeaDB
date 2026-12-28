@@ -11,47 +11,129 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seafileltd/sea-db/storage/basemanager"
+	"github.com/seafileltd/sea-db/cmd/common/worker_pool"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestAutomationWorkerQueueCapacity(t *testing.T) {
-	w := newAutomationWorker(time.Now, nil)
-	t.Cleanup(w.cancel)
-
-	batches := make([]basemanager.AutomationBatch, 20, 24)
-	for i := range batches {
-		batches[i] = basemanager.AutomationBatch{RowPKs: make([]uint64, 200)}
+func TestAutomationWorkerQueueAndShutdown(t *testing.T) {
+	entered := make(chan []byte, 2)
+	canceled := make(chan error, 2)
+	w := newAutomationWorker(time.Now, func(ctx context.Context, payload []byte) error {
+		entered <- payload
+		<-ctx.Done()
+		canceled <- ctx.Err()
+		return ctx.Err()
+	})
+	w.start()
+	t.Cleanup(stopAutomationWorker)
+	AddAutomationTask([]bm.AutomationBatch{{BaseID: "base", RowPKs: make([]uint64, 201)}})
+	select {
+	case payload := <-entered:
+		var event automationNotification
+		require.NoError(t, json.Unmarshal(payload, &event))
+		require.Len(t, event.RowPKs, 200)
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not receive task")
 	}
-	batches = append(batches,
-		basemanager.AutomationBatch{RowPKs: make([]uint64, 94)},
-		basemanager.AutomationBatch{RuleID: "prefix", RowPKs: []uint64{42, 42, 7, 8}},
-		basemanager.AutomationBatch{RuleID: "dropped", RowPKs: []uint64{9}},
-	)
-	w.enqueue(batches)
-	require.Equal(t, 4096, w.queuedRows)
-	first, dropped := w.dequeue()
-	require.Len(t, first.RowPKs, 200)
-	require.Equal(t, 3, dropped)
 
-	// Dequeue releases row slots, not one slot per message.
-	refill := basemanager.AutomationBatch{RuleID: "refill", RowPKs: make([]uint64, 200)}
-	w.enqueue([]basemanager.AutomationBatch{refill})
-	require.Equal(t, 4096, w.queuedRows)
-	for i := 1; i < 21; i++ {
-		batch, dropped := w.dequeue()
-		require.Equal(t, batches[i], batch)
+	// The task queue can fill before the row budget is exhausted.
+	for range 256 {
+		dropped, err := w.enqueue([]bm.AutomationBatch{{BaseID: "base", RowPKs: []uint64{1}}})
+		require.NoError(t, err)
 		require.Zero(t, dropped)
 	}
-	prefix, dropped := w.dequeue()
+	dropped, err := w.enqueue([]bm.AutomationBatch{{BaseID: "base", RowPKs: []uint64{2, 3}}})
+	require.ErrorIs(t, err, worker_pool.ErrQueueOverflow)
+	require.Equal(t, 2, dropped)
+	w.queueMu.Lock()
+	queued := w.queuedRows
+	w.queueMu.Unlock()
+	require.Equal(t, 256, queued)
+
+	stopAutomationWorker()
+	require.ErrorIs(t, <-canceled, context.Canceled)
+	require.Empty(t, entered)
+}
+
+func TestAutomationWorkerQueueCapacity(t *testing.T) {
+	now := time.Unix(1000, 0)
+	published := make(chan []byte, 4)
+	release := make(chan struct{})
+	w := newAutomationWorker(func() time.Time { return now }, func(ctx context.Context, payload []byte) error {
+		published <- payload
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	w.windows["busy"] = automationWindow{started: now, used: automationWindowLimit}
+	w.start()
+	t.Cleanup(stopAutomationWorker)
+	next := func() automationNotification {
+		t.Helper()
+		var event automationNotification
+		select {
+		case payload := <-published:
+			require.NoError(t, json.Unmarshal(payload, &event))
+		case <-time.After(5 * time.Second):
+			t.Fatal("worker did not publish")
+		}
+		return event
+	}
+
+	AddAutomationTask([]bm.AutomationBatch{{BaseID: "first", RowPKs: []uint64{1}}})
+	require.Equal(t, "first", next().BaseID)
+	// The publisher is blocked, but its in-flight row has already freed a slot.
+	dropped, err := w.enqueue([]bm.AutomationBatch{{BaseID: "busy", RowPKs: make([]uint64, 4093)}})
+	require.NoError(t, err)
 	require.Zero(t, dropped)
-	require.Equal(t, "prefix", prefix.RuleID)
-	require.Equal(t, []uint64{42, 42}, prefix.RowPKs)
-	last, dropped := w.dequeue()
-	require.Zero(t, dropped)
-	require.Equal(t, refill, last)
+	dropped, err = w.enqueue([]bm.AutomationBatch{
+		{BaseID: "other", RuleID: "whole", RowPKs: []uint64{5}},
+		{BaseID: "other", RuleID: "prefix", RowPKs: []uint64{42, 42, 7}},
+		{BaseID: "other", RuleID: "dropped", RowPKs: []uint64{8}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, dropped)
+	dropped, err = w.enqueue([]bm.AutomationBatch{{BaseID: "full", RowPKs: []uint64{9}}})
+	require.NoError(t, err)
+	require.Equal(t, 1, dropped)
+
+	close(release)
+	require.Equal(t, automationNotification{BaseID: "other", RuleID: "whole", RowPKs: []string{"5"}}, next())
+	require.Equal(t, automationNotification{BaseID: "other", RuleID: "prefix", RowPKs: []string{"42", "42"}}, next())
+	stopAutomationWorker()
 	require.Zero(t, w.queuedRows)
+	require.Empty(t, published)
+}
+
+func TestAutomationWorkerSplitsEachGroup(t *testing.T) {
+	var published []automationNotification
+	w := newAutomationWorker(time.Now, func(_ context.Context, payload []byte) error {
+		var event automationNotification
+		require.NoError(t, json.Unmarshal(payload, &event))
+		published = append(published, event)
+		return nil
+	})
+	pks := make([]uint64, 201)
+	want := make([]string, 200)
+	for i := range want {
+		pks[i] = uint64(i + 1)
+		want[i] = fmt.Sprint(i + 1)
+	}
+	pks[200] = pks[199]
+	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{
+		{BaseID: "base", RuleID: "a", Event: "update", RowPKs: pks},
+		{BaseID: "base", RuleID: "b", Event: "insert", RowPKs: []uint64{42}},
+	}))
+	require.Equal(t, []automationNotification{
+		{BaseID: "base", RuleID: "a", Event: "update", RowPKs: want},
+		{BaseID: "base", RuleID: "a", Event: "update", RowPKs: []string{"200"}},
+		{BaseID: "base", RuleID: "b", Event: "insert", RowPKs: []string{"42"}},
+	}, published)
 }
 
 func TestAutomationWorkerPerBaseQuota(t *testing.T) {
@@ -64,38 +146,29 @@ func TestAutomationWorkerPerBaseQuota(t *testing.T) {
 		published = append(published, event)
 		return nil
 	})
-	t.Cleanup(w.cancel)
-
-	batch := basemanager.AutomationBatch{BaseID: "base-a", TableID: "0001", RuleID: "rule-a", Event: "update", RowPKs: make([]uint64, 200)}
-	for i := 0; i < 4; i++ {
-		w.publishBatch(batch)
-		require.Len(t, published, i+1)
-		require.Len(t, published[i].RowPKs, 200)
-	}
-	now = started.Add(30 * time.Second)
-	batch.RowPKs = batch.RowPKs[:198]
-	w.publishBatch(batch)
+	batch := bm.AutomationBatch{BaseID: "base-a", TableID: "0001", RuleID: "rule-a", Event: "update", RowPKs: make([]uint64, 998)}
+	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{batch}))
 	require.Len(t, published, 5)
 	require.Len(t, published[4].RowPKs, 198)
 
+	now = started.Add(30 * time.Second)
 	batch.TableID, batch.RuleID, batch.Event = "0002", "rule-b", "insert"
 	batch.RowPKs = []uint64{42, 7, 42}
-	w.publishBatch(batch)
-	require.Len(t, published, 6)
-	require.Equal(t, []string{"42", "7"}, published[5].RowPKs)
-
 	other := batch
 	other.BaseID = "base-b"
-	w.publishBatch(other)
+	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{batch}))
+	require.Len(t, published, 6)
+	require.Equal(t, []string{"42", "7"}, published[5].RowPKs)
+	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{other}))
 	require.Len(t, published, 7)
 	require.Equal(t, "base-b", published[6].BaseID)
 	require.Equal(t, []string{"42", "7", "42"}, published[6].RowPKs)
 
 	now = started.Add(time.Minute - time.Nanosecond)
-	w.publishBatch(batch)
+	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{batch}))
 	require.Len(t, published, 7)
 	now = started.Add(time.Minute)
-	w.publishBatch(batch)
+	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{batch}))
 	require.Len(t, published, 8)
 	require.Equal(t, []string{"42", "7", "42"}, published[7].RowPKs)
 }
@@ -106,11 +179,10 @@ func TestAutomationWorkerPublishesUint64PrimaryKeys(t *testing.T) {
 		published = payload
 		return nil
 	})
-	t.Cleanup(w.cancel)
-	w.publishBatch(basemanager.AutomationBatch{
+	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{{
 		BaseID: "base", TableID: "0001", RuleID: "rule", Event: "insert",
 		RowPKs: []uint64{1<<53 + 1, math.MaxUint64, 0, 1<<53 + 1},
-	})
+	}}))
 	require.JSONEq(t, `{
 		"base_id":"base", "table_id":"0001", "rule_id":"rule", "event":"insert",
 		"row_pks":["9007199254740993","18446744073709551615","0","9007199254740993"]
@@ -118,80 +190,18 @@ func TestAutomationWorkerPublishesUint64PrimaryKeys(t *testing.T) {
 }
 
 func TestAutomationWorkerPublishFailureDoesNotRetryOrRefund(t *testing.T) {
-	var attempted [][]byte
-	marker := make(chan struct{})
-	w := newAutomationWorker(func() time.Time { return time.Unix(1000, 0) }, func(_ context.Context, payload []byte) error {
-		attempted = append(attempted, payload)
-		if len(attempted) == 1 {
-			return errors.New("publish failed")
-		}
-		var event automationNotification
-		if err := json.Unmarshal(payload, &event); err != nil {
-			return err
-		}
-		if event.BaseID == "other-base" {
-			close(marker)
-		}
-		return nil
+	now := time.Unix(1000, 0)
+	attempts := 0
+	w := newAutomationWorker(func() time.Time { return now }, func(_ context.Context, _ []byte) error {
+		attempts++
+		return errors.New("publish failed")
 	})
-	var batches []basemanager.AutomationBatch
-	for _, rule := range []string{"failed", "next-1", "next-2", "next-3", "next-4"} {
-		batches = append(batches, basemanager.AutomationBatch{BaseID: "base", RuleID: rule, RowPKs: make([]uint64, 200)})
-	}
-	batches = append(batches,
-		basemanager.AutomationBatch{BaseID: "base", RuleID: "over-quota", RowPKs: []uint64{1}},
-		basemanager.AutomationBatch{BaseID: "other-base", RuleID: "marker", RowPKs: []uint64{2}},
-	)
-	w.enqueue(batches)
-	go w.run()
-	t.Cleanup(w.shutdown)
-	select {
-	case <-marker:
-	case <-time.After(5 * time.Second):
-		t.Fatal("publisher did not reach the last batch")
-	}
-	w.shutdown()
-
-	var rules []string
-	for _, payload := range attempted {
-		var event automationNotification
-		require.NoError(t, json.Unmarshal(payload, &event))
-		rules = append(rules, event.RuleID)
-	}
-	require.Equal(t, []string{"failed", "next-1", "next-2", "next-3", "next-4", "marker"}, rules)
-}
-
-func TestAutomationWorkerShutdownCancelsPublish(t *testing.T) {
-	entered := make(chan struct{}, 2)
-	canceled := make(chan error, 2)
-	var w *automationWorker
-	w = newAutomationWorker(time.Now, func(ctx context.Context, _ []byte) error {
-		entered <- struct{}{}
-		<-w.ctx.Done()
-		<-ctx.Done()
-		canceled <- ctx.Err()
-		return ctx.Err()
-	})
-	w.enqueue([]basemanager.AutomationBatch{
-		{BaseID: "base", RowPKs: []uint64{1}},
-		{BaseID: "base", RowPKs: []uint64{2}},
-	})
-	go w.run()
-	t.Cleanup(w.shutdown)
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("publisher did not start")
-	}
-	w.shutdown()
-	select {
-	case err := <-canceled:
-		require.ErrorIs(t, err, context.Canceled)
-	default:
-		t.Fatal("publisher was not canceled")
-	}
-	require.Empty(t, entered)
-	require.Empty(t, w.queue)
+	w.windows["base"] = automationWindow{started: now, used: automationWindowLimit - 2}
+	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{
+		{BaseID: "base", RuleID: "failed", RowPKs: []uint64{1, 2}},
+		{BaseID: "base", RuleID: "over-quota", RowPKs: []uint64{3}},
+	}))
+	require.Equal(t, 1, attempts)
 }
 
 func TestPublishAutomationRESP(t *testing.T) {

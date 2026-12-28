@@ -343,11 +343,6 @@ func filterTermPresent(term any) bool {
 }
 
 func numericFilterTerm(columnType string, term any) any {
-	if columnType == COLUMN_INT64 {
-		if number, ok := term.(int64); ok {
-			return number
-		}
-	}
 	number, ok := sqltypes.ToFloat64(term)
 	if !ok {
 		return nil

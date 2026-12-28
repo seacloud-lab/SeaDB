@@ -2,6 +2,7 @@ package pebble
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 
 	"github.com/seafileltd/sea-db/storage/kv/driver"
@@ -21,9 +22,18 @@ func (base *KVBase) Add(key []byte, num int64) error {
 	}
 	defer wtx.Close()
 
-	if err := wtx.AddInt64(key, num); err != nil {
+	val, found, err := wtx.Get(key)
+	if err != nil {
 		return err
+	} else if !found {
+		val = make([]byte, 8)
 	}
+
+	n := int64(binary.LittleEndian.Uint64(val))
+	n += num
+	binary.LittleEndian.PutUint64(val, uint64(n))
+	wtx.Set(key, val)
+
 	return wtx.Commit()
 }
 
@@ -202,12 +212,26 @@ func (seq *Sequence) Next() (uint64, error) {
 	}
 	defer wtx.Close()
 
-	n, err := wtx.NextSequence(seq.key)
+	val, found, err := wtx.Get(seq.key)
+	if err != nil {
+		return 0, err
+	} else if !found {
+		val = make([]byte, 8)
+	}
+
+	if len(val) != 8 {
+		return 0, fmt.Errorf("sequence key %#v has invalid value", string(seq.key))
+	}
+
+	n := int64(binary.LittleEndian.Uint64(val))
+	n++
+	binary.LittleEndian.PutUint64(val, uint64(n))
+	wtx.Set(seq.key, val)
+
+	err = wtx.Commit()
 	if err != nil {
 		return 0, err
 	}
-	if err := wtx.Commit(); err != nil {
-		return 0, err
-	}
-	return n, nil
+
+	return uint64(n), nil
 }

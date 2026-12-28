@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,27 +11,21 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 	_ "time/tzdata"
 
-	"github.com/seafileltd/sea-db/cmd/common"
-	"github.com/seafileltd/sea-db/cmd/sea-db/auth"
-	"github.com/seafileltd/sea-db/cmd/sea-db/metabase"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/execute"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
-	"github.com/seafileltd/sea-db/storage/sqltxn"
 	"github.com/seafileltd/sea-db/utils"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
-	log "github.com/sirupsen/logrus"
-	logtest "github.com/sirupsen/logrus/hooks/test"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,7 +69,7 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 	definition := basemanager.AutomationRuleDefinition{
 		Name:              "Notify on done",
 		Enabled:           true,
-		Events:            []string{automationInsert, automationUpdate},
+		Events:            []string{"insert", "update"},
 		FilterConjunction: "and",
 		Filters: []basemanager.AutomationFilter{{
 			ColumnKey: table.ColumnsByName["phase"].Key, FilterPredicate: "is", FilterTerm: json.RawMessage(`"done"`),
@@ -110,11 +103,6 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 	wantBatch := func(event string, pks ...uint64) []basemanager.AutomationBatch {
 		return []basemanager.AutomationBatch{{BaseID: baseID, TableID: tableID, RuleID: rule.RuleID, Event: event, RowPKs: pks}}
 	}
-	begin := func(t *testing.T) string {
-		t.Helper()
-		return "/api/v1/" + beginAutomationTxn(t, router, basePath) + "/txn"
-	}
-
 	t.Run("rows_first_match_at_201", func(t *testing.T) {
 		rows := make([]sqltypes.Row, 201)
 		for i := range rows {
@@ -122,138 +110,183 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		}
 		rows[200]["phase"] = "done"
 		pks := postRows(t, rows)
-		require.Equal(t, wantBatch(automationInsert, pks[200]), capture.take())
+		require.Equal(t, wantBatch("insert", pks[200]), capture.take())
 
 		var updated UpdateRowsResponse
 		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{
 			TableId: tableID, Updates: []UpdatedRow{{PrimaryKey: pks[0], Row: sqltypes.Row{"phase": "done"}}},
 		}, &updated)
 		require.True(t, updated.Success)
-		require.Equal(t, wantBatch(automationUpdate, pks[0]), capture.take())
+		require.Equal(t, wantBatch("update", pks[0]), capture.take())
 	})
 
-	t.Run("explicit_insert_allocates_keys_and_publishes_on_commit", func(t *testing.T) {
-		lastPK := postRows(t, []sqltypes.Row{{"phase": "pending", "marker": "sequence-baseline"}})[0]
-		require.Empty(t, capture.take())
-		txn := begin(t)
-		automationTestSQL(t, router, txn+"/exec", "INSERT INTO notify_rows (phase, marker) VALUES ('done', 'explicit-one'), ('done', 'explicit-two')")
-		require.Empty(t, capture.take())
-		automationTestRequest(t, router, http.MethodPost, txn+"/commit", nil, nil)
-		require.Equal(t, wantBatch(automationInsert, lastPK+1, lastPK+2), capture.take())
+	t.Run("write_and_rule_snapshot", func(t *testing.T) {
+		pk := postRows(t, []sqltypes.Row{{"phase": "pending"}})[0]
+		require.Zero(t, capture.tasks)
+		ctx, task := prepareAutomationTask(t.Context(), table, nil)
+		require.NotNil(t, task)
+		disabled := rule
+		disabled.Enabled = false
+		automationTestRequest(t, router, http.MethodPut, rulesPath, disabled, nil)
+		t.Cleanup(func() { automationTestRequest(t, router, http.MethodPut, rulesPath, rule, nil) })
 
-		rows := automationTestSQL(t, router, basePath+"/query", "SELECT _pk, phase FROM notify_rows WHERE marker IN ('explicit-one', 'explicit-two') ORDER BY _pk")
-		require.Equal(t, []automationTestQueryRow{{PK: float64(lastPK + 1), Phase: "done"}, {PK: float64(lastPK + 2), Phase: "done"}}, rows)
+		phase, marker := table.ColumnsByName["phase"].Key, table.ColumnsByName["marker"].Key
+		require.NoError(t, table.Update(ctx, []basemanager.UpdatedRow{
+			{PKey: pk, UpdatedValues: sqltypes.Row{phase: "done"}},
+			{PKey: pk, UpdatedValues: sqltypes.Row{marker: "comment"}},
+		}, nil))
+		enqueueAutomationTask(task)
+		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{
+			TableId: tableID, Updates: []UpdatedRow{{PrimaryKey: pk, Row: sqltypes.Row{"phase": "pending"}}},
+		}, nil)
+		require.Equal(t, 1, capture.tasks)
+		require.Equal(t, wantBatch("update", pk, pk), capture.take())
 	})
 
-	t.Run("two_updates_match_each_write_not_final_state", func(t *testing.T) {
-		pk := postRows(t, []sqltypes.Row{{"phase": "pending", "marker": "flip-state"}})[0]
-		require.Empty(t, capture.take())
-		txn := begin(t)
-		automationTestSQL(t, router, txn+"/exec", "UPDATE notify_rows SET phase = 'done' WHERE marker = 'flip-state'")
-		const readRow = "SELECT _pk, phase FROM notify_rows WHERE marker = 'flip-state'"
-		rows := automationTestSQL(t, router, txn+"/exec", readRow)
-		require.Equal(t, []automationTestQueryRow{{PK: float64(pk), Phase: "done"}}, rows)
-		require.Empty(t, capture.take())
-		automationTestSQL(t, router, txn+"/exec", "UPDATE notify_rows SET phase = 'pending' WHERE marker = 'flip-state' AND phase = 'done'")
-		require.Empty(t, capture.take())
-		automationTestRequest(t, router, http.MethodPost, txn+"/commit", nil, nil)
-		require.Equal(t, wantBatch(automationUpdate, pk), capture.take())
+	t.Run("column_keys", func(t *testing.T) {
+		marker := table.ColumnsByName["marker"].Key
+		for _, keys := range [][]string{{"missing"}, {"_pk"}, {marker, marker}} {
+			invalid := rule
+			invalid.ColumnKeys = keys
+			for _, method := range []string{http.MethodPost, http.MethodPut} {
+				w := automationTestResponse(t, router, method, rulesPath, invalid)
+				require.Equal(t, http.StatusBadRequest, w.Code, "%s", w.Body.String())
+				require.Contains(t, w.Body.String(), "column_keys")
+			}
+		}
+		watched := rule
+		watched.ColumnKeys = []string{marker, table.ColumnsByName["event_time"].Key}
+		var saved basemanager.AutomationRule
+		automationTestRequest(t, router, http.MethodPut, rulesPath, watched, &saved)
+		require.Equal(t, watched, saved)
+		automationTestRequest(t, router, http.MethodGet, listPath, nil, &rules)
+		require.Equal(t, []basemanager.AutomationRule{watched}, rules.Rules)
 
-		rows = automationTestSQL(t, router, basePath+"/query", readRow)
-		require.Equal(t, []automationTestQueryRow{{PK: float64(pk), Phase: "pending"}}, rows)
+		pks := postRows(t, []sqltypes.Row{
+			{"phase": "done", "marker": "clear"},
+			{"phase": "pending"},
+			{"phase": "done", "marker": "same"},
+			{"phase": "pending"},
+			{"phase": "done"},
+			{"phase": "done"},
+		})
+		require.Equal(t, wantBatch("insert", pks[0], pks[2], pks[4], pks[5]), capture.take())
+		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{
+			TableId: tableID, Updates: []UpdatedRow{
+				{PrimaryKey: pks[0], Row: sqltypes.Row{"marker": nil}},
+				{PrimaryKey: pks[1], Row: sqltypes.Row{"phase": "done"}},
+				{PrimaryKey: pks[2], Row: sqltypes.Row{"marker": "same"}},
+				{PrimaryKey: pks[3], Row: sqltypes.Row{"marker": "filtered"}},
+				{PrimaryKey: pks[4], Row: sqltypes.Row{"marker": "new"}},
+				{PrimaryKey: pks[5], Row: sqltypes.Row{"event_time": "2021-01-01T00:00:00Z"}},
+			},
+		}, nil)
+		require.Equal(t, 1, capture.tasks)
+		require.Equal(t, wantBatch("update", pks[0], pks[4], pks[5]), capture.take())
+
+		queryPath := basePath + "/query"
+		automationTestSQL(t, router, queryPath, "UPDATE notify_rows SET phase = 'done' WHERE marker = 'filtered'")
+		require.Empty(t, capture.take())
+		automationTestSQL(t, router, queryPath, "UPDATE notify_rows SET marker = 'new' WHERE marker = 'new'")
+		require.Empty(t, capture.take())
+		automationTestSQL(t, router, queryPath, "UPDATE notify_rows SET marker = NULL WHERE marker = 'new'")
+		require.Equal(t, wantBatch("update", pks[4]), capture.take())
+		automationTestSQL(t, router, queryPath, "UPDATE notify_rows SET marker = 'x' WHERE marker = 'missing'")
+		require.Zero(t, capture.tasks)
+		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{
+			TableId: tableID, Updates: []UpdatedRow{{PrimaryKey: 999999, Row: sqltypes.Row{"marker": "missing"}}},
+		}, nil)
+		require.Zero(t, capture.tasks)
 	})
 
-	t.Run("rollback_discards_matching_insert", func(t *testing.T) {
-		txn := begin(t)
-		automationTestSQL(t, router, txn+"/exec", "INSERT INTO notify_rows (phase, marker) VALUES ('done', 'rollback-insert')")
-		require.Empty(t, capture.take())
-		automationTestRequest(t, router, http.MethodPost, txn+"/rollback", nil, nil)
-		require.Empty(t, capture.take())
-		require.Empty(t, automationTestSQL(t, router, basePath+"/query", "SELECT _pk FROM notify_rows WHERE marker = 'rollback-insert'"))
+	t.Run("one_task_per_api_write", func(t *testing.T) {
+		rows := make([]sqltypes.Row, 201)
+		for i := range rows {
+			rows[i] = sqltypes.Row{"phase": "done"}
+		}
+		pks := postRows(t, rows)
+		require.Equal(t, 1, capture.tasks)
+		require.Equal(t, wantBatch("insert", pks...), capture.take())
+		updates := make([]UpdatedRow, len(pks))
+		for i, pk := range pks {
+			updates[i] = UpdatedRow{PrimaryKey: pk, Row: sqltypes.Row{"marker": "api-bulk"}}
+		}
+		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{TableId: tableID, Updates: updates}, nil)
+		require.Equal(t, 1, capture.tasks)
+		require.Equal(t, wantBatch("update", pks...), capture.take())
 	})
 
-	newRowCountTable := func(t *testing.T, name string) *basemanager.Table {
-		t.Helper()
-		id, err := base.CreateTableWithColumns(name, nil, []*sqltypes.Column{{Name: "phase", Type: "text"}})
+	t.Run("one_task_per_statement", func(t *testing.T) {
+		t.Cleanup(func() { capture.take() })
+		queryPath := basePath + "/query"
+		const row = "('done', 'sql-bulk')"
+		automationTestSQL(t, router, queryPath, "INSERT INTO notify_rows (phase, marker) VALUES "+row+strings.Repeat(","+row, 200))
+		rows := automationTestSQL(t, router, queryPath, "SELECT _pk FROM notify_rows WHERE marker = 'sql-bulk' ORDER BY _pk LIMIT 202")
+		require.Len(t, rows, 201)
+		pks := make([]uint64, len(rows))
+		for i, row := range rows {
+			pks[i] = uint64(row.PK)
+		}
+		require.Equal(t, 1, capture.tasks)
+		require.Equal(t, wantBatch("insert", pks...), capture.take())
+		automationTestSQL(t, router, queryPath, "UPDATE notify_rows SET marker = 'changed' WHERE marker = 'sql-bulk'")
+		require.Equal(t, 1, capture.tasks)
+		require.Equal(t, wantBatch("update", pks...), capture.take())
+	})
+
+	t.Run("failure_does_not_enqueue_partial_write", func(t *testing.T) {
+		id, err := base.CreateTableWithColumns("unique_rows", nil, []*sqltypes.Column{{Name: "code", Type: "text"}})
 		require.NoError(t, err)
 		table, err := base.GetTableByID(id, true, nil)
 		require.NoError(t, err)
-		return table
-	}
-	requireCommittedRows := func(t *testing.T, table *basemanager.Table, want ...string) {
-		t.Helper()
-		rows := automationTestSQL(t, router, basePath+"/query", "SELECT phase FROM "+table.Name)
-		require.Len(t, rows, len(want))
-		for i, phase := range want {
-			require.Equal(t, phase, rows[i].Phase)
+		require.NoError(t, table.CreateIndex(t.Context(), true, []string{"code"}))
+		automationTestRequest(t, router, http.MethodPost, rulesPath, basemanager.AutomationRule{
+			TableID: id, AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
+				Name: "Notify on insert", Enabled: true, Events: []string{"insert"},
+				FilterConjunction: "and", Filters: []basemanager.AutomationFilter{},
+			},
+		}, nil)
+		rows := make([]sqltypes.Row, 51)
+		for i := range rows {
+			rows[i] = sqltypes.Row{"code": fmt.Sprint(i)}
 		}
-		count, err := table.RowCount()
-		require.NoError(t, err)
-		require.Equal(t, int64(len(want)), count)
-	}
-
-	t.Run("explicit_insert_delete_commit_keeps_row_count", func(t *testing.T) {
-		table := newRowCountTable(t, "row_count_commit")
-		automationTestSQL(t, router, basePath+"/query", "INSERT INTO row_count_commit (phase) VALUES ('original')")
-		requireCommittedRows(t, table, "original")
-
-		txn := begin(t)
-		automationTestSQL(t, router, txn+"/exec", "INSERT INTO row_count_commit (phase) VALUES ('replacement')")
-		automationTestSQL(t, router, txn+"/exec", "DELETE FROM row_count_commit WHERE phase = 'original'")
-		automationTestRequest(t, router, http.MethodPost, txn+"/commit", nil, nil)
-		requireCommittedRows(t, table, "replacement")
-	})
-
-	t.Run("explicit_delete_rollback_keeps_row_count", func(t *testing.T) {
-		table := newRowCountTable(t, "row_count_rollback")
-		automationTestSQL(t, router, basePath+"/query", "INSERT INTO row_count_rollback (phase) VALUES ('original')")
-		requireCommittedRows(t, table, "original")
-
-		txn := begin(t)
-		automationTestSQL(t, router, txn+"/exec", "DELETE FROM row_count_rollback WHERE phase = 'original'")
-		require.Empty(t, automationTestSQL(t, router, txn+"/exec", "SELECT phase FROM row_count_rollback"))
-		automationTestRequest(t, router, http.MethodPost, txn+"/rollback", nil, nil)
-		requireCommittedRows(t, table, "original")
-	})
-
-	t.Run("explicit_insert_delete_commit_from_empty", func(t *testing.T) {
-		table := newRowCountTable(t, "row_count_empty")
-		requireCommittedRows(t, table)
-
-		txn := begin(t)
-		automationTestSQL(t, router, txn+"/exec", "INSERT INTO row_count_empty (phase) VALUES ('transient')")
-		automationTestSQL(t, router, txn+"/exec", "DELETE FROM row_count_empty WHERE phase = 'transient'")
-		automationTestRequest(t, router, http.MethodPost, txn+"/commit", nil, nil)
-		requireCommittedRows(t, table)
-	})
-
-	t.Run("explicit_delete_removes_pending_chunked_unique_key", func(t *testing.T) {
-		testExplicitDeleteRemovesPendingChunkedUniqueKey(t, base, router, basePath, begin)
+		rows[50]["code"] = "0"
+		w := automationTestResponse(t, router, http.MethodPost, basePath+"/rows", InsertRowsRequest{TableId: id, Rows: rows})
+		require.Equal(t, http.StatusInternalServerError, w.Code, "%s", w.Body.String())
+		var result InsertRowsResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		require.Len(t, result.PrimaryKeys, 50)
+		require.Zero(t, capture.tasks)
 	})
 
 	t.Run("replace_distinguishes_null_from_omitted_values", func(t *testing.T) {
 		const tableName = "replace_null_values"
 		id, err := base.CreateTableWithColumns(tableName, nil, []*sqltypes.Column{
-			{Name: "lookup_key", Type: "text"}, {Name: "phase", Type: "text"},
+			{Name: "lookup_key", Type: "text"}, {Name: "phase", Type: "text"}, {Name: "marker", Type: "text"},
 		})
 		require.NoError(t, err)
 		table, err := base.GetTableByID(id, true, nil)
 		require.NoError(t, err)
 		require.NoError(t, table.CreateIndex(t.Context(), true, []string{"lookup_key"}))
+		require.NoError(t, table.CreateIndex(t.Context(), false, []string{"marker"}))
 
+		retained := strings.Repeat("retained", 256)
+		term, err := json.Marshal(retained)
+		require.NoError(t, err)
 		var rule basemanager.AutomationRule
 		automationTestRequest(t, router, http.MethodPost, rulesPath, basemanager.AutomationRule{
 			TableID: id,
 			AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-				Name: "Notify on retained phase", Enabled: true, Events: []string{automationUpdate},
+				Name: "Notify on retained phase", Enabled: true, Events: []string{"update"},
 				FilterConjunction: "and",
 				Filters: []basemanager.AutomationFilter{{
-					ColumnKey: table.ColumnsByName["phase"].Key, FilterPredicate: "is", FilterTerm: json.RawMessage(`"retained"`),
+					ColumnKey: table.ColumnsByName["phase"].Key, FilterPredicate: "is", FilterTerm: term,
 				}},
 			},
 		}, &rule)
 		require.NotEmpty(t, rule.RuleID)
 
+		var replacedPKs []uint64
 		for _, tc := range []struct {
 			name   string
 			sql    string
@@ -263,14 +296,14 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		}{
 			{name: "sql_literal_null", sql: "REPLACE INTO replace_null_values (lookup_key, phase) VALUES (?, NULL)"},
 			{name: "sql_bound_null", sql: "REPLACE INTO replace_null_values (lookup_key, phase) VALUES (?, ?)", params: []any{nil}},
-			{name: "sql_omitted", sql: "REPLACE INTO replace_null_values (lookup_key) VALUES (?)", phase: "retained"},
+			{name: "sql_omitted", sql: "REPLACE INTO replace_null_values (lookup_key) VALUES (?)", phase: retained},
 			{name: "rows_null", row: sqltypes.Row{"phase": nil}},
-			{name: "rows_omitted", row: sqltypes.Row{}, phase: "retained"},
+			{name: "rows_omitted", row: sqltypes.Row{}, phase: retained},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				var seeded InsertRowsResponse
 				automationTestRequest(t, router, http.MethodPost, basePath+"/rows", InsertRowsRequest{
-					TableId: id, Rows: []sqltypes.Row{{"lookup_key": tc.name, "phase": "retained"}},
+					TableId: id, Rows: []sqltypes.Row{{"lookup_key": tc.name, "phase": retained, "marker": tc.name}},
 				}, &seeded)
 				require.Len(t, seeded.PrimaryKeys, 1)
 				require.Empty(t, capture.take())
@@ -298,162 +331,87 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 				require.True(t, ok)
 				require.Positive(t, pk)
 				require.NotEqual(t, seeded.PrimaryKeys[0], uint64(pk))
+				replacedPKs = append(replacedPKs, uint64(pk))
 				require.Equal(t, sqltypes.Row{"_pk": pk, "phase": tc.phase}, row)
 				if tc.phase == nil {
 					require.Empty(t, capture.take())
 				} else {
 					require.Equal(t, []basemanager.AutomationBatch{{
-						BaseID: baseID, TableID: id, RuleID: rule.RuleID, Event: automationUpdate, RowPKs: []uint64{uint64(pk)},
+						BaseID: baseID, TableID: id, RuleID: rule.RuleID, Event: "update", RowPKs: []uint64{uint64(pk)},
 					}}, capture.take())
 				}
 			})
 		}
-	})
+		t.Run("empty_update_and_replace", func(t *testing.T) {
+			watched := rule
+			watched.RuleID = ""
+			watched.ColumnKeys = []string{table.ColumnsByName["phase"].Key}
+			automationTestRequest(t, router, http.MethodPost, rulesPath, watched, nil)
 
-	t.Run("online_index_excludes_explicit_transaction", func(t *testing.T) {
-		for _, end := range []string{"commit", "rollback", "failed_commit"} {
-			t.Run(end, func(t *testing.T) {
-				name := "index_after_" + end
-				id, err := base.CreateTableWithColumns(name, nil, []*sqltypes.Column{
-					{Name: "phase", Type: "text"}, {Name: "first_key", Type: "text"},
-				})
-				require.NoError(t, err)
-				table, err := base.GetTableByID(id, true, nil)
-				require.NoError(t, err)
-				require.NoError(t, table.CreateIndex(t.Context(), true, []string{"first_key"}))
+			// An empty replacement matches the existing NULL unique key.
+			var seeded, replaced InsertRowsResponse
+			automationTestRequest(t, router, http.MethodPost, basePath+"/rows", InsertRowsRequest{
+				TableId: id, Rows: []sqltypes.Row{{"phase": retained}},
+			}, &seeded)
+			require.Len(t, seeded.PrimaryKeys, 1)
+			require.Zero(t, capture.tasks)
 
-				txn := begin(t)
-				insert := "INSERT INTO " + name + " (phase, first_key) VALUES ('staged', 'a')"
-				if end == "failed_commit" {
-					w := automationTestResponse(t, router, http.MethodPost, txn+"/exec", QueryRequest{Sql: insert + ", ('duplicate', 'a')"})
-					require.Equal(t, http.StatusInternalServerError, w.Code, "%s", w.Body.String())
-				} else {
-					automationTestSQL(t, router, txn+"/exec", insert)
-				}
-				indexPath := basePath + "/index"
-				indexReq := AddIndexRequest{TableID: id, Columns: []string{"phase"}, Sync: true}
-				w := automationTestResponse(t, router, http.MethodPost, indexPath, indexReq)
-				require.Equal(t, http.StatusConflict, w.Code, "%s", w.Body.String())
-				require.JSONEq(t, fmt.Sprintf(`{"error_message":%q}`, basemanager.ErrExplicitTxnInProgress.Error()), w.Body.String())
-				if end == "failed_commit" {
-					w := automationTestResponse(t, router, http.MethodPost, txn+"/commit", nil)
-					require.Equal(t, http.StatusInternalServerError, w.Code, "%s", w.Body.String())
-				} else {
-					automationTestRequest(t, router, http.MethodPost, txn+"/"+end, nil, nil)
-				}
-
-				var indexResp AddIndexResponse
-				automationTestRequest(t, router, http.MethodPost, indexPath, indexReq, &indexResp)
-				require.True(t, indexResp.Success)
-				table, err = base.GetTableByID(id, true, nil)
-				require.NoError(t, err)
-				phaseKey := table.ColumnsByName["phase"].Key
-				indexes := table.GetIndexes(basemanager.IndexMatchExact, phaseKey)
-				require.Len(t, indexes, 1)
-				rtx, err := base.NewReadTx()
-				require.NoError(t, err)
-				defer rtx.Close()
-				items := indexes[0].Scan(nil, false, rtx)
-				var phases []any
-				for item := range items.Range() {
-					phases = append(phases, item.Value[phaseKey])
-				}
-				require.NoError(t, items.Error())
-				if end == "commit" {
-					require.Equal(t, []any{"staged"}, phases)
-				} else {
-					require.Empty(t, phases)
-				}
-			})
-		}
-	})
-
-	t.Run("failed_statement_rejects_commit", func(t *testing.T) {
-		id, err := base.CreateTableWithColumns("statement_rollback", nil, []*sqltypes.Column{
-			{Name: "phase", Type: "text"},
-			{Name: "first_key", Type: "text"},
-			{Name: "second_key", Type: "text"},
-		})
-		require.NoError(t, err)
-		table, err := base.GetTableByID(id, true, nil)
-		require.NoError(t, err)
-		for _, column := range []string{"first_key", "second_key"} {
-			require.NoError(t, table.CreateIndex(t.Context(), true, []string{column}))
-			table, err = base.GetTableByID(id, true, nil)
-			require.NoError(t, err)
-		}
-		automationTestSQL(t, router, basePath+"/query", "INSERT INTO statement_rollback (phase, first_key, second_key) VALUES ('first', 'a', 'x'), ('second', 'b', 'y')")
-		rule := installAutomationInsertRule(t, router, basePath, id)
-		require.Empty(t, capture.take())
-
-		assertUnchanged := func(t *testing.T) {
-			t.Helper()
-			var response struct {
-				Success bool           `json:"success"`
-				Results []sqltypes.Row `json:"results"`
+			checkUpdate := func(pk uint64) {
+				t.Helper()
+				require.Equal(t, 1, capture.tasks)
+				require.Equal(t, []basemanager.AutomationBatch{{
+					BaseID: baseID, TableID: id, RuleID: rule.RuleID, Event: "update", RowPKs: []uint64{pk},
+				}}, capture.take())
 			}
-			automationTestRequest(t, router, http.MethodPost, basePath+"/query", map[string]any{
-				"sql": "SELECT phase, first_key, second_key FROM statement_rollback ORDER BY phase", "convert_keys": true,
-			}, &response)
-			require.True(t, response.Success)
-			require.Equal(t, []sqltypes.Row{
-				{"phase": "first", "first_key": "a", "second_key": "x"},
-				{"phase": "second", "first_key": "b", "second_key": "y"},
-			}, response.Results)
-			count, err := table.RowCount()
-			require.NoError(t, err)
-			require.EqualValues(t, 2, count)
-			require.Empty(t, capture.take())
-		}
-		assertUnchanged(t)
+			automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{
+				TableId: id, Updates: []UpdatedRow{{PrimaryKey: seeded.PrimaryKeys[0], Row: sqltypes.Row{}}},
+			}, nil)
+			checkUpdate(seeded.PrimaryKeys[0])
 
-		logs := logtest.NewGlobal()
-		for _, tc := range []struct{ name, sql string }{
-			{"replace_conflicting_unique_targets", "REPLACE INTO statement_rollback (phase, first_key, second_key) VALUES ('staged', 'c', 'z'), ('conflict', 'a', 'y')"},
-			{"insert_duplicate", "INSERT INTO statement_rollback (phase, first_key, second_key) VALUES ('staged', 'c', 'z'), ('duplicate', 'a', 'w')"},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				txn := begin(t)
-				logs.Reset()
-				w := automationTestResponse(t, router, http.MethodPost, txn+"/exec", map[string]any{"sql": tc.sql})
-				require.Equal(t, http.StatusInternalServerError, w.Code, "%s", w.Body.String())
-				require.True(t, slices.ContainsFunc(logs.AllEntries(), func(entry *log.Entry) bool {
-					return strings.Contains(entry.Message, basemanager.ErrIndexEntryDuplicated.Error())
-				}), "expected unique index conflict")
-				w = automationTestResponse(t, router, http.MethodPost, txn+"/commit", nil)
-				require.Equal(t, http.StatusInternalServerError, w.Code, "%s", w.Body.String())
-				assertUnchanged(t)
-			})
-		}
-
-		t.Run("canceled_after_staging", func(t *testing.T) {
-			id := beginAutomationTxn(t, router, basePath)
-			txn, err := sqltxn.LookupTxn(id)
-			require.NoError(t, err)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			ctx = basemanager.WithAutomationRowObserver(ctx, &basemanager.AutomationRowObserver{
-				RefColumns: func(string) []string { return nil },
-				Match: func(string, sqltypes.SQLRow) []string {
-					cancel()
-					return []string{rule.RuleID}
-				},
-				OnCommit: capture.publish,
-			})
-			err = txn.WithTxn(func(_ *basemanager.Base, tx kv.Txn) error {
-				_, err := table.Insert(ctx, []sqltypes.Row{{
-					table.ColumnsByName["phase"].Key:      "canceled",
-					table.ColumnsByName["first_key"].Key:  "c",
-					table.ColumnsByName["second_key"].Key: "z",
-				}}, tx.(kv.WTX))
-				return err
-			})
-			require.ErrorIs(t, err, context.Canceled)
-			w := automationTestResponse(t, router, http.MethodPost, "/api/v1/"+id+"/txn/commit", nil)
-			require.Equal(t, http.StatusBadRequest, w.Code, "%s", w.Body.String())
-			require.JSONEq(t, `{"error_message":"request canceled"}`, w.Body.String())
-			assertUnchanged(t)
+			automationTestRequest(t, router, http.MethodPost, basePath+"/rows", InsertRowsRequest{
+				TableId: id, Replace: true, Rows: []sqltypes.Row{{}},
+			}, &replaced)
+			require.Len(t, replaced.PrimaryKeys, 1)
+			require.NotEqual(t, seeded.PrimaryKeys[0], replaced.PrimaryKeys[0])
+			replacedPKs = append(replacedPKs, replaced.PrimaryKeys[0])
+			checkUpdate(replaced.PrimaryKeys[0])
 		})
+		table, err = base.GetTableByID(id, true, nil)
+		require.NoError(t, err)
+		indexes := table.GetIndexes(basemanager.IndexMatchExact, table.ColumnsByName["marker"].Key)
+		require.Len(t, indexes, 1)
+		rtx, err := base.NewReadTx()
+		require.NoError(t, err)
+		defer rtx.Close()
+		items := indexes[0].Scan(nil, false, rtx)
+		var indexedPKs []uint64
+		for item := range items.Range() {
+			indexedPKs = append(indexedPKs, item.Key)
+		}
+		require.NoError(t, items.Error())
+		require.ElementsMatch(t, replacedPKs, indexedPKs)
+	})
+
+	t.Run("repeated_updates_match_each_written_chunk", func(t *testing.T) {
+		watched := rule
+		watched.Events = []string{"update"}
+		watched.ColumnKeys = []string{table.ColumnsByName["marker"].Key}
+		watched.Filters = []basemanager.AutomationFilter{{
+			ColumnKey: table.ColumnsByName["phase"].Key, FilterPredicate: "contains", FilterTerm: json.RawMessage(`"B"`),
+		}}
+		automationTestRequest(t, router, http.MethodPut, rulesPath, watched, nil)
+		pk := postRows(t, []sqltypes.Row{{"phase": strings.Repeat("A", 2000)}})[0]
+		require.Zero(t, capture.tasks)
+		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{
+			TableId: tableID, Updates: []UpdatedRow{
+				{PrimaryKey: pk, Row: sqltypes.Row{"phase": strings.Repeat("B", 2000)}},
+				{PrimaryKey: pk, Row: sqltypes.Row{"marker": "first"}},
+				{PrimaryKey: pk, Row: sqltypes.Row{"marker": "second"}},
+				{PrimaryKey: pk, Row: sqltypes.Row{"phase": "pending", "marker": "third"}},
+			},
+		}, nil)
+		require.Equal(t, 1, capture.tasks)
+		require.Equal(t, wantBatch("update", pk, pk), capture.take())
 	})
 
 	var deleted struct {
@@ -464,6 +422,33 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 	automationTestRequest(t, router, http.MethodGet, listPath, nil, &rules)
 	require.NotNil(t, rules.Rules)
 	require.Empty(t, rules.Rules)
+
+	t.Run("disable_rule_after_watched_column_deleted", func(t *testing.T) {
+		id, err := base.CreateTableWithColumns("watched_rows", nil, []*sqltypes.Column{{Name: "note", Type: "text"}})
+		require.NoError(t, err)
+		table, err := base.GetTableByID(id, true, nil)
+		require.NoError(t, err)
+		key := table.ColumnsByName["note"].Key
+		var rule basemanager.AutomationRule
+		automationTestRequest(t, router, http.MethodPost, rulesPath, basemanager.AutomationRule{
+			TableID: id, AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
+				Name: "Watch note", Enabled: true, Events: []string{"update"}, ColumnKeys: []string{key},
+				FilterConjunction: "and", Filters: []basemanager.AutomationFilter{},
+			},
+		}, &rule)
+		require.Equal(t, []string{key}, rule.ColumnKeys)
+		require.NoError(t, table.DeleteColumn(key, ""))
+		fresh, err := base.GetTableByID(id, true, nil)
+		require.NoError(t, err)
+		_, task := prepareAutomationTask(t.Context(), fresh, nil)
+		require.Nil(t, task)
+		rule.Enabled = false
+		automationTestRequest(t, router, http.MethodPut, rulesPath, rule, nil)
+		rule.ColumnKeys = []string{"missing"}
+		w := automationTestResponse(t, router, http.MethodPut, rulesPath, rule)
+		require.Equal(t, http.StatusBadRequest, w.Code, "%s", w.Body.String())
+		require.Contains(t, w.Body.String(), "column_keys")
+	})
 
 	t.Run("disable_rule_after_filter_column_deleted", func(t *testing.T) {
 		tableID, err := base.CreateTableWithColumns("disable_rule", nil, []*sqltypes.Column{{Name: "note", Type: "text"}})
@@ -524,13 +509,14 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		request := basemanager.AutomationRule{TableID: tableID, AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
 			Name:              "Notify on local date",
 			Enabled:           true,
-			Events:            []string{automationInsert, automationUpdate},
+			Events:            []string{"insert", "update"},
 			FilterConjunction: "and",
 			Filters: []basemanager.AutomationFilter{{
 				ColumnKey: table.ColumnsByName["event_time"].Key, FilterPredicate: "is", FilterTermModifier: "exact_date",
 				FilterTerm: json.RawMessage(`"2018-11-03"`),
 			}},
 		}}
+		rule = basemanager.AutomationRule{}
 		automationTestRequest(t, router, http.MethodPost, rulesPath, request, &rule)
 		require.NotEmpty(t, rule.RuleID)
 		request.RuleID = rule.RuleID
@@ -547,7 +533,7 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 			{"event_time": "2018-11-05T02:00:00Z"},
 			{"event_time": nil},
 		})
-		require.Equal(t, wantBatch(automationInsert, pks[1], pks[2]), capture.take())
+		require.Equal(t, wantBatch("insert", pks[1], pks[2]), capture.take())
 
 		request.Filters[0].FilterTerm = json.RawMessage(`"2018-11-04"`)
 		automationTestRequest(t, router, http.MethodPut, rulesPath, request, &rule)
@@ -569,7 +555,54 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		var updated UpdateRowsResponse
 		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{TableId: tableID, Updates: updates}, &updated)
 		require.True(t, updated.Success)
-		require.Equal(t, wantBatch(automationUpdate, pks[3], pks[4]), capture.take())
+		require.Equal(t, wantBatch("update", pks[3], pks[4]), capture.take())
+	})
+
+	t.Run("unix_epoch_matches_readable_datetime", func(t *testing.T) {
+		key := table.ColumnsByName["event_time"].Key
+		addRule := func(filter basemanager.AutomationFilter) string {
+			t.Helper()
+			var saved basemanager.AutomationRule
+			automationTestRequest(t, router, http.MethodPost, rulesPath, basemanager.AutomationRule{
+				TableID: tableID, AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
+					Name: filter.FilterPredicate, Enabled: true, Events: []string{"insert", "update"}, ColumnKeys: []string{key},
+					FilterConjunction: "and", Filters: []basemanager.AutomationFilter{filter},
+				},
+			}, &saved)
+			return saved.RuleID
+		}
+		day, err := json.Marshal(time.Unix(0, 0).Local().Format(time.DateOnly))
+		require.NoError(t, err)
+		exact := addRule(basemanager.AutomationFilter{ColumnKey: key, FilterPredicate: "is", FilterTermModifier: "exact_date", FilterTerm: day})
+		empty := addRule(basemanager.AutomationFilter{ColumnKey: key, FilterPredicate: "is_empty"})
+		pks := postRows(t, []sqltypes.Row{
+			{"marker": "epoch", "event_time": "1970-01-01T00:00:00Z"},
+			{"marker": "epoch", "event_time": "1970-01-01T00:00:00.001Z"},
+			{"marker": "epoch", "event_time": "1970-01-01T00:00:01Z"},
+			{"marker": "epoch", "event_time": nil},
+		})
+		readTimes := func() []any {
+			t.Helper()
+			rows, err := table.ReadRows(pks, table.NewKVRowMeta(nil, nil), nil)
+			require.NoError(t, err)
+			var values []any
+			for _, row := range rows {
+				require.NotNil(t, row)
+				values = append(values, row.Get(key))
+			}
+			return values
+		}
+		assert.Equal(t, []any{nil, time.UnixMilli(1), time.Unix(1, 0), nil}, readTimes())
+		assert.ElementsMatch(t, []basemanager.AutomationBatch{
+			{BaseID: baseID, TableID: tableID, RuleID: exact, Event: "insert", RowPKs: pks[1:3]},
+			{BaseID: baseID, TableID: tableID, RuleID: empty, Event: "insert", RowPKs: []uint64{pks[0], pks[3]}},
+		}, capture.take())
+
+		automationTestSQL(t, router, basePath+"/query", "UPDATE notify_rows SET event_time = '1970-01-01T00:00:00Z' WHERE marker = 'epoch'")
+		assert.Equal(t, []any{nil, nil, nil, nil}, readTimes())
+		assert.Equal(t, []basemanager.AutomationBatch{
+			{BaseID: baseID, TableID: tableID, RuleID: empty, Event: "update", RowPKs: pks[1:3]},
+		}, capture.take())
 	})
 
 	t.Run("automation_rule_schema_snapshot", func(t *testing.T) {
@@ -601,7 +634,7 @@ func TestAutomationNotificationFDBIntegration(t *testing.T) {
 	option.Storage.Backend = "fdb"
 	option.Storage.FDBClusterFile = clusterFile
 	option.Storage.KeyPrefix = "automation-test-" + uuid.NewString() + "/"
-	capture := initAutomationIntegration(t)
+	initAutomationIntegration(t)
 
 	baseID := uuid.NewString()
 	t.Cleanup(func() { require.NoError(t, kv.Drop(baseID)) })
@@ -610,313 +643,13 @@ func TestAutomationNotificationFDBIntegration(t *testing.T) {
 	t.Cleanup(base.Close)
 	router := NewHTTPRouter()
 	basePath := "/api/v1/" + baseID
-	begin := func(t *testing.T) string {
-		t.Helper()
-		return "/api/v1/" + beginAutomationTxn(t, router, basePath) + "/txn"
-	}
-	newTable := func(t *testing.T, name string, columns []*sqltypes.Column) *basemanager.Table {
-		t.Helper()
-		id, err := base.CreateTableWithColumns(name, nil, columns)
-		require.NoError(t, err)
-		table, err := base.GetTableByID(id, true, nil)
-		require.NoError(t, err)
-		return table
-	}
-	assertCommitted := func(t *testing.T, table *basemanager.Table, want ...automationTestQueryRow) {
-		t.Helper()
-		rows := automationTestSQL(t, router, basePath+"/query", "SELECT _pk, phase FROM "+table.Name+" ORDER BY _pk")
-		require.ElementsMatch(t, want, rows)
-		count, err := table.RowCount()
-		require.NoError(t, err)
-		require.Equal(t, int64(len(want)), count)
-	}
-
-	t.Run("explicit_commit_and_rollback_keep_row_count", func(t *testing.T) {
-		table := newTable(t, "fdb_row_count", []*sqltypes.Column{{Name: "phase", Type: "text"}})
-		rule := installAutomationInsertRule(t, router, basePath, table.Id)
-		const selectRows = "SELECT _pk, phase FROM fdb_row_count ORDER BY _pk"
-		assertCommitted(t, table)
-
-		txn := begin(t)
-		automationTestSQL(t, router, txn+"/exec", "INSERT INTO fdb_row_count (phase) VALUES ('original')")
-		rows := automationTestSQL(t, router, txn+"/exec", selectRows)
-		require.Len(t, rows, 1)
-		original := rows[0]
-		require.Equal(t, "original", original.Phase)
-		require.Positive(t, original.PK)
-		assertCommitted(t, table)
-		require.Empty(t, capture.take())
-		automationTestRequest(t, router, http.MethodPost, txn+"/commit", nil, nil)
-		assertCommitted(t, table, original)
-		require.Equal(t, []basemanager.AutomationBatch{{
-			BaseID: baseID, TableID: table.Id, RuleID: rule.RuleID, Event: automationInsert, RowPKs: []uint64{uint64(original.PK)},
-		}}, capture.take())
-
-		txn = begin(t)
-		automationTestSQL(t, router, txn+"/exec", "INSERT INTO fdb_row_count (phase) VALUES ('discarded')")
-		rows = automationTestSQL(t, router, txn+"/exec", selectRows)
-		require.Len(t, rows, 2)
-		require.Equal(t, "discarded", rows[1].Phase)
-		assertCommitted(t, table, original)
-		require.Empty(t, capture.take())
-		automationTestRequest(t, router, http.MethodPost, txn+"/rollback", nil, nil)
-		assertCommitted(t, table, original)
-		require.Empty(t, capture.take())
-
-		txn = begin(t)
-		automationTestSQL(t, router, txn+"/exec", "DELETE FROM fdb_row_count WHERE phase = 'original'")
-		require.Empty(t, automationTestSQL(t, router, txn+"/exec", selectRows))
-		assertCommitted(t, table, original)
-		require.Empty(t, capture.take())
-		automationTestRequest(t, router, http.MethodPost, txn+"/rollback", nil, nil)
-		assertCommitted(t, table, original)
-		require.Empty(t, capture.take())
-	})
-
-	t.Run("explicit_delete_removes_pending_chunked_unique_key", func(t *testing.T) {
-		testExplicitDeleteRemovesPendingChunkedUniqueKey(t, base, router, basePath, begin)
-	})
-
-	t.Run("implicit_insert_reports_committed_segment_on_failure", func(t *testing.T) {
-		columns := []*sqltypes.Column{{Name: "phase", Type: "text"}, {Name: "lookup_key", Type: "text"}}
-		first := sqltypes.Row{"phase": "committed", "lookup_key": "new"}
-		second := sqltypes.Row{"phase": "conflict", "lookup_key": "existing"}
-		// The second row must rotate the write transaction before checking its unique key.
-		payload := strings.Repeat("x", 98_000)
-		for i := range 48 {
-			name := fmt.Sprintf("payload_%d", i)
-			columns = append(columns, &sqltypes.Column{Name: name, Type: "text"})
-			first[name], second[name] = payload, payload
-		}
-		table := newTable(t, "fdb_insert_segment", columns)
-		require.NoError(t, table.CreateIndex(t.Context(), true, []string{"lookup_key"}))
-		automationTestSQL(t, router, basePath+"/query", "INSERT INTO fdb_insert_segment (phase, lookup_key) VALUES ('seed', 'existing')")
-		seeded := automationTestSQL(t, router, basePath+"/query", "SELECT _pk, phase FROM fdb_insert_segment")
-		require.Len(t, seeded, 1)
-		rule := installAutomationInsertRule(t, router, basePath, table.Id)
-		require.Empty(t, capture.take())
-
-		logs := logtest.NewGlobal()
-		w := automationTestResponse(t, router, http.MethodPost, basePath+"/rows", InsertRowsRequest{
-			TableId: table.Id, Rows: []sqltypes.Row{first, second},
-		})
-		require.Equal(t, http.StatusInternalServerError, w.Code, "%s", w.Body.String())
-		require.True(t, slices.ContainsFunc(logs.AllEntries(), func(entry *log.Entry) bool {
-			return strings.Contains(entry.Message, basemanager.ErrIndexEntryDuplicated.Error())
-		}), "expected unique index conflict after rotation")
-		var response InsertRowsResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-		require.NotEmpty(t, response.ErrorMessage)
-		require.Equal(t, 1, response.RowCount)
-		require.Len(t, response.PrimaryKeys, 1)
-		pk := response.PrimaryKeys[0]
-		assertCommitted(t, table, seeded[0], automationTestQueryRow{PK: float64(pk), Phase: "committed"})
-		require.Equal(t, []basemanager.AutomationBatch{{
-			BaseID: baseID, TableID: table.Id, RuleID: rule.RuleID, Event: automationInsert, RowPKs: []uint64{pk},
-		}}, capture.take())
-	})
-
-	t.Run("implicit_replace_reports_committed_segment_on_failure", func(t *testing.T) {
-		columns := []*sqltypes.Column{
-			{Name: "phase", Type: "text"}, {Name: "first_key", Type: "text"}, {Name: "second_key", Type: "text"},
-		}
-		first := sqltypes.Row{"phase": "inserted", "first_key": "c", "second_key": "z"}
-		second := sqltypes.Row{"phase": "conflict", "first_key": "a", "second_key": "y"}
-		// Each replacement fits by itself; together they exceed the FDB segment budget.
-		payload := strings.Repeat("x", 98_000)
-		for i := range 48 {
-			name := fmt.Sprintf("payload_%d", i)
-			columns = append(columns, &sqltypes.Column{Name: name, Type: "text"})
-			first[name], second[name] = payload, payload
-		}
-		table := newTable(t, "fdb_replace_segment", columns)
-		for _, column := range []string{"first_key", "second_key"} {
-			require.NoError(t, table.CreateIndex(t.Context(), true, []string{column}))
-		}
-		automationTestSQL(t, router, basePath+"/query", "INSERT INTO fdb_replace_segment (phase, first_key, second_key) VALUES ('first', 'a', 'x'), ('second', 'b', 'y')")
-		seeded := automationTestSQL(t, router, basePath+"/query", "SELECT _pk, phase FROM fdb_replace_segment ORDER BY _pk")
-		require.Len(t, seeded, 2)
-		rule := installAutomationInsertRule(t, router, basePath, table.Id)
-		require.Empty(t, capture.take())
-
-		logs := logtest.NewGlobal()
-		w := automationTestResponse(t, router, http.MethodPost, basePath+"/rows", InsertRowsRequest{
-			TableId: table.Id, Replace: true, Rows: []sqltypes.Row{first, second},
-		})
-		require.Equal(t, http.StatusInternalServerError, w.Code, "%s", w.Body.String())
-		require.True(t, slices.ContainsFunc(logs.AllEntries(), func(entry *log.Entry) bool {
-			return strings.Contains(entry.Message, basemanager.ErrIndexEntryDuplicated.Error())
-		}), "expected unique index conflict after rotation")
-		var response InsertRowsResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-		require.Equal(t, 1, response.RowCount)
-		require.Len(t, response.PrimaryKeys, 1)
-		pk := response.PrimaryKeys[0]
-		assertCommitted(t, table, seeded[0], seeded[1], automationTestQueryRow{PK: float64(pk), Phase: "inserted"})
-		require.Equal(t, []basemanager.AutomationBatch{{
-			BaseID: baseID, TableID: table.Id, RuleID: rule.RuleID, Event: automationInsert, RowPKs: []uint64{pk},
-		}}, capture.take())
-	})
-
-	t.Run("explicit_write_budget_does_not_commit_a_segment", func(t *testing.T) {
-		// Each row fits the budget on its own; the two rows together exceed it.
-		const payloadColumns = 48
-		columns := []*sqltypes.Column{{Name: "phase", Type: "text"}}
-		names := []string{"phase"}
-		parameters := make([]any, payloadColumns+1)
-		payload := strings.Repeat("x", 98_000)
-		for i := range payloadColumns {
-			name := fmt.Sprintf("payload_%d", i)
-			columns = append(columns, &sqltypes.Column{Name: name, Type: "text"})
-			names = append(names, name)
-			parameters[i+1] = payload
-		}
-		table := newTable(t, "fdb_write_budget", columns)
-		installAutomationInsertRule(t, router, basePath, table.Id)
-		sql := "INSERT INTO fdb_write_budget (" + strings.Join(names, ", ") + ") VALUES (?" + strings.Repeat(", ?", payloadColumns) + ")"
-		txn := begin(t)
-		parameters[0] = "first"
-		automationTestRequest(t, router, http.MethodPost, txn+"/exec", QueryRequest{Sql: sql, Params: parameters}, nil)
-		rows := automationTestSQL(t, router, txn+"/exec", "SELECT phase FROM fdb_write_budget")
-		require.Equal(t, []automationTestQueryRow{{Phase: "first"}}, rows)
-		assertCommitted(t, table)
-		require.Empty(t, capture.take())
-
-		// HTTP hides internal errors; confirm the budget guard, not an unrelated failure.
-		logs := logtest.NewGlobal()
-		parameters[0] = "second"
-		w := automationTestResponse(t, router, http.MethodPost, txn+"/exec", QueryRequest{Sql: sql, Params: parameters})
-		require.Equal(t, http.StatusInternalServerError, w.Code, "%s", w.Body.String())
-		require.True(t, slices.ContainsFunc(logs.AllEntries(), func(entry *log.Entry) bool {
-			return strings.Contains(entry.Message, "row write exceeds fdb transaction size budget")
-		}), "expected explicit transaction budget error")
-		assertCommitted(t, table)
-		require.Empty(t, capture.take())
-		automationTestRequest(t, router, http.MethodPost, txn+"/rollback", nil, nil)
-		assertCommitted(t, table)
-		require.Empty(t, capture.take())
-	})
-
 	t.Run("disable_rule_after_numeric_filter_column_deleted", func(t *testing.T) {
 		testDisableAutomationRuleAfterNumericColumnDeleted(t, base, router, basePath+"/automation-rules")
-	})
-
-	t.Run("template_table_creation_retries_after_explicit_transaction", func(t *testing.T) {
-		ctx := t.Context()
-		t.Cleanup(func() { require.NoError(t, kv.Drop(utils.MetabaseUUID)) })
-		require.NoError(t, metabase.SetupMetabase())
-		t.Cleanup(metabase.Shutdown)
-
-		const templateName = "txn_template"
-		const username = "test@auth.local"
-		templateID := uuid.NewString()
-		t.Cleanup(func() { require.NoError(t, kv.Drop(templateID)) })
-		templateBase, err := basemanager.CreateBase(ctx, templateID, &kv.TemplateInfo{TemplateBaseName: templateName})
-		require.NoError(t, err)
-		t.Cleanup(templateBase.Close)
-
-		const indexedTemplate = "indexed_template"
-		const primaryOnlyTemplate = "primary_only_template"
-		columns := []*sqltypes.Column{{Name: "phase", Type: "text"}}
-		indexedID, err := templateBase.CreateTableWithColumns(indexedTemplate, nil, columns)
-		require.NoError(t, err)
-		indexed, err := templateBase.GetTableByID(indexedID, true, nil)
-		require.NoError(t, err)
-		require.NoError(t, indexed.CreateIndex(ctx, true, []string{"phase"}))
-		_, err = templateBase.CreateTable(primaryOnlyTemplate)
-		require.NoError(t, err)
-		_, err = metabase.CreateTemplateMeta(ctx, templateID, templateName, username, true)
-		require.NoError(t, err)
-
-		requireNotCreated := func(name string) {
-			t.Helper()
-			_, err := base.GetTableByName(name, true, nil)
-			require.ErrorIs(t, err, basemanager.ErrTableNotExist)
-			bindings, err := metabase.GetTemplateTablesForUpgrade(ctx, templateID, 0, 10)
-			require.NoError(t, err)
-			require.Empty(t, bindings)
-		}
-		txn := begin(t)
-		tablesPath := basePath + "/tables"
-		req := CreateTableRequest{TableName: "bound_with_index", TemplateTableName: indexedTemplate}
-		w := automationTestResponse(t, router, http.MethodPost, tablesPath, req)
-		require.Equal(t, http.StatusConflict, w.Code, "%s", w.Body.String())
-		require.JSONEq(t, fmt.Sprintf(`{"error_message":%q}`, basemanager.ErrExplicitTxnInProgress.Error()), w.Body.String())
-		requireNotCreated(req.TableName)
-
-		importMeta := &common.TableMetadata{Name: "imported_with_index", TemplateTableName: indexedTemplate, Columns: columns}
-		imported, appErr := createImportTable(ctx, username, base, importMeta)
-		require.Nil(t, imported)
-		require.Equal(t, &appError{Message: basemanager.ErrExplicitTxnInProgress.Error(), Code: http.StatusConflict}, appErr)
-		requireNotCreated(importMeta.Name)
-
-		automationTestRequest(t, router, http.MethodPost, tablesPath, CreateTableRequest{
-			TableName: "bound_primary_only", TemplateTableName: primaryOnlyTemplate,
-		}, nil)
-		automationTestRequest(t, router, http.MethodPost, txn+"/rollback", nil, nil)
-
-		var response CreateTableResponse
-		automationTestRequest(t, router, http.MethodPost, tablesPath, req, &response)
-		table, err := base.GetTableByID(response.TableId, true, nil)
-		require.NoError(t, err)
-		indexes := table.GetIndexes(basemanager.IndexMatchExact, table.ColumnsByName["phase"].Key)
-		require.Len(t, indexes, 1)
-		require.True(t, indexes[0].Unique)
-
-		rowsPath := basePath + "/rows"
-		insert := InsertRowsRequest{TableId: table.Id, Rows: []sqltypes.Row{{"phase": "duplicate"}}}
-		var inserted InsertRowsResponse
-		automationTestRequest(t, router, http.MethodPost, rowsPath, insert, &inserted)
-		require.Equal(t, 1, inserted.RowCount)
-		logs := logtest.NewGlobal()
-		w = automationTestResponse(t, router, http.MethodPost, rowsPath, insert)
-		require.Equal(t, http.StatusInternalServerError, w.Code, "%s", w.Body.String())
-		require.True(t, slices.ContainsFunc(logs.AllEntries(), func(entry *log.Entry) bool {
-			return strings.Contains(entry.Message, basemanager.ErrIndexEntryDuplicated.Error())
-		}), "expected unique index conflict")
 	})
 
 	t.Run("automation_rule_schema_snapshot", func(t *testing.T) {
 		testAutomationRuleSchemaSnapshot(t, base)
 	})
-}
-
-func testExplicitDeleteRemovesPendingChunkedUniqueKey(t *testing.T, base *basemanager.Base, router http.Handler, basePath string, begin func(*testing.T) string) {
-	t.Helper()
-	for _, verb := range []string{"INSERT", "REPLACE"} {
-		t.Run(strings.ToLower(verb), func(t *testing.T) {
-			name := "delete_chunked_after_" + strings.ToLower(verb)
-			id, err := base.CreateTableWithColumns(name, nil, []*sqltypes.Column{
-				{Name: "phase", Type: "text"}, {Name: "lookup_key", Type: "text"},
-			})
-			require.NoError(t, err)
-			table, err := base.GetTableByID(id, true, nil)
-			require.NoError(t, err)
-			require.NoError(t, table.CreateIndex(t.Context(), true, []string{"lookup_key"}))
-
-			longKey := strings.Repeat("x", basemanager.ChunkThreshold+1)
-			write := func(path, verb, phase string) {
-				t.Helper()
-				automationTestRequest(t, router, http.MethodPost, path, QueryRequest{
-					Sql: verb + " INTO " + name + " (phase, lookup_key) VALUES (?, ?)", Params: []any{phase, longKey},
-				}, nil)
-			}
-			queryPath := basePath + "/query"
-			if verb == "REPLACE" {
-				write(queryPath, "INSERT", "original")
-			}
-			txn := begin(t)
-			write(txn+"/exec", verb, "transient")
-			selectRows := "SELECT phase FROM " + name
-			require.Equal(t, []automationTestQueryRow{{Phase: "transient"}}, automationTestSQL(t, router, txn+"/exec", selectRows))
-			automationTestSQL(t, router, txn+"/exec", "DELETE FROM "+name+" WHERE phase = 'transient'")
-			automationTestRequest(t, router, http.MethodPost, txn+"/commit", nil, nil)
-			require.Empty(t, automationTestSQL(t, router, queryPath, selectRows))
-
-			write(queryPath, "INSERT", "reinserted")
-			require.Equal(t, []automationTestQueryRow{{Phase: "reinserted"}}, automationTestSQL(t, router, queryPath, selectRows))
-		})
-	}
 }
 
 func testDisableAutomationRuleAfterNumericColumnDeleted(t *testing.T, base *basemanager.Base, router http.Handler, rulesPath string) {
@@ -931,7 +664,7 @@ func testDisableAutomationRuleAfterNumericColumnDeleted(t *testing.T, base *base
 	automationTestRequest(t, router, http.MethodPost, rulesPath, basemanager.AutomationRule{
 		TableID: tableID,
 		AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-			Name: "Notify on amount", Enabled: true, Events: []string{automationInsert}, FilterConjunction: "and",
+			Name: "Notify on amount", Enabled: true, Events: []string{"insert"}, FilterConjunction: "and",
 			Filters: []basemanager.AutomationFilter{{ColumnKey: columnKey, FilterPredicate: "equal", FilterTerm: json.RawMessage(`1.0`)}},
 		},
 	}, &rule)
@@ -1006,7 +739,7 @@ func testAutomationRuleSchemaSnapshot(t *testing.T, base *basemanager.Base) {
 			require.Equal(t, optionName, column.OptionsByKey[optionID])
 			user := &utils.UserInfo{IsJWTAuth: true, Tables: []string{stale.Name}, Permissions: []string{utils.PermAll}}
 			create := automationRuleRequest{AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-				Name: "Notify on completed phase", Enabled: true, Events: []string{automationInsert}, FilterConjunction: "and",
+				Name: "Notify on completed phase", Enabled: true, Events: []string{"insert"}, FilterConjunction: "and",
 				Filters: []basemanager.AutomationFilter{{ColumnKey: column.Key, FilterPredicate: "is", FilterTerm: json.RawMessage(fmt.Sprintf("%q", optionID))}},
 			}}
 			save := func(method string, table *basemanager.Table, req automationRuleRequest) basemanager.AutomationRule {
@@ -1021,20 +754,6 @@ func testAutomationRuleSchemaSnapshot(t *testing.T, base *basemanager.Base) {
 			stored := save(http.MethodPost, stale, create)
 			require.NotEmpty(t, stored.RuleID)
 			require.Equal(t, create.AutomationRuleDefinition, stored.AutomationRuleDefinition)
-
-			if tc.bound && option.Storage.Backend == "pebble" {
-				t.Run("busy_source", func(t *testing.T) {
-					tx, err := schemaBase.NewWriteTx()
-					require.NoError(t, err)
-					defer tx.Close()
-
-					appErr := serveAutomationRuleRequest(httptest.NewRecorder(), http.MethodPost, user, stale, create, base)
-					require.NotNil(t, appErr)
-					require.ErrorIs(t, appErr.Error, kv.ErrCrossBaseReadBusy)
-					require.Equal(t, http.StatusConflict, appErr.Code)
-					require.Equal(t, "conflict with another transaction", appErr.Message)
-				})
-			}
 
 			schemaTable, err := schemaBase.GetTableByID(schemaTableID, true, nil)
 			require.NoError(t, err)
@@ -1100,7 +819,6 @@ func initAutomationIntegration(t *testing.T) *automationTestCapture {
 	t.Helper()
 	option.Storage.DataDir = t.TempDir()
 	option.Testing.DisableAuthorization = true
-	option.General.TransactionTimeout = 300
 	option.Metrics.MetricsInterval = 5
 
 	require.NoError(t, kv.Init())
@@ -1112,53 +830,24 @@ func initAutomationIntegration(t *testing.T) *automationTestCapture {
 	optimizer.Init(option.GetDefaultSQLOptions())
 
 	capture := new(automationTestCapture)
-	previousPublisher := automationPublisher
-	t.Cleanup(func() { ConfigureAutomationPublisher(previousPublisher) })
-	ConfigureAutomationPublisher(capture.publish)
-	sqltxn.Init()
-	t.Cleanup(sqltxn.Shutdown)
+	original := addAutomationTask
+	t.Cleanup(func() { addAutomationTask = original })
+	option.Redis.Host = "test"
+	addAutomationTask = func(batches []basemanager.AutomationBatch) {
+		capture.tasks++
+		capture.batches = append(capture.batches, batches...)
+	}
 	return capture
 }
 
-func beginAutomationTxn(t *testing.T, router http.Handler, basePath string) string {
-	t.Helper()
-	var response beginTxnResponse
-	automationTestRequest(t, router, http.MethodPost, basePath+"/txn/begin", nil, &response)
-	require.NotEmpty(t, response.TxnId)
-	t.Cleanup(func() { sqltxn.Rollback(response.TxnId) })
-	return response.TxnId
-}
-
-func installAutomationInsertRule(t *testing.T, router http.Handler, basePath, tableID string) basemanager.AutomationRule {
-	t.Helper()
-	var rule basemanager.AutomationRule
-	automationTestRequest(t, router, http.MethodPost, basePath+"/automation-rules", basemanager.AutomationRule{
-		TableID: tableID,
-		AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-			Name: "Notify on insert", Enabled: true, Events: []string{automationInsert},
-			FilterConjunction: "and", Filters: []basemanager.AutomationFilter{},
-		},
-	}, &rule)
-	require.NotEmpty(t, rule.RuleID)
-	return rule
-}
-
 type automationTestCapture struct {
-	mu      sync.Mutex
+	tasks   int
 	batches []basemanager.AutomationBatch
 }
 
-func (c *automationTestCapture) publish(batches []basemanager.AutomationBatch) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.batches = append(c.batches, batches...)
-}
-
 func (c *automationTestCapture) take() []basemanager.AutomationBatch {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	batches := c.batches
-	c.batches = nil
+	*c = automationTestCapture{}
 	return batches
 }
 
@@ -1206,103 +895,34 @@ func automationTestResponse(t *testing.T, router http.Handler, method, path stri
 	return w
 }
 
-func newAutomationObserverTable() *basemanager.Table {
-	return &basemanager.Table{
-		Base: &basemanager.Base{ID: "base"},
-		Id:   "0001",
+const testAutomationRuleID = "b6e82a1c-fc36-4d7f-b724-f55150221f0e"
+
+func TestAutomationRuleMatch(t *testing.T) {
+	table := &basemanager.Table{
+		Base: &basemanager.Base{ID: "base"}, Id: "0001",
 		ColumnsByKey: sqltypes.Columns{
-			"stat": {Key: "stat", Name: "Status", Type: "text", Kind: sqltypes.KindString},
 			"note": {Key: "note", Name: "Note", Type: "text", Kind: sqltypes.KindString},
+			"flag": {Key: "flag", Name: "Flag", Type: "bool", Kind: sqltypes.KindBool},
 		},
 	}
-}
-
-func observerTestRule(id string, enabled bool, events []string, filters ...basemanager.AutomationFilter) basemanager.AutomationRule {
-	if filters == nil {
-		filters = []basemanager.AutomationFilter{}
+	compile := func(filters ...basemanager.AutomationFilter) func(sqltypes.SQLRow) bool {
+		t.Helper()
+		match, err := compileAutomationRule(table, basemanager.AutomationRule{
+			AutomationRuleDefinition: basemanager.AutomationRuleDefinition{FilterConjunction: "and", Filters: filters},
+		})
+		require.NoError(t, err)
+		return match
 	}
-	return basemanager.AutomationRule{RuleID: id, AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-		Enabled: enabled, Events: events, FilterConjunction: "and", Filters: filters,
-	}}
+	note := compile(basemanager.AutomationFilter{ColumnKey: "note", FilterPredicate: "does_not_contain", FilterTerm: json.RawMessage(`"x"`)})
+	flag := compile(basemanager.AutomationFilter{ColumnKey: "flag", FilterPredicate: "is", FilterTerm: json.RawMessage("true")})
+	row := sqltypes.Row{"flag": true}
+	require.True(t, note(row))
+	require.NotContains(t, row, "note")
+	row["note"] = true
+	require.False(t, note(row))
+	require.True(t, flag(row))
+	require.True(t, compile([]basemanager.AutomationFilter{}...)(row))
 }
-
-func TestAutomationObserverLoadsApplicableRules(t *testing.T) {
-	table := newAutomationObserverTable()
-	insert := []string{automationInsert}
-	update := []string{automationUpdate}
-	both := []string{automationInsert, automationUpdate}
-	statusDone := basemanager.AutomationFilter{ColumnKey: "stat", FilterPredicate: "is", FilterTerm: json.RawMessage(`"done"`)}
-	noteEmpty := basemanager.AutomationFilter{ColumnKey: "note", FilterPredicate: "is_empty"}
-	removed := basemanager.AutomationFilter{ColumnKey: "removed", FilterPredicate: "is_empty"}
-	rules := []basemanager.AutomationRule{
-		observerTestRule("insert-only", true, insert, statusDone),
-		observerTestRule("invalid", true, both, removed),
-		observerTestRule("update-only", true, update, noteEmpty),
-		observerTestRule("disabled", false, both, removed),
-		observerTestRule("both-filtered", true, both, statusDone),
-		observerTestRule("unconditional", true, both),
-	}
-	publish := func([]basemanager.AutomationBatch) {}
-	observer := compileAutomationObserver(table, rules, publish, both)
-	require.NotNil(t, observer)
-	require.Equal(t, []string{"stat"}, observer.RefColumns(automationInsert))
-	require.Equal(t, []string{"note", "stat"}, observer.RefColumns(automationUpdate))
-
-	row := sqltypes.Row{"stat": "done"}
-	require.Equal(t, []string{"insert-only", "both-filtered", "unconditional"}, observer.Match(automationInsert, row))
-	require.Equal(t, []string{"update-only", "both-filtered", "unconditional"}, observer.Match(automationUpdate, row))
-	require.Empty(t, observer.Match("delete", row))
-
-	onlyInsert := compileAutomationObserver(table, rules, publish, insert)
-	require.Empty(t, onlyInsert.RefColumns(automationUpdate))
-	require.Empty(t, onlyInsert.Match(automationUpdate, row))
-	require.Nil(t, compileAutomationObserver(table, rules, publish, []string{"delete"}))
-}
-
-type automationObserverReadRow struct {
-	sqltypes.Row
-	requested [][]string
-}
-
-func (r *automationObserverReadRow) GetColumns(keys []string) ([]any, error) {
-	r.requested = append(r.requested, keys)
-	if slices.Contains(keys, "note") {
-		return nil, errors.New("unreadable column")
-	}
-	return r.Row.GetColumns(keys)
-}
-
-func TestAutomationObserverSkipsOnlyRulesWithUnreadableColumns(t *testing.T) {
-	update := []string{automationUpdate}
-	rules := []basemanager.AutomationRule{
-		observerTestRule("would-match-null", true, update, basemanager.AutomationFilter{ColumnKey: "note", FilterPredicate: "is_empty"}),
-		observerTestRule("value-matches", true, update, basemanager.AutomationFilter{ColumnKey: "stat", FilterPredicate: "is", FilterTerm: json.RawMessage(`"done"`)}),
-		observerTestRule("unconditional", true, update),
-	}
-	observer := compileAutomationObserver(newAutomationObserverTable(), rules, func([]basemanager.AutomationBatch) {}, update)
-	row := &automationObserverReadRow{Row: sqltypes.Row{"stat": "done"}}
-	require.Equal(t, []string{"would-match-null", "value-matches", "unconditional"}, observer.Match(automationUpdate, row.Row))
-	require.Equal(t, []string{"value-matches", "unconditional"}, observer.Match(automationUpdate, row))
-	require.Equal(t, [][]string{{"note"}, {"stat"}, nil}, row.requested)
-}
-
-func TestAutomationObserverWithoutPublisherKeepsContext(t *testing.T) {
-	ctx := context.Background()
-	// A disabled publisher must skip table checks and never attempt a snapshot.
-	require.True(t, ctx == withAutomationObserver(ctx, nil, automationInsert))
-	planContext, bind := prepareSQLAutomationObserver(ctx, nil, automationInsert)
-	require.True(t, ctx == planContext)
-	require.Nil(t, bind)
-}
-
-func TestAutomationObserverSkipsMetabase(t *testing.T) {
-	ctx := context.Background()
-	table := &basemanager.Table{Base: &basemanager.Base{ID: utils.MetabaseUUID}}
-	got := loadAutomationObserver(ctx, table, func([]basemanager.AutomationBatch) {}, automationInsert)
-	require.True(t, ctx == got)
-}
-
-const testAutomationRuleID = "b6e82a1c-fc36-4d7f-b724-f55150221f0e"
 
 func TestAutomationRuleRoutesRequireBaseAuth(t *testing.T) {
 	const childEnv = "SEADB_TEST_AUTOMATION_RULE_AUTH_CHILD"
@@ -1351,6 +971,7 @@ func TestAutomationRuleRequestValidation(t *testing.T) {
 		{name: "missing filters", method: http.MethodPost, body: `{"table_id":"0001","name":"rule","enabled":true,"events":["insert"],"filter_conjunction":"and"}`, wantError: "filters must be an array"},
 		{name: "null filters", method: http.MethodPost, body: `{"table_id":"0001","name":"rule","enabled":true,"events":["insert"],"filter_conjunction":"and","filters":null}`, wantError: "filters must be an array"},
 		{name: "map filters", method: http.MethodPost, body: `{"table_id":"0001","name":"rule","enabled":true,"events":["insert"],"filter_conjunction":"and","filters":{}}`, wantError: "invalid automation rule request JSON"},
+		{name: "invalid column keys", method: http.MethodPost, body: `{"table_id":"0001","name":"rule","enabled":true,"events":["update"],"column_keys":"note","filter_conjunction":"and","filters":[]}`, wantError: "invalid automation rule request JSON"},
 		{name: "duplicate event", method: http.MethodPost, body: `{"table_id":"0001","name":"rule","enabled":true,"events":["insert","insert"],"filter_conjunction":"and","filters":[]}`, wantError: "duplicate event"},
 		{name: "unknown event", method: http.MethodPost, body: `{"table_id":"0001","name":"rule","enabled":true,"events":["delete"],"filter_conjunction":"and","filters":[]}`, wantError: "invalid event"},
 		{name: "empty events", method: http.MethodPost, body: `{"table_id":"0001","name":"rule","enabled":true,"events":[],"filter_conjunction":"and","filters":[]}`, wantError: "events must not be empty"},
@@ -1600,42 +1221,4 @@ func (store *testAutomationRuleStore) UpdateAutomationRule(table *basemanager.Ta
 func (store *testAutomationRuleStore) DeleteAutomationRule(tableID, ruleID string) error {
 	store.method, store.tableID, store.ruleID = http.MethodDelete, tableID, ruleID
 	return store.err
-}
-
-func TestTxnBaseAccessDeniesCrossBaseBeforeOperation(t *testing.T) {
-	const txnBase = "target-base"
-	owners := map[string]string{"caller-base": "caller", txnBase: "other-owner"}
-	user := &utils.UserInfo{UserName: owners["caller-base"], BaseID: "caller-base"}
-	ctx := context.WithValue(context.Background(), utils.UserInfoKey, user)
-	calls := 0
-	check := func(_ context.Context, baseID string, verifiedUser *utils.UserInfo) error {
-		calls++
-		require.Equal(t, txnBase, baseID)
-		require.Same(t, user, verifiedUser)
-		if owners[baseID] != verifiedUser.UserName {
-			return errors.New("base access denied")
-		}
-		return nil
-	}
-
-	appErr := withTxnBaseAccess(ctx, txnBase, check, func() *appError {
-		t.Fatal("an unauthorized transaction operation ran")
-		return nil
-	})
-	require.Equal(t, 1, calls)
-	require.NotNil(t, appErr)
-	require.Equal(t, http.StatusForbidden, appErr.Code)
-	require.Equal(t, "permission denied", appErr.Message)
-}
-
-func TestTxnBaseAccessAllowsDBAdmin(t *testing.T) {
-	user := &utils.UserInfo{UserName: "admin", IsDBAdmin: true}
-	ctx := context.WithValue(context.Background(), utils.UserInfoKey, user)
-	ran := false
-	appErr := withTxnBaseAccess(ctx, "target-base", auth.CheckBaseAccess, func() *appError {
-		ran = true
-		return nil
-	})
-	require.Nil(t, appErr)
-	require.True(t, ran)
 }

@@ -89,15 +89,6 @@ func (mutex *TimeoutLock) Lock() error {
 	}
 }
 
-func (mutex *TimeoutLock) TryLock() bool {
-	select {
-	case <-mutex.lock:
-		return true
-	default:
-		return false
-	}
-}
-
 func (mutex *TimeoutLock) Unlock() {
 	mutex.lock <- struct{}{}
 }

@@ -15,8 +15,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
+	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
 	"github.com/seafileltd/sea-db/engine/optimizer"
-	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
 	"github.com/seafileltd/sea-db/storage/kv"
@@ -81,15 +82,15 @@ func serveAutomationRuleRequest(w http.ResponseWriter, method string, user *util
 	}
 
 	definition := req.AutomationRuleDefinition
-	compileFilter := func() error {
+	validateDefinition := func() error {
 		rule := basemanager.AutomationRule{TableID: table.Id, RuleID: req.RuleID, AutomationRuleDefinition: definition}
-		if _, _, err := optimizer.CompileAutomationRuleFilter(table, rule); err != nil {
-			return automationRuleFilterError{err}
+		if _, err := compileAutomationRule(table, rule); err != nil {
+			return automationRuleValidationError{err}
 		}
 		return nil
 	}
 	if method == http.MethodPost || (method == http.MethodPut && definition.Enabled) {
-		if err := compileFilter(); err != nil {
+		if err := validateDefinition(); err != nil {
 			return automationRuleAppError(err)
 		}
 	}
@@ -107,10 +108,11 @@ func serveAutomationRuleRequest(w http.ResponseWriter, method string, user *util
 		var validateCurrent func(basemanager.AutomationRuleDefinition) (bool, error)
 		if !definition.Enabled {
 			validateCurrent = func(current basemanager.AutomationRuleDefinition) (bool, error) {
-				if current.FilterConjunction == definition.FilterConjunction && sameAutomationFilters(current.Filters, definition.Filters) {
+				if slices.Equal(current.ColumnKeys, definition.ColumnKeys) && current.FilterConjunction == definition.FilterConjunction &&
+					sameAutomationFilters(current.Filters, definition.Filters) {
 					return false, nil
 				}
-				return true, compileFilter()
+				return true, validateDefinition()
 			}
 		}
 		response, err = store.UpdateAutomationRule(table, req.RuleID, definition, validateCurrent)
@@ -119,9 +121,6 @@ func serveAutomationRuleRequest(w http.ResponseWriter, method string, user *util
 		response = map[string]bool{"success": true}
 	}
 	if err != nil {
-		if (method == http.MethodPost || method == http.MethodPut) && (errors.Is(err, kv.ErrCrossBaseReadBusy) || kv.IsTxConflict(err)) {
-			return &appError{Error: err, Message: "conflict with another transaction", Code: http.StatusConflict}
-		}
 		return automationRuleAppError(err)
 	}
 
@@ -264,15 +263,15 @@ func normalizeAutomationFilterNumber(number json.Number) (bool, string, *big.Int
 	return negative, significant, scale
 }
 
-type automationRuleFilterError struct{ error }
+type automationRuleValidationError struct{ error }
 
-func (err automationRuleFilterError) Unwrap() error { return err.error }
+func (err automationRuleValidationError) Unwrap() error { return err.error }
 
 func automationRuleAppError(err error) *appError {
-	var filterErr automationRuleFilterError
+	var validationErr automationRuleValidationError
 	switch {
-	case errors.As(err, &filterErr):
-		return &appError{Error: filterErr.error, Message: filterErr.Error(), Code: http.StatusBadRequest}
+	case errors.As(err, &validationErr):
+		return &appError{Error: validationErr.error, Message: validationErr.Error(), Code: http.StatusBadRequest}
 	case errors.Is(err, basemanager.ErrInvalidAutomationTableID), errors.Is(err, basemanager.ErrInvalidAutomationRuleID), errors.Is(err, basemanager.ErrAutomationRuleValueLimit):
 		return &appError{Error: err, Message: err.Error(), Code: http.StatusBadRequest}
 	case errors.Is(err, basemanager.ErrBaseNotExist):
@@ -283,119 +282,102 @@ func automationRuleAppError(err error) *appError {
 		return &appError{Error: err, Message: "automation rule not found", Code: http.StatusNotFound}
 	case errors.Is(err, basemanager.ErrAutomationRuleSchemaChanged):
 		return &appError{Error: err, Message: basemanager.ErrAutomationRuleSchemaChanged.Error(), Code: http.StatusConflict}
+	case kv.IsTxConflict(err):
+		return &appError{Error: err, Message: "conflict with another transaction", Code: http.StatusConflict}
 	default:
 		return &appError{Error: err, Message: "internal server error", Code: http.StatusInternalServerError}
 	}
 }
 
-const (
-	automationInsert = "insert"
-	automationUpdate = "update"
-)
+var addAutomationTask = worker.AddAutomationTask
 
-var automationPublisher func([]basemanager.AutomationBatch)
-
-// ConfigureAutomationPublisher must be called before serving requests. The
-// publisher receives confirmed batches and must enqueue them without blocking.
-func ConfigureAutomationPublisher(publish func([]basemanager.AutomationBatch)) {
-	automationPublisher = publish
+func compileAutomationRule(table *basemanager.Table, rule basemanager.AutomationRule) (func(sqltypes.SQLRow) bool, error) {
+	seen := make(map[string]bool, len(rule.ColumnKeys))
+	for _, key := range rule.ColumnKeys {
+		if column := table.ColumnsByKey[key]; column == nil || !column.CanUpdate() {
+			return nil, fmt.Errorf("invalid column_keys entry %q", key)
+		}
+		if seen[key] {
+			return nil, fmt.Errorf("duplicate column_keys entry %q", key)
+		}
+		seen[key] = true
+	}
+	filter, columns, err := optimizer.CompileAutomationRuleFilter(table, rule)
+	if err != nil {
+		return nil, err
+	}
+	chunked := slices.DeleteFunc(columns, func(key string) bool {
+		return !table.ColumnsByKey[key].NeedChunk()
+	})
+	return func(row sqltypes.SQLRow) bool {
+		if filter == nil {
+			return true
+		}
+		for _, key := range chunked {
+			// A missing external chunk leaves a true placeholder, not a column value.
+			if row.Get(key) == true {
+				log.Warnf("missing chunk for automation rule %s column %s", rule.RuleID, key)
+				return false
+			}
+		}
+		kind, value, err := filter.Eval(row)
+		if err != nil {
+			log.Warnf("failed to evaluate automation rule %s", rule.RuleID)
+			return false
+		}
+		return kind == sqltypes.KindBool && value == true
+	}, nil
 }
 
-func withAutomationObserver(ctx context.Context, table *basemanager.Table, events ...string) context.Context {
-	return loadAutomationObserver(ctx, table, automationPublisher, events...)
-}
-
-func prepareSQLAutomationObserver(ctx context.Context, table *basemanager.Table, events ...string) (context.Context, func()) {
-	publish := automationPublisher
-	if publish == nil {
+func prepareAutomationTask(ctx context.Context, table *basemanager.Table, tx kv.Txn) (context.Context, *basemanager.AutomationTask) {
+	if option.Redis.Host == "" || tx != nil || table.Base.ID == utils.MetabaseUUID || table.Base.IsTemplate() {
 		return ctx, nil
-	}
-
-	// The optimizer stores this context on the write operator. Bind the observer
-	// only after planning and authorization succeed, before execution starts.
-	planContext := &struct{ context.Context }{ctx}
-	return planContext, func() {
-		planContext.Context = loadAutomationObserver(ctx, table, publish, events...)
-	}
-}
-
-func loadAutomationObserver(ctx context.Context, table *basemanager.Table, publish func([]basemanager.AutomationBatch), events ...string) context.Context {
-	if publish == nil || table.Base.ID == utils.MetabaseUUID || table.Base.IsTemplate() {
-		return ctx
 	}
 	rules, err := table.Base.ReadAutomationRuleSnapshot(table.Id)
 	if err != nil {
-		log.Warnf("failed to load automation rules for base %s table %s: %v", table.Base.ID, table.Id, err)
-		return ctx
+		log.Warnf("failed to read automation rules for base %s table %s: %v", table.Base.ID, table.Id, err)
+		return ctx, nil
 	}
-	observer := compileAutomationObserver(table, rules, publish, events)
-	if observer == nil {
-		return ctx
-	}
-	return basemanager.WithAutomationRowObserver(ctx, observer)
-}
 
-type compiledAutomationRule struct {
-	id      string
-	check   ast.ExprNode
-	columns []string
-}
-
-func compileAutomationObserver(table *basemanager.Table, rules []basemanager.AutomationRule, publish func([]basemanager.AutomationBatch), events []string) *basemanager.AutomationRowObserver {
-	rulesByEvent := make(map[string][]compiledAutomationRule, len(events))
-	columnsByEvent := make(map[string][]string, len(events))
+	task := basemanager.AutomationTask{Remaining: worker.AutomationQueueCapacity}
 	for _, rule := range rules {
-		if !rule.Enabled || !slices.ContainsFunc(events, func(event string) bool { return slices.Contains(rule.Events, event) }) {
+		if !rule.Enabled {
 			continue
 		}
-		check, columns, err := optimizer.CompileAutomationRuleFilter(table, rule)
+		match, err := compileAutomationRule(table, rule)
 		if err != nil {
-			// Planner errors can include filter values.
-			log.Warnf("failed to compile automation rule %s for base %s table %s: invalid filter or incompatible table schema", rule.RuleID, table.Base.ID, table.Id)
+			// Planner errors may contain filter values.
+			log.Warnf("invalid filter or schema for automation rule %s in base %s table %s", rule.RuleID, table.Base.ID, table.Id)
 			continue
 		}
-		compiled := compiledAutomationRule{id: rule.RuleID, check: check, columns: columns}
-		for _, event := range events {
-			if !slices.Contains(rule.Events, event) {
-				continue
-			}
-			rulesByEvent[event] = append(rulesByEvent[event], compiled)
-			for _, key := range columns {
-				if !slices.Contains(columnsByEvent[event], key) {
-					columnsByEvent[event] = append(columnsByEvent[event], key)
-				}
-			}
+		for _, event := range rule.Events {
+			task.Triggers = append(task.Triggers, basemanager.AutomationTrigger{
+				AutomationBatch: basemanager.AutomationBatch{BaseID: table.Base.ID, TableID: table.Id, RuleID: rule.RuleID, Event: event},
+				ColumnKeys:      rule.ColumnKeys, Match: match,
+			})
 		}
 	}
-	if len(rulesByEvent) == 0 {
-		return nil
+	if len(task.Triggers) == 0 {
+		return ctx, nil
 	}
+	return basemanager.WithAutomationTask(ctx, &task), &task
+}
 
-	baseID, tableID := table.Base.ID, table.Id
-	return &basemanager.AutomationRowObserver{
-		RefColumns: func(event string) []string { return columnsByEvent[event] },
-		Match: func(event string, row sqltypes.SQLRow) []string {
-			var ids []string
-			for _, rule := range rulesByEvent[event] {
-				// A failed read is not SQL NULL. Storage has already logged the column error.
-				if _, err := row.GetColumns(rule.columns); err != nil {
-					continue
-				}
-				if rule.check == nil {
-					ids = append(ids, rule.id)
-					continue
-				}
-				kind, value, err := rule.check.Eval(row)
-				if err != nil {
-					log.Warnf("failed to evaluate automation rule %s for base %s table %s event %s", rule.id, baseID, tableID, event)
-					continue
-				}
-				if matched, _ := value.(bool); kind == sqltypes.KindBool && matched {
-					ids = append(ids, rule.id)
-				}
-			}
-			return ids
-		},
-		OnCommit: publish,
+func enqueueAutomationTask(task *basemanager.AutomationTask) {
+	if task == nil {
+		return
+	}
+	if task.Dropped > 0 {
+		trigger := task.Triggers[0]
+		log.Warnf("automation task capacity reached for base %s table %s: dropped %d row events", trigger.BaseID, trigger.TableID, task.Dropped)
+	}
+	var batches []basemanager.AutomationBatch
+	for _, trigger := range task.Triggers {
+		if len(trigger.RowPKs) != 0 {
+			batches = append(batches, trigger.AutomationBatch)
+		}
+	}
+	if len(batches) != 0 {
+		addAutomationTask(batches)
 	}
 }

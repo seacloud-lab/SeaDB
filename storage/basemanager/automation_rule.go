@@ -7,15 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
-	"strings"
+	"time"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/kv"
 
 	"github.com/google/uuid"
-	log "github.com/sirupsen/logrus"
 )
 
 // FoundationDB limits each value to 100,000 bytes.
@@ -39,6 +37,7 @@ type AutomationRuleDefinition struct {
 	Name              string             `json:"name"`
 	Enabled           bool               `json:"enabled"`
 	Events            []string           `json:"events"`
+	ColumnKeys        []string           `json:"column_keys,omitempty"`
 	FilterConjunction string             `json:"filter_conjunction"`
 	Filters           []AutomationFilter `json:"filters"`
 }
@@ -207,10 +206,7 @@ func (base *Base) writeAutomationRule(tableID string, id uuid.UUID, definition *
 				return err
 			}
 			key := append([]byte{tableKeyFlag}, table.TemplateTableID...)
-			templateValue, found, release, err := kv.GetFromBase(tx, templateBase.kv, key)
-			if release != nil {
-				defer release()
-			}
+			templateValue, found, err := templateBase.kv.Get(key)
 			if err != nil {
 				return err
 			}
@@ -246,13 +242,13 @@ func (base *Base) ReadAutomationRuleSnapshot(tableID string) ([]AutomationRule, 
 	if err != nil {
 		return nil, err
 	}
-	tx, err := base.kv.NewFixedRTX()
+	tx, err := base.NewReadTx()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Close()
 
-	if err := checkAutomationRuleTable(tx, tableID); err != nil {
+	if _, err := readAutomationRuleTable(tx, tableID); err != nil {
 		return nil, err
 	}
 	rules := make([]AutomationRule, 0)
@@ -267,7 +263,6 @@ func (base *Base) ReadAutomationRuleSnapshot(tableID string) ([]AutomationRule, 
 	if err := it.Error(); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(rules, func(a, b AutomationRule) int { return strings.Compare(a.RuleID, b.RuleID) })
 	return rules, nil
 }
 
@@ -281,11 +276,6 @@ func decodeAutomationRule(tableID string, idBytes, value []byte) (AutomationRule
 		return AutomationRule{}, fmt.Errorf("failed to decode automation rule %s: %w", id, err)
 	}
 	return rule, nil
-}
-
-func checkAutomationRuleTable(tx kv.Txn, tableID string) error {
-	_, err := readAutomationRuleTable(tx, tableID)
-	return err
 }
 
 func readAutomationRuleTable(tx kv.Txn, tableID string) ([]byte, error) {
@@ -308,183 +298,92 @@ func readAutomationRuleTable(tx kv.Txn, tableID string) ([]byte, error) {
 	return value, nil
 }
 
-const (
-	automationBatchSize       = 200
-	automationSegmentCapacity = 1000
-)
-
 type AutomationBatch struct {
 	BaseID, TableID, RuleID, Event string
 	RowPKs                         []uint64
 }
 
-// AutomationRowObserver is scoped to one request or SQL statement. Match must
-// use GetColumns for each rule's referenced keys: a read error is not SQL NULL
-// and must skip only rules that depend on the failed column. OnCommit receives
-// only confirmed batches and must not block on publication.
-type AutomationRowObserver struct {
-	RefColumns func(event string) []string
-	Match      func(event string, row sqltypes.SQLRow) []string
-	OnCommit   func([]AutomationBatch)
+// AutomationTask collects matches for one API request or SQL statement.
+type AutomationTask struct {
+	Triggers  []AutomationTrigger
+	Remaining int
+	Dropped   int
 }
 
-type automationObserverKey struct{}
-
-func WithAutomationRowObserver(ctx context.Context, observer *AutomationRowObserver) context.Context {
-	return context.WithValue(ctx, automationObserverKey{}, observer)
+type AutomationTrigger struct {
+	AutomationBatch
+	ColumnKeys []string
+	Match      func(sqltypes.SQLRow) bool
 }
 
-func automationRowObserver(ctx context.Context) *AutomationRowObserver {
-	observer, _ := ctx.Value(automationObserverKey{}).(*AutomationRowObserver)
-	return observer
+type automationTaskKey struct{}
+
+func WithAutomationTask(ctx context.Context, task *AutomationTask) context.Context {
+	return context.WithValue(ctx, automationTaskKey{}, task)
 }
 
-type automationReadRow struct {
-	*sqltypes.KVRow
-	readErrors map[string]error
+func automationTask(ctx context.Context) *AutomationTask {
+	task, _ := ctx.Value(automationTaskKey{}).(*AutomationTask)
+	return task
 }
 
-func (row *automationReadRow) GetColumns(keys []string) ([]any, error) {
-	for _, key := range keys {
-		if err := row.readErrors[key]; err != nil {
-			return nil, err
-		}
+type automationWrittenRow struct{ sqltypes.SQLRow }
+
+func (row automationWrittenRow) Get(key string) any {
+	value := row.SQLRow.Get(key)
+	// The Unix epoch encodes as an empty protobuf Timestamp, which reads back as NULL.
+	if t, ok := value.(time.Time); ok && t.Equal(time.Unix(0, 0)) {
+		return nil
 	}
-	return row.KVRow.GetColumns(keys)
+	return value
 }
 
-func (row *automationReadRow) Get(key string) any {
-	if err := row.readErrors[key]; err != nil {
-		return err
-	}
-	return row.KVRow.Get(key)
-}
-
-func (row *automationReadRow) GetWithoutCache(key string) any { return row.Get(key) }
-func (row *automationReadRow) Gets(_ int, key string) any     { return row.Get(key) }
-
-// writtenChunks restricts reuse to the columns actually written. A nil map
-// means the entire group was written by the insert or replacement.
-func (table *Table) observeAutomationRow(wtx kv.WTX, observer *AutomationRowObserver, event string, pk uint64, rowVal []byte, group *ChunkGroup, writtenChunks map[string]struct{}) {
-	if observer == nil {
+func (task *AutomationTask) addRow(pk uint64, oldRow, newRow sqltypes.SQLRow, values sqltypes.Row) {
+	if task == nil {
 		return
 	}
-	lifecycle, supported := wtx.(kv.SegmentPostCommitter)
-	if !supported {
-		return
-	}
-	if status, ok := wtx.(interface{ PendingWriteError() error }); ok && status.PendingWriteError() != nil {
-		return
+	event := "insert"
+	if oldRow != nil {
+		event = "update"
 	}
 
-	row := &automationReadRow{KVRow: sqltypes.NewKVRow(pk, rowVal, table.rowMeta)}
-	for _, column := range observer.RefColumns(event) {
-		values, err := row.KVRow.GetColumns([]string{column})
-		if err == nil {
-			value := values[0]
-			if _, chunkable := table.rowMeta.ChunkedColumnIndex[column]; chunkable && value == true {
-				var pending [][]byte
-				_, changed := writtenChunks[column]
-				if group != nil && (writtenChunks == nil || changed) {
-					for _, chunk := range group.Chunks {
-						if chunk.ColumnKey == column {
-							pending = append(pending, chunk.Data)
-						}
-					}
-				}
-				value, err = table.readAutomationChunk(wtx, column, pk, pending)
-			}
-			if err == nil {
-				row.Set(column, value)
-			}
+	var written sqltypes.SQLRow = automationWrittenRow{newRow}
+	for i := range task.Triggers {
+		trigger := &task.Triggers[i]
+		if trigger.Event != event {
+			continue
 		}
-		if err != nil {
-			if row.readErrors == nil {
-				row.readErrors = make(map[string]error)
-			}
-			row.readErrors[column] = fmt.Errorf("failed to read automation column %s: %w", column, err)
-			log.Warnf("failed to read automation value for base %s table %s event %s column %s: %v", table.Base.ID, table.Id, event, column, err)
+		if oldRow != nil && !trigger.watchesChange(oldRow, written, values) {
+			continue
 		}
-	}
-
-	rules := observer.Match(event, row)
-	if len(rules) == 0 {
-		return
-	}
-	segment := lifecycle.SegmentPostCommitState(func() (any, func()) {
-		segment := new(automationSegment)
-		return segment, segment.publish
-	}).(*automationSegment)
-	if dropped := segment.add(observer, table.Base.ID, table.Id, event, pk, rules); dropped > 0 {
-		log.Warnf("automation transaction segment full for base %s table %s: dropped %d row events", table.Base.ID, table.Id, dropped)
+		if !trigger.Match(written) {
+			continue
+		}
+		if task.Remaining == 0 {
+			task.Dropped++
+			continue
+		}
+		task.Remaining--
+		trigger.RowPKs = append(trigger.RowPKs, pk)
 	}
 }
 
-func (table *Table) readAutomationChunk(wtx kv.WTX, column string, pk uint64, pending [][]byte) (any, error) {
-	if len(pending) == 0 {
-		reader, ok := wtx.(kv.SegmentSnapshotReader)
-		if !ok {
-			return nil, fmt.Errorf("write transaction does not support snapshot reads")
+func (trigger *AutomationTrigger) watchesChange(oldRow, written sqltypes.SQLRow, values sqltypes.Row) bool {
+	for _, key := range trigger.ColumnKeys {
+		if _, ok := values[key]; !ok {
+			continue
 		}
-		chunks, err := reader.GetSnapshotPrefixValues([][]byte{makeChunkPrefixKey(table.Id, column, pk)})
-		if err != nil {
-			return nil, err
+		old := oldRow.Get(key)
+		value := written.Get(key)
+		if sqltypes.CompareAscNF(old, value) != 0 {
+			return true
 		}
-		pending = chunks[0]
-	}
-	value, err := readChunks(table.rowSchema.Messages().ByName("Value"), pending)
-	if err == nil && value == nil {
-		return nil, fmt.Errorf("external chunks missing")
-	}
-	return value, err
-}
-
-type automationGroup struct {
-	observer                       *AutomationRowObserver
-	baseID, tableID, ruleID, event string
-}
-
-type automationRowEvent struct {
-	group automationGroup
-	pk    uint64
-}
-
-type automationSegment struct {
-	events []automationRowEvent
-}
-
-func (segment *automationSegment) add(observer *AutomationRowObserver, baseID, tableID, event string, pk uint64, rules []string) int {
-	count := min(len(rules), automationSegmentCapacity-len(segment.events))
-	for _, rule := range rules[:count] {
-		group := automationGroup{observer: observer, baseID: baseID, tableID: tableID, ruleID: rule, event: event}
-		segment.events = append(segment.events, automationRowEvent{group: group, pk: pk})
-	}
-	return len(rules) - count
-}
-
-func (segment *automationSegment) publish() {
-	var groups []automationGroup
-	keysByGroup := make(map[automationGroup][]uint64)
-	for _, item := range segment.events {
-		if _, seen := keysByGroup[item.group]; !seen {
-			groups = append(groups, item.group)
-		}
-		keysByGroup[item.group] = append(keysByGroup[item.group], item.pk)
-	}
-	segment.events = nil
-
-	var observers []*AutomationRowObserver
-	batchesByObserver := make(map[*AutomationRowObserver][]AutomationBatch)
-	for _, group := range groups {
-		if _, seen := batchesByObserver[group.observer]; !seen {
-			observers = append(observers, group.observer)
-		}
-		for keys := range slices.Chunk(keysByGroup[group], automationBatchSize) {
-			batch := AutomationBatch{BaseID: group.baseID, TableID: group.tableID, RuleID: group.ruleID, Event: group.event, RowPKs: keys}
-			batchesByObserver[group.observer] = append(batchesByObserver[group.observer], batch)
+		// SQL comparison can round large integers when comparing different list kinds.
+		before, _ := old.(*sqltypes.SQLSlice)
+		after, _ := value.(*sqltypes.SQLSlice)
+		if before != nil && after != nil && len(before.Elements) != 0 && before.ElmtKind != after.ElmtKind {
+			return true
 		}
 	}
-	for _, observer := range observers {
-		observer.OnCommit(batchesByObserver[observer])
-	}
+	return len(trigger.ColumnKeys) == 0
 }

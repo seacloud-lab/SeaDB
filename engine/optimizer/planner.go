@@ -2168,7 +2168,7 @@ func buildInsertPlan(qc *queryContext, stmt *ast.InsertStmt, kv bool, uid, token
 		row := make(sqltypes.Row)
 		if !kv {
 			for i, key := range stmt.Insert.ColumnKeys {
-				if !replace && tuple.Values[i].K == sqltypes.KindNULL {
+				if tuple.Values[i].K == sqltypes.KindNULL {
 					continue
 				}
 				col := kvTable.ColumnsByKey[key]

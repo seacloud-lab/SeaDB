@@ -3,7 +3,6 @@ package fdb
 import (
 	"encoding/binary"
 	"fmt"
-	"sync/atomic"
 	"time"
 
 	"github.com/seafileltd/sea-db/storage/kv/driver"
@@ -24,15 +23,6 @@ const (
 	txnSizeLimit int = 8 << 20
 )
 
-func errRowWriteExceedsBudget() error {
-	return fmt.Errorf("row write exceeds fdb transaction size budget")
-}
-
-type commitCallback struct {
-	id string
-	fn func()
-}
-
 // var (
 // 	txVersionIncrement = []byte("\x01\x00\x00\x00\x00\x00\x00\x00")
 // )
@@ -45,20 +35,10 @@ type RTX struct {
 	tx     fdb.Transaction
 	ss     fdb.Snapshot
 	expire time.Time
-	fixed  bool
 }
 
 func (base *KVBase) NewRTX() (driver.RTX, error) {
 	return base.newRTX()
-}
-
-func (base *KVBase) NewFixedRTX() (driver.RTX, error) {
-	rtx, err := base.newRTX()
-	if err != nil {
-		return nil, err
-	}
-	rtx.fixed = true
-	return rtx, nil
 }
 
 func (base *KVBase) newRTX() (*RTX, error) {
@@ -89,7 +69,7 @@ func (rtx *RTX) get(key fdb.KeyConvertible) ([]byte, bool, error) {
 
 retry:
 	val, err := rtx.ss.Get(key).Get()
-	if !rtx.fixed && isTxTooOld(err) && retries < txMaxRetries {
+	if isTxTooOld(err) && retries < txMaxRetries {
 		rtx.renew(true)
 		retries++
 		goto retry
@@ -126,7 +106,7 @@ retry:
 	var values [][]byte
 	for i, future := range futures {
 		val, err := future.Get()
-		if !rtx.fixed && isTxTooOld(err) && retries < txMaxRetries {
+		if isTxTooOld(err) && retries < txMaxRetries {
 			rtx.renew(true)
 			retries++
 			goto retry
@@ -170,7 +150,7 @@ retry:
 	values := make([][][]byte, len(keys))
 	for i, result := range results {
 		items, err := result.GetSliceWithError()
-		if !rtx.fixed && isTxTooOld(err) && retries < txMaxRetries {
+		if isTxTooOld(err) && retries < txMaxRetries {
 			rtx.renew(true)
 			retries++
 			goto retry
@@ -206,7 +186,7 @@ retry:
 		return 0, fmt.Errorf("failed to create prefix range: %w", err)
 	}
 	size, err := rtx.ss.GetEstimatedRangeSizeBytes(r).Get()
-	if !rtx.fixed && isTxTooOld(err) && retries < txMaxRetries {
+	if isTxTooOld(err) && retries < txMaxRetries {
 		rtx.renew(true)
 		retries++
 		goto retry
@@ -225,7 +205,7 @@ retry:
 	r := fdb.KeyRange{Begin: begin, End: end}
 	o := fdb.RangeOptions{Reverse: reverse, Limit: limit}
 	items, err := rtx.ss.GetRange(r, o).GetSliceWithError()
-	if !rtx.fixed && isTxTooOld(err) && retries < txMaxRetries {
+	if isTxTooOld(err) && retries < txMaxRetries {
 		rtx.renew(true)
 		retries++
 		goto retry
@@ -243,7 +223,7 @@ func (rtx *RTX) getRangeSplitPoints(begin, end fdb.KeyConvertible, size int64) (
 retry:
 	r := fdb.KeyRange{Begin: begin, End: end}
 	keys, err := rtx.ss.GetRangeSplitPoints(r, size).Get()
-	if !rtx.fixed && isTxTooOld(err) && retries < txMaxRetries {
+	if isTxTooOld(err) && retries < txMaxRetries {
 		rtx.renew(true)
 		retries++
 		goto retry
@@ -255,7 +235,7 @@ retry:
 }
 
 func (rtx *RTX) renew(force bool) {
-	if !rtx.fixed && (force || time.Until(rtx.expire) < 0) {
+	if force || time.Until(rtx.expire) < 0 {
 		rtx.tx.Reset()
 		rtx.expire = time.Now().Add(txTTL)
 	}
@@ -265,15 +245,9 @@ func (rtx *RTX) renew(force bool) {
 // It has limitations on transaction size and timeout. For most scenarios,
 // RTX, Iterator, or BatchWriter are preferred.
 type WTX struct {
-	base       *KVBase
-	tx         fdb.Transaction
-	txnSize    int
-	closed     atomic.Bool
-	postCommit driver.SegmentState
-	// explicit is set when the caller owns the commit. Segment rotation would publish before that commit.
-	explicit    bool
-	err         error
-	afterCommit []commitCallback
+	base    *KVBase
+	tx      fdb.Transaction
+	txnSize int
 }
 
 func (base *KVBase) NewWTX() (driver.WTX, error) {
@@ -293,93 +267,28 @@ func (base *KVBase) newWTX() (*WTX, error) {
 }
 
 func (wtx *WTX) Close() {
-	if !wtx.closed.CompareAndSwap(false, true) {
-		return
-	}
-	wtx.afterCommit = nil
 	wtx.tx.Cancel()
-	wtx.postCommit.Close()
-}
-
-func (wtx *WTX) DisableSegmentCommit() {
-	wtx.explicit = true
-}
-
-// Abort keeps the first error so a later failure cannot hide a partial write.
-func (wtx *WTX) Abort(err error) {
-	if wtx.err == nil {
-		wtx.err = err
-	}
-}
-
-func (wtx *WTX) AfterCommit(id string, fn func()) {
-	for _, callback := range wtx.afterCommit {
-		if callback.id == id {
-			return
-		}
-	}
-	wtx.afterCommit = append(wtx.afterCommit, commitCallback{id: id, fn: fn})
 }
 
 func (wtx *WTX) Commit() error {
-	// A rotation reuses the WTX, not the current segment's callbacks.
-	callbacks := wtx.afterCommit
-	wtx.afterCommit = nil
-	if wtx.err != nil {
-		wtx.postCommit.CommitResult(wtx.err)
-		return wtx.err
-	}
 	wtx.txnSize = 0
+	// key := makeBaseVersionKey(wtx.base.info.PKey)
+	// wtx.rawTx.Add(fdb.Key(key), txVersionIncrement)
 	err := wtx.tx.Commit().Get()
-	wtx.postCommit.CommitResult(err)
 	if err != nil {
 		return fmt.Errorf("failed to commit fdb tx: %w", err)
-	}
-	for _, callback := range callbacks {
-		callback.fn()
 	}
 	return nil
 }
 
-func (wtx *WTX) SegmentPostCommitState(init func() (any, func())) any {
-	return wtx.postCommit.Get(init)
-}
-
 func (wtx *WTX) CommitIfNeeded(size int) error {
-	if wtx.explicit {
-		if size <= txnSizeLimit-wtx.txnSize {
-			return nil
-		}
-		err := errRowWriteExceedsBudget()
-		wtx.Abort(err)
-		return err
-	}
-	if wtx.txnSize == 0 || size <= txnSizeLimit-wtx.txnSize {
+	if wtx.txnSize == 0 || wtx.txnSize+size <= txnSizeLimit {
 		return nil
 	}
-	return wtx.rotateSegment()
-}
 
-func (wtx *WTX) PrepareSegment(size int, allowSplit bool) (bool, error) {
-	if size <= txnSizeLimit-wtx.txnSize {
-		return false, nil
-	}
-	if wtx.explicit {
-		err := errRowWriteExceedsBudget()
-		wtx.Abort(err)
-		return false, err
-	}
-	if size > txnSizeLimit || !allowSplit || wtx.txnSize == 0 {
-		return false, fmt.Errorf("row write exceeds fdb transaction size budget")
-	}
-	if err := wtx.rotateSegment(); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func (wtx *WTX) rotateSegment() error {
-	if err := wtx.Commit(); err != nil {
+	// The txnSize will exceed limit, commit the current txn and create a new one.
+	err := wtx.Commit()
+	if err != nil {
 		return err
 	}
 	wtx.Close()
@@ -388,23 +297,12 @@ func (wtx *WTX) rotateSegment() error {
 		return fmt.Errorf("failed to create new fdb tx: %w", err)
 	}
 	wtx.tx = rawTx
-	wtx.closed.Store(false)
 	return nil
 }
 
 func (wtx *WTX) Get(key []byte) ([]byte, bool, error) {
 	wtx.txnSize += len(key)
 	return wtx.get(fdb.Key(wtx.base.makeDataKey(key)))
-}
-
-func (wtx *WTX) GetFromBase(source driver.KVBase, key []byte) ([]byte, bool, func(), error) {
-	base, ok := source.(*KVBase)
-	if !ok {
-		return nil, false, nil, fmt.Errorf("incompatible base for fdb write transaction: %T", source)
-	}
-	wtx.txnSize += len(key)
-	value, found, err := wtx.get(fdb.Key(base.makeDataKey(key)))
-	return value, found, nil, err
 }
 
 func (wtx *WTX) get(key fdb.KeyConvertible) ([]byte, bool, error) {
@@ -464,31 +362,10 @@ func (wtx *WTX) GetPrefixValues(keys [][]byte) ([][][]byte, error) {
 	return values, nil
 }
 
-func (wtx *WTX) GetSnapshotPrefixValues(prefixes [][]byte) ([][][]byte, error) {
-	keys := make([]fdb.KeyRange, 0, len(prefixes))
-	for _, prefix := range prefixes {
-		r, err := fdb.PrefixRange(wtx.base.makeDataKey(prefix))
-		if err != nil {
-			return nil, fmt.Errorf("failed to create prefix range: %w", err)
-		}
-		keys = append(keys, fdb.KeyRange{Begin: r.Begin, End: r.End})
-	}
-	snapshot := wtx.tx.Snapshot()
-	return getPrefixValues(keys, func(key fdb.KeyRange) fdb.RangeResult {
-		return snapshot.GetRange(key, fdb.RangeOptions{})
-	})
-}
-
 func (wtx *WTX) getPrefixValues(keys []fdb.KeyRange) ([][][]byte, error) {
-	return getPrefixValues(keys, func(key fdb.KeyRange) fdb.RangeResult {
-		return wtx.tx.GetRange(key, fdb.RangeOptions{})
-	})
-}
-
-func getPrefixValues(keys []fdb.KeyRange, getRange func(fdb.KeyRange) fdb.RangeResult) ([][][]byte, error) {
 	var results []fdb.RangeResult
 	for _, key := range keys {
-		result := getRange(key)
+		result := wtx.tx.GetRange(key, fdb.RangeOptions{})
 		results = append(results, result)
 	}
 
@@ -585,14 +462,6 @@ func (wtx *WTX) Add(key []byte, num int64) {
 	binary.LittleEndian.PutUint64(val, uint64(num))
 	wtx.txnSize += len(key) + len(val)
 	wtx.tx.Add(fdb.Key(wtx.base.makeDataKey(key)), val)
-}
-
-func (wtx *WTX) AddInt64(key []byte, delta int64) error {
-	if wtx.err != nil {
-		return wtx.err
-	}
-	wtx.Add(key, delta)
-	return nil
 }
 
 func (wtx *WTX) ScanUniqueKey(prefix []byte) ([]byte, bool, error) {

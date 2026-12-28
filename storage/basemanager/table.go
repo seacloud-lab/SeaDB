@@ -153,7 +153,7 @@ func (base *Base) genPrimaryKey(pkCache *PKCache) {
 				continue
 			}
 			if seq == nil {
-				key := makeRowSequenceKey(pkCache.tableId)
+				key := append([]byte{rowSeqKeyFlag}, []byte(pkCache.tableId)...)
 				seq, err = base.kv.NewSequence(key)
 				if err != nil {
 					rsp := &pkResponse{0, err}
@@ -168,17 +168,6 @@ func (base *Base) genPrimaryKey(pkCache *PKCache) {
 			return
 		}
 	}
-}
-
-func makeRowSequenceKey(tableID string) []byte {
-	return append([]byte{rowSeqKeyFlag}, tableID...)
-}
-
-func (table *Table) nextPrimaryKey(counters kv.TxnCounters) (uint64, error) {
-	if counters != nil {
-		return counters.NextSequence(makeRowSequenceKey(table.Id))
-	}
-	return table.pkCache.getPrimaryKey()
 }
 
 // getPrimaryKey() returns the next primary key for this table.
@@ -216,7 +205,7 @@ func (base *Base) CreateTableFromTemplate(ctx context.Context, tableName, templa
 		return "", fmt.Errorf("failed to open template base %s: %w", templateBaseID, err)
 	}
 
-	templateTable, err := templateBase.GetTableByName(templateTableName, true, nil)
+	templateTable, err := templateBase.GetTableByName(templateTableName, false, nil)
 	if err != nil {
 		if errors.Is(err, ErrTableNotExist) {
 			return "", ErrTemplateTableNotAvailable
@@ -224,23 +213,12 @@ func (base *Base) CreateTableFromTemplate(ctx context.Context, tableName, templa
 		return "", err
 	}
 
-	// Keep explicit transactions out between persisting the table and building its initial indexes.
-	for _, idx := range templateTable.Indexes {
-		if !idx.IsPrimaryKey() {
-			if err := base.meta.reserveIndexBuild(); err != nil {
-				return "", err
-			}
-			defer base.meta.releaseIndexBuild()
-			break
-		}
-	}
-
 	tableID, err := base.CreateTableWithColumns(tableName, templateTable, nil)
 	if err != nil {
 		return "", err
 	}
 
-	_, err = base.upgradeTableFromTemplate(ctx, tableID, templateTable.TemplateVersion, templateTable)
+	_, err = base.UpgradeTableFromTemplate(ctx, tableID, templateTable.TemplateVersion)
 	if err != nil {
 		log.Errorf("failed to upgrade table %s in base %s", tableName, base.ID)
 	}
@@ -705,7 +683,7 @@ func initializeTable(base *Base, table *Table, data []byte, tx kv.Txn) error {
 		return fmt.Errorf("failed to initialize columns for table %s in base %s: %w", table.Id, base.ID, err)
 	}
 
-	table.initializePrimaryKeyIndex()
+	table.initialzePrimaryKeyIndex()
 
 	if !table.IsBoundTable() {
 		err = table.loadRowSchema(tx)
@@ -797,7 +775,7 @@ func (table *Table) initializeDeletedIndex() {
 	}
 }
 
-func (table *Table) initializePrimaryKeyIndex() {
+func (table *Table) initialzePrimaryKeyIndex() {
 	if index, ok := table.Indexes["_pk"]; ok {
 		index.isPrimaryKey = true
 		index.table = table
@@ -863,55 +841,21 @@ func (table *Table) initializeColumns() error {
 	return nil
 }
 
-func (table *Table) rowCountKey() []byte {
-	key := append([]byte{rowCountKeyFlag}, table.Id...)
-	return append(key, "row_count"...)
-}
-
 func (table *Table) updateRowCount(rowCount int) {
-	table.Base.kv.Add(table.rowCountKey(), int64(rowCount))
+	key := new(bytes.Buffer)
+	key.WriteByte(rowCountKeyFlag)
+	key.WriteString(table.Id)
+	key.WriteString("row_count")
+
+	table.updateRowCountWithKey(key.Bytes(), rowCount)
 
 	if err := table.checkAndUpdateStatistics(); err != nil {
 		log.Errorf("failed to check and update statistics for base %s table %s: %v", table.Base.ID, table.Id, err)
 	}
 }
 
-func (table *Table) addTxnRowCount(counters kv.TxnCounters, delta int64) error {
-	if err := counters.AddInt64(table.rowCountKey(), delta); err != nil {
-		return fmt.Errorf("failed to update row count: %w", err)
-	}
-	return nil
-}
-
-func countsRowsInTxn(wtx kv.WTX) bool {
-	if _, ok := wtx.(kv.TxnCounters); ok {
-		return true
-	}
-	_, ok := wtx.(kv.InTxnAdder)
-	return ok
-}
-
-func (table *Table) addInTxnRowCount(wtx kv.WTX, delta int64) error {
-	if counters, ok := wtx.(kv.TxnCounters); ok {
-		return table.addTxnRowCount(counters, delta)
-	}
-	if err := wtx.(kv.InTxnAdder).AddInt64(table.rowCountKey(), delta); err != nil {
-		return fmt.Errorf("failed to update row count: %w", err)
-	}
-	if after, ok := wtx.(kv.AfterCommitter); ok {
-		after.AfterCommit(table.Id, func() {
-			if err := table.checkAndUpdateStatistics(); err != nil {
-				log.Errorf("failed to check and update statistics for base %s table %s: %v", table.Base.ID, table.Id, err)
-			}
-		})
-	}
-	return nil
-}
-
-func abortMutatedWrite(wtx kv.WTX, err error) {
-	if aborter, ok := wtx.(kv.TxnAborter); ok {
-		aborter.Abort(err)
-	}
+func (table *Table) updateRowCountWithKey(key []byte, rowCount int) {
+	table.Base.kv.Add(key, int64(rowCount))
 }
 
 func (table *Table) checkAndUpdateStatistics() error {
@@ -940,7 +884,12 @@ func (table *Table) checkAndUpdateStatistics() error {
 }
 
 func (table *Table) RowCount() (int64, error) {
-	value, found, err := table.Base.kv.Get(table.rowCountKey())
+	key := new(bytes.Buffer)
+	key.WriteByte(rowCountKeyFlag)
+	key.WriteString(table.Id)
+	key.WriteString("row_count")
+
+	value, found, err := table.Base.kv.Get(key.Bytes())
 	if err != nil {
 		return 0, err
 	} else if !found {
@@ -1024,7 +973,7 @@ func (table *Table) ReadRow(key uint64, meta *sqltypes.KVRowMeta, tx kv.Txn) (*s
 		return nil, false, nil
 	}
 	row := sqltypes.NewKVRow(key, value, meta)
-	err = table.ReadRowsChunksWithTxn([]*sqltypes.KVRow{row}, meta.ChunkedColumnIndex, tx)
+	err = table.ReadRowsChunks([]*sqltypes.KVRow{row}, meta.ChunkedColumnIndex)
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to get chunks: %w", err)
 	}
@@ -1064,7 +1013,7 @@ func (table *Table) ReadRows(pkeys []uint64, meta *sqltypes.KVRowMeta, tx kv.Txn
 		rows = append(rows, row)
 	}
 
-	err = table.ReadRowsChunksWithTxn(rows, meta.ChunkedColumnIndex, tx)
+	err = table.ReadRowsChunks(rows, meta.ChunkedColumnIndex)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get chunks: %w", err)
 	}
@@ -1074,13 +1023,18 @@ func (table *Table) ReadRows(pkeys []uint64, meta *sqltypes.KVRowMeta, tx kv.Txn
 
 func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx kv.Txn) utils.Iter[*sqltypes.KVRow] {
 	return utils.NewIter(func(yield func(*sqltypes.KVRow) bool) error {
+		valueDesc := table.rowSchema.Messages().ByName("Value")
 		prefix := append([]byte{rowKeyFlag}, table.Id...)
 
-		loadChunks, closeChunks, err := table.scanChunkLoader(meta, 0, false, tx)
+		chunkIters, err := table.CreateChunkIters(meta.ChunkedColumnIndex, 0, false)
 		if err != nil {
 			return fmt.Errorf("failed to scan column chunks: %w", err)
 		}
-		defer closeChunks()
+		defer func() {
+			for _, chunkIter := range chunkIters {
+				chunkIter.Close()
+			}
+		}()
 
 		rows := make([]*sqltypes.KVRow, 0, vectorizedFetchRows)
 		it := tx.Scan(prefix, nil, false)
@@ -1089,7 +1043,7 @@ func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx kv.Txn) utils.Iter[*
 			kvRow := sqltypes.NewKVRow(pkey, val, meta)
 			rows = append(rows, kvRow)
 			if len(rows) >= vectorizedFetchRows {
-				err := loadChunks(rows)
+				err := table.ScanRowsColumnChunks(valueDesc, rows, chunkIters)
 				if err != nil {
 					return fmt.Errorf("failed to load chunks: %w", err)
 				}
@@ -1102,7 +1056,7 @@ func (table *Table) ScanKVRows(meta *sqltypes.KVRowMeta, tx kv.Txn) utils.Iter[*
 			}
 		}
 		if len(rows) > 0 {
-			err := loadChunks(rows)
+			err := table.ScanRowsColumnChunks(valueDesc, rows, chunkIters)
 			if err != nil {
 				return fmt.Errorf("failed to load chunks: %w", err)
 			}
@@ -1220,8 +1174,8 @@ func (base *Base) applyTemplateMetadata(table *Table, skipCache, skipInvalidInde
 		}
 		return nil, err
 	}
-	table.templateHash = templateTable.Hash
 
+	table.templateHash = templateTable.Hash
 	customColumns := table.CustomColumnsByKey
 	table.Columns = make([]*sqltypes.Column, len(templateTable.Columns))
 	for i, templateColumn := range templateTable.Columns {
@@ -1264,54 +1218,37 @@ func (base *Base) applyTemplateMetadata(table *Table, skipCache, skipInvalidInde
 
 // Insert inserts a row in table with an operation log.
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx kv.WTX) (_ []uint64, err error) {
+func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx kv.WTX) ([]uint64, error) {
 	if len(inputRows) == 0 {
 		return nil, nil
 	}
 
-	counters, _ := wtx.(kv.TxnCounters)
-	inTxnCount := countsRowsInTxn(wtx)
 	var count int
-	if !inTxnCount {
-		defer func() {
-			if count != 0 {
-				table.updateRowCount(count)
-			}
-		}()
-	}
+	defer func() {
+		table.updateRowCount(count)
+	}()
 
 	meta := table.Base.meta
 	pkCache := table.pkCache
 	dmlLog := meta.GetDMLLog(table.Id)
-	observer := automationRowObserver(ctx)
+
+	pks := make([]uint64, 0, len(inputRows))
+	flushedPKs := make([]uint64, 0, len(inputRows))
 
 	if wtx != nil {
-		pks := make([]uint64, 0, len(inputRows))
 		items := make([]sqltypes.SQLRow, 0, len(inputRows))
-		var allocatedInTxn bool
-		defer func() {
-			if err != nil && (allocatedInTxn || len(items) > 0) {
-				abortMutatedWrite(wtx, err)
-			}
-		}()
-
 		for _, row := range inputRows {
-			primaryKey, err := table.nextPrimaryKey(counters)
+			primaryKey, err := pkCache.getPrimaryKey()
 			if err != nil {
 				return nil, fmt.Errorf("failed to get next sequence: %w", err)
 			}
-			allocatedInTxn = counters != nil
 			pks = append(pks, primaryKey)
-			item, err := table.insertObservedRow(primaryKey, row, wtx, observer)
+			item, err := table.insertRow(primaryKey, row, wtx)
 			if err != nil {
 				return nil, fmt.Errorf("failed to insert row: %w", err)
 			}
 			items = append(items, item)
-			if !inTxnCount {
-				count++
-			} else if err := table.addInTxnRowCount(wtx, 1); err != nil {
-				return nil, err
-			}
+			count++
 
 			select {
 			case <-ctx.Done():
@@ -1329,67 +1266,57 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx kv
 	}
 
 	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
-	bw.observer = observer
-	bw.trackInsertCommits = true
-	committedPKs := make([]uint64, 0, len(inputRows))
-	collectCommitted := func() {
-		if !bw.isFlushed() {
-			return
-		}
-		committedPKs = append(committedPKs, bw.committedPKs...)
-		count += bw.getRowCountDelta()
-		for _, op := range bw.dmlOps() {
-			dmlLog.Record(op)
-		}
-		bw.resetFlushed()
-	}
+	bw.automation = automationTask(ctx)
 
 	for _, row := range inputRows {
 		primaryKey, err := pkCache.getPrimaryKey()
 		if err != nil {
-			return committedPKs, fmt.Errorf("failed to get next sequence: %w", err)
+			return flushedPKs, fmt.Errorf("failed to get next sequence: %w", err)
 		}
+		pks = append(pks, primaryKey)
 		bw.insertRow(primaryKey, row)
-		collectCommitted()
-		if err := bw.Error(); err != nil {
-			return committedPKs, fmt.Errorf("failed to write rows: %w", err)
+
+		if bw.isFlushed() {
+			count += bw.getRowCountDelta()
+			for _, op := range bw.dmlOps() {
+				dmlLog.Record(op)
+			}
+			bw.resetFlushed()
+			flushedPKs = append(flushedPKs, pks...)
+		}
+		err = bw.Error()
+		if err != nil {
+			return flushedPKs, fmt.Errorf("failed to write rows: %w", err)
 		}
 
 		select {
 		case <-ctx.Done():
-			return committedPKs, context.Canceled
+			return flushedPKs, context.Canceled
 		default:
 		}
 	}
 
-	err = bw.Flush()
-	collectCommitted()
+	err := bw.Flush()
 	if err != nil {
-		return committedPKs, fmt.Errorf("failed to commit rows: %w", err)
+		return flushedPKs, fmt.Errorf("failed to commit rows: %w", err)
 	}
-	return committedPKs, nil
+	count += bw.getRowCountDelta()
+	for _, op := range bw.dmlOps() {
+		dmlLog.Record(op)
+	}
+
+	return pks, nil
 }
 
 func (table *Table) insertRow(primaryKey uint64, row sqltypes.Row, wtx kv.WTX) (sqltypes.SQLRow, error) {
-	return table.insertObservedRow(primaryKey, row, wtx, nil)
-}
-
-func (table *Table) insertObservedRow(primaryKey uint64, row sqltypes.Row, wtx kv.WTX, observer *AutomationRowObserver) (item sqltypes.SQLRow, err error) {
 	key := makeRowKey(table.Id, primaryKey)
-
-	var mutated bool
-	defer func() {
-		if err != nil && mutated {
-			abortMutatedWrite(wtx, err)
-		}
-	}()
 
 	val, group, err := table.marshalRow(row, primaryKey)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
 
-	// The size of indexes is not included in the ordinary INSERT estimate.
+	// The size of indexes cannot be accurately estimated before an insert operation.
 	// As long as the total size of the indexes does not exceed 2 MB, it will generally not cause the transaction to exceed the size limit.
 	// So we do not check the size of the indexes.
 	err = wtx.CommitIfNeeded(len(val) + group.Size)
@@ -1397,19 +1324,17 @@ func (table *Table) insertObservedRow(primaryKey uint64, row sqltypes.Row, wtx k
 		return nil, fmt.Errorf("failed to commit rows: %w", err)
 	}
 
-	mutated = true
 	table.writeChunks(group, nil, wtx)
 	wtx.Set(key, val)
 
 	row.Set("_pk", float64(primaryKey))
 	for _, index := range table.Indexes {
-		if err = index.insertWithPK(row, primaryKey, wtx); err != nil {
+		if err := index.insert(row, wtx); err != nil {
 			return nil, fmt.Errorf("failed to insert index item: %w", err)
 		}
 	}
 
-	table.observeAutomationRow(wtx, observer, "insert", primaryKey, val, group, nil)
-	return indexedWriteRow{Row: row, pk: primaryKey}, nil
+	return row, nil
 }
 
 func makeRowKey(tableID string, primaryKey uint64) []byte {
@@ -1433,22 +1358,15 @@ type UpdatedRow struct {
 
 // Update with an operation log
 // If the given tx is not nil, it won't commit immediately. This is only the case when this method is called in a SQL transaction.
-func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) (err error) {
+func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) error {
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
-	observer := automationRowObserver(ctx)
 
 	if wtx != nil {
 		oldItems := make([]sqltypes.SQLRow, 0, len(rows))
 		newItems := make([]sqltypes.SQLRow, 0, len(rows))
-		defer func() {
-			if err != nil && len(oldItems) > 0 {
-				abortMutatedWrite(wtx, err)
-			}
-		}()
-
 		for _, row := range rows {
-			oldItem, newItem, err := table.updatePreparedRow(row, wtx, observer)
+			oldItem, newItem, err := table.updatePreparedRow(row, wtx)
 			if err != nil {
 				return fmt.Errorf("failed to update row: %w", err)
 			}
@@ -1472,21 +1390,19 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) (
 	}
 
 	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
-	bw.observer = observer
-	collectCommitted := func() {
-		if !bw.isFlushed() {
-			return
-		}
-		for _, op := range bw.dmlOps() {
-			dmlLog.Record(op)
-		}
-		bw.resetFlushed()
-	}
+	bw.automation = automationTask(ctx)
 
 	for _, row := range rows {
 		bw.updateRow(row)
-		collectCommitted()
-		if err := bw.Error(); err != nil {
+
+		if bw.isFlushed() {
+			for _, op := range bw.dmlOps() {
+				dmlLog.Record(op)
+			}
+			bw.resetFlushed()
+		}
+		err := bw.Error()
+		if err != nil {
 			return fmt.Errorf("failed to write rows: %w", err)
 		}
 
@@ -1497,64 +1413,95 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) (
 		}
 	}
 
-	err = bw.Flush()
-	collectCommitted()
+	err := bw.Flush()
 	if err != nil {
 		return fmt.Errorf("failed to commit rows: %w", err)
 	}
+	for _, op := range bw.dmlOps() {
+		dmlLog.Record(op)
+	}
+
 	return nil
 }
 
-func (table *Table) updatePreparedRow(update UpdatedRow, wtx kv.WTX, observer *AutomationRowObserver) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
+func (table *Table) updatePreparedRow(update UpdatedRow, wtx kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
 	if update.OldRow != nil {
 		if update.OldRow.PKey != update.PKey {
 			return nil, nil, fmt.Errorf("old row primary key %d does not match update key %d", update.OldRow.PKey, update.PKey)
 		}
-		return table.updateRowFromOld(update.OldRow, update.UpdatedValues, wtx, observer)
+		return table.updateRowFromOld(update.OldRow, update.PKey, update.UpdatedValues, wtx)
 	}
-	return table.updateRow(update.PKey, update.UpdatedValues, wtx, observer)
+	return table.updateRow(update.PKey, update.PKey, update.UpdatedValues, wtx)
 }
 
-func (table *Table) updateRow(pk uint64, updatedRow sqltypes.Row, wtx kv.WTX, observer *AutomationRowObserver) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
-	row, found, err := table.ReadRow(pk, table.rowMeta, wtx)
+func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
+	raw, found, err := wtx.Get(makeRowKey(table.Id, oldPK))
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to read row %d from table %s: %w", pk, table.Id, err)
+		return nil, nil, fmt.Errorf("failed to read row %d from table %s: %w", oldPK, table.Id, err)
 	} else if !found {
 		return nil, nil, nil
 	}
-	return table.updateRowFromOld(row, updatedRow, wtx, observer)
-}
+	row := sqltypes.NewKVRow(oldPK, raw, table.rowMeta)
 
-func (table *Table) mergeRowValues(row *sqltypes.KVRow, updatedValues sqltypes.Row) sqltypes.Row {
-	newRow := make(sqltypes.Row)
-	for columnKey, column := range table.ColumnsByKey {
-		if !sqltypes.IsVirtual(column.Type) {
-			newRow.Set(columnKey, row.Get(columnKey))
+	// An earlier write in this batch may have changed the row's external chunks.
+	var columns []string
+	var prefixes [][]byte
+	for key := range table.rowMeta.ChunkedColumnIndex {
+		value := row.GetWithoutCache(key)
+		if value != true {
+			row.SetChunkValue(key, value)
+			continue
+		}
+		columns = append(columns, key)
+		prefixes = append(prefixes, makeChunkPrefixKey(table.Id, key, oldPK))
+	}
+	if len(prefixes) > 0 {
+		chunks, err := wtx.GetPrefixValues(prefixes)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to read chunks for row %d: %w", oldPK, err)
+		}
+		desc := table.rowSchema.Messages().ByName("Value")
+		for i, key := range columns {
+			value, err := readChunks(desc, chunks[i])
+			if err != nil {
+				return nil, nil, fmt.Errorf("failed to decode chunks for row %d column %s: %w", oldPK, key, err)
+			}
+			if _, replaced := updatedRow[key]; value == nil && !replaced {
+				return nil, nil, fmt.Errorf("missing chunks for row %d column %s", oldPK, key)
+			}
+			row.SetChunkValue(key, value)
 		}
 	}
-	maps.Copy(newRow, updatedValues)
-	return newRow
+	return table.updateRowFromOld(row, newPK, updatedRow, wtx)
 }
 
-func (table *Table) updateRowFromOld(row *sqltypes.KVRow, updatedRow sqltypes.Row, wtx kv.WTX, observer *AutomationRowObserver) (oldItem sqltypes.SQLRow, newItem sqltypes.SQLRow, err error) {
-	pk := row.PKey
-	newRow := table.mergeRowValues(row, updatedRow)
+func (table *Table) updateRowFromOld(row *sqltypes.KVRow, newPK uint64, updatedRow sqltypes.Row, wtx kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
+	oldPK := row.PKey
+
+	// Fill the newRow with values from the oldRow for marshalRow.
+	newRow := make(sqltypes.Row)
+	for columnKey, column := range table.ColumnsByKey {
+		if sqltypes.IsVirtual(column.Type) {
+			continue
+		}
+		newRow.Set(columnKey, row.Get(columnKey))
+	}
+
 	chunkedColumns := make(map[string]struct{})
-	for k := range updatedRow {
+	// prepare for updating row
+	for k, v := range updatedRow {
 		column := table.ColumnsByKey[k]
 		if column != nil && column.NeedChunk() {
 			chunkedColumns[column.Key] = struct{}{}
 		}
+		if v == nil {
+			newRow.Delete(k)
+		}
+		newRow.Set(k, v)
 	}
 
-	var mutated bool
-	defer func() {
-		if err != nil && mutated {
-			abortMutatedWrite(wtx, err)
-		}
-	}()
-
-	rowVal, group, err := table.marshalRow(newRow, pk)
+	newRowKey := makeRowKey(table.Id, newPK)
+	rowVal, group, err := table.marshalRow(newRow, newPK)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
@@ -1564,9 +1511,15 @@ func (table *Table) updateRowFromOld(row *sqltypes.KVRow, updatedRow sqltypes.Ro
 		return nil, nil, fmt.Errorf("failed to commit rows: %w", err)
 	}
 
-	keys := slices.Collect(maps.Keys(updatedRow))
-	indexes := table.GetIndexes(IndexMatchContains, keys...)
-	mutated = true
+	// A replacement changes the primary key embedded in every index and chunk key.
+	indexColumns := updatedRow
+	if oldPK != newPK {
+		indexColumns = newRow
+		for key := range table.rowMeta.ChunkedColumnIndex {
+			chunkedColumns[key] = struct{}{}
+		}
+	}
+	indexes := table.GetIndexes(IndexMatchContains, slices.Collect(maps.Keys(indexColumns))...)
 	for _, index := range indexes {
 		err = index.delete(row, wtx)
 		if err != nil {
@@ -1574,26 +1527,31 @@ func (table *Table) updateRowFromOld(row *sqltypes.KVRow, updatedRow sqltypes.Ro
 		}
 	}
 
+	if oldPK != newPK {
+		rowKey := makeRowKey(table.Id, oldPK)
+		wtx.Delete(rowKey)
+	}
+
+	// Delete all chunks referenced by the updated row.
 	for columnKey := range chunkedColumns {
-		prefix := makeChunkPrefixKey(table.Id, columnKey, pk)
+		prefix := makeChunkPrefixKey(table.Id, columnKey, oldPK)
 		wtx.DeletePrefix(prefix)
 	}
 
 	if len(chunkedColumns) > 0 {
 		table.writeChunks(group, chunkedColumns, wtx)
 	}
-	wtx.Set(makeRowKey(table.Id, pk), rowVal)
+	wtx.Set(newRowKey, rowVal)
 
-	newRow.Set("_pk", float64(pk))
+	newRow.Set("_pk", float64(newPK))
 	for _, index := range indexes {
-		err = index.insertWithPK(newRow, pk, wtx)
+		err = index.insert(newRow, wtx)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to insert index item: %w", err)
 		}
 	}
 
-	table.observeAutomationRow(wtx, observer, "update", pk, rowVal, group, chunkedColumns)
-	return row, indexedWriteRow{Row: newRow, pk: pk}, nil
+	return row, newRow, nil
 }
 
 type DeletedRow struct {
@@ -1617,55 +1575,42 @@ func (table *Table) Delete(ctx context.Context, primaryKeys []uint64, wtx kv.WTX
 
 // DeleteRows deletes rows, reusing supplied locked old rows when available.
 // Like Delete, a non-nil wtx is committed by the caller.
-func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WTX) (err error) {
+func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WTX) error {
 	if len(rows) == 0 {
 		return nil
 	}
 
-	inTxnCount := countsRowsInTxn(wtx)
 	var count int
-	if !inTxnCount {
-		defer func() {
-			tableCount, err := table.RowCount()
-			if err != nil {
-				log.Errorf("failed to get base %s table %s row count: %v", table.Base.ID, table.Id, err)
-				return
-			}
-			// if the table row count is already less than zero, we don't update statistic info.
-			if tableCount > 0 {
-				table.updateRowCount(-count)
-			}
-			recalculate := tableCount < int64(count)
-			if recalculate {
-				RecalculateRowCountChannel <- &UpdateRowCountTask{BaseId: table.Base.ID, TableId: table.Id}
-				log.Infof("recalculate base %s table %s row count, current count is: %d, delete count is %d", table.Base.ID, table.Id, tableCount, count)
-			}
-		}()
-	}
+	defer func() {
+		tableCount, err := table.RowCount()
+		if err != nil {
+			log.Errorf("failed to get base %s table %s row count: %v", table.Base.ID, table.Id, err)
+			return
+		}
+		// if the table row count is already less than zero, we don't update statistic info.
+		if tableCount > 0 {
+			table.updateRowCount(-count)
+		}
+		recalculate := tableCount < int64(count)
+		if recalculate {
+			RecalculateRowCountChannel <- &UpdateRowCountTask{BaseId: table.Base.ID, TableId: table.Id}
+			log.Infof("recalculate base %s table %s row count, current count is: %d, delete count is %d", table.Base.ID, table.Id, tableCount, count)
+		}
+	}()
 
 	meta := table.Base.meta
 	dmlLog := meta.GetDMLLog(table.Id)
 
 	if wtx != nil {
 		items := make([]sqltypes.SQLRow, 0, len(rows))
-		defer func() {
-			if err != nil && len(items) > 0 {
-				abortMutatedWrite(wtx, err)
-			}
-		}()
-
 		for _, row := range rows {
 			item, err := table.deletePreparedRow(row, wtx)
 			if err != nil {
 				return fmt.Errorf("failed to delete row: %w", err)
 			}
 			if item != nil {
+				count++
 				items = append(items, item)
-				if !inTxnCount {
-					count++
-				} else if err := table.addInTxnRowCount(wtx, -1); err != nil {
-					return err
-				}
 			}
 
 			select {
@@ -1707,7 +1652,8 @@ func (table *Table) DeleteRows(ctx context.Context, rows []DeletedRow, wtx kv.WT
 		}
 	}
 
-	if err := bw.Flush(); err != nil {
+	err := bw.Flush()
+	if err != nil {
 		return fmt.Errorf("failed to commit rows: %w", err)
 	}
 	count += bw.getRowCountDelta()
@@ -1738,18 +1684,10 @@ func (table *Table) deleteRow(primaryKey uint64, wtx kv.WTX) (sqltypes.SQLRow, e
 	return table.deleteRowFromOld(row, wtx)
 }
 
-func (table *Table) deleteRowFromOld(row *sqltypes.KVRow, wtx kv.WTX) (item sqltypes.SQLRow, err error) {
+func (table *Table) deleteRowFromOld(row *sqltypes.KVRow, wtx kv.WTX) (sqltypes.SQLRow, error) {
 	primaryKey := row.PKey
 	key := makeRowKey(table.Id, primaryKey)
 
-	var mutated bool
-	defer func() {
-		if err != nil && mutated {
-			abortMutatedWrite(wtx, err)
-		}
-	}()
-
-	mutated = true
 	wtx.Delete(key)
 
 	// Delete all chunks referenced by the deleted row.
@@ -1759,7 +1697,7 @@ func (table *Table) deleteRowFromOld(row *sqltypes.KVRow, wtx kv.WTX) (item sqlt
 	}
 
 	for _, index := range table.Indexes {
-		if err = index.delete(row, wtx); err != nil {
+		if err := index.delete(row, wtx); err != nil {
 			return nil, fmt.Errorf("failed to delete index: %w", err)
 		}
 	}
@@ -1768,59 +1706,42 @@ func (table *Table) deleteRowFromOld(row *sqltypes.KVRow, wtx kv.WTX) (item sqlt
 }
 
 // Replace inserts a row or updates a row in table.
-func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx kv.WTX) (_ []uint64, err error) {
+func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx kv.WTX) ([]uint64, error) {
 	if len(inputRows) == 0 {
 		return nil, nil
 	}
 
-	counters, _ := wtx.(kv.TxnCounters)
-	inTxnCount := countsRowsInTxn(wtx)
 	var count int
-	if !inTxnCount {
-		defer func() {
-			if count != 0 {
-				table.updateRowCount(count)
-			}
-		}()
-	}
+	defer func() {
+		table.updateRowCount(count)
+	}()
 
 	meta := table.Base.meta
 	pkCache := table.pkCache
 
 	dmlLog := meta.GetDMLLog(table.Id)
-	observer := automationRowObserver(ctx)
+
+	pks := make([]uint64, 0, len(inputRows))
+	flushedPKs := make([]uint64, 0, len(inputRows))
 
 	if wtx != nil {
-		pks := make([]uint64, 0, len(inputRows))
 		oldItems := make([]sqltypes.SQLRow, 0, len(inputRows))
 		newItems := make([]sqltypes.SQLRow, 0, len(inputRows))
-		var allocatedInTxn bool
-		defer func() {
-			if err != nil && (allocatedInTxn || len(newItems) > 0) {
-				abortMutatedWrite(wtx, err)
-			}
-		}()
-
 		for _, row := range inputRows {
-			primaryKey, err := table.nextPrimaryKey(counters)
+			primaryKey, err := pkCache.getPrimaryKey()
 			if err != nil {
 				return nil, fmt.Errorf("failed to get next sequence: %w", err)
 			}
-			allocatedInTxn = counters != nil
 			pks = append(pks, primaryKey)
-			oldItem, newItem, err := table.replaceRow(primaryKey, row, wtx, observer)
+			oldItem, newItem, err := table.replaceRow(primaryKey, row, wtx)
 			if err != nil {
 				return nil, fmt.Errorf("failed to replace row: %w", err)
 			}
+			if oldItem == nil {
+				count++
+			}
 			oldItems = append(oldItems, oldItem)
 			newItems = append(newItems, newItem)
-			if oldItem == nil {
-				if !inTxnCount {
-					count++
-				} else if err := table.addInTxnRowCount(wtx, 1); err != nil {
-					return nil, err
-				}
-			}
 
 			select {
 			case <-ctx.Done():
@@ -1838,202 +1759,88 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx k
 	}
 
 	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
-	bw.observer = observer
-	committedPKs := make([]uint64, 0, len(inputRows))
-	collectCommitted := func() {
-		if !bw.isFlushed() {
-			return
-		}
-		committedPKs = append(committedPKs, bw.committedPKs...)
-		count += bw.getRowCountDelta()
-		for _, op := range bw.dmlOps() {
-			dmlLog.Record(op)
-		}
-		bw.resetFlushed()
-	}
+	bw.automation = automationTask(ctx)
 
 	for _, row := range inputRows {
 		primaryKey, err := pkCache.getPrimaryKey()
 		if err != nil {
-			return committedPKs, fmt.Errorf("failed to get next sequence: %w", err)
+			return flushedPKs, fmt.Errorf("failed to get next sequence: %w", err)
 		}
+		pks = append(pks, primaryKey)
 		bw.replaceRow(primaryKey, row)
-		collectCommitted()
-		if err := bw.Error(); err != nil {
-			return committedPKs, fmt.Errorf("failed to write rows: %w", err)
+
+		if bw.isFlushed() {
+			count += bw.getRowCountDelta()
+			for _, op := range bw.dmlOps() {
+				dmlLog.Record(op)
+			}
+			bw.resetFlushed()
+			flushedPKs = append(flushedPKs, pks...)
+		}
+		err = bw.Error()
+		if err != nil {
+			return flushedPKs, fmt.Errorf("failed to write rows: %w", err)
 		}
 
 		select {
 		case <-ctx.Done():
-			return committedPKs, context.Canceled
+			return flushedPKs, context.Canceled
 		default:
 		}
 	}
 
-	err = bw.Flush()
-	collectCommitted()
-	if err != nil {
-		return committedPKs, fmt.Errorf("failed to commit rows: %w", err)
+	if err := bw.Flush(); err != nil {
+		return flushedPKs, fmt.Errorf("failed to commit rows: %w", err)
 	}
-	return committedPKs, nil
+	count += bw.getRowCountDelta()
+	for _, op := range bw.dmlOps() {
+		dmlLog.Record(op)
+	}
+
+	return pks, nil
 }
 
-func (table *Table) replaceRow(newPK uint64, input sqltypes.Row, wtx kv.WTX, observer *AutomationRowObserver) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
-	preparer, _ := wtx.(kv.SegmentCommitPreparer)
-	allowSplit := true
-	for {
-		write, err := table.prepareReplaceRow(newPK, input, wtx)
+func (table *Table) replaceRow(newPK uint64, newRow sqltypes.Row, wtx kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
+	var oldPK uint64
+
+	// Check whether there are duplicate rows in the unique index.
+	for _, index := range table.Indexes {
+		if !index.Unique {
+			continue
+		}
+		var startValues []any
+		for _, columnKey := range index.ColumnKeys {
+			value := newRow[columnKey]
+			startValues = append(startValues, value)
+		}
+		item, err := index.ScanUniqueKey(startValues, wtx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to scan unique index %s: %w", index.Id, err)
+		}
+		if item != nil {
+			oldPK = item.Key
+		}
+		if oldPK > 0 {
+			break
+		}
+	}
+
+	if oldPK > 0 {
+		oldItem, newItem, err := table.updateRow(oldPK, newPK, newRow, wtx)
 		if err != nil {
 			return nil, nil, err
 		}
-		if preparer != nil {
-			split, err := preparer.PrepareSegment(write.size, allowSplit)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to prepare replace transaction: %w", err)
-			}
-			if split {
-				// Unique lookups and preserved values from the previous segment
-				// no longer have conflict protection.
-				allowSplit = false
-				continue
-			}
+		if oldItem == nil {
+			return nil, nil, fmt.Errorf("failed to get updated row by primary key: %v", oldPK)
 		}
-		return table.writeReplacement(newPK, write, wtx, observer)
-	}
-}
-
-type replaceRowWrite struct {
-	oldRow      *sqltypes.KVRow
-	newRow      sqltypes.Row
-	oldKey      []byte
-	newKey      []byte
-	rowVal      []byte
-	chunks      *ChunkGroup
-	clearChunks [][]byte
-	deleteIndex [][]byte
-	insertIndex [][]byte
-	uniqueKeys  [][]byte
-	size        int
-}
-
-func (table *Table) findReplacementTarget(input sqltypes.Row, wtx kv.WTX) (*sqltypes.KVRow, error) {
-	for _, index := range table.Indexes {
-		if !index.Unique || index.isObsoletePKIndex() || !index.isKindMatched() {
-			continue
-		}
-		values := make([]any, 0, len(index.ColumnKeys))
-		for _, key := range index.ColumnKeys {
-			values = append(values, input[key])
-		}
-		item, err := index.ScanUniqueKey(values, wtx)
+		return oldItem, newItem, nil
+	} else {
+		item, err := table.insertRow(newPK, newRow, wtx)
 		if err != nil {
-			return nil, fmt.Errorf("failed to scan unique index %s: %w", index.Id, err)
+			return nil, nil, err
 		}
-		if item == nil || item.Key == 0 {
-			continue
-		}
-		row, found, err := table.ReadRow(item.Key, table.rowMeta, wtx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read replace target %d: %w", item.Key, err)
-		}
-		if !found {
-			return nil, fmt.Errorf("failed to get updated row by primary key: %v", item.Key)
-		}
-		return row, nil
-	}
-	return nil, nil
-}
-
-func (table *Table) prepareReplaceRow(newPK uint64, input sqltypes.Row, wtx kv.WTX) (*replaceRowWrite, error) {
-	oldRow, err := table.findReplacementTarget(input, wtx)
-	if err != nil {
-		return nil, err
-	}
-	write := &replaceRowWrite{oldRow: oldRow, newRow: input, newKey: makeRowKey(table.Id, newPK)}
-	if oldRow != nil {
-		write.newRow = table.mergeRowValues(oldRow, input)
-		write.oldKey = makeRowKey(table.Id, oldRow.PKey)
-		write.size += len(write.oldKey)
-		for columnKey := range table.rowMeta.ChunkedColumnIndex {
-			prefix := makeChunkPrefixKey(table.Id, columnKey, oldRow.PKey)
-			write.clearChunks = append(write.clearChunks, prefix)
-			write.size += len(prefix)
-		}
-	}
-	write.rowVal, write.chunks, err = table.marshalRow(write.newRow, newPK)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal protobuf: %w", err)
-	}
-	write.size += len(write.newKey) + len(write.rowVal) + write.chunks.Size
-	for _, chunk := range write.chunks.Chunks {
-		write.size += 1 + len(table.Id) + len(chunk.ColumnKey) + 16
-	}
-
-	for _, index := range table.Indexes {
-		if index.isObsoletePKIndex() {
-			continue
-		}
-		if oldRow != nil {
-			if err := index.visitRowKeys(oldRow, oldRow.PKey, func(key []byte, _ []any) error {
-				write.deleteIndex = append(write.deleteIndex, key)
-				write.size += len(key)
-				return nil
-			}); err != nil {
-				return nil, fmt.Errorf("failed to encode old index item: %w", err)
-			}
-		}
-		if err := index.visitRowKeys(write.newRow, newPK, func(key []byte, _ []any) error {
-			write.insertIndex = append(write.insertIndex, key)
-			write.size += len(key)
-			if index.Unique {
-				prefix := key[:len(key)-8]
-				write.uniqueKeys = append(write.uniqueKeys, prefix)
-				write.size += len(prefix)
-			}
-			return nil
-		}); err != nil {
-			return nil, fmt.Errorf("failed to encode new index item: %w", err)
-		}
-	}
-	return write, nil
-}
-
-func (table *Table) writeReplacement(newPK uint64, write *replaceRowWrite, wtx kv.WTX, observer *AutomationRowObserver) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
-	for _, prefix := range write.uniqueKeys {
-		key, found, err := wtx.ScanUniqueKey(prefix)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to check replacement unique index: %w", err)
-		}
-		if found && (write.oldRow == nil || !slices.ContainsFunc(write.deleteIndex, func(oldKey []byte) bool {
-			return bytes.Equal(oldKey, key)
-		})) {
-			return nil, nil, fmt.Errorf("failed to insert replacement index item: %w", ErrIndexEntryDuplicated)
-		}
-	}
-
-	event := "insert"
-	if write.oldRow != nil {
-		event = "update"
-		wtx.Delete(write.oldKey)
-		for _, key := range write.deleteIndex {
-			wtx.Delete(key)
-		}
-		for _, prefix := range write.clearChunks {
-			wtx.DeletePrefix(prefix)
-		}
-	}
-	table.writeChunks(write.chunks, nil, wtx)
-	wtx.Set(write.newKey, write.rowVal)
-	for _, key := range write.insertIndex {
-		wtx.Set(key, nil)
-	}
-	table.observeAutomationRow(wtx, observer, event, newPK, write.rowVal, write.chunks, nil)
-	write.newRow.Set("_pk", float64(newPK))
-	item := indexedWriteRow{Row: write.newRow, pk: newPK}
-	if write.oldRow == nil {
 		return nil, item, nil
 	}
-	return write.oldRow, item, nil
 }
 
 func (table *Table) SetTemplateVersion(version int64) error {

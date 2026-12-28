@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +38,7 @@ func CompileAutomationRuleFilter(table *bm.Table, rule bm.AutomationRule) (ast.E
 	}
 	byKey := make(sqltypes.Columns, len(rule.Filters))
 	byName := make(sqltypes.Columns, len(rule.Filters))
+	keys := make([]string, 0, len(rule.Filters))
 	conditions := make([]any, 0, len(rule.Filters))
 	for i, filter := range rule.Filters {
 		column := byKey[filter.ColumnKey]
@@ -51,6 +51,7 @@ func CompileAutomationRuleFilter(table *bm.Table, rule bm.AutomationRule) (ast.E
 				column = optionIDColumn(column)
 			}
 			byKey[filter.ColumnKey], byName[column.Name] = column, column
+			keys = append(keys, column.Key)
 		}
 		term, err := automationFilterTerm(column, filter)
 		if err != nil {
@@ -125,15 +126,6 @@ func CompileAutomationRuleFilter(table *bm.Table, rule bm.AutomationRule) (ast.E
 		predicate = &ast.BoolExpr{BoolOp: op, Args: parts}
 	}
 
-	keys := make([]string, 0, len(byKey))
-	seen := make(map[string]bool, len(byKey))
-	predicate.Walk(func(node formulaAST.Walkable) bool {
-		if expr, ok := node.(*ast.ColumnNameExpr); ok && !seen[expr.Key] {
-			seen[expr.Key] = true
-			keys = append(keys, expr.Key)
-		}
-		return true
-	})
 	return predicate, keys, nil
 }
 
@@ -308,7 +300,7 @@ func automationNumericTerm(columnType string, term any) (any, error) {
 		bits = 32
 	}
 	if number, ok := term.(json.Number); ok {
-		if value, err := strconv.ParseFloat(string(number), bits); err == nil && !math.IsInf(value, 0) {
+		if value, err := strconv.ParseFloat(string(number), bits); err == nil {
 			if bits == 32 {
 				return float32(value), nil
 			}

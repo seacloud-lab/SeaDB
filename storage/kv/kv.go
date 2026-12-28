@@ -10,8 +10,7 @@ import (
 )
 
 var (
-	ErrBaseNotFound      = driver.ErrBaseNotFound
-	ErrCrossBaseReadBusy = driver.ErrCrossBaseReadBusy
+	ErrBaseNotFound = driver.ErrBaseNotFound
 
 	backend driver.Driver
 )
@@ -69,7 +68,7 @@ func List() ([]string, error) {
 }
 
 func IsTxConflict(err error) bool {
-	return backend != nil && backend.IsTxConflict(err)
+	return backend.IsTxConflict(err)
 }
 
 func Backup(name string) error {
@@ -137,35 +136,7 @@ func (base *KVBase) NewRTX() (Txn, error) {
 	return base.db.NewRTX()
 }
 
-func (base *KVBase) NewFixedRTX() (Txn, error) {
-	if fixed, ok := base.db.(driver.FixedSnapshotBase); ok {
-		return fixed.NewFixedRTX()
-	}
-	// Pebble's regular RTX already holds a fixed snapshot.
-	return base.NewRTX()
-}
-
 type WTX driver.WTX
-
-// GetFromBase reads the source key in tx. If release is non-nil, defer it so
-// the key remains protected until the transaction commits or is abandoned.
-func GetFromBase(tx WTX, source *KVBase, key []byte) (value []byte, found bool, release func(), err error) {
-	reader, ok := tx.(driver.CrossBaseReader)
-	if !ok {
-		return nil, false, nil, fmt.Errorf("write transaction does not support cross-base reads")
-	}
-	return reader.GetFromBase(source.db, key)
-}
-
-type TxnCounters = driver.TxnCounters
-type ExplicitTransaction = driver.ExplicitTransaction
-type TxnAborter = driver.TxnAborter
-type InTxnAdder = driver.InTxnAdder
-type AfterCommitter = driver.AfterCommitter
-
-type SegmentCommitPreparer = driver.SegmentCommitPreparer
-type SegmentSnapshotReader = driver.SegmentSnapshotReader
-type SegmentPostCommitter = driver.SegmentPostCommitter
 
 func (base *KVBase) NewWTX() (WTX, error) {
 	return base.db.NewWTX()

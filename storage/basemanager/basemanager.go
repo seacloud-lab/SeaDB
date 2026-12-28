@@ -129,12 +129,6 @@ type BaseMeta struct {
 	indexIDAdding    map[string]struct{}
 	indexAddingMutex sync.Mutex
 
-	// An online build replays statement DML, not explicit transaction commits.
-	// Keep their lifetimes disjoint without holding this mutex across storage calls.
-	indexTxnMutex sync.Mutex
-	indexBuilds   int
-	explicitTxns  int
-
 	ccCache      map[string]*ConcurrencyController
 	ccCacheMutex sync.Mutex
 

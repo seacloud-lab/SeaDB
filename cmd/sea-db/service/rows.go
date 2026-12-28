@@ -107,8 +107,8 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 			Code:    http.StatusBadRequest,
 		}
 	}
+	ctx, task := prepareAutomationTask(ctx, kvTable, nil)
 	if !replace {
-		ctx = withAutomationObserver(ctx, kvTable, automationInsert)
 		pks, err := kvTable.Insert(ctx, rows, nil)
 		if err != nil {
 			if kv.IsTxConflict(err) {
@@ -125,9 +125,9 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 			}
 		}
 
+		enqueueAutomationTask(task)
 		return pks, len(rows), nil
 	} else {
-		ctx = withAutomationObserver(ctx, kvTable, automationInsert, automationUpdate)
 		pks, err := kvTable.Replace(ctx, rows, nil)
 		if err != nil {
 			if kv.IsTxConflict(err) {
@@ -144,6 +144,7 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 			}
 		}
 
+		enqueueAutomationTask(task)
 		return pks, len(rows), nil
 	}
 }
@@ -344,7 +345,7 @@ func updateRows(ctx context.Context, uuid, tableId, tableName string, updatedRow
 	}
 	defer blocker.Close()
 
-	ctx = withAutomationObserver(ctx, bmTable, automationUpdate)
+	ctx, task := prepareAutomationTask(ctx, bmTable, nil)
 	err = bmTable.Update(ctx, bmUpdatedRows, nil)
 	if err != nil {
 		if kv.IsTxConflict(err) {
@@ -361,6 +362,7 @@ func updateRows(ctx context.Context, uuid, tableId, tableName string, updatedRow
 		}
 	}
 
+	enqueueAutomationTask(task)
 	return nil
 }
 

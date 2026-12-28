@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"slices"
 	"strconv"
@@ -13,14 +14,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/seafileltd/sea-db/cmd/common/worker_pool"
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
-	"github.com/seafileltd/sea-db/storage/basemanager"
+	bm "github.com/seafileltd/sea-db/storage/basemanager"
 
 	log "github.com/sirupsen/logrus"
 )
 
 const (
-	automationQueueCapacity  = 4096
+	// AutomationQueueCapacity counts waiting row events across all bases and rules.
+	AutomationQueueCapacity  = 4096
+	automationMessageLimit   = 200
 	automationWindowLimit    = 1000
 	automationWindowSize     = time.Minute
 	automationPublishTimeout = 2 * time.Second
@@ -28,32 +32,30 @@ const (
 
 var activeAutomationWorker atomic.Pointer[automationWorker]
 
+type queuedAutomationTask struct {
+	batches []bm.AutomationBatch
+	rows    int
+}
+
 type automationWindow struct {
 	started time.Time
 	used    int
 }
 
 type automationWorker struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	ready  chan struct{}
-
-	mu          sync.Mutex
-	queue       []basemanager.AutomationBatch
-	queuedRows  int
-	droppedRows int
+	pool       *worker_pool.WorkerPool
+	queueMu    sync.Mutex
+	queuedRows int
 
 	// Only the publishing goroutine accesses the per-base windows.
-	windows map[string]automationWindow
-	now     func() time.Time
-	publish func(context.Context, []byte) error
+	lastCleanup time.Time
+	windows     map[string]automationWindow
+	now         func() time.Time
+	publish     func(context.Context, []byte) error
 }
 
 func newAutomationWorker(now func() time.Time, publish func(context.Context, []byte) error) *automationWorker {
-	ctx, cancel := context.WithCancel(context.Background())
 	return &automationWorker{
-		ctx: ctx, cancel: cancel, done: make(chan struct{}), ready: make(chan struct{}, 1),
 		windows: make(map[string]automationWindow), now: now, publish: publish,
 	}
 }
@@ -66,118 +68,101 @@ func startAutomationWorker() {
 		addr:     net.JoinHostPort(option.Redis.Host, option.Redis.Port),
 		password: option.Redis.Password,
 	}
-	w := newAutomationWorker(time.Now, publisher.publish)
-	go w.run()
+	newAutomationWorker(time.Now, publisher.publish).start()
+}
+
+func (w *automationWorker) start() {
+	w.pool = worker_pool.NewWorkerPool(1, func(ctx context.Context, obj worker_pool.Task) error {
+		task := obj.(queuedAutomationTask)
+		w.queueMu.Lock()
+		w.queuedRows -= task.rows
+		w.queueMu.Unlock()
+		return w.handleTask(ctx, task.batches)
+	}, nil)
 	activeAutomationWorker.Store(w)
 }
 
 func stopAutomationWorker() {
 	if w := activeAutomationWorker.Swap(nil); w != nil {
-		w.shutdown()
+		w.pool.Shutdown()
 	}
 }
 
-// EnqueueAutomationBatches accepts committed batches without waiting for Redis or queue space.
-func EnqueueAutomationBatches(batches []basemanager.AutomationBatch) {
-	if w := activeAutomationWorker.Load(); w != nil {
-		w.enqueue(batches)
-	}
-}
-
-func (w *automationWorker) enqueue(batches []basemanager.AutomationBatch) {
-	w.mu.Lock()
-	if w.ctx.Err() != nil {
-		w.mu.Unlock()
+// AddAutomationTask takes ownership of all matches for one completed write.
+func AddAutomationTask(batches []bm.AutomationBatch) {
+	w := activeAutomationWorker.Load()
+	if w == nil {
 		return
 	}
-	for _, batch := range batches {
-		count := min(len(batch.RowPKs), automationQueueCapacity-w.queuedRows)
-		w.droppedRows += len(batch.RowPKs) - count
-		if count == 0 {
+	dropped, err := w.enqueue(batches)
+	if err != nil {
+		log.Warnf("failed to enqueue automation task for base %s table %s: dropped %d row events: %v", batches[0].BaseID, batches[0].TableID, dropped, err)
+	} else if dropped > 0 {
+		log.Warnf("automation row queue full for base %s table %s: dropped %d row events", batches[0].BaseID, batches[0].TableID, dropped)
+	}
+}
+
+func (w *automationWorker) enqueue(batches []bm.AutomationBatch) (int, error) {
+	w.queueMu.Lock()
+	defer w.queueMu.Unlock()
+
+	var task queuedAutomationTask
+	var dropped int
+	for i, batch := range batches {
+		n := min(len(batch.RowPKs), AutomationQueueCapacity-w.queuedRows-task.rows)
+		dropped += len(batch.RowPKs) - n
+		if n == 0 {
 			continue
 		}
-		// Do not retain the backing array of a larger transaction group.
-		batch.RowPKs = slices.Clone(batch.RowPKs[:count])
-		w.queue = append(w.queue, batch)
-		w.queuedRows += count
+		if n < len(batch.RowPKs) {
+			batches[i].RowPKs = slices.Clone(batch.RowPKs[:n])
+		}
+		task.rows += n
+		task.batches = batches[:i+1]
 	}
-	if w.queuedRows != 0 || w.droppedRows != 0 {
-		w.signalReady()
+	if task.rows == 0 {
+		return dropped, nil
 	}
-	w.mu.Unlock()
+	if dropped > 0 {
+		// Keep the queued prefix independent of the discarded groups.
+		task.batches = slices.Clone(task.batches)
+	}
+	if err := w.pool.Enqueue(task); err != nil {
+		return task.rows + dropped, err
+	}
+	w.queuedRows += task.rows
+	return dropped, nil
 }
 
-func (w *automationWorker) signalReady() {
-	select {
-	case w.ready <- struct{}{}:
-	default:
-	}
-}
-
-func (w *automationWorker) dequeue() (batch basemanager.AutomationBatch, dropped int) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	dropped, w.droppedRows = w.droppedRows, 0
-	if len(w.queue) == 0 {
-		return batch, dropped
-	}
-	batch = w.queue[0]
-	w.queue[0] = basemanager.AutomationBatch{}
-	w.queue = w.queue[1:]
-	w.queuedRows -= len(batch.RowPKs)
-	if len(w.queue) == 0 {
-		w.queue = nil
-	} else {
-		w.signalReady()
-	}
-	return batch, dropped
-}
-
-func (w *automationWorker) shutdown() {
-	w.mu.Lock()
-	w.cancel()
-	w.queue = nil
-	w.queuedRows = 0
-	dropped := w.droppedRows
-	w.droppedRows = 0
-	w.mu.Unlock()
-	<-w.done
-	logAutomationQueueDrops(dropped)
-}
-
-func logAutomationQueueDrops(dropped int) {
-	if dropped != 0 {
-		log.Warnf("automation notification queue full: dropped %d row events", dropped)
-	}
-}
-
-func (w *automationWorker) run() {
-	defer close(w.done)
-	ticker := time.NewTicker(automationWindowSize)
-	defer ticker.Stop()
-	for w.ctx.Err() == nil {
-		select {
-		case <-w.ctx.Done():
-			return
-		case <-ticker.C:
-			now := w.now()
-			for baseID, window := range w.windows {
-				if now.Sub(window.started) >= automationWindowSize {
-					delete(w.windows, baseID)
-				}
+func (w *automationWorker) handleTask(ctx context.Context, batches []bm.AutomationBatch) error {
+	for _, batch := range batches {
+		for len(batch.RowPKs) > 0 {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-		case <-w.ready:
-			batch, dropped := w.dequeue()
-			logAutomationQueueDrops(dropped)
-			if len(batch.RowPKs) != 0 && w.ctx.Err() == nil {
-				w.publishBatch(batch)
+			count := min(automationMessageLimit, len(batch.RowPKs))
+			allowed := w.reserve(batch.BaseID, count)
+			if allowed > 0 {
+				w.publishBatch(ctx, batch, allowed)
 			}
+			if allowed < count {
+				log.Warnf("automation notification rate limit for base %s: dropped %d row events", batch.BaseID, len(batch.RowPKs)-allowed)
+				break
+			}
+			batch.RowPKs = batch.RowPKs[allowed:]
 		}
 	}
+	return nil
 }
 
 func (w *automationWorker) reserve(baseID string, count int) int {
 	now := w.now()
+	if now.Sub(w.lastCleanup) >= automationWindowSize {
+		maps.DeleteFunc(w.windows, func(_ string, window automationWindow) bool {
+			return now.Sub(window.started) >= automationWindowSize
+		})
+		w.lastCleanup = now
+	}
 	window, exists := w.windows[baseID]
 	if !exists || now.Sub(window.started) >= automationWindowSize {
 		window = automationWindow{started: now}
@@ -196,31 +181,23 @@ type automationNotification struct {
 	RowPKs  []string `json:"row_pks"`
 }
 
-func (w *automationWorker) publishBatch(batch basemanager.AutomationBatch) {
-	allowed := w.reserve(batch.BaseID, len(batch.RowPKs))
-	if dropped := len(batch.RowPKs) - allowed; dropped != 0 {
-		log.Warnf("automation notification rate limit for base %s: dropped %d row events", batch.BaseID, dropped)
-	}
-	if allowed == 0 {
-		return
-	}
-
+func (w *automationWorker) publishBatch(ctx context.Context, batch bm.AutomationBatch, count int) {
 	notification := automationNotification{
 		BaseID: batch.BaseID, TableID: batch.TableID, RuleID: batch.RuleID, Event: batch.Event,
-		RowPKs: make([]string, allowed),
+		RowPKs: make([]string, count),
 	}
-	for i, pk := range batch.RowPKs[:allowed] {
+	for i, pk := range batch.RowPKs[:count] {
 		notification.RowPKs[i] = strconv.FormatUint(pk, 10)
 	}
 	payload, err := json.Marshal(notification)
 	if err != nil {
-		log.Warnf("failed to encode automation notification for base %s: dropped %d row events", batch.BaseID, allowed)
+		log.Warnf("failed to encode automation notification for base %s: dropped %d row events", batch.BaseID, count)
 		return
 	}
-	ctx, cancel := context.WithTimeout(w.ctx, automationPublishTimeout)
+	ctx, cancel := context.WithTimeout(ctx, automationPublishTimeout)
 	defer cancel()
 	if err := w.publish(ctx, payload); err != nil {
-		log.Warnf("failed to publish automation notification for base %s (%d row events): %v", batch.BaseID, allowed, err)
+		log.Warnf("failed to publish automation notification for base %s (%d row events): %v", batch.BaseID, count, err)
 	}
 }
 
