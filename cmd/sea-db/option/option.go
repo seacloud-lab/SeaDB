@@ -47,10 +47,9 @@ type Config struct {
 		RequestTimeout             int    // unit: second
 		RequestTimeoutDuration     string `envconfig:"SEADB_REQUEST_TIMEOUT" default:"30s"`
 
-		// The five-minute per-base read query quota controls admission. Admitted queries
-		// retain the existing request timeout setting and may exceed their reservation or
-		// the window budget. Their full elapsed time is charged on completion, blocking
-		// further reads while the budget is exhausted.
+		// The five-minute per-base read quota checks completed query time at admission.
+		// Admitted queries retain the existing request timeout setting and are charged their
+		// full elapsed time on completion, even when usage exceeds the window budget.
 		EnableQueryRateLimit  bool    `envconfig:"SEADB_ENABLE_QUERY_RATE_LIMIT" default:"false"`
 		QueryRateLimitPercent float64 `envconfig:"SEADB_QUERY_RATE_LIMIT_PERCENT" default:"0.25"`
 	}
