@@ -165,10 +165,34 @@ func IsVirtual(columnType string) bool {
 
 func (column *Column) CanMatchAutoLink() bool {
 	switch column.Type {
-	case "text", "single-select", "float64", "float32", "int64", "bool", "datetime":
+	case "text", "single-select", "float64", "float32", "int64", "bool", "datetime", "list":
 		return true
 	}
 	return false
+}
+
+func (column *Column) CanMatchAutoLinkWith(other *Column) bool {
+	if column == nil || other == nil {
+		return false
+	}
+
+	if !column.CanMatchAutoLink() || !other.CanMatchAutoLink() {
+		return false
+	}
+
+	if column.Type == "list" && other.Type == "list" {
+		return false
+	}
+
+	if column.Type == "list" {
+		return other.Type == KindToSeaTableType(column.ListType())
+	}
+
+	if other.Type == "list" {
+		return column.Type == KindToSeaTableType(other.ListType())
+	}
+
+	return column.Type == other.Type
 }
 
 func (column *Column) CanInsert(allowCompositeColumn bool) bool {
@@ -389,6 +413,36 @@ func (col *Column) DataString(key string) string {
 		return ""
 	}
 	return value
+}
+
+// DataStringSlice returns a string slice from column data by given key.
+func (col *Column) DataStringSlice(key string) ([]string, error) {
+	data, ok := col.Data.(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+
+	value, ok := data[key]
+	if !ok || value == nil {
+		return nil, nil
+	}
+
+	switch v := value.(type) {
+	case []string:
+		return v, nil
+	case []any:
+		res := make([]string, 0, len(v))
+		for _, elem := range v {
+			s, ok := elem.(string)
+			if !ok {
+				return nil, errors.New("array elements must be strings")
+			}
+			res = append(res, s)
+		}
+		return res, nil
+	default:
+		return nil, errors.New("expected an array of strings")
+	}
 }
 
 // SQL column types

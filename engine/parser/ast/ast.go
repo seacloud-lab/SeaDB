@@ -1749,7 +1749,7 @@ func (expr *PatternInExpr) Eval(row sqltypes.SQLRow) (sqltypes.Kind, interface{}
 		sqlSlice, _ = v.(*sqltypes.SQLSlice)
 	}
 	// avoid duplicate linear scans when there are many const string values like many _ids
-	if sqlSlice == nil && kind == sqltypes.KindString && !expr.linearScan {
+	if expr.List != nil && sqlSlice == nil && kind == sqltypes.KindString && !expr.linearScan {
 		val, _ := v.(string)
 		if _, ok := expr.valuesCache[val]; ok {
 			if !expr.Not {
@@ -1833,6 +1833,7 @@ func (expr *PatternInExpr) Check(refs map[string]*TableNameRef, tableCols map[st
 			return k, e, err
 		}
 	} else {
+		expr.linearScan = true
 		k, e, err := expr.ListColumn.Check(refs, tableCols, alias)
 		if err != nil {
 			return k, e, err

@@ -99,6 +99,7 @@ func DrawRouters() {
 	route("PUT /api/v1/{base_id}/columns", memberWriteAPI)
 	route("POST /api/v1/{base_id}/column-options", memberWriteAPI)
 	route("DELETE /api/v1/{base_id}/column-options", memberWriteAPI)
+	route("GET /api/v1/{base_id}/column-options/task", memberWriteAPI)
 	route("PUT /api/v1/{base_id}/column-options", memberWriteAPI)
 
 	// Request apis are not proxied.

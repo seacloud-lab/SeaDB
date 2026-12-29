@@ -15,6 +15,7 @@ var (
 	ErrColumnNotExist         = fmt.Errorf("column not exist")
 	ErrOptionExist            = fmt.Errorf("option exist")
 	ErrOptionNotExist         = fmt.Errorf("option not exist")
+	ErrOptionMissingID        = fmt.Errorf("option has no id and cannot be deleted asynchronously")
 )
 
 // CreateColumn creates a new column named columnname in table.
@@ -326,8 +327,65 @@ func (table *Table) CreateColumnOption(columnKey, columnName, optionName string,
 	return optionId, nil
 }
 
-func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, optionNames map[string]struct{}) error {
+// PrepareDeleteColumnOption fixes the deletion targets to a column key and option
+// IDs under the metadata lock. The returned set belongs to the caller.
+// Missing targets are ignored; matching options without IDs are rejected.
+func (table *Table) PrepareDeleteColumnOption(columnKey, columnName string, optionIDs, optionNames map[string]struct{}) (string, map[string]struct{}, error) {
 	meta := table.Base.meta
+	meta.Lock()
+	defer meta.Unlock()
+
+	currentTable, err := table.Base.GetTableByID(table.Id, true, nil)
+	if err != nil {
+		return "", nil, err
+	}
+
+	column, ok := currentTable.getColumnByKeyOrName(columnKey, columnName)
+	if !ok {
+		return "", nil, nil
+	}
+
+	if column.Type != "single-select" && column.Type != "multiple-select" {
+		return "", nil, fmt.Errorf("column is neither single-select nor multiple-select: %w", ErrColumnTypeNotSupported)
+	}
+
+	columnData, ok := column.Data.(map[string]any)
+	if !ok {
+		return column.Key, nil, nil
+	}
+	options, ok := columnData["options"].([]any)
+	if !ok {
+		return column.Key, nil, nil
+	}
+
+	targetOptionIDs := make(map[string]struct{})
+	for _, option := range options {
+		optionData, ok := option.(map[string]any)
+		if !ok {
+			continue
+		}
+
+		optionID, _ := optionData["id"].(string)
+		optionName, _ := optionData["name"].(string)
+		_, matchesID := optionIDs[optionID]
+		_, matchesName := optionNames[optionName]
+		if !matchesID && !matchesName {
+			continue
+		}
+
+		if optionID == "" {
+			return "", nil, ErrOptionMissingID
+		}
+		targetOptionIDs[optionID] = struct{}{}
+	}
+
+	return column.Key, targetOptionIDs, nil
+}
+
+func (table *Table) DeleteColumnOption(ctx context.Context, columnKey string, optionIDs map[string]struct{}) error {
+	meta := table.Base.meta
+	// Hold the metadata lock through row cleanup and metadata saving so concurrent
+	// DDL cannot make the schema used to rewrite rows stale.
 	meta.Lock()
 	defer meta.Unlock()
 
@@ -336,7 +394,7 @@ func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, 
 		return err
 	}
 
-	column, ok := t.getColumnByKeyOrName(columnKey, columnName)
+	column, ok := t.ColumnsByKey[columnKey]
 	if !ok {
 		return nil
 	}
@@ -351,17 +409,17 @@ func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, 
 	}
 	options, _ := columnData["options"].([]any)
 	found := false
+	deletedOptionIDs := make(map[string]struct{})
 	var newOptions []any
 	for _, option := range options {
 		if optMap, ok := option.(map[string]any); ok {
 			id, _ := optMap["id"].(string)
-			name, _ := optMap["name"].(string)
-			if _, ok := optionIds[id]; ok {
+			_, matchID := optionIDs[id]
+			if matchID {
 				found = true
-				continue
-			}
-			if _, ok := optionNames[name]; ok {
-				found = true
+				if id != "" {
+					deletedOptionIDs[id] = struct{}{}
+				}
 				continue
 			}
 		}
@@ -372,6 +430,13 @@ func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, 
 		return nil
 	}
 
+	if !t.Base.IsTemplate() && !t.IsBoundTable() {
+		err = t.clearColumnOptions(ctx, column, deletedOptionIDs)
+		if err != nil {
+			return err
+		}
+	}
+
 	columnData["options"] = newOptions
 	column.FillColumnKind(nil)
 
@@ -379,11 +444,109 @@ func (table *Table) DeleteColumnOption(columnKey, columnName string, optionIds, 
 		return t.saveColumnDataOverride(column)
 	}
 
-	err = t.SaveMetadata(false)
-	if err != nil {
-		return err
+	return t.SaveMetadata(false)
+}
+
+func (table *Table) clearColumnOptions(ctx context.Context, column *sqltypes.Column, optionIDs map[string]struct{}) error {
+	if len(optionIDs) == 0 {
+		return nil
 	}
 
+	rtx, err := table.Base.NewReadTx()
+	if err != nil {
+		return fmt.Errorf("failed to start read tx: %w", err)
+	}
+	defer rtx.Close()
+
+	rowMeta := table.NewKVRowMeta(nil, BuildChunkedColumnIndex([]*sqltypes.Column{column}))
+	// Scan only for primary keys. Read option values after acquiring the row locks.
+	it := table.ScanKVRows(table.NewKVRowMeta(nil, nil), rtx)
+	pkeys := make([]uint64, 0, vectorizedFetchRows)
+	for row := range it.Range() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		pkeys = append(pkeys, row.PKey)
+		if len(pkeys) == vectorizedFetchRows {
+			if err := table.clearColumnOptionsBatch(ctx, column, optionIDs, rowMeta, pkeys); err != nil {
+				return err
+			}
+			pkeys = pkeys[:0]
+		}
+	}
+	if err := it.Error(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(pkeys) > 0 {
+		return table.clearColumnOptionsBatch(ctx, column, optionIDs, rowMeta, pkeys)
+	}
+	return nil
+}
+
+func (table *Table) clearColumnOptionsBatch(ctx context.Context, column *sqltypes.Column, optionIDs map[string]struct{}, rowMeta *sqltypes.KVRowMeta, pkeys []uint64) error {
+	rowLock, err := table.CC.ModifyRows(ctx, pkeys)
+	if err != nil {
+		return fmt.Errorf("failed to lock rows for option cleanup: %w", err)
+	}
+	defer rowLock.Close()
+
+	rows, err := table.ReadRows(rowLock.PKeys(), rowMeta, nil)
+	if err != nil {
+		return fmt.Errorf("failed to reread rows for option cleanup: %w", err)
+	}
+	updatedRows := make([]UpdatedRow, 0, len(rows))
+	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+
+		var newValue any
+		switch column.Type {
+		case "single-select":
+			id, ok := row.Get(column.Key).(string)
+			if !ok {
+				continue
+			}
+			if _, ok := optionIDs[id]; !ok {
+				continue
+			}
+		case "multiple-select":
+			value, _ := row.Get(column.Key).(*sqltypes.SQLSlice)
+			if value == nil {
+				continue
+			}
+			remaining := sqltypes.NewSQLSlice(sqltypes.KindString)
+			for _, element := range value.Elements {
+				id, ok := element.(string)
+				if _, deleted := optionIDs[id]; ok && deleted {
+					continue
+				}
+				remaining.Elements = append(remaining.Elements, element)
+			}
+			if len(remaining.Elements) == len(value.Elements) {
+				continue
+			}
+			if len(remaining.Elements) > 0 {
+				newValue = remaining
+			}
+		}
+
+		updatedRows = append(updatedRows, UpdatedRow{
+			PKey:          row.PKey,
+			UpdatedValues: sqltypes.Row{column.Key: newValue},
+		})
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(updatedRows) > 0 {
+		if err := table.Update(ctx, updatedRows, nil); err != nil {
+			return fmt.Errorf("failed to clear column options: %w", err)
+		}
+	}
 	return nil
 }
 

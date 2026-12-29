@@ -1342,8 +1342,15 @@
             "columns": [
                 {"key": "name", "name": "name", "type": "text"},
                 {"key": "code", "name": "code", "type": "text"},
+                {"key": "mnum", "name": "match_number", "type": "float64"},
                 {"key": "alnm", "name": "linked_names", "type": "auto-link", "data": {
                     "other_table_id": "al02", "table1_key": "code", "table2_key": "code", "display_column_key": "name"
+                }},
+                {"key": "almk", "name": "linked_by_code_and_number", "type": "auto-link", "data": {
+                    "other_table_id": "al02",
+                    "table1_key_list": ["code", "mnum"],
+                    "table2_key_list": ["code", "num1"],
+                    "display_column_key": "name"
                 }},
                 {"key": "alno", "name": "linked_numbers", "type": "auto-link", "data": {
                     "other_table_id": "al02", "table1_key": "code", "table2_key": "code", "display_column_key": "num1"
@@ -1374,9 +1381,9 @@
                 }}
             ],
             "rows": [
-                {"name": "first", "code": "a"},
-                {"name": "second", "code": "b"},
-                {"name": "unmatched", "code": "missing"}
+                {"name": "first", "code": "a", "mnum": 10},
+                {"name": "second", "code": "b", "mnum": 30},
+                {"name": "unmatched", "code": "missing", "mnum": 10}
             ]
         },
         {

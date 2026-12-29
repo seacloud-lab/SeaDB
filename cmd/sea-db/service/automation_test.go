@@ -757,7 +757,7 @@ func testAutomationRuleSchemaSnapshot(t *testing.T, base *basemanager.Base) {
 
 			schemaTable, err := schemaBase.GetTableByID(schemaTableID, true, nil)
 			require.NoError(t, err)
-			require.NoError(t, schemaTable.DeleteColumnOption(column.Key, "", map[string]struct{}{optionID: {}}, nil))
+			require.NoError(t, schemaTable.DeleteColumnOption(t.Context(), column.Key, map[string]struct{}{optionID: {}}))
 			fresh, err := base.GetTableByID(tableID, true, nil)
 			require.NoError(t, err)
 			require.Equal(t, optionName, column.OptionsByKey[optionID])

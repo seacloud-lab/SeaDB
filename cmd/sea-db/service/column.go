@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
@@ -424,7 +425,31 @@ type DelColumnOptionRequest struct {
 }
 
 type DelColumnOptionResponse struct {
-	Success bool `json:"success"`
+	Success bool   `json:"success"`
+	TaskID  string `json:"task_id"`
+}
+
+type DeleteColumnOptionTaskResponse struct {
+	Status string `json:"status"`
+}
+
+func queryDeleteColumnOptionTaskCB(rsp http.ResponseWriter, r *http.Request) *appError {
+	taskID := r.URL.Query().Get("task_id")
+	uuid := mux.Vars(r)["dtable-uuid"]
+
+	task := worker.GetDeleteColumnOptionTask(uuid, taskID)
+	if task == nil {
+		return &appError{
+			Code:    http.StatusNotFound,
+			Message: "task not found",
+		}
+	}
+
+	res := DeleteColumnOptionTaskResponse{
+		Status: string(task.Status),
+	}
+	rsp.Write(encodeJSON(res))
+	return nil
 }
 
 func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
@@ -497,13 +522,25 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	err = table.DeleteColumnOption(req.ColumnKey, req.ColumnName, optionIds, optionNames)
+	columnKey, targetOptionIDs, err := table.PrepareDeleteColumnOption(req.ColumnKey, req.ColumnName, optionIds, optionNames)
 	if err != nil {
-		if errors.Is(err, basemanager.ErrMetadataManagedByTemplate) {
+		if errors.Is(err, basemanager.ErrOptionMissingID) {
 			return &appError{
 				Error:   err,
-				Message: "base metadata is managed by template",
+				Message: "option has no id and cannot be deleted asynchronously",
 				Code:    http.StatusBadRequest,
+			}
+		} else if errors.Is(err, basemanager.ErrColumnTypeNotSupported) {
+			return &appError{
+				Error:   err,
+				Message: "column is neither single-select nor multiple-select",
+				Code:    http.StatusBadRequest,
+			}
+		} else if errors.Is(err, basemanager.ErrTableNotExist) {
+			return &appError{
+				Error:   err,
+				Message: "table not found",
+				Code:    http.StatusNotFound,
 			}
 		}
 		return &appError{
@@ -513,9 +550,18 @@ func deleteColumnOptionCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		}
 	}
 
-	syncTemplateVersionAndScheduleUpgrade(r.Context(), base)
+	task := worker.NewDeleteColumnOptionTask(base.ID, table.Id, columnKey, targetOptionIDs)
+	err = worker.EnqueueDeleteColumnOptionTask(task)
+	if err != nil {
+		return &appError{
+			Error:   err,
+			Message: "internal server error",
+			Code:    http.StatusInternalServerError,
+		}
+	}
 
 	res.Success = true
+	res.TaskID = task.ID
 	rsp.Write(encodeJSON(res))
 
 	return nil

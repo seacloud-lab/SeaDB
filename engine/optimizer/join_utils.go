@@ -307,38 +307,42 @@ func costIndexScan(indexID string, isPrimaryKey bool, stats *plan.TableStats, se
 	return float64(stats.RowCount) * selectivity * (SeqGetCost + stats.SizePerItem[indexID]/100*SeqIOCost + RandGetCost + stats.SizePerRow/100*RandIOCost)
 }
 
-func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, indexID string, isPrimaryKey bool, cond *JoinCondition, tableStats map[string]*plan.TableStats) float64 {
+func costLoopJoins(qc *queryContext, outerPlan *plan.PlanNode, indexID string, isPrimaryKey bool, conds []*JoinCondition, tableStats map[string]*plan.TableStats) float64 {
+	firstCond := conds[0]
 	var (
-		cardinality      float64
-		joinsPerOuterRow float64
+		cardinality float64
 
-		outerTableRowCount    = float64(tableStats[MakeTableKey(cond.Base1ID, cond.Table1ID)].RowCount)
-		innerTableRowCount    = float64(tableStats[MakeTableKey(cond.Base2ID, cond.Table2ID)].RowCount)
-		innerTableSizePerRow  = tableStats[MakeTableKey(cond.Base2ID, cond.Table2ID)].SizePerRow
-		innerIndexSizePerItem = tableStats[MakeTableKey(cond.Base2ID, cond.Table2ID)].SizePerItem[indexID]
+		outerTableRowCount    = float64(tableStats[MakeTableKey(firstCond.Base1ID, firstCond.Table1ID)].RowCount)
+		innerTableRowCount    = float64(tableStats[MakeTableKey(firstCond.Base2ID, firstCond.Table2ID)].RowCount)
+		innerTableSizePerRow  = tableStats[MakeTableKey(firstCond.Base2ID, firstCond.Table2ID)].SizePerRow
+		innerIndexSizePerItem = tableStats[MakeTableKey(firstCond.Base2ID, firstCond.Table2ID)].SizePerItem[indexID]
 	)
 
-	count := getElementsCount(qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
+	joinsPerOuterRow := innerTableRowCount
 
-	cardinality1, ok1 := getCardinality(qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
-	cardinality2, ok2 := getCardinality(qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
+	for _, cond := range conds {
+		count := getElementsCount(qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
+		cardinality1, ok1 := getCardinality(qc, cond.Base1ID, cond.Table1ID, cond.Column1Key)
+		cardinality2, ok2 := getCardinality(qc, cond.Base2ID, cond.Table2ID, cond.Column2Key)
 
-	if !ok1 && !ok2 {
-		cardinality = min(outerTableRowCount, innerTableRowCount)
-	} else if ok1 && ok2 {
-		cardinality = max(cardinality1, cardinality2)
-	} else if ok1 {
-		cardinality = cardinality1
-	} else {
-		cardinality = cardinality2
+		if !ok1 && !ok2 {
+			cardinality = min(outerTableRowCount, innerTableRowCount)
+		} else if ok1 && ok2 {
+			cardinality = max(cardinality1, cardinality2)
+		} else if ok1 {
+			cardinality = cardinality1
+		} else {
+			cardinality = cardinality2
+		}
+
+		if cardinality > 0 {
+			joinsPerOuterRow = joinsPerOuterRow * count / cardinality
+		} else {
+			joinsPerOuterRow = 1.0
+		}
 	}
 
-	if cardinality == 0 {
-		joinsPerOuterRow = 1
-	} else {
-		joinsPerOuterRow = innerTableRowCount / cardinality
-	}
-	totalJoins := outerPlan.Cost.OutputRows * count * joinsPerOuterRow
+	totalJoins := outerPlan.Cost.OutputRows * joinsPerOuterRow
 
 	// There is a special case that the inner table is small enough to fit in
 	// memory, where the max number of KV lookups is limited to
