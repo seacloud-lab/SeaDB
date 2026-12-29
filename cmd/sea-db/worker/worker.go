@@ -8,20 +8,22 @@ import (
 )
 
 var (
-	IndexBuilderPool      *worker_pool.WorkerPool
-	UpdateRowCountPool    *updateRowCountPool
-	UpdateStatisticsPool  *updateStatisticsPool
-	RestoreWorkerPool     *worker_pool.WorkerPool
-	TemplateUpgradePool   *worker_pool.WorkerPool
-	ImportWorkerPool      *worker_pool.WorkerPool
-	ExportWorkerPool      *worker_pool.WorkerPool
-	PebbleBackupWorker    *pebbleBackupWorker
-	ErrTaskAlreadyRunning = errors.New("task is already running")
+	IndexBuilderPool       *worker_pool.WorkerPool
+	DeleteColumnOptionPool *worker_pool.WorkerPool
+	UpdateRowCountPool     *updateRowCountPool
+	UpdateStatisticsPool   *updateStatisticsPool
+	RestoreWorkerPool      *worker_pool.WorkerPool
+	TemplateUpgradePool    *worker_pool.WorkerPool
+	ImportWorkerPool       *worker_pool.WorkerPool
+	ExportWorkerPool       *worker_pool.WorkerPool
+	PebbleBackupWorker     *pebbleBackupWorker
+	ErrTaskAlreadyRunning  = errors.New("task is already running")
 )
 
 // Init initializes and starts the background worker to run jobs.
 func Init() {
 	IndexBuilderPool = worker_pool.NewWorkerPool(3, indexBuilder.Handle, indexBuilder.Check)
+	DeleteColumnOptionPool = worker_pool.NewWorkerPool(3, deleteColumnOptionWorker.handle, deleteColumnOptionWorker.check)
 	UpdateRowCountPool = newUpdateRowCountPool()
 	UpdateStatisticsPool = newUpdateStatisticsPool()
 	RestoreWorkerPool = worker_pool.NewWorkerPool(1, restoreWorker.handle, restoreWorker.check)
@@ -35,6 +37,8 @@ func Init() {
 
 	IndexBuilderPool.AddRunning(1)
 	go indexBuilder.vacuum(IndexBuilderPool.Closer)
+	DeleteColumnOptionPool.AddRunning(1)
+	go deleteColumnOptionWorker.vacuum(DeleteColumnOptionPool.Closer)
 	RestoreWorkerPool.AddRunning(1)
 	go restoreWorker.gc(RestoreWorkerPool.Closer)
 
@@ -45,6 +49,7 @@ func Init() {
 // stop.
 func Shutdown() {
 	IndexBuilderPool.Shutdown()
+	DeleteColumnOptionPool.Shutdown()
 	UpdateRowCountPool.Shutdown()
 	UpdateStatisticsPool.Shutdown()
 	RestoreWorkerPool.Shutdown()
