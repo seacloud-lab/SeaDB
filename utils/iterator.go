@@ -63,10 +63,6 @@ func Batch[V any](it Iter[V], size int) Iter[[]V] {
 
 func Interrupt[V any](it Iter[V], ctx context.Context) Iter[V] {
 	return NewIter(func(yield func(V) bool) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
 		const count int = 1000
 
 		var i int
