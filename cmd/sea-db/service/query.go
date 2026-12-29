@@ -126,6 +126,12 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 	}
 	queryReq.Node = node
 
+	quota := quotaForReadQuery(node)
+	if appErr := quota.check(rsp, uuid); appErr != nil {
+		requestStatus = RequestStatusRateLimited
+		return appErr
+	}
+
 	baseIDMap := make(map[string]struct{})
 	baseIDMap[uuid] = struct{}{}
 	bases, err := openAllBases(baseIDMap)
@@ -150,7 +156,7 @@ func queryBaseCB(rsp http.ResponseWriter, r *http.Request) *appError {
 		meta *sqltypes.OutputMetadata
 		data []byte
 	)
-	meta, data, err = RunQuery(r.Context(), bases, "", user.UserName, &queryReq, false, nil)
+	meta, data, err = quota.runQuery(r.Context(), bases, uuid, user.UserName, &queryReq, nil)
 	if err != nil {
 		switch {
 		case
