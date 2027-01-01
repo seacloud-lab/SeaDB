@@ -39,6 +39,7 @@ const (
 	tableLockKeyFlag byte = '\x07'
 	statsKeyFlag     byte = '\x08'
 	chunkKeyFlag     byte = '\x09'
+	autoRuleKeyFlag  byte = '\x0A'
 )
 
 var (

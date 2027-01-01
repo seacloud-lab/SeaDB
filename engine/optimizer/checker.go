@@ -1603,37 +1603,27 @@ func prepareLinkFormulaFilter(table *bm.Table, column *sqltypes.Column) (ast.Exp
 		return nil, nil, nil
 	}
 
-	const name = "linked"
 	byKey := make(sqltypes.Columns, len(table.ColumnsByKey))
 	byName := make(sqltypes.Columns, len(table.ColumnsByKey))
 	for key, target := range table.ColumnsByKey {
 		// Conditions store option IDs, but the SELECT check resolves strings by option names, which can repeat.
 		if target.Type == formula.COLUMN_SINGLE_SELECT || target.Type == formula.COLUMN_MULTIPLE_SELECT {
-			target = optionIDColumn(target)
+			target = formula.OptionIDColumn(target)
 		}
 		byKey[key], byName[target.Name] = target, target
 	}
-	conditionTable := &bm.Table{Id: table.Id, Name: name, ColumnsByKey: byKey}
+	conditionTable := &bm.Table{Id: table.Id, ColumnsByKey: byKey}
 	condition, params, err := formula.FilterToTableCondition(conditionTable, column.DataString("condition_conjunction"), conditions)
 	if err != nil || condition == "" {
 		return nil, nil, err
 	}
 
-	node, err := parser.Parse("SELECT 1 FROM linked WHERE " + condition)
+	predicate, err := CompileTablePredicate(table, byName, condition, params)
 	if err != nil {
 		return nil, nil, err
 	}
-	stmt := node.(*ast.SelectStmt)
-	if err := bindSelectParams(stmt, params); err != nil {
-		return nil, nil, err
-	}
-	key := MakeTableKey(table.Base.ID, name)
-	refs := map[string]*ast.TableNameRef{key: {BaseID: table.Base.ID, ID: table.Id, Name: name}}
-	if _, _, err := stmt.Where.Check(refs, map[string]sqltypes.Columns{key: byName}, nil); err != nil {
-		return nil, nil, err
-	}
 	var keys []string
-	stmt.Where.Walk(func(node formulaAST.Walkable) bool {
+	predicate.Walk(func(node formulaAST.Walkable) bool {
 		if expr, ok := node.(*ast.ColumnNameExpr); ok {
 			// Unlike an outer SQL scan, this JOIN needs values even for IS NULL.
 			expr.JoinIndex = 1
@@ -1641,24 +1631,26 @@ func prepareLinkFormulaFilter(table *bm.Table, column *sqltypes.Column) (ast.Exp
 		}
 		return true
 	})
-	return stmt.Where, keys, nil
+	return predicate, keys, nil
 }
 
-// optionIDColumn returns a query-local copy of a select column whose options are named by ID.
-func optionIDColumn(target *sqltypes.Column) *sqltypes.Column {
-	data, _ := target.Data.(map[string]any)
-	options, _ := data["options"].([]any)
-	idOptions := make([]any, 0, len(options))
-	for _, option := range options {
-		optionData, _ := option.(map[string]any)
-		id, _ := optionData["id"].(string)
-		if id != "" {
-			idOptions = append(idOptions, map[string]any{"id": id, "name": id})
-		}
+// CompileTablePredicate binds a generated WHERE clause to a single table's columns.
+func CompileTablePredicate(table *bm.Table, columns sqltypes.Columns, condition string, params []any) (ast.ExprNode, error) {
+	const name = "linked"
+	node, err := parser.Parse("SELECT 1 FROM " + name + " WHERE " + condition)
+	if err != nil {
+		return nil, err
 	}
-	column := &sqltypes.Column{Key: target.Key, Name: target.Name, Type: target.Type, Data: map[string]any{"options": idOptions}}
-	column.FillColumnKind(nil)
-	return column
+	stmt := node.(*ast.SelectStmt)
+	if err := bindSelectParams(stmt, params); err != nil {
+		return nil, err
+	}
+	key := MakeTableKey(table.Base.ID, name)
+	refs := map[string]*ast.TableNameRef{key: {BaseID: table.Base.ID, ID: table.Id, Name: name}}
+	if _, _, err := stmt.Where.Check(refs, map[string]sqltypes.Columns{key: columns}, nil); err != nil {
+		return nil, err
+	}
+	return stmt.Where, nil
 }
 
 func extractRefColumnsFromFormulas(qc *queryContext) error {

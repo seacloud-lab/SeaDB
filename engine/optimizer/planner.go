@@ -2399,7 +2399,7 @@ func buildInsertPlan(qc *queryContext, stmt *ast.InsertStmt, kv bool, uid, token
 			}
 		} else {
 			for i, key := range stmt.Insert.ColumnKeys {
-				if tuple.Values[i].K == sqltypes.KindNULL {
+				if !replace && tuple.Values[i].K == sqltypes.KindNULL {
 					continue
 				}
 				row[key] = tuple.Values[i].V

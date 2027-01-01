@@ -26,6 +26,7 @@ type BatchWriterWithUniqueIndex struct {
 	rowCountDelta int
 	ops           []*DMLOperation
 	dmlLog        *DMLLog
+	automation    *AutomationTask
 
 	err error
 }
@@ -192,6 +193,7 @@ func (bw *BatchWriterWithUniqueIndex) handleInsertRow(wtx kv.WTX) error {
 			bw.err = err
 			return err
 		}
+		bw.automation.addRow(op.pk, nil, item, nil)
 		items = append(items, item)
 		bw.rowCountDelta++
 	}
@@ -244,6 +246,7 @@ func (bw *BatchWriterWithUniqueIndex) handleUpdateRow(wtx kv.WTX) error {
 			return err
 		}
 		if oldItem != nil {
+			bw.automation.addRow(op.row.PKey, oldItem, newItem, op.row.UpdatedValues)
 			oldItems = append(oldItems, oldItem)
 			newItems = append(newItems, newItem)
 		}
@@ -273,6 +276,7 @@ func (bw *BatchWriterWithUniqueIndex) handleReplaceRow(wtx kv.WTX) error {
 		if oldItem == nil {
 			bw.rowCountDelta++
 		}
+		bw.automation.addRow(op.newPK, oldItem, newItem, op.newRow)
 		oldItems = append(oldItems, oldItem)
 		newItems = append(newItems, newItem)
 	}

@@ -1259,6 +1259,7 @@ func (table *Table) Insert(ctx context.Context, inputRows []sqltypes.Row, wtx kv
 	}
 
 	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
+	bw.automation = automationTask(ctx)
 
 	for _, row := range inputRows {
 		primaryKey, err := pkCache.getPrimaryKey()
@@ -1382,6 +1383,7 @@ func (table *Table) Update(ctx context.Context, rows []UpdatedRow, wtx kv.WTX) e
 	}
 
 	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
+	bw.automation = automationTask(ctx)
 
 	for _, row := range rows {
 		bw.updateRow(row)
@@ -1426,11 +1428,42 @@ func (table *Table) updatePreparedRow(update UpdatedRow, wtx kv.WTX) (sqltypes.S
 }
 
 func (table *Table) updateRow(oldPK, newPK uint64, updatedRow sqltypes.Row, wtx kv.WTX) (sqltypes.SQLRow, sqltypes.SQLRow, error) {
-	row, found, err := table.ReadRow(oldPK, table.rowMeta, wtx)
+	raw, found, err := wtx.Get(makeRowKey(table.Id, oldPK))
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read row %d from table %s: %w", oldPK, table.Id, err)
 	} else if !found {
 		return nil, nil, nil
+	}
+	row := sqltypes.NewKVRow(oldPK, raw, table.rowMeta)
+
+	// An earlier write in this batch may have changed the row's external chunks.
+	var columns []string
+	var prefixes [][]byte
+	for key := range table.rowMeta.ChunkedColumnIndex {
+		value := row.GetWithoutCache(key)
+		if value != true {
+			row.SetChunkValue(key, value)
+			continue
+		}
+		columns = append(columns, key)
+		prefixes = append(prefixes, makeChunkPrefixKey(table.Id, key, oldPK))
+	}
+	if len(prefixes) > 0 {
+		chunks, err := wtx.GetPrefixValues(prefixes)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to read chunks for row %d: %w", oldPK, err)
+		}
+		desc := table.rowSchema.Messages().ByName("Value")
+		for i, key := range columns {
+			value, err := readChunks(desc, chunks[i])
+			if err != nil {
+				return nil, nil, fmt.Errorf("failed to decode chunks for row %d column %s: %w", oldPK, key, err)
+			}
+			if _, replaced := updatedRow[key]; value == nil && !replaced {
+				return nil, nil, fmt.Errorf("missing chunks for row %d column %s", oldPK, key)
+			}
+			row.SetChunkValue(key, value)
+		}
 	}
 	return table.updateRowFromOld(row, newPK, updatedRow, wtx)
 }
@@ -1471,16 +1504,22 @@ func (table *Table) updateRowFromOld(row *sqltypes.KVRow, newPK uint64, updatedR
 		return nil, nil, fmt.Errorf("failed to commit rows: %w", err)
 	}
 
-	keys := slices.Collect(maps.Keys(updatedRow))
-	for _, index := range table.GetIndexes(IndexMatchContains, keys...) {
+	// A replacement changes the primary key embedded in every index and chunk key.
+	indexColumns := updatedRow
+	if oldPK != newPK {
+		indexColumns = newRow
+		for key := range table.rowMeta.ChunkedColumnIndex {
+			chunkedColumns[key] = struct{}{}
+		}
+	}
+	indexes := table.GetIndexes(IndexMatchContains, slices.Collect(maps.Keys(indexColumns))...)
+	for _, index := range indexes {
 		err = index.delete(row, wtx)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to delete index item: %w", err)
 		}
 	}
 
-	// When replacing row, the updated row should contain all chunked columns,
-	// so the subsequent code will automatically update all chunked columns.
 	if oldPK != newPK {
 		rowKey := makeRowKey(table.Id, oldPK)
 		wtx.Delete(rowKey)
@@ -1498,7 +1537,7 @@ func (table *Table) updateRowFromOld(row *sqltypes.KVRow, newPK uint64, updatedR
 	wtx.Set(newRowKey, rowVal)
 
 	newRow.Set("_pk", float64(newPK))
-	for _, index := range table.GetIndexes(IndexMatchContains, keys...) {
+	for _, index := range indexes {
 		err = index.insert(newRow, wtx)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to insert index item: %w", err)
@@ -1713,6 +1752,7 @@ func (table *Table) Replace(ctx context.Context, inputRows []sqltypes.Row, wtx k
 	}
 
 	bw := table.NewBatchWriterWithUniqueIndex(dmlLog)
+	bw.automation = automationTask(ctx)
 
 	for _, row := range inputRows {
 		primaryKey, err := pkCache.getPrimaryKey()

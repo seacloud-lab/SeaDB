@@ -595,11 +595,12 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 	defer dmlLog.RUnlock()
 
 	// Update table cache after lock DMLLog
-	_, err = kvBase.GetTableByName(stmt.Table.Name.Name, true, tx)
+	table, err = kvBase.GetTableByName(stmt.Table.Name.Name, true, tx)
 	if err != nil {
 		return optimizer.NewCheckError(err)
 	}
 
+	ctx, task := prepareAutomationTask(ctx, table, tx, insertOperation(stmt.Replace))
 	plan, err := optimizer.OptimizeInsertStmt(ctx, stmt, params, kvBase, true, uid, token, tx)
 	if err != nil {
 		return err
@@ -610,6 +611,7 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 		return err
 	}
 
+	enqueueAutomationTask(task)
 	return nil
 }
 
@@ -624,11 +626,12 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 	defer dmlLog.RUnlock()
 
 	// Update table cache after lock DMLLog
-	_, err = kvBase.GetTableByName(stmt.Table.Name.Name, true, tx)
+	table, err = kvBase.GetTableByName(stmt.Table.Name.Name, true, tx)
 	if err != nil {
 		return optimizer.NewCheckError(err)
 	}
 
+	ctx, task := prepareAutomationTask(ctx, table, tx, "update")
 	plan, err := optimizer.OptimizeUpdateStmt(ctx, stmt, params, kvBase, uid, token, tx)
 	if err != nil {
 		return err
@@ -640,6 +643,7 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 		return err
 	}
 
+	enqueueAutomationTask(task)
 	return nil
 }
 

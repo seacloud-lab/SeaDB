@@ -62,5 +62,7 @@ jobs:
           staticcheck ./...
 
       - name: run tests
+        env:
+          SEADB_TEST_AUTOMATION_FDB_CLUSTER_FILE: /etc/foundationdb/fdb.cluster
         run: |
           TZ=UTC go test -v ./...
