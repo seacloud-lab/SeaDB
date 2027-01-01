@@ -189,8 +189,15 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 	t.Run("write_and_rule_snapshot", func(t *testing.T) {
 		pk := postRows(t, []sqltypes.Row{{"phase": "pending"}})[0]
 		require.Zero(t, capture.tasks)
-		ctx, task := prepareAutomationTask(t.Context(), table, nil)
+		_, replacement := prepareAutomationTask(t.Context(), table, nil, "replace")
+		require.NotNil(t, replacement)
+		require.Len(t, replacement.Triggers, 2)
+		require.Equal(t, "insert", replacement.Triggers[0].Event)
+		require.Equal(t, "update", replacement.Triggers[1].Event)
+		ctx, task := prepareAutomationTask(t.Context(), table, nil, "update")
 		require.NotNil(t, task)
+		require.Len(t, task.Triggers, 1)
+		require.Equal(t, "update", task.Triggers[0].Event)
 		disabled := rule
 		disabled.Enabled = false
 		automationTestRequest(t, router, http.MethodPut, rulesPath, disabled, nil)
@@ -466,6 +473,8 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 			ColumnKey: table.ColumnsByName["phase"].Key, FilterPredicate: "contains", FilterTerm: json.RawMessage(`"B"`),
 		}}
 		automationTestRequest(t, router, http.MethodPut, rulesPath, watched, nil)
+		_, task := prepareAutomationTask(t.Context(), table, nil, "insert")
+		require.Nil(t, task)
 		pk := postRows(t, []sqltypes.Row{{"phase": strings.Repeat("A", 2000)}})[0]
 		require.Zero(t, capture.tasks)
 		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{
@@ -507,7 +516,7 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		require.NoError(t, table.DeleteColumn(key, ""))
 		fresh, err := base.GetTableByID(id, true, nil)
 		require.NoError(t, err)
-		_, task := prepareAutomationTask(t.Context(), fresh, nil)
+		_, task := prepareAutomationTask(t.Context(), fresh, nil, "update")
 		require.Nil(t, task)
 		rule.Enabled = false
 		automationTestRequest(t, router, http.MethodPut, rulesPath, rule, nil)
@@ -932,15 +941,41 @@ func TestAutomationRuleMatch(t *testing.T) {
 		require.NoError(t, err)
 		return match
 	}
-	note := compile(basemanager.AutomationFilter{ColumnKey: "note", FilterPredicate: "does_not_contain", FilterTerm: json.RawMessage(`"x"`)})
+	note := compile(basemanager.AutomationFilter{ColumnKey: "note", FilterPredicate: "does_not_contain", FilterTerm: json.RawMessage(`"%"`)})
 	flag := compile(basemanager.AutomationFilter{ColumnKey: "flag", FilterPredicate: "is", FilterTerm: json.RawMessage("true")})
 	row := sqltypes.Row{"flag": true}
 	require.True(t, note(row))
 	require.NotContains(t, row, "note")
+	require.True(t, note(sqltypes.Row{"note": "plain"}))
+	require.False(t, note(sqltypes.Row{"note": "100%"}))
 	row["note"] = true
 	require.False(t, note(row))
 	require.True(t, flag(row))
 	require.True(t, compile([]basemanager.AutomationFilter{}...)(row))
+
+	status := &sqltypes.Column{
+		Key: "status", Name: "Status", Type: "single-select",
+		Data: map[string]any{"options": []any{
+			map[string]any{"id": "a", "name": "Same"},
+			map[string]any{"id": "b", "name": "Same"},
+		}},
+	}
+	status.FillColumnKind(nil)
+	table.ColumnsByKey[status.Key] = status
+	selected := basemanager.AutomationFilter{ColumnKey: status.Key, FilterPredicate: "is", FilterTerm: json.RawMessage(`"a"`)}
+	match := compile(selected)
+	require.True(t, match(sqltypes.Row{"status": "a"}))
+	require.False(t, match(sqltypes.Row{"status": "b"}))
+	require.Equal(t, "Same", status.OptionsByKey["a"])
+	require.Equal(t, "b", status.OptionsByName["Same"])
+
+	_, err := compileAutomationRule(table, basemanager.AutomationRule{
+		FilterConjunction: "or", Filters: []basemanager.AutomationFilter{
+			selected,
+			{ColumnKey: "note", FilterPredicate: "equal", FilterTerm: json.RawMessage(`"x"`)},
+		},
+	})
+	require.ErrorContains(t, err, "filter 2 did not generate a predicate")
 }
 
 func TestAutomationRuleRoutesRequireBaseAuth(t *testing.T) {

@@ -600,7 +600,7 @@ func runInsert(ctx context.Context, kvBase *basemanager.Base, stmt *ast.InsertSt
 		return optimizer.NewCheckError(err)
 	}
 
-	ctx, task := prepareAutomationTask(ctx, table, tx)
+	ctx, task := prepareAutomationTask(ctx, table, tx, insertOperation(stmt.Replace))
 	plan, err := optimizer.OptimizeInsertStmt(ctx, stmt, params, kvBase, true, uid, token, tx)
 	if err != nil {
 		return err
@@ -631,7 +631,7 @@ func runUpdate(ctx context.Context, kvBase *basemanager.Base, stmt *ast.UpdateSt
 		return optimizer.NewCheckError(err)
 	}
 
-	ctx, task := prepareAutomationTask(ctx, table, tx)
+	ctx, task := prepareAutomationTask(ctx, table, tx, "update")
 	plan, err := optimizer.OptimizeUpdateStmt(ctx, stmt, params, kvBase, uid, token, tx)
 	if err != nil {
 		return err

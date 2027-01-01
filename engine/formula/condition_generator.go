@@ -215,17 +215,17 @@ func filterConditionList(table *bm.Table, conjunction string, conditions []any) 
 func OptionIDColumn(target *sqltypes.Column) *sqltypes.Column {
 	data, _ := target.Data.(map[string]any)
 	options, _ := data["options"].([]any)
-	idOptions := make([]any, 0, len(options))
+	ids := make(map[string]string, len(options))
 	for _, option := range options {
 		optionData, _ := option.(map[string]any)
 		id, _ := optionData["id"].(string)
 		if id != "" {
-			idOptions = append(idOptions, map[string]any{"id": id, "name": id})
+			ids[id] = id
 		}
 	}
-	column := &sqltypes.Column{Key: target.Key, Name: target.Name, Type: target.Type, Data: map[string]any{"options": idOptions}}
-	column.FillColumnKind(nil)
-	return column
+	column := *target
+	column.OptionsByKey, column.OptionsByName = ids, ids
+	return &column
 }
 
 // BuildAutomationCondition requires every filter in the rule to produce a predicate.
@@ -532,7 +532,7 @@ func multiValueFilterCondition(column *sqltypes.Column, name, predicate string, 
 			params = append(params, value)
 		}
 	} else {
-		options := column.OptionIDNameMap()
+		options := column.OptionsByKey
 		switch value := term.(type) {
 		case string:
 			params = append(params, options[value])

@@ -52,15 +52,13 @@ func (rule AutomationRule) Validate() error {
 	if len(rule.Events) == 0 {
 		return errors.New("events must not be empty")
 	}
-	seen := make(map[string]bool, len(rule.Events))
-	for _, event := range rule.Events {
+	for i, event := range rule.Events {
 		if event != "insert" && event != "update" {
 			return fmt.Errorf("invalid event %q", event)
 		}
-		if seen[event] {
+		if slices.Contains(rule.Events[:i], event) {
 			return fmt.Errorf("duplicate event %q", event)
 		}
-		seen[event] = true
 	}
 	if rule.FilterConjunction != "and" && rule.FilterConjunction != "or" {
 		return errors.New(`filter_conjunction must be "and" or "or"`)

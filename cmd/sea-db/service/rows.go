@@ -107,7 +107,7 @@ func insertRows(ctx context.Context, uid, uuid, tableId, tableName, jwtToken str
 			Code:    http.StatusBadRequest,
 		}
 	}
-	ctx, task := prepareAutomationTask(ctx, kvTable, nil)
+	ctx, task := prepareAutomationTask(ctx, kvTable, nil, insertOperation(replace))
 	if !replace {
 		pks, err := kvTable.Insert(ctx, rows, nil)
 		if err != nil {
@@ -345,7 +345,7 @@ func updateRows(ctx context.Context, uuid, tableId, tableName string, updatedRow
 	}
 	defer blocker.Close()
 
-	ctx, task := prepareAutomationTask(ctx, bmTable, nil)
+	ctx, task := prepareAutomationTask(ctx, bmTable, nil, "update")
 	err = bmTable.Update(ctx, bmUpdatedRows, nil)
 	if err != nil {
 		if kv.IsTxConflict(err) {

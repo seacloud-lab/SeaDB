@@ -160,8 +160,6 @@ func automationRuleAppError(err error) *appError {
 		return &appError{Error: err, Message: err.Error(), Code: http.StatusBadRequest}
 	case errors.Is(err, basemanager.ErrBaseNotExist):
 		return &appError{Error: err, Message: "base not found", Code: http.StatusNotFound}
-	case errors.Is(err, basemanager.ErrTableNotExist):
-		return &appError{Error: err, Message: "table not found", Code: http.StatusNotFound}
 	case errors.Is(err, basemanager.ErrAutomationRuleNotExist):
 		return &appError{Error: err, Message: "automation rule not found", Code: http.StatusNotFound}
 	case kv.IsTxConflict(err):
@@ -218,7 +216,14 @@ func compileAutomationRule(table *basemanager.Table, rule basemanager.Automation
 	}, nil
 }
 
-func prepareAutomationTask(ctx context.Context, table *basemanager.Table, tx kv.Txn) (context.Context, *basemanager.AutomationTask) {
+func insertOperation(replace bool) string {
+	if replace {
+		return "replace"
+	}
+	return "insert"
+}
+
+func prepareAutomationTask(ctx context.Context, table *basemanager.Table, tx kv.Txn, operation string) (context.Context, *basemanager.AutomationTask) {
 	if option.Redis.Host == "" || tx != nil || table.Base.ID == utils.MetabaseUUID || table.Base.IsTemplate() {
 		return ctx, nil
 	}
@@ -237,13 +242,21 @@ func prepareAutomationTask(ctx context.Context, table *basemanager.Table, tx kv.
 			log.Warnf("invalid automation rule %s in base %s table %s: %v", rule.RuleID, table.Base.ID, table.Id, err)
 			continue
 		}
+		// REPLACE may insert some rows and update others in the same write.
+		events := rule.Events
+		if operation != "replace" {
+			if !slices.Contains(events, operation) {
+				continue
+			}
+			events = []string{operation}
+		}
 		match, err := compileAutomationRule(table, rule)
 		if err != nil {
 			// Planner errors may contain filter values.
 			log.Warnf("invalid filter or schema for automation rule %s in base %s table %s", rule.RuleID, table.Base.ID, table.Id)
 			continue
 		}
-		for _, event := range rule.Events {
+		for _, event := range events {
 			task.Triggers = append(task.Triggers, basemanager.AutomationTrigger{
 				RuleID: rule.RuleID, Event: event, ColumnKeys: rule.ColumnKeys, Match: match,
 			})
