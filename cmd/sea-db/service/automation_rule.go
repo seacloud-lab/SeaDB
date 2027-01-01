@@ -1,22 +1,19 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"net/url"
-	"reflect"
 	"slices"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/cmd/sea-db/worker"
+	"github.com/seafileltd/sea-db/engine/formula"
 	"github.com/seafileltd/sea-db/engine/optimizer"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/basemanager"
@@ -27,23 +24,8 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-type automationRuleRequest struct {
-	TableID   json.RawMessage `json:"table_id"`
-	TableName json.RawMessage `json:"table_name"`
-	RuleID    string          `json:"rule_id"`
-	Enabled   *bool           `json:"enabled"`
-	basemanager.AutomationRuleDefinition
-}
-
 type automationRuleListResponse struct {
 	Rules []basemanager.AutomationRule `json:"rules"`
-}
-
-type automationRuleStore interface {
-	CreateAutomationRule(*basemanager.Table, basemanager.AutomationRuleDefinition) (basemanager.AutomationRule, error)
-	ReadAutomationRuleSnapshot(string) ([]basemanager.AutomationRule, error)
-	UpdateAutomationRule(*basemanager.Table, string, basemanager.AutomationRuleDefinition, func(basemanager.AutomationRuleDefinition) (bool, error)) (basemanager.AutomationRule, error)
-	DeleteAutomationRule(string, string) error
 }
 
 func automationRulesCB(w http.ResponseWriter, r *http.Request) *appError {
@@ -51,7 +33,7 @@ func automationRulesCB(w http.ResponseWriter, r *http.Request) *appError {
 	if baseID == utils.MetabaseUUID {
 		return &appError{Message: "automation rules are not supported in metabase", Code: http.StatusForbidden}
 	}
-	tableID, tableName, req, err := readAutomationRuleRequest(r)
+	tableID, tableName, rule, err := readAutomationRuleRequest(r)
 	if err != nil {
 		return &appError{Error: err, Message: err.Error(), Code: http.StatusBadRequest}
 	}
@@ -73,206 +55,108 @@ func automationRulesCB(w http.ResponseWriter, r *http.Request) *appError {
 		return appErr
 	}
 	user := r.Context().Value(utils.UserInfoKey).(*utils.UserInfo)
-	return serveAutomationRuleRequest(w, r.Method, user, table, req, base)
-}
-
-func serveAutomationRuleRequest(w http.ResponseWriter, method string, user *utils.UserInfo, table *basemanager.Table, req automationRuleRequest, store automationRuleStore) *appError {
 	if !user.CanManageTableSchema(table.Name) {
 		return &appError{Message: "permission denied", Code: http.StatusForbidden}
 	}
 
-	definition := req.AutomationRuleDefinition
-	validateDefinition := func() error {
-		rule := basemanager.AutomationRule{TableID: table.Id, RuleID: req.RuleID, AutomationRuleDefinition: definition}
-		if _, err := compileAutomationRule(table, rule); err != nil {
-			return automationRuleValidationError{err}
-		}
-		return nil
-	}
-	if method == http.MethodPost || (method == http.MethodPut && definition.Enabled) {
-		if err := validateDefinition(); err != nil {
+	rule.TableID = table.Id
+	var response any
+	switch r.Method {
+	case http.MethodGet:
+		rules, err := table.ReadAutomationRuleSnapshot()
+		if err != nil {
 			return automationRuleAppError(err)
 		}
-	}
-
-	var response any
-	var err error
-	switch method {
-	case http.MethodPost:
-		response, err = store.CreateAutomationRule(table, definition)
-	case http.MethodGet:
-		var rules []basemanager.AutomationRule
-		rules, err = store.ReadAutomationRuleSnapshot(table.Id)
 		response = automationRuleListResponse{Rules: rules}
-	case http.MethodPut:
-		var validateCurrent func(basemanager.AutomationRuleDefinition) (bool, error)
-		if !definition.Enabled {
-			validateCurrent = func(current basemanager.AutomationRuleDefinition) (bool, error) {
-				if slices.Equal(current.ColumnKeys, definition.ColumnKeys) && current.FilterConjunction == definition.FilterConjunction &&
-					sameAutomationFilters(current.Filters, definition.Filters) {
-					return false, nil
-				}
-				return true, validateDefinition()
+	case http.MethodPost, http.MethodPut:
+		_, validationErr := compileAutomationRule(table, rule)
+		if validationErr != nil && (r.Method == http.MethodPost || rule.Enabled) {
+			return &appError{Error: validationErr, Message: validationErr.Error(), Code: http.StatusBadRequest}
+		}
+		if r.Method == http.MethodPost {
+			err = table.CreateAutomationRule(&rule)
+		} else {
+			// A stale rule may still be disabled if its conditions haven't changed.
+			err = table.UpdateAutomationRule(rule, validationErr != nil)
+			if errors.Is(err, basemanager.ErrAutomationRuleConditionsChanged) {
+				return &appError{Error: validationErr, Message: validationErr.Error(), Code: http.StatusBadRequest}
 			}
 		}
-		response, err = store.UpdateAutomationRule(table, req.RuleID, definition, validateCurrent)
+		if err != nil {
+			return automationRuleAppError(err)
+		}
+		response = rule
 	case http.MethodDelete:
-		err = store.DeleteAutomationRule(table.Id, req.RuleID)
+		if err := table.DeleteAutomationRule(rule.RuleID); err != nil {
+			return automationRuleAppError(err)
+		}
 		response = map[string]bool{"success": true}
 	}
-	if err != nil {
-		return automationRuleAppError(err)
-	}
-
-	data, err := json.Marshal(response)
-	if err != nil {
-		return automationRuleAppError(err)
-	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Write(data)
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		return automationRuleAppError(err)
+	}
 	return nil
 }
 
-func readAutomationRuleRequest(r *http.Request) (string, string, automationRuleRequest, error) {
+func readAutomationRuleRequest(r *http.Request) (string, string, basemanager.AutomationRule, error) {
 	var tableID, tableName string
-	var req automationRuleRequest
-	var hasID, hasName bool
+	var rule basemanager.AutomationRule
 	if r.Method == http.MethodGet {
 		query, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
-			return "", "", req, errors.New("invalid query parameters")
+			return "", "", rule, errors.New("invalid query parameters")
 		}
-		ids, names := query["table_id"], query["table_name"]
-		if len(ids) > 1 || len(names) > 1 {
-			return "", "", req, errors.New("table_id and table_name cannot be repeated")
+		if len(query["table_id"]) > 1 || len(query["table_name"]) > 1 {
+			return "", "", rule, errors.New("table_id and table_name cannot be repeated")
 		}
-		hasID, hasName = len(ids) == 1, len(names) == 1
 		tableID, tableName = query.Get("table_id"), query.Get("table_name")
+		if query.Has("table_id") && tableID == "" {
+			return "", "", rule, errors.New("invalid table_id")
+		}
+		if query.Has("table_name") && tableName == "" {
+			return "", "", rule, errors.New("invalid table_name")
+		}
 	} else {
+		var req struct {
+			basemanager.AutomationRule
+			TableID   json.RawMessage `json:"table_id"`
+			TableName json.RawMessage `json:"table_name"`
+			Enabled   *bool           `json:"enabled"`
+		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
-			return "", "", req, fmt.Errorf("failed to read automation rule request: %w", err)
+			return "", "", rule, fmt.Errorf("failed to read automation rule request: %w", err)
 		}
 		if !utf8.Valid(body) || json.Unmarshal(body, &req) != nil {
-			return "", "", req, errors.New("invalid automation rule request JSON")
+			return "", "", rule, errors.New("invalid automation rule request JSON")
 		}
-		hasID, hasName = req.TableID != nil, req.TableName != nil
-		if hasID {
-			if err := json.Unmarshal(req.TableID, &tableID); err != nil || tableID == "" {
-				return "", "", req, basemanager.ErrInvalidAutomationTableID
+		if req.TableID != nil && (json.Unmarshal(req.TableID, &tableID) != nil || tableID == "") {
+			return "", "", rule, errors.New("invalid table_id")
+		}
+		if req.TableName != nil && (json.Unmarshal(req.TableName, &tableName) != nil || tableName == "") {
+			return "", "", rule, errors.New("invalid table_name")
+		}
+		rule = req.AutomationRule
+		if r.Method == http.MethodPost || r.Method == http.MethodPut {
+			if req.Enabled == nil {
+				return "", "", rule, errors.New("enabled must be a boolean")
+			}
+			rule.Enabled = *req.Enabled
+			if err := rule.Validate(); err != nil {
+				return "", "", rule, err
 			}
 		}
-		if hasName {
-			if err := json.Unmarshal(req.TableName, &tableName); err != nil || tableName == "" {
-				return "", "", req, errors.New("invalid table_name")
-			}
-		}
 	}
-	if hasID == hasName {
-		return "", "", req, errors.New("provide exactly one of table_id and table_name")
+	if (tableID == "") == (tableName == "") {
+		return "", "", rule, errors.New("provide exactly one of table_id and table_name")
 	}
-	if hasID {
-		if err := basemanager.ValidateAutomationRuleTableID(tableID); err != nil {
-			return "", "", req, err
-		}
-	} else if tableName == "" {
-		return "", "", req, errors.New("invalid table_name")
-	}
-
-	if r.Method == http.MethodPut || r.Method == http.MethodDelete {
-		if err := basemanager.ValidateAutomationRuleID(req.RuleID); err != nil {
-			return "", "", req, err
-		}
-	}
-	if r.Method == http.MethodPost || r.Method == http.MethodPut {
-		if req.Enabled == nil {
-			return "", "", req, errors.New("enabled must be a boolean")
-		}
-		req.AutomationRuleDefinition.Enabled = *req.Enabled
-		if err := req.AutomationRuleDefinition.Validate(); err != nil {
-			return "", "", req, err
-		}
-	}
-	return tableID, tableName, req, nil
+	return tableID, tableName, rule, nil
 }
-
-func sameAutomationFilters(left, right []basemanager.AutomationFilter) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for i := range left {
-		if left[i].ColumnKey != right[i].ColumnKey || left[i].FilterPredicate != right[i].FilterPredicate ||
-			left[i].FilterTermModifier != right[i].FilterTermModifier || !sameAutomationFilterTerms(left[i].FilterTerm, right[i].FilterTerm) {
-			return false
-		}
-	}
-	return true
-}
-
-func sameAutomationFilterTerms(left, right json.RawMessage) bool {
-	if bytes.Equal(left, right) {
-		return true
-	}
-	if len(left) == 0 || len(right) == 0 {
-		return false
-	}
-	decode := func(raw json.RawMessage) (any, error) {
-		decoder := json.NewDecoder(bytes.NewReader(raw))
-		decoder.UseNumber()
-		var term any
-		err := decoder.Decode(&term)
-		return term, err
-	}
-	leftTerm, err := decode(left)
-	if err != nil {
-		return false
-	}
-	rightTerm, err := decode(right)
-	if err != nil {
-		return false
-	}
-	leftNumber, leftNumeric := leftTerm.(json.Number)
-	rightNumber, rightNumeric := rightTerm.(json.Number)
-	if leftNumeric && rightNumeric {
-		leftNegative, leftDigits, leftScale := normalizeAutomationFilterNumber(leftNumber)
-		rightNegative, rightDigits, rightScale := normalizeAutomationFilterNumber(rightNumber)
-		return leftNegative == rightNegative && leftDigits == rightDigits && leftScale.Cmp(rightScale) == 0
-	}
-	return reflect.DeepEqual(leftTerm, rightTerm)
-}
-
-// normalizeAutomationFilterNumber keeps the decimal scale separate so large
-// exponents do not expand the digits. The JSON decoder validates the number.
-func normalizeAutomationFilterNumber(number json.Number) (bool, string, *big.Int) {
-	mantissa, negative := strings.CutPrefix(number.String(), "-")
-	var exponent string
-	if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
-		mantissa, exponent = mantissa[:i], mantissa[i+1:]
-	}
-	integer, fraction, _ := strings.Cut(mantissa, ".")
-	digits := strings.TrimLeft(integer+fraction, "0")
-	scale := new(big.Int)
-	if digits == "" {
-		return false, "", scale
-	}
-	if exponent != "" {
-		scale.SetString(exponent, 10)
-	}
-	significant := strings.TrimRight(digits, "0")
-	scale.Add(scale, big.NewInt(int64(len(digits)-len(significant)-len(fraction))))
-	return negative, significant, scale
-}
-
-type automationRuleValidationError struct{ error }
-
-func (err automationRuleValidationError) Unwrap() error { return err.error }
 
 func automationRuleAppError(err error) *appError {
-	var validationErr automationRuleValidationError
 	switch {
-	case errors.As(err, &validationErr):
-		return &appError{Error: validationErr.error, Message: validationErr.Error(), Code: http.StatusBadRequest}
-	case errors.Is(err, basemanager.ErrInvalidAutomationTableID), errors.Is(err, basemanager.ErrInvalidAutomationRuleID), errors.Is(err, basemanager.ErrAutomationRuleValueLimit):
+	case errors.Is(err, basemanager.ErrInvalidAutomationRuleID), errors.Is(err, basemanager.ErrAutomationRuleValueLimit):
 		return &appError{Error: err, Message: err.Error(), Code: http.StatusBadRequest}
 	case errors.Is(err, basemanager.ErrBaseNotExist):
 		return &appError{Error: err, Message: "base not found", Code: http.StatusNotFound}
@@ -280,8 +164,6 @@ func automationRuleAppError(err error) *appError {
 		return &appError{Error: err, Message: "table not found", Code: http.StatusNotFound}
 	case errors.Is(err, basemanager.ErrAutomationRuleNotExist):
 		return &appError{Error: err, Message: "automation rule not found", Code: http.StatusNotFound}
-	case errors.Is(err, basemanager.ErrAutomationRuleSchemaChanged):
-		return &appError{Error: err, Message: basemanager.ErrAutomationRuleSchemaChanged.Error(), Code: http.StatusConflict}
 	case kv.IsTxConflict(err):
 		return &appError{Error: err, Message: "conflict with another transaction", Code: http.StatusConflict}
 	default:
@@ -302,17 +184,24 @@ func compileAutomationRule(table *basemanager.Table, rule basemanager.Automation
 		}
 		seen[key] = true
 	}
-	filter, columns, err := optimizer.CompileAutomationRuleFilter(table, rule)
+	if len(rule.Filters) == 0 {
+		return func(sqltypes.SQLRow) bool { return true }, nil
+	}
+	condition, params, columns, err := formula.BuildAutomationCondition(table, rule)
 	if err != nil {
 		return nil, err
 	}
-	chunked := slices.DeleteFunc(columns, func(key string) bool {
-		return !table.ColumnsByKey[key].NeedChunk()
-	})
-	return func(row sqltypes.SQLRow) bool {
-		if filter == nil {
-			return true
+	filter, err := optimizer.CompileTablePredicate(table, columns, condition, params)
+	if err != nil {
+		return nil, err
+	}
+	var chunked []string
+	for _, column := range columns {
+		if column.NeedChunk() {
+			chunked = append(chunked, column.Key)
 		}
+	}
+	return func(row sqltypes.SQLRow) bool {
 		for _, key := range chunked {
 			// A missing external chunk leaves a true placeholder, not a column value.
 			if row.Get(key) == true {
@@ -333,15 +222,19 @@ func prepareAutomationTask(ctx context.Context, table *basemanager.Table, tx kv.
 	if option.Redis.Host == "" || tx != nil || table.Base.ID == utils.MetabaseUUID || table.Base.IsTemplate() {
 		return ctx, nil
 	}
-	rules, err := table.Base.ReadAutomationRuleSnapshot(table.Id)
+	rules, err := table.ReadAutomationRuleSnapshot()
 	if err != nil {
 		log.Warnf("failed to read automation rules for base %s table %s: %v", table.Base.ID, table.Id, err)
 		return ctx, nil
 	}
 
-	task := basemanager.AutomationTask{Remaining: worker.AutomationQueueCapacity}
+	task := &basemanager.AutomationTask{BaseID: table.Base.ID, TableID: table.Id}
 	for _, rule := range rules {
 		if !rule.Enabled {
+			continue
+		}
+		if err := rule.Validate(); err != nil {
+			log.Warnf("invalid automation rule %s in base %s table %s: %v", rule.RuleID, table.Base.ID, table.Id, err)
 			continue
 		}
 		match, err := compileAutomationRule(table, rule)
@@ -352,32 +245,29 @@ func prepareAutomationTask(ctx context.Context, table *basemanager.Table, tx kv.
 		}
 		for _, event := range rule.Events {
 			task.Triggers = append(task.Triggers, basemanager.AutomationTrigger{
-				AutomationBatch: basemanager.AutomationBatch{BaseID: table.Base.ID, TableID: table.Id, RuleID: rule.RuleID, Event: event},
-				ColumnKeys:      rule.ColumnKeys, Match: match,
+				RuleID: rule.RuleID, Event: event, ColumnKeys: rule.ColumnKeys, Match: match,
 			})
 		}
 	}
 	if len(task.Triggers) == 0 {
 		return ctx, nil
 	}
-	return basemanager.WithAutomationTask(ctx, &task), &task
+	return basemanager.WithAutomationTask(ctx, task), task
 }
 
 func enqueueAutomationTask(task *basemanager.AutomationTask) {
 	if task == nil {
 		return
 	}
-	if task.Dropped > 0 {
-		trigger := task.Triggers[0]
-		log.Warnf("automation task capacity reached for base %s table %s: dropped %d row events", trigger.BaseID, trigger.TableID, task.Dropped)
+	task.Triggers = slices.DeleteFunc(task.Triggers, func(trigger basemanager.AutomationTrigger) bool {
+		return len(trigger.RowPKs) == 0
+	})
+	// The worker only publishes IDs. Release predicates and their captured metadata.
+	for i := range task.Triggers {
+		task.Triggers[i].Match = nil
+		task.Triggers[i].ColumnKeys = nil
 	}
-	var batches []basemanager.AutomationBatch
-	for _, trigger := range task.Triggers {
-		if len(trigger.RowPKs) != 0 {
-			batches = append(batches, trigger.AutomationBatch)
-		}
-	}
-	if len(batches) != 0 {
-		addAutomationTask(batches)
+	if len(task.Triggers) != 0 {
+		addAutomationTask(task)
 	}
 }

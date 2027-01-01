@@ -1,6 +1,7 @@
 package formula
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -156,7 +157,7 @@ func FilterToTableCondition(table *bm.Table, conjunction string, conditions []an
 	}
 	first, _ := conditions[0].(map[string]any)
 	if _, grouped := first["filters"]; !grouped {
-		return filterConditionList(table, conjunction, conditions, false)
+		return filterConditionList(table, conjunction, conditions)
 	}
 
 	var parts []string
@@ -168,7 +169,7 @@ func FilterToTableCondition(table *bm.Table, conjunction string, conditions []an
 			return "", nil, fmt.Errorf("filter group filters must be an array")
 		}
 		groupConjunction, _ := group["filter_conjunction"].(string)
-		part, values, err := filterConditionList(table, groupConjunction, filters, false)
+		part, values, err := filterConditionList(table, groupConjunction, filters)
 		if err != nil {
 			return "", nil, err
 		}
@@ -182,15 +183,10 @@ func FilterToTableCondition(table *bm.Table, conjunction string, conditions []an
 	return condition, params, err
 }
 
-// StrictFlatFilterToTableCondition rejects conditions that would otherwise be omitted.
-func StrictFlatFilterToTableCondition(table *bm.Table, conjunction string, conditions []any) (string, []any, error) {
-	return filterConditionList(table, conjunction, conditions, true)
-}
-
-func filterConditionList(table *bm.Table, conjunction string, conditions []any, strict bool) (string, []any, error) {
+func filterConditionList(table *bm.Table, conjunction string, conditions []any) (string, []any, error) {
 	var parts []string
 	var params []any
-	for i, entry := range conditions {
+	for _, entry := range conditions {
 		condition, ok := entry.(map[string]any)
 		if !ok {
 			return "", nil, fmt.Errorf("filter condition must be an object")
@@ -200,21 +196,159 @@ func filterConditionList(table *bm.Table, conjunction string, conditions []any, 
 		if column == nil {
 			return "", nil, fmt.Errorf("can not get column %s from table %s", key, table.Id)
 		}
-		part, values, err := filterCondition(column, condition)
+		predicate, _ := condition["filter_predicate"].(string)
+		modifier, _ := condition["filter_term_modifier"].(string)
+		part, values, err := filterCondition(column, predicate, modifier, condition["filter_term"])
 		if err != nil {
 			return "", nil, err
 		}
-		if part == "" {
-			if strict {
-				return "", nil, fmt.Errorf("filter %d did not generate a predicate", i+1)
+		if part != "" {
+			parts = append(parts, part)
+			params = append(params, values...)
+		}
+	}
+	condition, err := joinFilterConditions(parts, conjunction)
+	return condition, params, err
+}
+
+// OptionIDColumn returns a query-local copy of a select column whose options are named by ID.
+func OptionIDColumn(target *sqltypes.Column) *sqltypes.Column {
+	data, _ := target.Data.(map[string]any)
+	options, _ := data["options"].([]any)
+	idOptions := make([]any, 0, len(options))
+	for _, option := range options {
+		optionData, _ := option.(map[string]any)
+		id, _ := optionData["id"].(string)
+		if id != "" {
+			idOptions = append(idOptions, map[string]any{"id": id, "name": id})
+		}
+	}
+	column := &sqltypes.Column{Key: target.Key, Name: target.Name, Type: target.Type, Data: map[string]any{"options": idOptions}}
+	column.FillColumnKind(nil)
+	return column
+}
+
+// BuildAutomationCondition requires every filter in the rule to produce a predicate.
+func BuildAutomationCondition(table *bm.Table, rule bm.AutomationRule) (string, []any, sqltypes.Columns, error) {
+	columns := make(sqltypes.Columns)
+	var parts []string
+	var params []any
+	for i, filter := range rule.Filters {
+		// Keep display names containing backticks or parentheses out of formula syntax.
+		name := fmt.Sprintf("c%x", filter.ColumnKey)
+		column := columns[name]
+		if column == nil {
+			source := table.ColumnsByKey[filter.ColumnKey]
+			if source == nil || filter.ColumnKey == "_pk" {
+				return "", nil, nil, fmt.Errorf("filter %d: invalid column_key %q", i+1, filter.ColumnKey)
 			}
-			continue
+			if _, err := quoteFilterIdentifier(source.Name); err != nil {
+				return "", nil, nil, fmt.Errorf("filter %d: %w", i+1, err)
+			}
+			if source.Type == COLUMN_SINGLE_SELECT {
+				column = OptionIDColumn(source)
+			} else {
+				column = source.Copy()
+			}
+			column.Name = name
+			columns[name] = column
+		}
+		part, values, err := automationFilterCondition(column, filter)
+		if err != nil {
+			return "", nil, nil, fmt.Errorf("filter %d: %w", i+1, err)
+		}
+		if part == "" {
+			return "", nil, nil, fmt.Errorf("filter %d did not generate a predicate", i+1)
 		}
 		parts = append(parts, part)
 		params = append(params, values...)
 	}
-	condition, err := joinFilterConditions(parts, conjunction)
-	return condition, params, err
+	condition, err := joinFilterConditions(parts, rule.FilterConjunction)
+	return condition, params, columns, err
+}
+
+func automationFilterCondition(column *sqltypes.Column, filter bm.AutomationFilter) (string, []any, error) {
+	predicate := filter.FilterPredicate
+	if predicate == PREDICATE_EMPTY || predicate == PREDICATE_NOT_EMPTY {
+		switch column.Type {
+		case COLUMN_TEXT, COLUMN_INT64, COLUMN_FLOAT32, COLUMN_NUMBER, COLUMN_DATE, COLUMN_SINGLE_SELECT:
+			return filterCondition(column, predicate, "", nil)
+		}
+		return "", nil, fmt.Errorf("unsupported empty filter for %s", column.Type)
+	}
+	// Decode at column precision to avoid rounding via float64.
+	if column.Type == COLUMN_FLOAT32 {
+		var value *float32
+		if err := json.Unmarshal(filter.FilterTerm, &value); err != nil || value == nil {
+			return "", nil, fmt.Errorf("filter_term must be a finite float32 JSON number")
+		}
+		return filterCondition(column, predicate, "", *value)
+	}
+	var term any
+	if err := json.Unmarshal(filter.FilterTerm, &term); err != nil {
+		return "", nil, fmt.Errorf("invalid filter_term: %w", err)
+	}
+	text, _ := term.(string)
+	switch column.Type {
+	case COLUMN_TEXT:
+		if text == "" {
+			return "", nil, fmt.Errorf("filter_term must be a non-empty string")
+		}
+		if predicate == PREDICATE_CONTAINS || predicate == PREDICATE_NOT_CONTAIN {
+			if column.Kind != sqltypes.KindString {
+				return "", nil, fmt.Errorf("contains predicates require a string column")
+			}
+			// SEARCH treats % and _ literally and returns NULL for a miss.
+			if predicate == PREDICATE_CONTAINS {
+				return "SEARCH(?, " + column.Name + ") IS NOT NULL", []any{text}, nil
+			}
+			return "SEARCH(?, " + column.Name + ") IS NULL", []any{text}, nil
+		}
+	case COLUMN_DATE:
+		if predicate != PREDICATE_IS || filter.FilterTermModifier != FILTERTERM_EXACT_DATE {
+			return "", nil, fmt.Errorf("datetime filter requires is with exact_date")
+		}
+		if _, err := time.Parse(time.DateOnly, text); err != nil {
+			return "", nil, fmt.Errorf("filter_term must be a date in YYYY-MM-DD format")
+		}
+		return "ISODATE(" + column.Name + ") = ?", []any{text}, nil
+	case COLUMN_INT64:
+		value, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
+			return "", nil, fmt.Errorf("filter_term must be a decimal int64 string")
+		}
+		term = value
+	case COLUMN_NUMBER:
+		if _, ok := term.(float64); !ok {
+			return "", nil, fmt.Errorf("filter_term must be a finite float64 JSON number")
+		}
+	case COLUMN_CHECKBOX:
+		if _, ok := term.(bool); !ok {
+			return "", nil, fmt.Errorf("filter_term must be a boolean")
+		}
+	case COLUMN_SINGLE_SELECT:
+		switch predicate {
+		case PREDICATE_IS, PREDICATE_IS_NOT:
+			if column.OptionsByKey[text] == "" {
+				return "", nil, fmt.Errorf("filter_term must be an existing option ID")
+			}
+		case PREDICATE_IS_ANY_OF, PREDICATE_IS_NONE_OF:
+			ids, ok := term.([]any)
+			if !ok || len(ids) == 0 {
+				return "", nil, fmt.Errorf("filter_term must be a non-empty option ID array")
+			}
+			for _, item := range ids {
+				if id, ok := item.(string); !ok || column.OptionsByKey[id] == "" {
+					return "", nil, fmt.Errorf("filter_term must contain only existing option IDs")
+				}
+			}
+		default:
+			return "", nil, fmt.Errorf("unsupported single-select predicate %q", predicate)
+		}
+	default:
+		return "", nil, fmt.Errorf("unsupported column type %q", column.Type)
+	}
+	return filterCondition(column, predicate, "", term)
 }
 
 func joinFilterConditions(parts []string, conjunction string) (string, error) {
@@ -244,8 +378,7 @@ func quoteFilterIdentifier(name string) (string, error) {
 	return "`" + strings.ReplaceAll(name, "`", "``") + "`", nil
 }
 
-func filterCondition(column *sqltypes.Column, condition map[string]any) (string, []any, error) {
-	predicate, _ := condition["filter_predicate"].(string)
+func filterCondition(column *sqltypes.Column, predicate, modifier string, term any) (string, []any, error) {
 	switch predicate {
 	case PREDICATE_CONTAINS, PREDICATE_NOT_CONTAIN, PREDICATE_IS, PREDICATE_IS_NOT,
 		PREDICATE_EQUAL, PREDICATE_NOT_EQUAL, PREDICATE_LESS, PREDICATE_GREATER,
@@ -273,9 +406,7 @@ func filterCondition(column *sqltypes.Column, condition map[string]any) (string,
 		return "", nil, nil
 	}
 
-	term := condition["filter_term"]
 	if column.Type == COLUMN_DATE {
-		modifier, _ := condition["filter_term_modifier"].(string)
 		return dateFilterCondition(name, predicate, modifier, term)
 	}
 	if !filterTermPresent(term) {

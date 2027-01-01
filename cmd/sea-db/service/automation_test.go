@@ -66,7 +66,8 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 	basePath := "/api/v1/" + baseID
 	rulesPath := basePath + "/automation-rules"
 	listPath := rulesPath + "?table_id=" + tableID
-	definition := basemanager.AutomationRuleDefinition{
+	definition := basemanager.AutomationRule{
+		TableID:           tableID,
 		Name:              "Notify on done",
 		Enabled:           true,
 		Events:            []string{"insert", "update"},
@@ -76,10 +77,11 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		}},
 	}
 	var rule basemanager.AutomationRule
-	automationTestRequest(t, router, http.MethodPost, rulesPath, basemanager.AutomationRule{TableID: tableID, AutomationRuleDefinition: definition}, &rule)
+	automationTestRequest(t, router, http.MethodPost, rulesPath, definition, &rule)
 	require.NotEmpty(t, rule.RuleID)
 	require.Equal(t, tableID, rule.TableID)
-	require.Equal(t, definition, rule.AutomationRuleDefinition)
+	definition.RuleID = rule.RuleID
+	require.Equal(t, definition, rule)
 
 	var rules automationRuleListResponse
 	automationTestRequest(t, router, http.MethodGet, listPath, nil, &rules)
@@ -92,6 +94,70 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 	require.Equal(t, []basemanager.AutomationRule{updatedRule}, rules.Rules)
 	require.Empty(t, capture.take())
 
+	t.Run("rule_table_scope", func(t *testing.T) {
+		otherID, err := base.CreateTableWithColumns("other_rows", nil, []*sqltypes.Column{{Name: "note", Type: "text"}})
+		require.NoError(t, err)
+		var otherRules automationRuleListResponse
+		automationTestRequest(t, router, http.MethodGet, rulesPath+"?table_name=other_rows", nil, &otherRules)
+		require.NotNil(t, otherRules.Rules)
+		require.Empty(t, otherRules.Rules)
+
+		other := rule
+		other.TableID = otherID
+		other.Filters = []basemanager.AutomationFilter{}
+		for _, method := range []string{http.MethodPut, http.MethodDelete} {
+			w := automationTestResponse(t, router, method, rulesPath, other)
+			require.Equal(t, http.StatusNotFound, w.Code, "%s", w.Body.String())
+			for _, id := range []string{"", "invalid"} {
+				invalid := other
+				invalid.RuleID = id
+				w = automationTestResponse(t, router, method, rulesPath, invalid)
+				require.Equal(t, http.StatusBadRequest, w.Code, "%s", w.Body.String())
+				require.Contains(t, w.Body.String(), "invalid rule_id")
+			}
+		}
+		automationTestRequest(t, router, http.MethodGet, listPath, nil, &rules)
+		require.Equal(t, []basemanager.AutomationRule{rule}, rules.Rules)
+		updated := fmt.Sprintf(`{"table_name":"notify_rows","rule_id":%q,"name":"other","enabled":true,"events":["insert"],"filter_conjunction":"and","filters":[]}`, rule.RuleID)
+		var result basemanager.AutomationRule
+		automationTestRequest(t, router, http.MethodPut, rulesPath, []byte(updated), &result)
+		require.Equal(t, tableID, result.TableID)
+		require.Equal(t, rule.RuleID, result.RuleID)
+		automationTestRequest(t, router, http.MethodPut, rulesPath, rule, nil)
+	})
+
+	t.Run("rule_permissions", func(t *testing.T) {
+		for _, tc := range []struct {
+			table, permission string
+			allowed           bool
+		}{
+			{table.Name, utils.PermRW, false},
+			{"other_rows", utils.PermAll, false},
+			{table.Name, utils.PermAll, true},
+		} {
+			user := &utils.UserInfo{IsJWTAuth: true, Tables: []string{tc.table}, Permissions: []string{tc.permission}}
+			req := httptest.NewRequestWithContext(context.WithValue(t.Context(), utils.UserInfoKey, user), http.MethodGet, listPath, nil)
+			req = mux.SetURLVars(req, map[string]string{"dtable-uuid": baseID})
+			appErr := automationRulesCB(httptest.NewRecorder(), req)
+			if tc.allowed {
+				require.Nil(t, appErr)
+			} else {
+				require.NotNil(t, appErr)
+				require.Equal(t, http.StatusForbidden, appErr.Code)
+			}
+		}
+	})
+
+	t.Run("rule_value_limit", func(t *testing.T) {
+		oversized := rule
+		oversized.Name = strings.Repeat("x", 100_000)
+		for _, method := range []string{http.MethodPost, http.MethodPut} {
+			w := automationTestResponse(t, router, method, rulesPath, oversized)
+			require.Equal(t, http.StatusBadRequest, w.Code, "%s", w.Body.String())
+			require.Contains(t, w.Body.String(), "100000 byte value limit")
+		}
+	})
+
 	postRows := func(t *testing.T, rows []sqltypes.Row) []uint64 {
 		t.Helper()
 		var response InsertRowsResponse
@@ -100,24 +166,24 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		require.Len(t, response.PrimaryKeys, len(rows))
 		return response.PrimaryKeys
 	}
-	wantBatch := func(event string, pks ...uint64) []basemanager.AutomationBatch {
-		return []basemanager.AutomationBatch{{BaseID: baseID, TableID: tableID, RuleID: rule.RuleID, Event: event, RowPKs: pks}}
+	wantTrigger := func(event string, pks ...uint64) []basemanager.AutomationTrigger {
+		return []basemanager.AutomationTrigger{{RuleID: rule.RuleID, Event: event, RowPKs: pks}}
 	}
-	t.Run("rows_first_match_at_201", func(t *testing.T) {
+	t.Run("first_match_after_candidate_limit", func(t *testing.T) {
 		rows := make([]sqltypes.Row, 201)
 		for i := range rows {
 			rows[i] = sqltypes.Row{"phase": "pending"}
 		}
 		rows[200]["phase"] = "done"
 		pks := postRows(t, rows)
-		require.Equal(t, wantBatch("insert", pks[200]), capture.take())
+		require.Zero(t, capture.tasks)
 
 		var updated UpdateRowsResponse
 		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{
 			TableId: tableID, Updates: []UpdatedRow{{PrimaryKey: pks[0], Row: sqltypes.Row{"phase": "done"}}},
 		}, &updated)
 		require.True(t, updated.Success)
-		require.Equal(t, wantBatch("update", pks[0]), capture.take())
+		require.Equal(t, wantTrigger("update", pks[0]), capture.take())
 	})
 
 	t.Run("write_and_rule_snapshot", func(t *testing.T) {
@@ -140,7 +206,7 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 			TableId: tableID, Updates: []UpdatedRow{{PrimaryKey: pk, Row: sqltypes.Row{"phase": "pending"}}},
 		}, nil)
 		require.Equal(t, 1, capture.tasks)
-		require.Equal(t, wantBatch("update", pk, pk), capture.take())
+		require.Equal(t, wantTrigger("update", pk, pk), capture.take())
 	})
 
 	t.Run("column_keys", func(t *testing.T) {
@@ -170,7 +236,7 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 			{"phase": "done"},
 			{"phase": "done"},
 		})
-		require.Equal(t, wantBatch("insert", pks[0], pks[2], pks[4], pks[5]), capture.take())
+		require.Equal(t, wantTrigger("insert", pks[0], pks[2], pks[4], pks[5]), capture.take())
 		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{
 			TableId: tableID, Updates: []UpdatedRow{
 				{PrimaryKey: pks[0], Row: sqltypes.Row{"marker": nil}},
@@ -182,15 +248,15 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 			},
 		}, nil)
 		require.Equal(t, 1, capture.tasks)
-		require.Equal(t, wantBatch("update", pks[0], pks[4], pks[5]), capture.take())
+		require.Equal(t, wantTrigger("update", pks[0], pks[2], pks[4], pks[5]), capture.take())
 
 		queryPath := basePath + "/query"
 		automationTestSQL(t, router, queryPath, "UPDATE notify_rows SET phase = 'done' WHERE marker = 'filtered'")
 		require.Empty(t, capture.take())
 		automationTestSQL(t, router, queryPath, "UPDATE notify_rows SET marker = 'new' WHERE marker = 'new'")
-		require.Empty(t, capture.take())
+		require.Equal(t, wantTrigger("update", pks[4]), capture.take())
 		automationTestSQL(t, router, queryPath, "UPDATE notify_rows SET marker = NULL WHERE marker = 'new'")
-		require.Equal(t, wantBatch("update", pks[4]), capture.take())
+		require.Equal(t, wantTrigger("update", pks[4]), capture.take())
 		automationTestSQL(t, router, queryPath, "UPDATE notify_rows SET marker = 'x' WHERE marker = 'missing'")
 		require.Zero(t, capture.tasks)
 		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{
@@ -206,14 +272,16 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		}
 		pks := postRows(t, rows)
 		require.Equal(t, 1, capture.tasks)
-		require.Equal(t, wantBatch("insert", pks...), capture.take())
+		require.Equal(t, wantTrigger("insert", pks[:200]...), capture.take())
 		updates := make([]UpdatedRow, len(pks))
 		for i, pk := range pks {
 			updates[i] = UpdatedRow{PrimaryKey: pk, Row: sqltypes.Row{"marker": "api-bulk"}}
 		}
 		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{TableId: tableID, Updates: updates}, nil)
 		require.Equal(t, 1, capture.tasks)
-		require.Equal(t, wantBatch("update", pks...), capture.take())
+		require.Equal(t, wantTrigger("update", pks[:200]...), capture.take())
+		rowsAfter := automationTestSQL(t, router, basePath+"/query", "SELECT _pk FROM notify_rows WHERE marker = 'api-bulk' LIMIT 202")
+		require.Len(t, rowsAfter, 201)
 	})
 
 	t.Run("one_task_per_statement", func(t *testing.T) {
@@ -228,10 +296,11 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 			pks[i] = uint64(row.PK)
 		}
 		require.Equal(t, 1, capture.tasks)
-		require.Equal(t, wantBatch("insert", pks...), capture.take())
+		require.Equal(t, wantTrigger("insert", pks[:200]...), capture.take())
 		automationTestSQL(t, router, queryPath, "UPDATE notify_rows SET marker = 'changed' WHERE marker = 'sql-bulk'")
 		require.Equal(t, 1, capture.tasks)
-		require.Equal(t, wantBatch("update", pks...), capture.take())
+		require.Equal(t, wantTrigger("update", pks[:200]...), capture.take())
+		require.Len(t, automationTestSQL(t, router, queryPath, "SELECT _pk FROM notify_rows WHERE marker = 'changed' LIMIT 202"), 201)
 	})
 
 	t.Run("failure_does_not_enqueue_partial_write", func(t *testing.T) {
@@ -241,10 +310,9 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, table.CreateIndex(t.Context(), true, []string{"code"}))
 		automationTestRequest(t, router, http.MethodPost, rulesPath, basemanager.AutomationRule{
-			TableID: id, AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-				Name: "Notify on insert", Enabled: true, Events: []string{"insert"},
-				FilterConjunction: "and", Filters: []basemanager.AutomationFilter{},
-			},
+			TableID: id,
+			Name:    "Notify on insert", Enabled: true, Events: []string{"insert"},
+			FilterConjunction: "and", Filters: []basemanager.AutomationFilter{},
 		}, nil)
 		rows := make([]sqltypes.Row, 51)
 		for i := range rows {
@@ -276,13 +344,11 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		var rule basemanager.AutomationRule
 		automationTestRequest(t, router, http.MethodPost, rulesPath, basemanager.AutomationRule{
 			TableID: id,
-			AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-				Name: "Notify on retained phase", Enabled: true, Events: []string{"update"},
-				FilterConjunction: "and",
-				Filters: []basemanager.AutomationFilter{{
-					ColumnKey: table.ColumnsByName["phase"].Key, FilterPredicate: "is", FilterTerm: term,
-				}},
-			},
+			Name:    "Notify on retained phase", Enabled: true, Events: []string{"update"},
+			FilterConjunction: "and",
+			Filters: []basemanager.AutomationFilter{{
+				ColumnKey: table.ColumnsByName["phase"].Key, FilterPredicate: "is", FilterTerm: term,
+			}},
 		}, &rule)
 		require.NotEmpty(t, rule.RuleID)
 
@@ -336,8 +402,8 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 				if tc.phase == nil {
 					require.Empty(t, capture.take())
 				} else {
-					require.Equal(t, []basemanager.AutomationBatch{{
-						BaseID: baseID, TableID: id, RuleID: rule.RuleID, Event: "update", RowPKs: []uint64{uint64(pk)},
+					require.Equal(t, []basemanager.AutomationTrigger{{
+						RuleID: rule.RuleID, Event: "update", RowPKs: []uint64{uint64(pk)},
 					}}, capture.take())
 				}
 			})
@@ -359,8 +425,8 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 			checkUpdate := func(pk uint64) {
 				t.Helper()
 				require.Equal(t, 1, capture.tasks)
-				require.Equal(t, []basemanager.AutomationBatch{{
-					BaseID: baseID, TableID: id, RuleID: rule.RuleID, Event: "update", RowPKs: []uint64{pk},
+				require.Equal(t, []basemanager.AutomationTrigger{{
+					RuleID: rule.RuleID, Event: "update", RowPKs: []uint64{pk},
 				}}, capture.take())
 			}
 			automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{
@@ -411,7 +477,7 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 			},
 		}, nil)
 		require.Equal(t, 1, capture.tasks)
-		require.Equal(t, wantBatch("update", pk, pk), capture.take())
+		require.Equal(t, wantTrigger("update", pk, pk), capture.take())
 	})
 
 	var deleted struct {
@@ -419,6 +485,8 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 	}
 	automationTestRequest(t, router, http.MethodDelete, rulesPath, map[string]string{"table_id": tableID, "rule_id": rule.RuleID}, &deleted)
 	require.True(t, deleted.Success)
+	w := automationTestResponse(t, router, http.MethodDelete, rulesPath, rule)
+	require.Equal(t, http.StatusNotFound, w.Code)
 	automationTestRequest(t, router, http.MethodGet, listPath, nil, &rules)
 	require.NotNil(t, rules.Rules)
 	require.Empty(t, rules.Rules)
@@ -431,10 +499,9 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		key := table.ColumnsByName["note"].Key
 		var rule basemanager.AutomationRule
 		automationTestRequest(t, router, http.MethodPost, rulesPath, basemanager.AutomationRule{
-			TableID: id, AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-				Name: "Watch note", Enabled: true, Events: []string{"update"}, ColumnKeys: []string{key},
-				FilterConjunction: "and", Filters: []basemanager.AutomationFilter{},
-			},
+			TableID: id,
+			Name:    "Watch note", Enabled: true, Events: []string{"update"}, ColumnKeys: []string{key},
+			FilterConjunction: "and", Filters: []basemanager.AutomationFilter{},
 		}, &rule)
 		require.Equal(t, []string{key}, rule.ColumnKeys)
 		require.NoError(t, table.DeleteColumn(key, ""))
@@ -444,10 +511,23 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		require.Nil(t, task)
 		rule.Enabled = false
 		automationTestRequest(t, router, http.MethodPut, rulesPath, rule, nil)
-		rule.ColumnKeys = []string{"missing"}
-		w := automationTestResponse(t, router, http.MethodPut, rulesPath, rule)
+		invalid := rule
+		invalid.ColumnKeys = []string{"missing"}
+		w := automationTestResponse(t, router, http.MethodPut, rulesPath, invalid)
 		require.Equal(t, http.StatusBadRequest, w.Code, "%s", w.Body.String())
 		require.Contains(t, w.Body.String(), "column_keys")
+
+		// Another admin repairs the rule between validation and the disable write.
+		_, err = compileAutomationRule(fresh, rule)
+		require.Error(t, err)
+		repaired := rule
+		repaired.Enabled = true
+		repaired.ColumnKeys = nil
+		automationTestRequest(t, router, http.MethodPut, rulesPath, repaired, nil)
+		require.ErrorIs(t, fresh.UpdateAutomationRule(rule, true), basemanager.ErrAutomationRuleConditionsChanged)
+		var listed automationRuleListResponse
+		automationTestRequest(t, router, http.MethodGet, rulesPath+"?table_id="+id, nil, &listed)
+		require.Equal(t, []basemanager.AutomationRule{repaired}, listed.Rules)
 	})
 
 	t.Run("disable_rule_after_filter_column_deleted", func(t *testing.T) {
@@ -460,8 +540,9 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		ruleBody := func(ruleID string, enabled bool, term string) []byte {
 			return fmt.Appendf(nil, `{"table_id":%q,"rule_id":%q,"name":%q,"enabled":%t,"events":["insert"],"filter_conjunction":"and","filters":[{"column_key":%q,"filter_predicate":"contains","filter_term":%q}]}`, tableID, ruleID, name, enabled, columnKey, term)
 		}
-		encodedSize := func(definition basemanager.AutomationRuleDefinition) int {
+		encodedSize := func(definition basemanager.AutomationRule) int {
 			t.Helper()
+			definition.RuleID = ""
 			encoded, err := json.Marshal(definition)
 			require.NoError(t, err)
 			return len(encoded)
@@ -469,17 +550,17 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 
 		const enabledSize = 99_999
 		const staleTerm, currentTerm = "x<y", "x<z"
-		var definition basemanager.AutomationRuleDefinition
+		var definition basemanager.AutomationRule
 		require.NoError(t, json.Unmarshal(ruleBody("", true, staleTerm), &definition))
 		name += strings.Repeat("x", enabledSize-encodedSize(definition))
 
 		var rule basemanager.AutomationRule
 		automationTestRequest(t, router, http.MethodPost, rulesPath, ruleBody("", true, staleTerm), &rule)
 		require.NotEmpty(t, rule.RuleID)
-		require.Equal(t, enabledSize, encodedSize(rule.AutomationRuleDefinition))
+		require.Equal(t, enabledSize, encodedSize(rule))
 		var current basemanager.AutomationRule
 		automationTestRequest(t, router, http.MethodPut, rulesPath, ruleBody(rule.RuleID, true, currentTerm), &current)
-		require.Equal(t, enabledSize, encodedSize(current.AutomationRuleDefinition))
+		require.Equal(t, enabledSize, encodedSize(current))
 		require.NoError(t, table.DeleteColumn(columnKey, ""))
 
 		var disabled basemanager.AutomationRule
@@ -498,7 +579,7 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		var listed automationRuleListResponse
 		automationTestRequest(t, router, http.MethodGet, rulesPath+"?table_id="+tableID, nil, &listed)
 		require.Equal(t, []basemanager.AutomationRule{disabled}, listed.Rules)
-		require.Equal(t, 100_000, encodedSize(listed.Rules[0].AutomationRuleDefinition))
+		require.Equal(t, 100_000, encodedSize(listed.Rules[0]))
 	})
 
 	t.Run("disable_rule_after_numeric_filter_column_deleted", func(t *testing.T) {
@@ -506,7 +587,8 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 	})
 
 	t.Run("exact_date_across_skipped_midnight", func(t *testing.T) {
-		request := basemanager.AutomationRule{TableID: tableID, AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
+		request := basemanager.AutomationRule{
+			TableID:           tableID,
 			Name:              "Notify on local date",
 			Enabled:           true,
 			Events:            []string{"insert", "update"},
@@ -515,7 +597,7 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 				ColumnKey: table.ColumnsByName["event_time"].Key, FilterPredicate: "is", FilterTermModifier: "exact_date",
 				FilterTerm: json.RawMessage(`"2018-11-03"`),
 			}},
-		}}
+		}
 		rule = basemanager.AutomationRule{}
 		automationTestRequest(t, router, http.MethodPost, rulesPath, request, &rule)
 		require.NotEmpty(t, rule.RuleID)
@@ -533,7 +615,7 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 			{"event_time": "2018-11-05T02:00:00Z"},
 			{"event_time": nil},
 		})
-		require.Equal(t, wantBatch("insert", pks[1], pks[2]), capture.take())
+		require.Equal(t, wantTrigger("insert", pks[1], pks[2]), capture.take())
 
 		request.Filters[0].FilterTerm = json.RawMessage(`"2018-11-04"`)
 		automationTestRequest(t, router, http.MethodPut, rulesPath, request, &rule)
@@ -555,7 +637,7 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 		var updated UpdateRowsResponse
 		automationTestRequest(t, router, http.MethodPut, basePath+"/rows", UpdateRowsRequest{TableId: tableID, Updates: updates}, &updated)
 		require.True(t, updated.Success)
-		require.Equal(t, wantBatch("update", pks[3], pks[4]), capture.take())
+		require.Equal(t, wantTrigger("update", pks[3], pks[4]), capture.take())
 	})
 
 	t.Run("unix_epoch_matches_readable_datetime", func(t *testing.T) {
@@ -564,10 +646,9 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 			t.Helper()
 			var saved basemanager.AutomationRule
 			automationTestRequest(t, router, http.MethodPost, rulesPath, basemanager.AutomationRule{
-				TableID: tableID, AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-					Name: filter.FilterPredicate, Enabled: true, Events: []string{"insert", "update"}, ColumnKeys: []string{key},
-					FilterConjunction: "and", Filters: []basemanager.AutomationFilter{filter},
-				},
+				TableID: tableID,
+				Name:    filter.FilterPredicate, Enabled: true, Events: []string{"insert", "update"}, ColumnKeys: []string{key},
+				FilterConjunction: "and", Filters: []basemanager.AutomationFilter{filter},
 			}, &saved)
 			return saved.RuleID
 		}
@@ -593,20 +674,20 @@ func TestAutomationNotificationPebbleIntegration(t *testing.T) {
 			return values
 		}
 		assert.Equal(t, []any{nil, time.UnixMilli(1), time.Unix(1, 0), nil}, readTimes())
-		assert.ElementsMatch(t, []basemanager.AutomationBatch{
-			{BaseID: baseID, TableID: tableID, RuleID: exact, Event: "insert", RowPKs: pks[1:3]},
-			{BaseID: baseID, TableID: tableID, RuleID: empty, Event: "insert", RowPKs: []uint64{pks[0], pks[3]}},
+		assert.ElementsMatch(t, []basemanager.AutomationTrigger{
+			{RuleID: exact, Event: "insert", RowPKs: pks[1:3]},
+			{RuleID: empty, Event: "insert", RowPKs: []uint64{pks[0], pks[3]}},
 		}, capture.take())
 
 		automationTestSQL(t, router, basePath+"/query", "UPDATE notify_rows SET event_time = '1970-01-01T00:00:00Z' WHERE marker = 'epoch'")
 		assert.Equal(t, []any{nil, nil, nil, nil}, readTimes())
-		assert.Equal(t, []basemanager.AutomationBatch{
-			{BaseID: baseID, TableID: tableID, RuleID: empty, Event: "update", RowPKs: pks[1:3]},
+		assert.Equal(t, []basemanager.AutomationTrigger{
+			{RuleID: empty, Event: "update", RowPKs: pks},
 		}, capture.take())
 	})
 
 	t.Run("automation_rule_schema_snapshot", func(t *testing.T) {
-		testAutomationRuleSchemaSnapshot(t, base)
+		testAutomationRuleSchemaSnapshot(t, base, router, rulesPath)
 	})
 }
 
@@ -648,7 +729,7 @@ func TestAutomationNotificationFDBIntegration(t *testing.T) {
 	})
 
 	t.Run("automation_rule_schema_snapshot", func(t *testing.T) {
-		testAutomationRuleSchemaSnapshot(t, base)
+		testAutomationRuleSchemaSnapshot(t, base, router, basePath+"/automation-rules")
 	})
 }
 
@@ -663,10 +744,8 @@ func testDisableAutomationRuleAfterNumericColumnDeleted(t *testing.T, base *base
 	var rule basemanager.AutomationRule
 	automationTestRequest(t, router, http.MethodPost, rulesPath, basemanager.AutomationRule{
 		TableID: tableID,
-		AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-			Name: "Notify on amount", Enabled: true, Events: []string{"insert"}, FilterConjunction: "and",
-			Filters: []basemanager.AutomationFilter{{ColumnKey: columnKey, FilterPredicate: "equal", FilterTerm: json.RawMessage(`1.0`)}},
-		},
+		Name:    "Notify on amount", Enabled: true, Events: []string{"insert"}, FilterConjunction: "and",
+		Filters: []basemanager.AutomationFilter{{ColumnKey: columnKey, FilterPredicate: "equal", FilterTerm: json.RawMessage(`1.0`)}},
 	}, &rule)
 	require.NotEmpty(t, rule.RuleID)
 	require.NoError(t, table.DeleteColumn(columnKey, ""))
@@ -695,19 +774,17 @@ func testDisableAutomationRuleAfterNumericColumnDeleted(t *testing.T, base *base
 	require.Equal(t, []basemanager.AutomationRule{disabled}, listed.Rules)
 }
 
-func testAutomationRuleSchemaSnapshot(t *testing.T, base *basemanager.Base) {
+func testAutomationRuleSchemaSnapshot(t *testing.T, base *basemanager.Base, router http.Handler, rulesPath string) {
 	t.Helper()
-	const columnName, optionID, optionName = "phase", "done", "Done"
-	for _, tc := range []struct {
-		name  string
-		bound bool
-	}{
-		{name: "local"},
-		{name: "template", bound: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	const optionID = "done"
+	for _, bound := range []bool{false, true} {
+		name := "local"
+		if bound {
+			name = "template"
+		}
+		t.Run(name, func(t *testing.T) {
 			schemaBase := base
-			if tc.bound {
+			if bound {
 				templateID := uuid.NewString()
 				t.Cleanup(func() { require.NoError(t, kv.Drop(templateID)) })
 				var err error
@@ -715,102 +792,41 @@ func testAutomationRuleSchemaSnapshot(t *testing.T, base *basemanager.Base) {
 				require.NoError(t, err)
 				t.Cleanup(schemaBase.Close)
 			}
-			schemaTableName := "rule_schema_" + tc.name
-			schemaTableID, err := schemaBase.CreateTableWithColumns(schemaTableName, nil, []*sqltypes.Column{{
-				Name: columnName, Type: "single-select",
-				Data: map[string]any{"options": []any{map[string]any{"id": optionID, "name": optionName}}},
+			tableName := "rule_schema_" + name
+			id, err := schemaBase.CreateTableWithColumns(tableName, nil, []*sqltypes.Column{{
+				Name: "phase", Type: "single-select",
+				Data: map[string]any{"options": []any{map[string]any{"id": optionID, "name": "Done"}}},
 			}})
 			require.NoError(t, err)
-			tableID := schemaTableID
-			if tc.bound {
-				tableID, err = base.CreateTableFromTemplate(t.Context(), "rule_schema_bound", schemaBase.ID, schemaTableName)
+			schemaTable, err := schemaBase.GetTableByID(id, true, nil)
+			require.NoError(t, err)
+			if bound {
+				id, err = base.CreateTableFromTemplate(t.Context(), "rule_schema_bound", schemaBase.ID, tableName)
 				require.NoError(t, err)
 			}
-
-			// Load the same snapshot the handler uses before dispatching the save.
-			stale, err := base.GetTableByID(tableID, true, nil)
-			require.NoError(t, err)
-			require.Equal(t, tc.bound, stale.IsBoundTable())
-			if tc.bound {
-				require.Equal(t, schemaTableID, stale.TemplateTableID)
-			}
-			column := stale.ColumnsByName[columnName]
-			require.NotNil(t, column)
-			require.Equal(t, optionName, column.OptionsByKey[optionID])
-			user := &utils.UserInfo{IsJWTAuth: true, Tables: []string{stale.Name}, Permissions: []string{utils.PermAll}}
-			create := automationRuleRequest{AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-				Name: "Notify on completed phase", Enabled: true, Events: []string{"insert"}, FilterConjunction: "and",
-				Filters: []basemanager.AutomationFilter{{ColumnKey: column.Key, FilterPredicate: "is", FilterTerm: json.RawMessage(fmt.Sprintf("%q", optionID))}},
-			}}
-			save := func(method string, table *basemanager.Table, req automationRuleRequest) basemanager.AutomationRule {
-				t.Helper()
-				w := httptest.NewRecorder()
-				require.Nil(t, serveAutomationRuleRequest(w, method, user, table, req, base))
-				require.Equal(t, http.StatusOK, w.Code)
-				var rule basemanager.AutomationRule
-				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rule))
-				return rule
-			}
-			stored := save(http.MethodPost, stale, create)
-			require.NotEmpty(t, stored.RuleID)
-			require.Equal(t, create.AutomationRuleDefinition, stored.AutomationRuleDefinition)
-
-			schemaTable, err := schemaBase.GetTableByID(schemaTableID, true, nil)
-			require.NoError(t, err)
-			require.NoError(t, schemaTable.DeleteColumnOption(t.Context(), column.Key, map[string]struct{}{optionID: {}}))
-			fresh, err := base.GetTableByID(tableID, true, nil)
-			require.NoError(t, err)
-			require.Equal(t, optionName, column.OptionsByKey[optionID])
-			freshColumn := fresh.ColumnsByKey[column.Key]
-			require.NotNil(t, freshColumn)
-			require.NotContains(t, freshColumn.OptionsByKey, optionID)
-			if tc.bound {
-				// Only the template metadata changed; the local hash still matches.
-				require.Equal(t, stale.Hash, fresh.Hash)
-			} else {
-				require.NotEqual(t, stale.Hash, fresh.Hash)
+			key := schemaTable.ColumnsByName["phase"].Key
+			var rule basemanager.AutomationRule
+			automationTestRequest(t, router, http.MethodPost, rulesPath, basemanager.AutomationRule{
+				TableID: id, Name: "Notify on completed phase", Enabled: true, Events: []string{"insert"}, FilterConjunction: "and",
+				Filters: []basemanager.AutomationFilter{{ColumnKey: key, FilterPredicate: "is", FilterTerm: json.RawMessage(`"done"`)}},
+			}, &rule)
+			require.Equal(t, id, rule.TableID)
+			if bound {
+				rules, err := schemaTable.ReadAutomationRuleSnapshot()
+				require.NoError(t, err)
+				require.Empty(t, rules)
 			}
 
-			enabledUpdate := create
-			enabledUpdate.RuleID = stored.RuleID
-			enabledUpdate.Name = "Renamed rule"
-			changedDisable := enabledUpdate
-			changedDisable.AutomationRuleDefinition.Enabled = false
-			changedDisable.Enabled = &changedDisable.AutomationRuleDefinition.Enabled
-			changedDisable.Filters = slices.Clone(enabledUpdate.Filters)
-			changedDisable.Filters[0].FilterPredicate = "is_not"
-			for _, scenario := range []struct {
-				name, method string
-				req          automationRuleRequest
-			}{
-				{name: "create", method: http.MethodPost, req: create},
-				{name: "update enabled", method: http.MethodPut, req: enabledUpdate},
-				{name: "disable with changed filter", method: http.MethodPut, req: changedDisable},
-			} {
-				appErr := serveAutomationRuleRequest(httptest.NewRecorder(), scenario.method, user, stale, scenario.req, base)
-				require.NotNil(t, appErr, scenario.name)
-				require.ErrorIs(t, appErr.Error, basemanager.ErrAutomationRuleSchemaChanged, scenario.name)
-				require.Equal(t, http.StatusConflict, appErr.Code, scenario.name)
+			require.NoError(t, schemaTable.DeleteColumnOption(t.Context(), key, map[string]struct{}{optionID: {}}))
+			for _, method := range []string{http.MethodPost, http.MethodPut} {
+				w := automationTestResponse(t, router, method, rulesPath, rule)
+				require.Equal(t, http.StatusBadRequest, w.Code, "%s", w.Body.String())
+				require.Contains(t, w.Body.String(), "filter_term must be an existing option ID")
 			}
-
-			appErr := serveAutomationRuleRequest(httptest.NewRecorder(), http.MethodPost, user, fresh, create, base)
-			require.NotNil(t, appErr)
-			require.Equal(t, http.StatusBadRequest, appErr.Code)
-			require.Contains(t, appErr.Message, "filter_term must be an existing option ID")
-			rules, err := base.ReadAutomationRuleSnapshot(tableID)
-			require.NoError(t, err)
-			require.Equal(t, []basemanager.AutomationRule{stored}, rules)
-
-			disable := enabledUpdate
-			disable.AutomationRuleDefinition.Enabled = false
-			disable.Enabled = &disable.AutomationRuleDefinition.Enabled
-			disabled := save(http.MethodPut, stale, disable)
-			require.Equal(t, basemanager.AutomationRule{
-				TableID: tableID, RuleID: stored.RuleID, AutomationRuleDefinition: disable.AutomationRuleDefinition,
-			}, disabled)
-			rules, err = base.ReadAutomationRuleSnapshot(tableID)
-			require.NoError(t, err)
-			require.Equal(t, []basemanager.AutomationRule{disabled}, rules)
+			rule.Enabled = false
+			var disabled basemanager.AutomationRule
+			automationTestRequest(t, router, http.MethodPut, rulesPath, rule, &disabled)
+			require.Equal(t, rule, disabled)
 		})
 	}
 }
@@ -833,22 +849,25 @@ func initAutomationIntegration(t *testing.T) *automationTestCapture {
 	original := addAutomationTask
 	t.Cleanup(func() { addAutomationTask = original })
 	option.Redis.Host = "test"
-	addAutomationTask = func(batches []basemanager.AutomationBatch) {
+	addAutomationTask = func(task *basemanager.AutomationTask) {
+		require.NotEmpty(t, task.BaseID)
+		require.NotEmpty(t, task.TableID)
+		require.NotEmpty(t, task.Triggers)
 		capture.tasks++
-		capture.batches = append(capture.batches, batches...)
+		capture.triggers = append(capture.triggers, task.Triggers...)
 	}
 	return capture
 }
 
 type automationTestCapture struct {
-	tasks   int
-	batches []basemanager.AutomationBatch
+	tasks    int
+	triggers []basemanager.AutomationTrigger
 }
 
-func (c *automationTestCapture) take() []basemanager.AutomationBatch {
-	batches := c.batches
+func (c *automationTestCapture) take() []basemanager.AutomationTrigger {
+	triggers := c.triggers
 	*c = automationTestCapture{}
-	return batches
+	return triggers
 }
 
 type automationTestQueryRow struct {
@@ -908,7 +927,7 @@ func TestAutomationRuleMatch(t *testing.T) {
 	compile := func(filters ...basemanager.AutomationFilter) func(sqltypes.SQLRow) bool {
 		t.Helper()
 		match, err := compileAutomationRule(table, basemanager.AutomationRule{
-			AutomationRuleDefinition: basemanager.AutomationRuleDefinition{FilterConjunction: "and", Filters: filters},
+			FilterConjunction: "and", Filters: filters,
 		})
 		require.NoError(t, err)
 		return match
@@ -963,8 +982,6 @@ func TestAutomationRuleRequestValidation(t *testing.T) {
 		{name: "invalid encoding", method: http.MethodGet, query: "?table_id=%", wantError: "invalid query parameters"},
 		{name: "both body selectors", method: http.MethodDelete, body: `{"table_id":"0001","table_name":"Issues"}`, wantError: "exactly one"},
 		{name: "present but null selector", method: http.MethodDelete, body: `{"table_id":null,"table_name":"Issues"}`, wantError: "invalid table_id"},
-		{name: "invalid rule ID", method: http.MethodDelete, body: `{"table_id":"0001","rule_id":"invalid"}`, wantError: "invalid rule_id"},
-		{name: "no rule ID", method: http.MethodPut, body: `{"table_id":"0001","name":"rule","enabled":false,"events":["insert"],"filter_conjunction":"and","filters":[]}`, wantError: "invalid rule_id"},
 		{name: "enabled omitted", method: http.MethodPost, body: `{"table_id":"0001","name":"rule","events":["insert"],"filter_conjunction":"and","filters":[]}`, wantError: "enabled must be a boolean"},
 		{name: "null enabled", method: http.MethodPost, body: `{"table_id":"0001","name":"rule","enabled":null,"events":["insert"],"filter_conjunction":"and","filters":[]}`, wantError: "enabled must be a boolean"},
 		{name: "string enabled", method: http.MethodPost, body: `{"table_id":"0001","name":"rule","enabled":"false","events":["insert"],"filter_conjunction":"and","filters":[]}`, wantError: "invalid automation rule request JSON"},
@@ -986,239 +1003,10 @@ func TestAutomationRuleRequestValidation(t *testing.T) {
 	}
 }
 
-func TestAutomationRuleAPIResponses(t *testing.T) {
-	for _, tc := range []struct {
-		method, query, request, response string
-	}{
-		{http.MethodGet, "?table_name=Issues", "", `{"rules":[]}`},
-		{http.MethodPost, "", `{"table_id":"0001","name":"notify","enabled":false,"events":["insert"],"filter_conjunction":"and","filters":[]}`, `{"table_id":"0001","rule_id":"` + testAutomationRuleID + `","name":"notify","enabled":false,"events":["insert"],"filter_conjunction":"and","filters":[]}`},
-		{http.MethodPut, "", `{"table_name":"Issues","rule_id":"` + testAutomationRuleID + `","name":"updated","enabled":true,"events":["update"],"filter_conjunction":"or","filters":[]}`, `{"table_id":"0001","rule_id":"` + testAutomationRuleID + `","name":"updated","enabled":true,"events":["update"],"filter_conjunction":"or","filters":[]}`},
-		{http.MethodDelete, "", `{"table_id":"0001","rule_id":"` + testAutomationRuleID + `"}`, `{"success":true}`},
-	} {
-		t.Run(tc.method, func(t *testing.T) {
-			// The HTTP callback resolves selectors before dispatching to the rule store.
-			table := &basemanager.Table{Id: "0001", Name: "Issues", TemplateBaseID: "template", TemplateTableID: "T1"}
-			request := httptest.NewRequest(tc.method, "/automation-rules"+tc.query, strings.NewReader(tc.request))
-			tableID, tableName, req, err := readAutomationRuleRequest(request)
-			require.NoError(t, err)
-			if tableID != "" {
-				require.Equal(t, table.Id, tableID)
-			} else {
-				require.Equal(t, table.Name, tableName)
-			}
-			user := &utils.UserInfo{IsJWTAuth: true, Tables: []string{"Issues"}, Permissions: []string{utils.PermAll}}
-			store := &testAutomationRuleStore{}
-			if tc.method == http.MethodPut {
-				store.current = &basemanager.AutomationRule{TableID: table.Id, RuleID: testAutomationRuleID}
-			}
-			w := httptest.NewRecorder()
-			require.Nil(t, serveAutomationRuleRequest(w, tc.method, user, table, req, store))
-			require.Equal(t, http.StatusOK, w.Code)
-			require.Equal(t, tc.method, store.method)
-			require.Equal(t, table.Id, store.tableID)
-			if tc.method == http.MethodPut || tc.method == http.MethodDelete {
-				require.Equal(t, testAutomationRuleID, store.ruleID)
-			}
-			require.JSONEq(t, tc.response, w.Body.String())
-		})
-	}
-}
-
-func TestAutomationRuleAPIErrors(t *testing.T) {
-	table := &basemanager.Table{Id: "0001", Name: "Issues"}
-	for _, user := range []*utils.UserInfo{
-		{IsJWTAuth: true, Tables: []string{"Issues"}, Permissions: []string{utils.PermRW}},
-		{IsJWTAuth: true, Tables: []string{"Other"}, Permissions: []string{utils.PermAll}},
-	} {
-		store := &testAutomationRuleStore{}
-		appErr := serveAutomationRuleRequest(httptest.NewRecorder(), http.MethodGet, user, table, automationRuleRequest{}, store)
-		require.NotNil(t, appErr)
-		require.Equal(t, http.StatusForbidden, appErr.Code)
-		require.Empty(t, store.method)
-	}
-
-	store := &testAutomationRuleStore{}
-	req := automationRuleRequest{AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-		FilterConjunction: "and", Filters: []basemanager.AutomationFilter{{ColumnKey: "gone", FilterPredicate: "is_empty"}},
-	}}
-	appErr := serveAutomationRuleRequest(httptest.NewRecorder(), http.MethodPost, &utils.UserInfo{}, table, req, store)
-	require.NotNil(t, appErr)
-	require.Equal(t, http.StatusBadRequest, appErr.Code)
-	require.Empty(t, store.method)
-
-	for _, storageErr := range []error{basemanager.ErrTableNotExist, basemanager.ErrAutomationRuleNotExist} {
-		store := &testAutomationRuleStore{err: storageErr}
-		appErr := serveAutomationRuleRequest(httptest.NewRecorder(), http.MethodDelete, &utils.UserInfo{}, table, automationRuleRequest{RuleID: testAutomationRuleID}, store)
-		require.NotNil(t, appErr)
-		require.Equal(t, http.StatusNotFound, appErr.Code)
-	}
-
+func TestAutomationRuleMetaBaseRejected(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/automation-rules?table_id=0001", nil)
 	request = mux.SetURLVars(request, map[string]string{"dtable-uuid": utils.MetabaseUUID})
-	appErr = automationRulesCB(httptest.NewRecorder(), request)
+	appErr := automationRulesCB(httptest.NewRecorder(), request)
 	require.NotNil(t, appErr)
 	require.Equal(t, http.StatusForbidden, appErr.Code)
-}
-
-func TestDisabledUnchangedAutomationRuleSkipsFilterCompile(t *testing.T) {
-	const filters = `[
-		{"column_key":"missing_select","filter_predicate":"is_any_of","filter_term":["a", "b"]},
-		{"column_key":"missing_text","filter_predicate":"contains","filter_term":"x<y"}
-	]`
-	table := &basemanager.Table{Id: "0001", Name: "Issues"}
-	user := &utils.UserInfo{}
-
-	var original basemanager.AutomationRuleDefinition
-	require.NoError(t, json.Unmarshal([]byte(`{"name":"stored","enabled":true,"events":["insert"],"filter_conjunction":"and","filters":`+filters+`}`), &original))
-	value, err := json.Marshal(original)
-	require.NoError(t, err)
-	stored := basemanager.AutomationRule{TableID: table.Id, RuleID: testAutomationRuleID}
-	require.NoError(t, json.Unmarshal(value, &stored.AutomationRuleDefinition))
-
-	const body = `{"table_id":"0001","rule_id":"` + testAutomationRuleID + `","name":"renamed","enabled":false,"events":["update"],"filter_conjunction":"and","filters":` + filters + `}`
-	readRequest := func(body string) automationRuleRequest {
-		t.Helper()
-		request := httptest.NewRequest(http.MethodPut, "/automation-rules", strings.NewReader(body))
-		_, _, req, err := readAutomationRuleRequest(request)
-		require.NoError(t, err)
-		return req
-	}
-	disable := readRequest(body)
-	require.NotEqual(t, stored.Filters[0].FilterTerm, disable.Filters[0].FilterTerm)
-	require.NotEqual(t, stored.Filters[1].FilterTerm, disable.Filters[1].FilterTerm)
-
-	store := &testAutomationRuleStore{current: &stored}
-	recorder := httptest.NewRecorder()
-	require.Nil(t, serveAutomationRuleRequest(recorder, http.MethodPut, user, table, disable, store))
-	require.Equal(t, http.StatusOK, recorder.Code)
-	require.Equal(t, http.MethodPut, store.method)
-	require.Equal(t, testAutomationRuleID, store.ruleID)
-	require.Zero(t, store.snapshotReads)
-	require.JSONEq(t, body, recorder.Body.String())
-
-	reenable := readRequest(strings.Replace(body, `"enabled":false`, `"enabled":true`, 1))
-	store = &testAutomationRuleStore{current: store.current}
-	appErr := serveAutomationRuleRequest(httptest.NewRecorder(), http.MethodPut, user, table, reenable, store)
-	require.NotNil(t, appErr)
-	require.Equal(t, http.StatusBadRequest, appErr.Code)
-	require.Contains(t, appErr.Message, "invalid column_key")
-	require.Empty(t, store.method)
-	require.Empty(t, store.ruleID)
-
-	changed := readRequest(strings.Replace(body, `"x<y"`, `"x>y"`, 1))
-	store = &testAutomationRuleStore{current: &stored}
-	appErr = serveAutomationRuleRequest(httptest.NewRecorder(), http.MethodPut, user, table, changed, store)
-	require.NotNil(t, appErr)
-	require.Equal(t, http.StatusBadRequest, appErr.Code)
-	require.Contains(t, appErr.Message, "invalid column_key")
-	require.Equal(t, http.MethodPut, store.method)
-	require.Zero(t, store.snapshotReads)
-	require.Empty(t, store.ruleID)
-	require.Same(t, &stored, store.current)
-
-	for _, missing := range []struct {
-		err     error
-		message string
-	}{
-		{message: "automation rule not found"},
-		{err: basemanager.ErrTableNotExist, message: "table not found"},
-	} {
-		store = &testAutomationRuleStore{err: missing.err}
-		appErr = serveAutomationRuleRequest(httptest.NewRecorder(), http.MethodPut, user, table, disable, store)
-		require.NotNil(t, appErr)
-		require.Equal(t, http.StatusNotFound, appErr.Code)
-		require.Equal(t, missing.message, appErr.Message)
-		require.Equal(t, http.MethodPut, store.method)
-		require.Zero(t, store.snapshotReads)
-		require.Empty(t, store.ruleID)
-	}
-}
-
-func TestSameAutomationFilterTerms(t *testing.T) {
-	for _, tc := range []struct {
-		name, left, right string
-		same              bool
-	}{
-		{name: "object key order", left: `{"a":1,"b":[true,null]}`, right: `{"b":[true, null], "a":1}`, same: true},
-		{name: "array order", left: `["a","b"]`, right: `["b","a"]`},
-		{name: "large numbers", left: `9007199254740992`, right: `9007199254740993`},
-		{name: "adjacent integers beyond int64", left: `9223372036854775808`, right: `9223372036854775809`},
-		{name: "number spelling", left: `1`, right: `1.0`, same: true},
-		{name: "equivalent exponent", left: `1`, right: `10e-1`, same: true},
-		{name: "signed zero", left: `0`, right: `-0.0e+7`, same: true},
-		{name: "extreme positive exponent", left: `1e9223372036854775808`, right: `10e9223372036854775807`, same: true},
-		{name: "extreme negative exponent", left: `1e-9223372036854775808`, right: `10e-9223372036854775809`, same: true},
-		{name: "distinct extreme exponents", left: `1e9223372036854775808`, right: `1e-9223372036854775808`},
-		{name: "nonzero below float64 range", left: `0`, right: `1e-400`},
-		{name: "number and numeric string", left: `1`, right: `"1"`},
-		{name: "omitted and null", right: `null`},
-		{name: "both omitted", same: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.same, sameAutomationFilterTerms(json.RawMessage(tc.left), json.RawMessage(tc.right)))
-		})
-	}
-}
-
-func TestAutomationRuleValueLimitIsBadRequest(t *testing.T) {
-	table := &basemanager.Table{Id: "0001", Name: "Issues"}
-	user := &utils.UserInfo{}
-	for _, method := range []string{http.MethodPost, http.MethodPut} {
-		store := &testAutomationRuleStore{err: basemanager.ErrAutomationRuleValueLimit}
-		req := automationRuleRequest{AutomationRuleDefinition: basemanager.AutomationRuleDefinition{
-			Name: "rule", Enabled: true, Events: []string{"insert"}, FilterConjunction: "and", Filters: []basemanager.AutomationFilter{},
-		}}
-		if method == http.MethodPut {
-			req.RuleID = testAutomationRuleID
-		}
-		appErr := serveAutomationRuleRequest(httptest.NewRecorder(), method, user, table, req, store)
-		require.NotNil(t, appErr)
-		require.Equal(t, http.StatusBadRequest, appErr.Code)
-		require.Equal(t, "automation rule exceeds the 100000 byte value limit", appErr.Message)
-		require.Equal(t, method, store.method)
-	}
-}
-
-type testAutomationRuleStore struct {
-	method, tableID, ruleID string
-	err                     error
-	current                 *basemanager.AutomationRule
-	snapshotReads           int
-}
-
-func (store *testAutomationRuleStore) CreateAutomationRule(table *basemanager.Table, definition basemanager.AutomationRuleDefinition) (basemanager.AutomationRule, error) {
-	store.method, store.tableID = http.MethodPost, table.Id
-	return basemanager.AutomationRule{TableID: table.Id, RuleID: testAutomationRuleID, AutomationRuleDefinition: definition}, store.err
-}
-
-func (store *testAutomationRuleStore) ReadAutomationRuleSnapshot(tableID string) ([]basemanager.AutomationRule, error) {
-	store.method, store.tableID = http.MethodGet, tableID
-	store.snapshotReads++
-	if store.current == nil || store.current.TableID != tableID {
-		return []basemanager.AutomationRule{}, store.err
-	}
-	return []basemanager.AutomationRule{*store.current}, store.err
-}
-
-func (store *testAutomationRuleStore) UpdateAutomationRule(table *basemanager.Table, ruleID string, definition basemanager.AutomationRuleDefinition, validateCurrent func(basemanager.AutomationRuleDefinition) (bool, error)) (basemanager.AutomationRule, error) {
-	store.method, store.tableID = http.MethodPut, table.Id
-	if store.err != nil {
-		return basemanager.AutomationRule{}, store.err
-	}
-	if store.current == nil || store.current.TableID != table.Id || store.current.RuleID != ruleID {
-		return basemanager.AutomationRule{}, basemanager.ErrAutomationRuleNotExist
-	}
-	if validateCurrent != nil {
-		if _, err := validateCurrent(store.current.AutomationRuleDefinition); err != nil {
-			return basemanager.AutomationRule{}, err
-		}
-	}
-	rule := basemanager.AutomationRule{TableID: table.Id, RuleID: ruleID, AutomationRuleDefinition: definition}
-	store.ruleID, store.current = ruleID, &rule
-	return rule, nil
-}
-
-func (store *testAutomationRuleStore) DeleteAutomationRule(tableID, ruleID string) error {
-	store.method, store.tableID, store.ruleID = http.MethodDelete, tableID, ruleID
-	return store.err
 }

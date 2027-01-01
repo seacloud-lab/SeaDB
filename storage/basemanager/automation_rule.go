@@ -1,15 +1,16 @@
 package basemanager
 
 import (
+	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
+	"math/big"
+	"reflect"
+	"slices"
 	"time"
 
-	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	"github.com/seafileltd/sea-db/storage/kv"
 
@@ -20,20 +21,15 @@ import (
 const automationRuleValueLimit = 100_000
 
 var (
-	ErrAutomationRuleNotExist      = errors.New("automation rule not found")
-	ErrInvalidAutomationRuleID     = errors.New("invalid rule_id")
-	ErrInvalidAutomationTableID    = errors.New("invalid table_id")
-	ErrAutomationRuleValueLimit    = fmt.Errorf("automation rule exceeds the %d byte value limit", automationRuleValueLimit)
-	ErrAutomationRuleSchemaChanged = errors.New("table schema changed while saving automation rule")
+	ErrAutomationRuleNotExist          = errors.New("automation rule not found")
+	ErrInvalidAutomationRuleID         = errors.New("invalid rule_id")
+	ErrAutomationRuleConditionsChanged = errors.New("automation rule conditions changed")
+	ErrAutomationRuleValueLimit        = fmt.Errorf("automation rule exceeds the %d byte value limit", automationRuleValueLimit)
 )
 
 type AutomationRule struct {
-	TableID string `json:"table_id"`
-	RuleID  string `json:"rule_id"`
-	AutomationRuleDefinition
-}
-
-type AutomationRuleDefinition struct {
+	TableID           string             `json:"table_id"`
+	RuleID            string             `json:"rule_id,omitempty"`
 	Name              string             `json:"name"`
 	Enabled           bool               `json:"enabled"`
 	Events            []string           `json:"events"`
@@ -49,7 +45,7 @@ type AutomationFilter struct {
 	FilterTermModifier string          `json:"filter_term_modifier,omitempty"`
 }
 
-func (rule AutomationRuleDefinition) Validate() error {
+func (rule AutomationRule) Validate() error {
 	if rule.Name == "" {
 		return errors.New("name must not be empty")
 	}
@@ -75,245 +71,182 @@ func (rule AutomationRuleDefinition) Validate() error {
 	return nil
 }
 
-// Both KV drivers prepend the configured namespace, a discriminator byte and
-// a uint32 base key. FoundationDB has the smaller key limit (10,000 bytes).
-const automationRuleKeyLimit = 10000
-const automationRuleBasePrefixSize = 5
-const automationRuleTablePrefixSize = 3
-
-func ValidateAutomationRuleTableID(tableID string) error {
-	if len(tableID) == 0 || len(tableID) > math.MaxUint16 ||
-		len(option.Storage.KeyPrefix)+automationRuleBasePrefixSize+automationRuleTablePrefixSize+len(tableID)+len(uuid.UUID{}) > automationRuleKeyLimit {
-		return ErrInvalidAutomationTableID
-	}
-	return nil
-}
-
-func automationRuleTablePrefix(tableID string) ([]byte, error) {
-	if err := ValidateAutomationRuleTableID(tableID); err != nil {
-		return nil, err
-	}
-	prefix := make([]byte, 1, automationRuleTablePrefixSize+len(tableID)+len(uuid.UUID{}))
-	prefix[0] = autoRuleKeyFlag
-	prefix = binary.BigEndian.AppendUint16(prefix, uint16(len(tableID)))
-	return append(prefix, tableID...), nil
-}
-
-func parseAutomationRuleID(ruleID string) (uuid.UUID, error) {
+func automationRuleKey(ruleID string) ([]byte, error) {
 	id, err := uuid.Parse(ruleID)
 	if err != nil || id.String() != ruleID {
-		return uuid.Nil, ErrInvalidAutomationRuleID
+		return nil, ErrInvalidAutomationRuleID
 	}
-	return id, nil
+	return append([]byte{autoRuleKeyFlag}, id[:]...), nil
 }
 
-func ValidateAutomationRuleID(ruleID string) error {
-	_, err := parseAutomationRuleID(ruleID)
-	return err
-}
-
-// CreateAutomationRule saves a rule validated against the loaded table.
-func (base *Base) CreateAutomationRule(table *Table, definition AutomationRuleDefinition) (AutomationRule, error) {
-	id, err := uuid.NewRandom()
-	if err != nil {
-		return AutomationRule{}, err
-	}
-	rule := AutomationRule{TableID: table.Id, RuleID: id.String(), AutomationRuleDefinition: definition}
-	if err := base.writeAutomationRule(table.Id, id, &definition, false, table, nil); err != nil {
-		return AutomationRule{}, err
-	}
-	return rule, nil
-}
-
-// UpdateAutomationRule runs validateCurrent, if supplied, against the rule read
-// in the write transaction. The callback reports whether it compiled the filter.
-func (base *Base) UpdateAutomationRule(table *Table, ruleID string, definition AutomationRuleDefinition, validateCurrent func(AutomationRuleDefinition) (bool, error)) (AutomationRule, error) {
-	id, err := parseAutomationRuleID(ruleID)
-	if err != nil {
-		return AutomationRule{}, err
-	}
-	if err := base.writeAutomationRule(table.Id, id, &definition, true, table, validateCurrent); err != nil {
-		return AutomationRule{}, err
-	}
-	return AutomationRule{TableID: table.Id, RuleID: ruleID, AutomationRuleDefinition: definition}, nil
-}
-
-func (base *Base) DeleteAutomationRule(tableID, ruleID string) error {
-	id, err := parseAutomationRuleID(ruleID)
-	if err != nil {
-		return err
-	}
-	return base.writeAutomationRule(tableID, id, nil, true, nil, nil)
-}
-
-func (base *Base) writeAutomationRule(tableID string, id uuid.UUID, definition *AutomationRuleDefinition, mustExist bool, table *Table, validateCurrent func(AutomationRuleDefinition) (bool, error)) error {
-	prefix, err := automationRuleTablePrefix(tableID)
-	if err != nil {
-		return err
-	}
-	key := append(prefix, id[:]...)
-	var value []byte
-	if definition != nil {
-		if err := definition.Validate(); err != nil {
-			return err
-		}
-		value, err = json.Marshal(definition)
-		if err != nil {
-			return fmt.Errorf("failed to encode automation rule: %w", err)
-		}
-		if err := checkAutomationRuleValueLimit(value, definition.Enabled); err != nil {
-			return err
-		}
-	}
-
-	tx, err := base.kv.NewWTX()
-	if err != nil {
-		return err
-	}
-	defer tx.Close()
-
-	tableValue, err := readAutomationRuleTable(tx, tableID)
-	if err != nil {
-		return err
-	}
-	needsSchemaCheck := table != nil
-	if mustExist {
-		current, exists, err := tx.Get(key)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			return ErrAutomationRuleNotExist
-		}
-		if validateCurrent != nil {
-			rule, err := decodeAutomationRule(tableID, id[:], current)
-			if err != nil {
-				return err
-			}
-			needsSchemaCheck, err = validateCurrent(rule.AutomationRuleDefinition)
-			if err != nil {
-				return err
-			}
-		}
-	}
-	if needsSchemaCheck {
-		if tableMetadataHash(tableValue) != table.Hash {
-			return ErrAutomationRuleSchemaChanged
-		}
-		if table.IsBoundTable() {
-			templateBase, err := base.getTemplateBase(table.TemplateBaseID)
-			if err != nil {
-				return err
-			}
-			key := append([]byte{tableKeyFlag}, table.TemplateTableID...)
-			templateValue, found, err := templateBase.kv.Get(key)
-			if err != nil {
-				return err
-			}
-			if !found || tableMetadataHash(templateValue) != table.templateHash {
-				return ErrAutomationRuleSchemaChanged
-			}
-		}
-	}
-	if definition == nil {
-		tx.Delete(key)
-	} else {
-		tx.Set(key, value)
-	}
-	return tx.Commit()
-}
-
-func checkAutomationRuleValueLimit(value []byte, enabled bool) error {
-	size := len(value)
-	if enabled {
-		// Leave room to disable the rule: JSON false is one byte longer than true.
-		size += len("false") - len("true")
-	}
-	if size > automationRuleValueLimit {
-		return ErrAutomationRuleValueLimit
-	}
-	return nil
-}
-
-// ReadAutomationRuleSnapshot uses a fresh read transaction instead of the
-// caller's table cache or write transaction. A deleted table has no snapshot.
-func (base *Base) ReadAutomationRuleSnapshot(tableID string) ([]AutomationRule, error) {
-	prefix, err := automationRuleTablePrefix(tableID)
+func (rule AutomationRule) encode() ([]byte, error) {
+	rule.RuleID = "" // Stored in the key.
+	value, err := json.Marshal(rule)
 	if err != nil {
 		return nil, err
 	}
-	tx, err := base.NewReadTx()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Close()
-
-	if _, err := readAutomationRuleTable(tx, tableID); err != nil {
-		return nil, err
-	}
-	rules := make([]AutomationRule, 0)
-	it := tx.Scan(prefix, nil, false)
-	for key, value := range it.Range() {
-		rule, err := decodeAutomationRule(tableID, key[len(prefix):], value)
-		if err != nil {
-			return nil, err
-		}
-		rules = append(rules, rule)
-	}
-	if err := it.Error(); err != nil {
-		return nil, err
-	}
-	return rules, nil
-}
-
-func decodeAutomationRule(tableID string, idBytes, value []byte) (AutomationRule, error) {
-	id, err := uuid.FromBytes(idBytes)
-	if err != nil {
-		return AutomationRule{}, fmt.Errorf("invalid automation rule key: %w", err)
-	}
-	rule := AutomationRule{TableID: tableID, RuleID: id.String()}
-	if err := json.Unmarshal(value, &rule.AutomationRuleDefinition); err != nil {
-		return AutomationRule{}, fmt.Errorf("failed to decode automation rule %s: %w", id, err)
-	}
-	return rule, nil
-}
-
-func readAutomationRuleTable(tx kv.Txn, tableID string) ([]byte, error) {
-	value, exists, err := tx.Get(append([]byte{tableKeyFlag}, tableID...))
-	if err != nil {
-		return nil, err
-	}
-	if !exists {
-		return nil, ErrTableNotExist
-	}
-	var table struct {
-		IsDeleted bool `json:"is_deleted"`
-	}
-	if err := json.Unmarshal(value, &table); err != nil {
-		return nil, fmt.Errorf("failed to decode table metadata: %w", err)
-	}
-	if table.IsDeleted {
-		return nil, ErrTableNotExist
+	// Reserve one byte to disable an enabled rule ("false" is longer than "true").
+	if len(value) > automationRuleValueLimit || (rule.Enabled && len(value) == automationRuleValueLimit) {
+		return nil, ErrAutomationRuleValueLimit
 	}
 	return value, nil
 }
 
-type AutomationBatch struct {
-	BaseID, TableID, RuleID, Event string
-	RowPKs                         []uint64
+func (table *Table) CreateAutomationRule(rule *AutomationRule) error {
+	id, err := uuid.NewRandom()
+	if err != nil {
+		return err
+	}
+	rule.TableID = table.Id
+	rule.RuleID = id.String()
+	value, err := rule.encode()
+	if err != nil {
+		return err
+	}
+	return table.Base.kv.Set(append([]byte{autoRuleKeyFlag}, id[:]...), value)
 }
 
-// AutomationTask collects matches for one API request or SQL statement.
+func (table *Table) readAutomationRule(tx kv.Txn, key []byte) (AutomationRule, error) {
+	var rule AutomationRule
+	value, found, err := tx.Get(key)
+	if err != nil {
+		return rule, err
+	}
+	if !found {
+		return rule, ErrAutomationRuleNotExist
+	}
+	if err := json.Unmarshal(value, &rule); err != nil {
+		return rule, err
+	}
+	if rule.TableID != table.Id {
+		return AutomationRule{}, ErrAutomationRuleNotExist
+	}
+	return rule, nil
+}
+
+func (rule AutomationRule) sameConditions(other AutomationRule) bool {
+	return slices.Equal(rule.ColumnKeys, other.ColumnKeys) && rule.FilterConjunction == other.FilterConjunction &&
+		slices.EqualFunc(rule.Filters, other.Filters, func(a, b AutomationFilter) bool {
+			return a.ColumnKey == b.ColumnKey && a.FilterPredicate == b.FilterPredicate &&
+				a.FilterTermModifier == b.FilterTermModifier && sameAutomationFilterTerms(a.FilterTerm, b.FilterTerm)
+		})
+}
+
+func sameAutomationFilterTerms(left, right json.RawMessage) bool {
+	if bytes.Equal(left, right) {
+		return true
+	}
+	if len(left) == 0 || len(right) == 0 {
+		return false
+	}
+	decode := func(raw json.RawMessage) (any, error) {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		var term any
+		err := decoder.Decode(&term)
+		return term, err
+	}
+	leftTerm, err := decode(left)
+	if err != nil {
+		return false
+	}
+	rightTerm, err := decode(right)
+	if err != nil {
+		return false
+	}
+	leftNumber, leftNumeric := leftTerm.(json.Number)
+	rightNumber, rightNumeric := rightTerm.(json.Number)
+	if leftNumeric && rightNumeric {
+		a, okA := new(big.Rat).SetString(leftNumber.String())
+		b, okB := new(big.Rat).SetString(rightNumber.String())
+		return okA && okB && a.Cmp(b) == 0
+	}
+	return reflect.DeepEqual(leftTerm, rightTerm)
+}
+
+func (table *Table) UpdateAutomationRule(rule AutomationRule, requireSameConditions bool) error {
+	key, err := automationRuleKey(rule.RuleID)
+	if err != nil {
+		return err
+	}
+	rule.TableID = table.Id
+	value, err := rule.encode()
+	if err != nil {
+		return err
+	}
+	tx, err := table.Base.kv.NewWTX()
+	if err != nil {
+		return err
+	}
+	defer tx.Close()
+	current, err := table.readAutomationRule(tx, key)
+	if err != nil {
+		return err
+	}
+	if requireSameConditions && !current.sameConditions(rule) {
+		return ErrAutomationRuleConditionsChanged
+	}
+	tx.Set(key, value)
+	return tx.Commit()
+}
+
+func (table *Table) DeleteAutomationRule(ruleID string) error {
+	key, err := automationRuleKey(ruleID)
+	if err != nil {
+		return err
+	}
+	tx, err := table.Base.kv.NewWTX()
+	if err != nil {
+		return err
+	}
+	defer tx.Close()
+	if _, err := table.readAutomationRule(tx, key); err != nil {
+		return err
+	}
+	tx.Delete(key)
+	return tx.Commit()
+}
+
+func (table *Table) ReadAutomationRuleSnapshot() ([]AutomationRule, error) {
+	tx, err := table.Base.NewReadTx()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Close()
+	rules := make([]AutomationRule, 0)
+	it := tx.Scan([]byte{autoRuleKeyFlag}, nil, false)
+	for key, value := range it.Range() {
+		var rule AutomationRule
+		if err := json.Unmarshal(value, &rule); err != nil {
+			return nil, err
+		}
+		if rule.TableID != table.Id {
+			continue
+		}
+		id, err := uuid.FromBytes(key[1:])
+		if err != nil {
+			return nil, err
+		}
+		rule.RuleID = id.String()
+		rules = append(rules, rule)
+	}
+	return rules, it.Error()
+}
+
+// Each request or statement matches at most this many candidate writes.
+const automationCandidateLimit = 200
+
 type AutomationTask struct {
-	Triggers  []AutomationTrigger
-	Remaining int
-	Dropped   int
+	BaseID, TableID string
+	Triggers        []AutomationTrigger
+	candidates      int
 }
 
 type AutomationTrigger struct {
-	AutomationBatch
-	ColumnKeys []string
-	Match      func(sqltypes.SQLRow) bool
+	RuleID, Event string
+	RowPKs        []uint64
+	ColumnKeys    []string
+	Match         func(sqltypes.SQLRow) bool
 }
 
 type automationTaskKey struct{}
@@ -332,14 +265,17 @@ type automationWrittenRow struct{ sqltypes.SQLRow }
 func (row automationWrittenRow) Get(key string) any {
 	value := row.SQLRow.Get(key)
 	// The Unix epoch encodes as an empty protobuf Timestamp, which reads back as NULL.
-	if t, ok := value.(time.Time); ok && t.Equal(time.Unix(0, 0)) {
-		return nil
+	if t, ok := sqltypes.GetRealTime(value); ok {
+		if t.Equal(time.Unix(0, 0)) {
+			return nil
+		}
+		return t.Local()
 	}
 	return value
 }
 
 func (task *AutomationTask) addRow(pk uint64, oldRow, newRow sqltypes.SQLRow, values sqltypes.Row) {
-	if task == nil {
+	if task == nil || task.candidates >= automationCandidateLimit {
 		return
 	}
 	event := "insert"
@@ -347,41 +283,27 @@ func (task *AutomationTask) addRow(pk uint64, oldRow, newRow sqltypes.SQLRow, va
 		event = "update"
 	}
 
-	var written sqltypes.SQLRow = automationWrittenRow{newRow}
+	counted := false
+	written := automationWrittenRow{newRow}
 	for i := range task.Triggers {
 		trigger := &task.Triggers[i]
-		if trigger.Event != event {
+		if trigger.Event != event || (event == "update" && !trigger.watches(values)) {
 			continue
 		}
-		if oldRow != nil && !trigger.watchesChange(oldRow, written, values) {
-			continue
+		// Count a write once, before evaluating any of its matching rules.
+		if !counted {
+			task.candidates++
+			counted = true
 		}
-		if !trigger.Match(written) {
-			continue
+		if trigger.Match(written) {
+			trigger.RowPKs = append(trigger.RowPKs, pk)
 		}
-		if task.Remaining == 0 {
-			task.Dropped++
-			continue
-		}
-		task.Remaining--
-		trigger.RowPKs = append(trigger.RowPKs, pk)
 	}
 }
 
-func (trigger *AutomationTrigger) watchesChange(oldRow, written sqltypes.SQLRow, values sqltypes.Row) bool {
+func (trigger *AutomationTrigger) watches(values sqltypes.Row) bool {
 	for _, key := range trigger.ColumnKeys {
-		if _, ok := values[key]; !ok {
-			continue
-		}
-		old := oldRow.Get(key)
-		value := written.Get(key)
-		if sqltypes.CompareAscNF(old, value) != 0 {
-			return true
-		}
-		// SQL comparison can round large integers when comparing different list kinds.
-		before, _ := old.(*sqltypes.SQLSlice)
-		after, _ := value.(*sqltypes.SQLSlice)
-		if before != nil && after != nil && len(before.Elements) != 0 && before.ElmtKind != after.ElmtKind {
+		if _, ok := values[key]; ok {
 			return true
 		}
 	}

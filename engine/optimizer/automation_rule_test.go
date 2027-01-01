@@ -3,11 +3,13 @@ package optimizer
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"testing"
 	"time"
 	_ "time/tzdata"
 
 	"github.com/seafileltd/sea-db/engine/formula"
+	"github.com/seafileltd/sea-db/engine/parser/ast"
 	"github.com/seafileltd/sea-db/engine/sqltypes"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 
@@ -38,6 +40,7 @@ func TestCompileAutomationRuleFilter(t *testing.T) {
 		{name: "adjacent integer", key: "integer", predicate: "equal", term: `"9007199254740993"`, row: sqltypes.Row{"integer": int64(9007199254740992)}},
 		{name: "max int64", key: "integer", predicate: "equal", term: `"9223372036854775807"`, row: sqltypes.Row{"integer": int64(math.MaxInt64)}, want: true},
 		{name: "float32 stored precision", key: "float", predicate: "equal", term: `0.1`, row: sqltypes.Row{"float": float32(0.1)}, want: true},
+		{name: "float32 rounds once", key: "float", predicate: "equal", term: `1.00000005960464477539062500001`, row: sqltypes.Row{"float": math.Nextafter32(1, 2)}, want: true},
 		{name: "float64 JSON number", key: "number", predicate: "less_or_equal", term: `1.25`, row: sqltypes.Row{"number": 1.25}, want: true},
 		{name: "false includes null", key: "flag", predicate: "is", term: `false`, row: sqltypes.Row{}, want: true},
 		{name: "false excludes true", key: "flag", predicate: "is", term: `false`, row: sqltypes.Row{"flag": true}},
@@ -53,9 +56,9 @@ func TestCompileAutomationRuleFilter(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rule := automationFilterRule("and", []bm.AutomationFilter{{ColumnKey: tc.key, FilterPredicate: tc.predicate, FilterTerm: json.RawMessage(tc.term), FilterTermModifier: tc.modifier}})
-			filter, keys, err := CompileAutomationRuleFilter(linkFilterTable(), rule)
+			filter, keys, err := compileAutomationFilter(linkFilterTable(), rule)
 			require.NoError(t, err)
-			require.Equal(t, []string{tc.key}, keys)
+			require.ElementsMatch(t, []string{tc.key}, keys)
 			kind, value, err := filter.Eval(tc.row)
 			require.NoError(t, err)
 			require.Equal(t, sqltypes.KindBool, kind)
@@ -72,21 +75,21 @@ func TestCompileAutomationRuleFilterConjunction(t *testing.T) {
 		{ColumnKey: "flag", FilterPredicate: "is", FilterTerm: json.RawMessage(`false`)},
 	}
 	for conj, want := range map[string]bool{"and": false, "or": true} {
-		predicate, keys, err := CompileAutomationRuleFilter(table, automationFilterRule(conj, filters))
+		predicate, keys, err := compileAutomationFilter(table, automationFilterRule(conj, filters))
 		require.NoError(t, err)
-		require.Equal(t, []string{"flag", "name"}, keys)
+		require.ElementsMatch(t, []string{"flag", "name"}, keys)
 		_, value, err := predicate.Eval(sqltypes.Row{"name": "other"})
 		require.NoError(t, err)
 		require.Equal(t, want, value)
 	}
-	predicate, keys, err := CompileAutomationRuleFilter(table, automationFilterRule("and", []bm.AutomationFilter{}))
+	predicate, keys, err := compileAutomationFilter(table, automationFilterRule("and", []bm.AutomationFilter{}))
 	require.NoError(t, err)
 	require.Nil(t, predicate)
 	require.Empty(t, keys)
 
-	_, _, err = CompileAutomationRuleFilter(table, automationFilterRule("and", nil))
+	_, _, err = compileAutomationFilter(table, automationFilterRule("and", nil))
 	require.Error(t, err)
-	_, _, err = CompileAutomationRuleFilter(table, automationFilterRule("xor", []bm.AutomationFilter{}))
+	_, _, err = compileAutomationFilter(table, automationFilterRule("xor", []bm.AutomationFilter{}))
 	require.Error(t, err)
 }
 
@@ -109,10 +112,10 @@ func TestCompileAutomationRuleFilterMixedContains(t *testing.T) {
 		{"or reaches later SQL predicate", "or", sqltypes.Row{"name": "plain", "same": "a"}, true, []string{"flag", "name", "same"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			predicate, keys, err := CompileAutomationRuleFilter(linkFilterTable(), automationFilterRule(tc.conjunction, filters))
+			predicate, keys, err := compileAutomationFilter(linkFilterTable(), automationFilterRule(tc.conjunction, filters))
 			require.NoError(t, err)
-			require.Equal(t, []string{"flag", "name", "same"}, keys)
-			row := &automationFilterReadRow{Row: tc.row}
+			require.ElementsMatch(t, []string{"flag", "name", "same"}, keys)
+			row := &automationFilterReadRow{Row: tc.row, columns: keys}
 			kind, matched, err := predicate.Eval(row)
 			require.NoError(t, err)
 			require.Equal(t, sqltypes.KindBool, kind)
@@ -167,11 +170,12 @@ func TestCompileAutomationRuleFilterExactDateTransitions(t *testing.T) {
 					rule := automationFilterRule("and", []bm.AutomationFilter{{
 						ColumnKey: "date", FilterPredicate: "is", FilterTermModifier: "exact_date", FilterTerm: json.RawMessage(`"` + tc.date + `"`),
 					}})
-					predicate, keys, err := CompileAutomationRuleFilter(table, rule)
+					predicate, keys, err := compileAutomationFilter(table, rule)
 					require.NoError(t, err)
-					require.Equal(t, []string{"date"}, keys)
+					require.ElementsMatch(t, []string{"date"}, keys)
 					instant, err := time.Parse(time.RFC3339, tc.instant)
 					require.NoError(t, err)
+					instant = instant.Local()
 					for _, value := range []any{instant, sqltypes.NewDateTime(instant)} {
 						kind, matched, err := predicate.Eval(sqltypes.Row{"date": value})
 						require.NoError(t, err)
@@ -208,10 +212,10 @@ func TestCompileAutomationRuleFilterMixedExactDate(t *testing.T) {
 		{"or reaches later SQL group", "or", sqltypes.Row{"name": "other", "flag": false, "same": "a"}, true, []string{"name", "flag", "date", "date", "same"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			predicate, keys, err := CompileAutomationRuleFilter(linkFilterTable(), automationFilterRule(tc.conjunction, filters))
+			predicate, keys, err := compileAutomationFilter(linkFilterTable(), automationFilterRule(tc.conjunction, filters))
 			require.NoError(t, err)
-			require.Equal(t, []string{"name", "flag", "date", "same"}, keys)
-			row := &automationFilterReadRow{Row: tc.row}
+			require.ElementsMatch(t, []string{"name", "flag", "date", "same"}, keys)
+			row := &automationFilterReadRow{Row: tc.row, columns: keys}
 			kind, matched, err := predicate.Eval(row)
 			require.NoError(t, err)
 			require.Equal(t, sqltypes.KindBool, kind)
@@ -223,11 +227,15 @@ func TestCompileAutomationRuleFilterMixedExactDate(t *testing.T) {
 
 type automationFilterReadRow struct {
 	sqltypes.Row
-	reads []string
+	columns []string
+	reads   []string
 }
 
 func (row *automationFilterReadRow) Get(key string) any {
-	row.reads = append(row.reads, key)
+	// Formula evaluation also checks for a cached value by expression text.
+	if slices.Contains(row.columns, key) {
+		row.reads = append(row.reads, key)
+	}
 	return row.Row.Get(key)
 }
 
@@ -266,7 +274,7 @@ func TestCompileAutomationRuleFilterRejectsInvalidTerms(t *testing.T) {
 				{ColumnKey: "name", FilterPredicate: "is_empty"},
 				{ColumnKey: tc.key, FilterPredicate: tc.predicate, FilterTerm: json.RawMessage(tc.term), FilterTermModifier: tc.modifier},
 			})
-			predicate, _, err := CompileAutomationRuleFilter(linkFilterTable(), rule)
+			predicate, _, err := compileAutomationFilter(linkFilterTable(), rule)
 			require.Error(t, err)
 			require.Nil(t, predicate)
 		})
@@ -286,7 +294,7 @@ func TestCompileAutomationRuleFilterRejectsInvalidContainsColumn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			table := linkFilterTable()
 			tc.alterColumn(table.ColumnsByKey["name"])
-			predicate, _, err := CompileAutomationRuleFilter(table, rule)
+			predicate, _, err := compileAutomationFilter(table, rule)
 			require.ErrorContains(t, err, tc.wantError)
 			require.Nil(t, predicate)
 		})
@@ -294,14 +302,34 @@ func TestCompileAutomationRuleFilterRejectsInvalidContainsColumn(t *testing.T) {
 }
 
 func TestAutomationRuleFilterGeneratorRejectsOmittedCondition(t *testing.T) {
-	conditions := []any{linkCondition("name", "is_empty", nil), linkCondition("name", "contains", "")}
+	conditions := []any{linkCondition("name", "is_empty", nil), linkCondition("name", "equal", "x")}
 	where, _, err := formula.FilterToTableCondition(linkFilterTable(), "or", conditions)
 	require.NoError(t, err)
 	require.NotEmpty(t, where)
-	_, _, err = formula.StrictFlatFilterToTableCondition(linkFilterTable(), "or", conditions)
+	rule := automationFilterRule("or", []bm.AutomationFilter{
+		{ColumnKey: "name", FilterPredicate: "is_empty"},
+		{ColumnKey: "name", FilterPredicate: "equal", FilterTerm: json.RawMessage(`"x"`)},
+	})
+	_, _, _, err = formula.BuildAutomationCondition(linkFilterTable(), rule)
 	require.ErrorContains(t, err, "filter 2 did not generate a predicate")
 }
 
 func automationFilterRule(conj string, filters []bm.AutomationFilter) bm.AutomationRule {
-	return bm.AutomationRule{AutomationRuleDefinition: bm.AutomationRuleDefinition{FilterConjunction: conj, Filters: filters}}
+	return bm.AutomationRule{Name: "rule", Events: []string{"insert"}, FilterConjunction: conj, Filters: filters}
+}
+
+func compileAutomationFilter(table *bm.Table, rule bm.AutomationRule) (ast.ExprNode, []string, error) {
+	if err := rule.Validate(); err != nil || len(rule.Filters) == 0 {
+		return nil, nil, err
+	}
+	condition, params, columns, err := formula.BuildAutomationCondition(table, rule)
+	if err != nil {
+		return nil, nil, err
+	}
+	var keys []string
+	for _, column := range columns {
+		keys = append(keys, column.Key)
+	}
+	predicate, err := CompileTablePredicate(table, columns, condition, params)
+	return predicate, keys, err
 }

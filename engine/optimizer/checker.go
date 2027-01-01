@@ -1603,23 +1603,22 @@ func prepareLinkFormulaFilter(table *bm.Table, column *sqltypes.Column) (ast.Exp
 		return nil, nil, nil
 	}
 
-	const name = "linked"
 	byKey := make(sqltypes.Columns, len(table.ColumnsByKey))
 	byName := make(sqltypes.Columns, len(table.ColumnsByKey))
 	for key, target := range table.ColumnsByKey {
 		// Conditions store option IDs, but the SELECT check resolves strings by option names, which can repeat.
 		if target.Type == formula.COLUMN_SINGLE_SELECT || target.Type == formula.COLUMN_MULTIPLE_SELECT {
-			target = optionIDColumn(target)
+			target = formula.OptionIDColumn(target)
 		}
 		byKey[key], byName[target.Name] = target, target
 	}
-	conditionTable := &bm.Table{Id: table.Id, Name: name, ColumnsByKey: byKey}
+	conditionTable := &bm.Table{Id: table.Id, ColumnsByKey: byKey}
 	condition, params, err := formula.FilterToTableCondition(conditionTable, column.DataString("condition_conjunction"), conditions)
 	if err != nil || condition == "" {
 		return nil, nil, err
 	}
 
-	predicate, err := compileTablePredicate(table.Base.ID, table.Id, name, byName, condition, params)
+	predicate, err := CompileTablePredicate(table, byName, condition, params)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1635,7 +1634,9 @@ func prepareLinkFormulaFilter(table *bm.Table, column *sqltypes.Column) (ast.Exp
 	return predicate, keys, nil
 }
 
-func compileTablePredicate(baseID, tableID, name string, columns sqltypes.Columns, condition string, params []any) (ast.ExprNode, error) {
+// CompileTablePredicate binds a generated WHERE clause to a single table's columns.
+func CompileTablePredicate(table *bm.Table, columns sqltypes.Columns, condition string, params []any) (ast.ExprNode, error) {
+	const name = "linked"
 	node, err := parser.Parse("SELECT 1 FROM " + name + " WHERE " + condition)
 	if err != nil {
 		return nil, err
@@ -1644,29 +1645,12 @@ func compileTablePredicate(baseID, tableID, name string, columns sqltypes.Column
 	if err := bindSelectParams(stmt, params); err != nil {
 		return nil, err
 	}
-	key := MakeTableKey(baseID, name)
-	refs := map[string]*ast.TableNameRef{key: {BaseID: baseID, ID: tableID, Name: name}}
+	key := MakeTableKey(table.Base.ID, name)
+	refs := map[string]*ast.TableNameRef{key: {BaseID: table.Base.ID, ID: table.Id, Name: name}}
 	if _, _, err := stmt.Where.Check(refs, map[string]sqltypes.Columns{key: columns}, nil); err != nil {
 		return nil, err
 	}
 	return stmt.Where, nil
-}
-
-// optionIDColumn returns a query-local copy of a select column whose options are named by ID.
-func optionIDColumn(target *sqltypes.Column) *sqltypes.Column {
-	data, _ := target.Data.(map[string]any)
-	options, _ := data["options"].([]any)
-	idOptions := make([]any, 0, len(options))
-	for _, option := range options {
-		optionData, _ := option.(map[string]any)
-		id, _ := optionData["id"].(string)
-		if id != "" {
-			idOptions = append(idOptions, map[string]any{"id": id, "name": id})
-		}
-	}
-	column := &sqltypes.Column{Key: target.Key, Name: target.Name, Type: target.Type, Data: map[string]any{"options": idOptions}}
-	column.FillColumnKind(nil)
-	return column
 }
 
 func extractRefColumnsFromFormulas(qc *queryContext) error {

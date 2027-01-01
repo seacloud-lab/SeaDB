@@ -711,10 +711,6 @@ func (base *Base) cleanupTableData(tableID string) error {
 		append([]byte{statsKeyFlag, '\x02'}, tableID...),
 		append([]byte{chunkKeyFlag}, tableID...),
 	}
-	// Tables with IDs outside the rule key format cannot have rules.
-	if prefix, err := automationRuleTablePrefix(tableID); err == nil {
-		prefixes = append(prefixes, prefix)
-	}
 	for _, prefix := range prefixes {
 		if err := base.deleteByPrefix(prefix); err != nil {
 			return fmt.Errorf("failed to delete prefix %q: %w", prefix, err)

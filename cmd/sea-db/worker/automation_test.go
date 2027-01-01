@@ -1,9 +1,7 @@
 package worker
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -12,297 +10,173 @@ import (
 	"time"
 
 	"github.com/seafileltd/sea-db/cmd/common/worker_pool"
+	"github.com/seafileltd/sea-db/cmd/sea-db/option"
 	bm "github.com/seafileltd/sea-db/storage/basemanager"
 
 	"github.com/stretchr/testify/require"
 )
 
+func startTestAutomationWorker(t *testing.T, password string) *net.TCPListener {
+	t.Helper()
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	previous := *option.Redis
+	t.Cleanup(func() {
+		stopAutomationWorker()
+		*option.Redis = previous
+		listener.Close()
+	})
+	option.Redis.Host, option.Redis.Port, err = net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	option.Redis.Password = password
+	startAutomationWorker()
+	return listener
+}
+
+func acceptAutomationClient(t *testing.T, listener *net.TCPListener) net.Conn {
+	t.Helper()
+	require.NoError(t, listener.SetDeadline(time.Now().Add(5*time.Second)))
+	peer, err := listener.Accept()
+	require.NoError(t, err)
+	t.Cleanup(func() { peer.Close() })
+	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
+	return peer
+}
+
+func expectAutomationPublish(t *testing.T, peer net.Conn, payload string) {
+	t.Helper()
+	command := fmt.Sprintf("*3\r\n$7\r\npublish\r\n$31\r\nseadb:automation-rule-triggered\r\n$%d\r\n%s\r\n", len(payload), payload)
+	require.NoError(t, readAutomationRequest(peer, command))
+}
+
+func waitForAutomationReply(t *testing.T) {
+	t.Helper()
+	// Wait for the client to consume the final reply before cleanup closes the peer.
+	client := activeAutomationWorker.Load().client
+	require.Eventually(t, func() bool {
+		return client.PoolStats().IdleConns == 1
+	}, 5*time.Second, time.Millisecond)
+}
+
 func TestAutomationWorkerQueueAndShutdown(t *testing.T) {
-	entered := make(chan []byte, 2)
-	canceled := make(chan error, 2)
-	w := newAutomationWorker(time.Now, func(ctx context.Context, payload []byte) error {
-		entered <- payload
-		<-ctx.Done()
-		canceled <- ctx.Err()
-		return ctx.Err()
-	})
-	w.start()
-	t.Cleanup(stopAutomationWorker)
-	AddAutomationTask([]bm.AutomationBatch{{BaseID: "base", RowPKs: make([]uint64, 201)}})
-	select {
-	case payload := <-entered:
-		var event automationNotification
-		require.NoError(t, json.Unmarshal(payload, &event))
-		require.Len(t, event.RowPKs, 200)
-	case <-time.After(5 * time.Second):
-		t.Fatal("worker did not receive task")
+	listener := startTestAutomationWorker(t, "")
+	w := activeAutomationWorker.Load()
+	task := &bm.AutomationTask{
+		BaseID: "base", TableID: "0001",
+		Triggers: []bm.AutomationTrigger{{RuleID: "rule", Event: "insert", RowPKs: []uint64{42}}},
 	}
+	AddAutomationTask(task)
+	peer := acceptAutomationClient(t, listener)
+	expectAutomationPublish(t, peer, `{"base_id":"base","table_id":"0001","rule_id":"rule","event":"insert","row_pks":["42"]}`)
 
-	// The task queue can fill before the row budget is exhausted.
+	// Hold the reply so the only worker stays busy while the queue fills.
 	for range 256 {
-		dropped, err := w.enqueue([]bm.AutomationBatch{{BaseID: "base", RowPKs: []uint64{1}}})
-		require.NoError(t, err)
-		require.Zero(t, dropped)
+		require.NoError(t, w.pool.Enqueue(task))
 	}
-	dropped, err := w.enqueue([]bm.AutomationBatch{{BaseID: "base", RowPKs: []uint64{2, 3}}})
-	require.ErrorIs(t, err, worker_pool.ErrQueueOverflow)
-	require.Equal(t, 2, dropped)
-	w.queueMu.Lock()
-	queued := w.queuedRows
-	w.queueMu.Unlock()
-	require.Equal(t, 256, queued)
-
+	require.ErrorIs(t, w.pool.Enqueue(task), worker_pool.ErrQueueOverflow)
 	stopAutomationWorker()
-	require.ErrorIs(t, <-canceled, context.Canceled)
-	require.Empty(t, entered)
+	require.Nil(t, activeAutomationWorker.Load())
+	_, err := peer.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
 }
 
-func TestAutomationWorkerQueueCapacity(t *testing.T) {
-	now := time.Unix(1000, 0)
-	published := make(chan []byte, 4)
-	release := make(chan struct{})
-	w := newAutomationWorker(func() time.Time { return now }, func(ctx context.Context, payload []byte) error {
-		published <- payload
-		select {
-		case <-release:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	})
-	w.windows["busy"] = automationWindow{started: now, used: automationWindowLimit}
-	w.start()
-	t.Cleanup(stopAutomationWorker)
-	next := func() automationNotification {
-		t.Helper()
-		var event automationNotification
-		select {
-		case payload := <-published:
-			require.NoError(t, json.Unmarshal(payload, &event))
-		case <-time.After(5 * time.Second):
-			t.Fatal("worker did not publish")
-		}
-		return event
-	}
-
-	AddAutomationTask([]bm.AutomationBatch{{BaseID: "first", RowPKs: []uint64{1}}})
-	require.Equal(t, "first", next().BaseID)
-	// The publisher is blocked, but its in-flight row has already freed a slot.
-	dropped, err := w.enqueue([]bm.AutomationBatch{{BaseID: "busy", RowPKs: make([]uint64, 4093)}})
-	require.NoError(t, err)
-	require.Zero(t, dropped)
-	dropped, err = w.enqueue([]bm.AutomationBatch{
-		{BaseID: "other", RuleID: "whole", RowPKs: []uint64{5}},
-		{BaseID: "other", RuleID: "prefix", RowPKs: []uint64{42, 42, 7}},
-		{BaseID: "other", RuleID: "dropped", RowPKs: []uint64{8}},
-	})
-	require.NoError(t, err)
-	require.Equal(t, 2, dropped)
-	dropped, err = w.enqueue([]bm.AutomationBatch{{BaseID: "full", RowPKs: []uint64{9}}})
-	require.NoError(t, err)
-	require.Equal(t, 1, dropped)
-
-	close(release)
-	require.Equal(t, automationNotification{BaseID: "other", RuleID: "whole", RowPKs: []string{"5"}}, next())
-	require.Equal(t, automationNotification{BaseID: "other", RuleID: "prefix", RowPKs: []string{"42", "42"}}, next())
-	stopAutomationWorker()
-	require.Zero(t, w.queuedRows)
-	require.Empty(t, published)
-}
-
-func TestAutomationWorkerSplitsEachGroup(t *testing.T) {
-	var published []automationNotification
-	w := newAutomationWorker(time.Now, func(_ context.Context, payload []byte) error {
-		var event automationNotification
-		require.NoError(t, json.Unmarshal(payload, &event))
-		published = append(published, event)
-		return nil
-	})
-	pks := make([]uint64, 201)
-	want := make([]string, 200)
-	for i := range want {
+func TestAutomationWorkerPublishesEachGroup(t *testing.T) {
+	listener := startTestAutomationWorker(t, "")
+	w := activeAutomationWorker.Load()
+	w.windows["base"] = automationWindow{started: time.Now(), used: 798}
+	pks := make([]uint64, 200)
+	want := make([]string, len(pks))
+	for i := range pks {
 		pks[i] = uint64(i + 1)
 		want[i] = fmt.Sprint(i + 1)
 	}
-	pks[200] = pks[199]
-	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{
-		{BaseID: "base", RuleID: "a", Event: "update", RowPKs: pks},
-		{BaseID: "base", RuleID: "b", Event: "insert", RowPKs: []uint64{42}},
-	}))
-	require.Equal(t, []automationNotification{
-		{BaseID: "base", RuleID: "a", Event: "update", RowPKs: want},
-		{BaseID: "base", RuleID: "a", Event: "update", RowPKs: []string{"200"}},
-		{BaseID: "base", RuleID: "b", Event: "insert", RowPKs: []string{"42"}},
-	}, published)
+	AddAutomationTask(&bm.AutomationTask{
+		BaseID: "base", TableID: "0001",
+		Triggers: []bm.AutomationTrigger{
+			{RuleID: "a", Event: "update", RowPKs: pks},
+			{RuleID: "b", Event: "update", RowPKs: []uint64{42, 7, 42}},
+			{RuleID: "c", Event: "update", RowPKs: []uint64{10}},
+		},
+	})
+	AddAutomationTask(&bm.AutomationTask{
+		BaseID: "other", TableID: "0002",
+		Triggers: []bm.AutomationTrigger{{RuleID: "d", Event: "insert", RowPKs: []uint64{42}}},
+	})
+
+	peer := acceptAutomationClient(t, listener)
+	ids, err := json.Marshal(want)
+	require.NoError(t, err)
+	for _, payload := range []string{
+		fmt.Sprintf(`{"base_id":"base","table_id":"0001","rule_id":"a","event":"update","row_pks":%s}`, ids),
+		`{"base_id":"base","table_id":"0001","rule_id":"b","event":"update","row_pks":["42","7"]}`,
+		`{"base_id":"other","table_id":"0002","rule_id":"d","event":"insert","row_pks":["42"]}`,
+	} {
+		expectAutomationPublish(t, peer, payload)
+		_, err = io.WriteString(peer, ":1\r\n")
+		require.NoError(t, err)
+	}
+	waitForAutomationReply(t)
 }
 
 func TestAutomationWorkerPerBaseQuota(t *testing.T) {
-	started := time.Unix(1000, 0)
-	now := started
-	var published []automationNotification
-	w := newAutomationWorker(func() time.Time { return now }, func(_ context.Context, payload []byte) error {
-		var event automationNotification
-		require.NoError(t, json.Unmarshal(payload, &event))
-		published = append(published, event)
-		return nil
-	})
-	batch := bm.AutomationBatch{BaseID: "base-a", TableID: "0001", RuleID: "rule-a", Event: "update", RowPKs: make([]uint64, 998)}
-	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{batch}))
-	require.Len(t, published, 5)
-	require.Len(t, published[4].RowPKs, 198)
-
-	now = started.Add(30 * time.Second)
-	batch.TableID, batch.RuleID, batch.Event = "0002", "rule-b", "insert"
-	batch.RowPKs = []uint64{42, 7, 42}
-	other := batch
-	other.BaseID = "base-b"
-	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{batch}))
-	require.Len(t, published, 6)
-	require.Equal(t, []string{"42", "7"}, published[5].RowPKs)
-	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{other}))
-	require.Len(t, published, 7)
-	require.Equal(t, "base-b", published[6].BaseID)
-	require.Equal(t, []string{"42", "7", "42"}, published[6].RowPKs)
-
-	now = started.Add(time.Minute - time.Nanosecond)
-	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{batch}))
-	require.Len(t, published, 7)
-	now = started.Add(time.Minute)
-	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{batch}))
-	require.Len(t, published, 8)
-	require.Equal(t, []string{"42", "7", "42"}, published[7].RowPKs)
+	start := time.Unix(1000, 0)
+	w := automationWorker{windows: make(map[string]automationWindow)}
+	for range 4 {
+		require.Equal(t, 200, w.reserve("a", 200, start))
+	}
+	require.Equal(t, 198, w.reserve("a", 198, start))
+	require.Equal(t, 2, w.reserve("a", 3, start.Add(30*time.Second)))
+	require.Equal(t, 3, w.reserve("b", 3, start.Add(30*time.Second)))
+	require.Zero(t, w.reserve("a", 3, start.Add(time.Minute-time.Nanosecond)))
+	require.Equal(t, 3, w.reserve("a", 3, start.Add(time.Minute)))
+	require.Equal(t, 3, w.windows["b"].used)
+	require.Equal(t, 1, w.reserve("a", 1, start.Add(2*time.Minute)))
+	require.NotContains(t, w.windows, "b")
 }
 
 func TestAutomationWorkerPublishesUint64PrimaryKeys(t *testing.T) {
-	var published []byte
-	w := newAutomationWorker(time.Now, func(_ context.Context, payload []byte) error {
-		published = payload
-		return nil
+	listener := startTestAutomationWorker(t, "secret")
+	AddAutomationTask(&bm.AutomationTask{
+		BaseID: "base", TableID: "0001",
+		Triggers: []bm.AutomationTrigger{{
+			RuleID: "rule", Event: "insert", RowPKs: []uint64{1<<53 + 1, math.MaxUint64, 0, 1<<53 + 1},
+		}},
 	})
-	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{{
-		BaseID: "base", TableID: "0001", RuleID: "rule", Event: "insert",
-		RowPKs: []uint64{1<<53 + 1, math.MaxUint64, 0, 1<<53 + 1},
-	}}))
-	require.JSONEq(t, `{
-		"base_id":"base", "table_id":"0001", "rule_id":"rule", "event":"insert",
-		"row_pks":["9007199254740993","18446744073709551615","0","9007199254740993"]
-	}`, string(published))
+	peer := acceptAutomationClient(t, listener)
+	require.NoError(t, readAutomationRequest(peer, "*2\r\n$4\r\nauth\r\n$6\r\nsecret\r\n"))
+	_, err := io.WriteString(peer, "+OK\r\n")
+	require.NoError(t, err)
+	expectAutomationPublish(t, peer, `{"base_id":"base","table_id":"0001","rule_id":"rule","event":"insert","row_pks":["9007199254740993","18446744073709551615","0","9007199254740993"]}`)
+	_, err = io.WriteString(peer, ":0\r\n")
+	require.NoError(t, err)
+	waitForAutomationReply(t)
 }
 
 func TestAutomationWorkerPublishFailureDoesNotRetryOrRefund(t *testing.T) {
-	now := time.Unix(1000, 0)
-	attempts := 0
-	w := newAutomationWorker(func() time.Time { return now }, func(_ context.Context, _ []byte) error {
-		attempts++
-		return errors.New("publish failed")
+	listener := startTestAutomationWorker(t, "")
+	w := activeAutomationWorker.Load()
+	w.windows["base"] = automationWindow{started: time.Now(), used: automationWindowLimit - 2}
+	AddAutomationTask(&bm.AutomationTask{
+		BaseID: "base", TableID: "0001",
+		Triggers: []bm.AutomationTrigger{
+			{RuleID: "failed", Event: "insert", RowPKs: []uint64{1, 2}},
+			{RuleID: "over-quota", Event: "insert", RowPKs: []uint64{3}},
+		},
 	})
-	w.windows["base"] = automationWindow{started: now, used: automationWindowLimit - 2}
-	require.NoError(t, w.handleTask(t.Context(), []bm.AutomationBatch{
-		{BaseID: "base", RuleID: "failed", RowPKs: []uint64{1, 2}},
-		{BaseID: "base", RuleID: "over-quota", RowPKs: []uint64{3}},
-	}))
-	require.Equal(t, 1, attempts)
-}
+	peer := acceptAutomationClient(t, listener)
+	expectAutomationPublish(t, peer, `{"base_id":"base","table_id":"0001","rule_id":"failed","event":"insert","row_pks":["1","2"]}`)
+	require.NoError(t, peer.Close())
 
-func TestPublishAutomationRESP(t *testing.T) {
-	const password = "secret-密码\r\n"
-	const auth = "*2\r\n$4\r\nAUTH\r\n$15\r\n" + password + "\r\n"
-	const payload = `{"row_pks":["42"]}`
-	const publish = "*3\r\n$7\r\nPUBLISH\r\n$31\r\nseadb:automation-rule-triggered\r\n$18\r\n" + payload + "\r\n"
-	type exchange struct{ request, reply string }
-	for _, tc := range []struct {
-		name      string
-		password  string
-		exchanges []exchange
-		wantErr   string
-	}{
-		{
-			name: "auth and zero subscribers", password: password,
-			exchanges: []exchange{{auth, "+OK\r\n"}, {publish, ":0\r\n"}},
-		},
-		{
-			name: "no auth", exchanges: []exchange{{publish, ":3\r\n"}},
-		},
-		{
-			name: "auth rejection is redacted", password: password,
-			exchanges: []exchange{{auth, "-ERR secret-密码 rejected\r\n"}},
-			wantErr:   "redis AUTH: server rejected command",
-		},
-		{
-			name:      "publish rejection is redacted",
-			exchanges: []exchange{{publish, "-ERR internal peer details\r\n"}},
-			wantErr:   "redis PUBLISH: server rejected command",
-		},
-		{
-			name:      "malformed reply is redacted",
-			exchanges: []exchange{{publish, ":peer details\r\n"}},
-			wantErr:   "redis PUBLISH: invalid subscriber count",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			client, peer := net.Pipe()
-			defer client.Close()
-			defer peer.Close()
-			deadline, _ := ctx.Deadline()
-			require.NoError(t, peer.SetDeadline(deadline))
-			serverDone := make(chan error, 1)
-			go func() {
-				for i, step := range tc.exchanges {
-					if err := readAutomationRequest(peer, step.request); err != nil {
-						serverDone <- fmt.Errorf("request %d: %w", i, err)
-						return
-					}
-					if _, err := io.WriteString(peer, step.reply); err != nil {
-						serverDone <- err
-						return
-					}
-				}
-				serverDone <- nil
-			}()
-
-			err := publishAutomationRESP(ctx, client, tc.password, []byte(payload))
-			require.NoError(t, <-serverDone)
-			if tc.wantErr == "" {
-				require.NoError(t, err)
-			} else {
-				require.EqualError(t, err, tc.wantErr)
-			}
-		})
-	}
-}
-
-func TestPublishAutomationRESPCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	client, peer := net.Pipe()
-	defer client.Close()
-	defer peer.Close()
-	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
-	published := make(chan error, 1)
-	go func() {
-		published <- publishAutomationRESP(ctx, client, "", []byte("{}"))
-	}()
-	require.NoError(t, readAutomationRequest(peer, "*3\r\n$7\r\nPUBLISH\r\n$31\r\nseadb:automation-rule-triggered\r\n$2\r\n{}\r\n"))
-	cancel()
-	select {
-	case err := <-published:
-		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(5 * time.Second):
-		t.Fatal("cancel did not unblock the connection")
-	}
-}
-
-func TestPublishAutomationRESPDeadline(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	client, peer := net.Pipe()
-	defer client.Close()
-	defer peer.Close()
-
-	// The peer does not read or respond.
-	require.ErrorIs(t, publishAutomationRESP(ctx, client, "", []byte("{}")), context.DeadlineExceeded)
+	// The next command must be for the other base, even after a lost reply.
+	AddAutomationTask(&bm.AutomationTask{
+		BaseID: "other", TableID: "0002",
+		Triggers: []bm.AutomationTrigger{{RuleID: "next", Event: "insert", RowPKs: []uint64{4}}},
+	})
+	peer = acceptAutomationClient(t, listener)
+	expectAutomationPublish(t, peer, `{"base_id":"other","table_id":"0002","rule_id":"next","event":"insert","row_pks":["4"]}`)
+	_, err := io.WriteString(peer, ":1\r\n")
+	require.NoError(t, err)
+	waitForAutomationReply(t)
 }
 
 func readAutomationRequest(peer net.Conn, want string) error {

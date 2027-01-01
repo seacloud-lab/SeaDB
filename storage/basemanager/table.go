@@ -89,8 +89,6 @@ type Table struct {
 	// Hash is used to detect whether the table metadata has been changed. It
 	// is calculated by hashing the JSON representation of the table metadata.
 	Hash string `json:"-"`
-	// templateHash is the raw metadata fingerprint behind a bound table's overlay.
-	templateHash string
 
 	CC *ConcurrencyController `json:"-"`
 
@@ -661,18 +659,14 @@ func (base *Base) readTableByID(id string, tx kv.Txn) (*Table, error) {
 	return &table, nil
 }
 
-func tableMetadataHash(data []byte) string {
-	hash := sha1.Sum(data)
-	return hex.EncodeToString(hash[:])
-}
-
 func initializeTable(base *Base, table *Table, data []byte, tx kv.Txn) error {
 	if table.Indexes == nil {
 		table.Indexes = make(map[string]*Index)
 	}
 
 	table.Base = base
-	table.Hash = tableMetadataHash(data)
+	hash := sha1.Sum(data)
+	table.Hash = hex.EncodeToString(hash[:])
 
 	// We keep the deleted index out of the table.Indexes map because it's not
 	// a real index.
@@ -1175,7 +1169,6 @@ func (base *Base) applyTemplateMetadata(table *Table, skipCache, skipInvalidInde
 		return nil, err
 	}
 
-	table.templateHash = templateTable.Hash
 	customColumns := table.CustomColumnsByKey
 	table.Columns = make([]*sqltypes.Column, len(templateTable.Columns))
 	for i, templateColumn := range templateTable.Columns {
